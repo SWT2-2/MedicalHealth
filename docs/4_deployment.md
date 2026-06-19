@@ -2,66 +2,136 @@
 
 ## Scope
 
-This guide covers local acceptance deployment for the Spring Boot microservices, API gateway, Vue frontend, MySQL schemas, and Redis boundary. The compose file is optimized for project delivery verification, not production hardening.
+This guide describes the current delivery deployment for the smart outpatient platform. The deployable set is:
+
+- 14 Spring Boot domain/platform services.
+- 1 Spring Cloud Gateway entry point.
+- 1 Vue 3 frontend served by Nginx.
+- MySQL 8.4 with one schema per service.
+- Redis 7 as the cache/vector-store boundary for AI extension work.
+
+The Compose stack is intended for local acceptance and defense. It builds service jars from source and is not a production hardening baseline.
 
 ## Prerequisites
 
 - Docker with Compose v2.
-- At least 8 CPU cores and 12 GB available memory are recommended when starting all services from source.
-- Ports 8080, 3306, 6379, 8101-8114, and 5173 must be free.
+- Ports `8080`, `3306`, `6379`, `8101-8114`, and `5173` available.
+- At least 8 CPU cores and 12 GB free memory when starting the full stack.
+- Java 17 and Maven 3.9.x when running backend services outside Docker.
+- Node 22 and npm when running the frontend outside Docker.
 
-## Start
+## Build Model
+
+Backend services share one Dockerfile:
+
+```text
+docker/backend-service.Dockerfile
+```
+
+Each backend image uses `maven:3.9.9-eclipse-temurin-17` to build the requested Maven module with `-DskipTests`, then runs the packaged jar on `eclipse-temurin:17-jre`.
+
+The frontend image uses:
+
+```text
+frontend/Dockerfile
+```
+
+It runs `npm ci`, `npm run build`, and serves `dist/` through `nginx:1.27-alpine`.
+
+## Start Full Stack
 
 ```bash
 docker compose up -d mysql redis
 docker compose up -d auth-service catalog-service patient-service registration-service billing-service
 docker compose up -d outpatient-service medical-tech-service treatment-service prescription-service
-docker compose up -d pharmacy-service medical-record-service ai-service notification-service ops-service api-gateway frontend
+docker compose up -d pharmacy-service medical-record-service ai-service notification-service ops-service
+docker compose up -d api-gateway frontend
 ```
 
-For a lighter review, start dependencies plus the services under test, then run the acceptance scripts in mock mode:
-
-```bash
-MODE=mock ./scripts/p0_acceptance.sh
-MODE=mock ./scripts/full_flow_acceptance.sh
-```
-
-Mock mode only generates deterministic demonstration material. It is not a live E2E business pass. To perform strict live acceptance, start the gateway and required services, then run:
-
-```bash
-MODE=live ./scripts/p0_acceptance.sh
-MODE=live ./scripts/full_flow_acceptance.sh
-```
-
-Live mode captures tokens and business IDs, calls the implemented APIs in sequence, and exits non-zero when a required assertion fails or when generated downstream tasks are missing because seed data, payment events, or outbox consumption are not ready.
-
-## URLs
+Useful URLs:
 
 | Component | URL |
 |-----------|-----|
 | Frontend | http://localhost:5173 |
 | Gateway | http://localhost:8080 |
 | Gateway health | http://localhost:8080/actuator/health |
-| OpenAPI aggregation | http://localhost:8080/doc.html |
-| MySQL | localhost:3306, user root, password root |
-| Redis | localhost:6379 |
+| Aggregated OpenAPI UI | http://localhost:8080/doc.html |
+| Aggregated OpenAPI JSON | http://localhost:8080/v3/api-docs |
+| MySQL | `localhost:3306`, user `root`, password `root` |
+| Redis | `localhost:6379` |
+
+Every backend service also exposes `/actuator/health` on its service port.
+
+## Service Ports
+
+| Service | Port | Compose schema / dependency boundary |
+|---------|------|--------------------------------------|
+| api-gateway | 8080 | Routes HTTP, SSE, WebSocket; no service schema |
+| auth-service | 8101 | `his_auth` |
+| catalog-service | 8102 | `his_catalog`; calls auth internally |
+| patient-service | 8103 | `his_patient`; calls auth, catalog, AI |
+| registration-service | 8104 | `his_registration`; calls billing, patient |
+| outpatient-service | 8105 | `his_outpatient` |
+| medical-tech-service | 8106 | `his_medical_tech` |
+| treatment-service | 8107 | `his_treatment` |
+| prescription-service | 8108 | `his_prescription` |
+| billing-service | 8109 | `his_billing` |
+| pharmacy-service | 8110 | `his_pharmacy` |
+| medical-record-service | 8111 | `his_medical_record` |
+| ai-service | 8112 | `his_ai`; Redis host/port configured |
+| notification-service | 8113 | `his_notification`; WebSocket endpoint |
+| ops-service | 8114 | `his_ops` |
 
 ## Configuration Boundary
 
-- Services use one MySQL instance with separate schemas named `his_auth`, `his_catalog`, `his_patient`, `his_registration`, `his_outpatient`, `his_medical_tech`, `his_treatment`, `his_prescription`, `his_billing`, `his_pharmacy`, `his_medical_record`, `his_ai`, and `his_notification`.
-- JWT and service-token secrets are supplied through Compose environment variables so auth, gateway, and business services share the same signing material.
-- Redis is included as the vector-store and cache boundary. Current RAG acceptance uses a mock vector index persisted in MySQL metadata; Redis can be wired later without changing the service contract.
-- The compose services run from source with Maven/Node images. This avoids adding Dockerfiles for every service in this delivery round and keeps the deployment boundary explicit.
+- JWT signing material is shared by gateway and services through `JWT_SIGNING_SECRET` / `CLOUDCLINIC_JWT_SIGNING_SECRET`.
+- Internal service calls use `SERVICE_TOKEN_SECRET` / `CLOUDCLINIC_SERVICE_TOKEN_SECRET`.
+- MySQL schemas are created through datasource URLs with `createDatabaseIfNotExist=true`.
+- Gateway public paths are limited to health, OpenAPI assets, staff login/refresh, and patient login/register.
+- Gateway supports long-lived AI SSE through `/api/ai/stream-sessions/{id}/events`.
+- Gateway proxies notification WebSocket traffic through `/ws/notifications`.
+- AI RAG metadata is persisted in MySQL. Redis is present as an extension/cache boundary.
 
-## Degraded Operation
+## Acceptance Commands
 
-If the host cannot start every service, use:
+Offline material generation:
 
 ```bash
 MODE=mock ./scripts/p0_acceptance.sh
 MODE=mock ./scripts/full_flow_acceptance.sh
 ./scripts/demo_story.sh
+```
+
+Strict live acceptance:
+
+```bash
+MODE=live STRICT_LIVE=1 ./scripts/p0_acceptance.sh
+MODE=live ./scripts/full_flow_acceptance.sh
 ./scripts/exception_scenarios.sh
 ```
 
-Mock mode generates deterministic acceptance transcripts under `deliverables/` and documents the same business path used by the frontend fallback. It should be reported as `MOCK_MATERIAL_GENERATED`; only `LIVE_E2E_ASSERTION_PASS` from the scripts represents business automation acceptance.
+Live scripts use the gateway at `GATEWAY_URL` and exit non-zero when tokens, IDs, generated downstream tasks, notification boundaries, or AI stream assertions are missing.
+
+## Local Source Checks
+
+Backend:
+
+```bash
+cd backend-services
+mvn test
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm ci
+npm run build
+npm test
+```
+
+## Startup Checks
+
+- The repository should not track generated `target/`, `dist/`, `build/`, or `node_modules/` output.
+- Verify all Flyway versions are unique per service before a strict live startup. In the current tree, `notification-service` contains two `V1_3_0__*.sql` migrations; this should be resolved or consciously handled before relying on Flyway validation in a clean database deployment.
+- Full-stack startup is resource-heavy because every backend image builds from source. For narrow review, start MySQL, Redis, gateway, and only the services under test, then use mock scripts for offline evidence.

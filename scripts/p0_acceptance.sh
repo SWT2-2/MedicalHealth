@@ -8,6 +8,7 @@ MODE="${MODE:-live}"
 TS="$(date +%Y%m%d%H%M%S)"
 LOG_FILE="$OUT_DIR/p0_acceptance_$TS.md"
 STRICT_LIVE="${STRICT_LIVE:-1}"
+CURL_TIMEOUT="${CURL_TIMEOUT:-30}"
 
 PATIENT_PHONE="${PATIENT_PHONE:-13800000000}"
 PATIENT_PASSWORD="${PATIENT_PASSWORD:-password}"
@@ -89,11 +90,13 @@ request() {
       -H "Content-Type: application/json" \
       "${headers[@]}" \
       ${token:+-H "Authorization: Bearer $token"} \
+      --max-time "$CURL_TIMEOUT" \
       --data "$body" || true)"
   else
     status="$(curl -s -o "$tmp" -w "%{http_code}" -X "$method" "$GATEWAY_URL$path" \
       "${headers[@]}" \
-      ${token:+-H "Authorization: Bearer $token"} || true)"
+      ${token:+-H "Authorization: Bearer $token"} \
+      --max-time "$CURL_TIMEOUT" || true)"
   fi
   LAST_STATUS="$status"
   LAST_BODY_FILE="$tmp"
@@ -150,6 +153,7 @@ init_log() {
     echo "- gateway: $GATEWAY_URL"
     echo "- mode: $MODE"
     echo "- strictLive: $STRICT_LIVE"
+    echo "- curlTimeoutSeconds: $CURL_TIMEOUT"
     echo
     echo "| Step | Endpoint | Result |"
     echo "|------|----------|--------|"
@@ -164,13 +168,15 @@ run_mock() {
   mock_record "registration and payment" "/api/registration/create -> /api/billing/charge-bills/{id}/pay" "registration bill is paid and queue ticket is created"
   mock_record "queue" "/api/registrations/queue/call-next -> /{ticketId}/accept" "doctor receives waiting patient"
   mock_record "doctor visit" "/api/outpatient/visit-cases/by-registration -> /initial-consultation -> /diagnoses -> /medical-orders/confirm" "diagnosis and medical orders are confirmed"
-  mock_record "medical tech" "/api/medical-tech/tasks -> /accept -> /start -> /ai-preliminary-reports/generate -> /final-result" "exam or lab result is completed after AI preliminary report"
-  mock_record "treatment" "/api/treatment/tasks -> /accept -> /start -> /complete" "treatment execution is closed"
+  mock_record "medical tech" "/api/medical-tech/tasks?taskType=EXAMINATION -> /sample-collect -> /accept -> /start -> /ai-preliminary-reports/generate -> /final-result" "exam or lab result is completed after AI preliminary report"
+  mock_record "treatment" "/api/treatment/tasks?taskType=TREATMENT -> /accept -> /start -> /execution-records -> /complete" "treatment execution is recorded and closed"
   mock_record "prescription" "/api/prescriptions -> /ai-review -> /confirm" "AI review is bound before prescription confirmation"
+  mock_record "billing governance" "/api/billing/refunds + /invoices + /settlements" "refund, invoice, and settlement boundaries are documented for cashier acceptance"
   mock_record "pharmacy" "/api/pharmacy/dispense-orders -> /prepare -> /dispense" "paid prescription is dispensed"
   mock_record "medical record archive" "/api/medical-records/drafts/generate -> /api/medical-records -> /api/case-archives/archive" "AI draft, formal record, and archive are completed"
   mock_record "notification websocket" "/ws/notifications + /api/notifications/pull" "WebSocket boundary documented, pull fallback available"
-  mock_record "AI stream" "/api/ai/stream-sessions + /events" "SSE boundary documented with mock stream fallback"
+  mock_record "AI and RAG" "/api/ai/stream-sessions + /events + /api/ai/knowledge/rag/query" "SSE and RAG boundaries documented with mock fallback"
+  mock_record "ops governance" "/api/ops/events/outbox + /inbox + /dead-letters" "event aggregation, replay, and skip boundaries are documented"
   append ""
   append "## Result"
   append ""
@@ -299,11 +305,13 @@ run_live() {
     assert_success "medical order treatment" "/api/outpatient/visit-cases/{id}/medical-orders/confirm" || true
   fi
 
-  request GET /api/medical-tech/tasks "" "$doctor_token"
-  assert_success "medical tech task lookup" "/api/medical-tech/tasks" || true
+  request GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$doctor_token"
+  assert_success "medical tech task lookup" "/api/medical-tech/tasks?taskType=EXAMINATION" || true
   local medical_task_id
   medical_task_id="$(json_first_id "$LAST_BODY_FILE")"
   if [[ -n "$medical_task_id" ]]; then
+    request POST "/api/medical-tech/tasks/$medical_task_id/sample-collect" "" "$doctor_token"
+    assert_success "medical tech sample collect" "/api/medical-tech/tasks/{id}/sample-collect" || true
     request POST "/api/medical-tech/tasks/$medical_task_id/accept" "" "$doctor_token"
     assert_success "medical tech accept" "/api/medical-tech/tasks/{id}/accept" || true
     request POST "/api/medical-tech/tasks/$medical_task_id/start" "" "$doctor_token"
@@ -313,12 +321,12 @@ run_live() {
     request POST "/api/medical-tech/tasks/$medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"follow clinical assessment\"}" "$doctor_token"
     assert_success "medical tech final result" "/api/medical-tech/tasks/{id}/final-result" || true
   else
-    record "medical tech task lookup" "/api/medical-tech/tasks" "LIVE_ASSERT_FAIL no generated task found; outbox/payment event consumption prerequisite missing"
+    record "medical tech task lookup" "/api/medical-tech/tasks?taskType=EXAMINATION" "LIVE_ASSERT_FAIL no generated task found; outbox/payment event consumption prerequisite missing"
     STEP_FAILURES=$((STEP_FAILURES + 1))
   fi
 
-  request GET /api/treatment/tasks "" "$doctor_token"
-  assert_success "treatment task lookup" "/api/treatment/tasks" || true
+  request GET "/api/treatment/tasks?taskType=TREATMENT" "" "$doctor_token"
+  assert_success "treatment task lookup" "/api/treatment/tasks?taskType=TREATMENT" || true
   local treatment_task_id
   treatment_task_id="$(json_first_id "$LAST_BODY_FILE")"
   if [[ -n "$treatment_task_id" ]]; then
@@ -326,10 +334,12 @@ run_live() {
     assert_success "treatment accept" "/api/treatment/tasks/{id}/accept" || true
     request POST "/api/treatment/tasks/$treatment_task_id/start" "" "$doctor_token"
     assert_success "treatment start" "/api/treatment/tasks/{id}/start" || true
+    request POST "/api/treatment/tasks/$treatment_task_id/execution-records" "{\"executionContent\":\"Nebulization executed\",\"materialsUsed\":\"single-use nebulizer\"}" "$doctor_token"
+    assert_success "treatment execution record" "/api/treatment/tasks/{id}/execution-records" || true
     request POST "/api/treatment/tasks/$treatment_task_id/complete" "{\"executionSummary\":\"Nebulization completed\",\"materialsUsed\":\"single-use nebulizer\"}" "$doctor_token"
     assert_success "treatment complete" "/api/treatment/tasks/{id}/complete" || true
   else
-    record "treatment task lookup" "/api/treatment/tasks" "LIVE_ASSERT_FAIL no generated task found; order-payment event prerequisite missing"
+    record "treatment task lookup" "/api/treatment/tasks?taskType=TREATMENT" "LIVE_ASSERT_FAIL no generated task found; order-payment event prerequisite missing"
     STEP_FAILURES=$((STEP_FAILURES + 1))
   fi
 
