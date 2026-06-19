@@ -29,3 +29,9 @@ cloudclinic:
     secret: ${SERVICE_TOKEN_SECRET:change-me-service-token-secret-32-bytes}
     ttl-seconds: 300
     allowed-clock-skew-seconds: 30
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

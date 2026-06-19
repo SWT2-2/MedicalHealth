@@ -61,13 +61,15 @@ public class BillingApplicationService {
     private final InvoiceRecordRepository invoiceRecordRepository;
     private final SettlementRecordRepository settlementRecordRepository;
     private final BillingOutboxEventPublisher outboxEventPublisher;
+    private final BillingOutboxDispatcher outboxDispatcher;
     private final IdempotencyService idempotencyService;
 
     public BillingApplicationService(ChargeBillRepository chargeBillRepository,
             ChargeItemRepository chargeItemRepository, PaymentRecordRepository paymentRecordRepository,
             RefundRecordRepository refundRecordRepository, InvoiceRecordRepository invoiceRecordRepository,
             SettlementRecordRepository settlementRecordRepository,
-            BillingOutboxEventPublisher outboxEventPublisher, IdempotencyService idempotencyService) {
+            BillingOutboxEventPublisher outboxEventPublisher, BillingOutboxDispatcher outboxDispatcher,
+            IdempotencyService idempotencyService) {
         this.chargeBillRepository = chargeBillRepository;
         this.chargeItemRepository = chargeItemRepository;
         this.paymentRecordRepository = paymentRecordRepository;
@@ -75,6 +77,7 @@ public class BillingApplicationService {
         this.invoiceRecordRepository = invoiceRecordRepository;
         this.settlementRecordRepository = settlementRecordRepository;
         this.outboxEventPublisher = outboxEventPublisher;
+        this.outboxDispatcher = outboxDispatcher;
         this.idempotencyService = idempotencyService;
     }
 
@@ -159,7 +162,8 @@ public class BillingApplicationService {
         bill.setStatus(ChargeBillStatus.PAID);
         bill.setPaidAmount(bill.getTotalAmount());
         bill.setPaidAt(payment.getPaidAt());
-        publishPaymentSucceeded(bill, payment);
+        publishPaymentSucceeded(bill, payment, request.traceId());
+        outboxDispatcher.dispatchNewEvents();
         return new PaymentResponse(payment.getId(), payment.getPaymentNo(), bill.getId(), payment.getAmount(),
                 payment.getStatus().name(), payment.getPaidAt());
     }
@@ -624,12 +628,13 @@ public class BillingApplicationService {
                         "reason", reason == null ? "" : reason));
     }
 
-    private void publishPaymentSucceeded(ChargeBill bill, PaymentRecord payment) {
+    private void publishPaymentSucceeded(ChargeBill bill, PaymentRecord payment, String traceId) {
         Map<String, Object> payload = billPayload(bill);
         payload.put("paymentRecordId", payment.getId());
         payload.put("amount", payment.getAmount());
         payload.put("paymentNo", payment.getPaymentNo());
         payload.put("paidAt", payment.getPaidAt().toString());
+        payload.put("traceId", traceId);
         outboxEventPublisher.publish("PaymentSucceededEvent", "PaymentRecord", payment.getId(), payment.getVersion(),
                 "billing.payment.succeeded.v1", bill.getBusinessType().name(), payload);
     }

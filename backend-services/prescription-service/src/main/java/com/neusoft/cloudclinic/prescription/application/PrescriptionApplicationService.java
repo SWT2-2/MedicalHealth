@@ -22,6 +22,7 @@ import com.neusoft.cloudclinic.prescription.dto.ApplyRefundTerminalEventRequest;
 import com.neusoft.cloudclinic.prescription.dto.CancelChargeBillResult;
 import com.neusoft.cloudclinic.prescription.dto.ConfirmPrescriptionRequest;
 import com.neusoft.cloudclinic.prescription.dto.CreateAiReviewRequest;
+import com.neusoft.cloudclinic.prescription.dto.CreateChargeBillCommand;
 import com.neusoft.cloudclinic.prescription.dto.CreatePrescriptionDraftRequest;
 import com.neusoft.cloudclinic.prescription.dto.PrescriptionAiReviewResponse;
 import com.neusoft.cloudclinic.prescription.dto.PrescriptionItemRequest;
@@ -167,6 +168,13 @@ public class PrescriptionApplicationService {
 
         PrescriptionPaymentReadModel payment = paymentReadModelRepository.findByPrescriptionId(prescriptionId)
                 .orElseGet(() -> createUnpaidPaymentReadModel(prescriptionId));
+        var bill = billingServiceClient.createPrescriptionBill(new CreateChargeBillCommand(
+                BUSINESS_TYPE, prescription.getId(), prescription.getPatientId(), prescription.getTotalAmount(),
+                "处方费用", prescription.getMedicalOrderId(), prescription.getVisitCaseId(),
+                prescription.getRegistrationId(), null, prescription.getDoctorStaffId(), null,
+                prescription.getDepartmentId(), null, "prescription:" + prescription.getId()), UUID.randomUUID().toString());
+        prescription.setChargeBillId(bill.chargeBillId());
+        payment.setChargeBillId(bill.chargeBillId());
         publishPrescriptionConfirmed(prescription, record, items(prescriptionId), payment);
         return toResponse(prescription, items(prescriptionId));
     }
@@ -392,6 +400,7 @@ public class PrescriptionApplicationService {
         PrescriptionAiReviewRecord record = new PrescriptionAiReviewRecord();
         record.setPrescriptionId(prescription.getId());
         record.setPrescriptionVersion(prescription.getVersion());
+        record.setReviewStatus(PrescriptionAiReviewStatus.READY_FOR_CONFIRM);
         record.setReviewedAt(LocalDateTime.now());
         return aiReviewRecordRepository.save(record);
     }

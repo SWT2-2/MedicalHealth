@@ -138,7 +138,7 @@ class OutpatientControllerTest {
     void confirmMedicalOrderBindsCurrentUser() throws Exception {
         when(outpatientApplicationService.confirmMedicalOrder(eq(CurrentUserResolverConfig.DOCTOR_USER), eq(101L),
                 any(), eq("idem-order"))).thenReturn(new MedicalOrderResponse(501L, 101L, MedicalOrderType.EXAMINATION,
-                        6001L, "胸部CT", 1, "必要时复查", 301L, 1L));
+                        6001L, "胸部CT", 1, "必要时复查", 301L, 701L, 1L));
 
         mockMvc.perform(post("/api/outpatient/visit-cases/101/medical-orders/confirm")
                         .header("Authorization", CurrentUserResolverConfig.DOCTOR_TOKEN)

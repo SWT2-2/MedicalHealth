@@ -25,6 +25,7 @@ import com.neusoft.cloudclinic.prescription.domain.PrescriptionStatus;
 import com.neusoft.cloudclinic.prescription.dto.ApplyPaymentSucceededEventRequest;
 import com.neusoft.cloudclinic.prescription.dto.CancelChargeBillResult;
 import com.neusoft.cloudclinic.prescription.dto.ConfirmPrescriptionRequest;
+import com.neusoft.cloudclinic.prescription.dto.CreateChargeBillResult;
 import com.neusoft.cloudclinic.prescription.dto.CreateAiReviewRequest;
 import com.neusoft.cloudclinic.prescription.dto.CreatePrescriptionDraftRequest;
 import com.neusoft.cloudclinic.prescription.dto.PrescriptionItemRequest;
@@ -96,6 +97,7 @@ class PrescriptionApplicationServiceTest {
         when(aiReviewRecordRepository.findByPrescriptionIdOrderByReviewedAtDesc(101L)).thenReturn(List.of());
         when(aiReviewRecordRepository.save(any(PrescriptionAiReviewRecord.class))).thenAnswer(invocation -> {
             PrescriptionAiReviewRecord saved = invocation.getArgument(0);
+            assertThat(saved.getReviewStatus()).isEqualTo(PrescriptionAiReviewStatus.READY_FOR_CONFIRM);
             ReflectionTestUtils.setField(saved, "id", 201L);
             ReflectionTestUtils.setField(saved, "version", 0L);
             return saved;
@@ -120,12 +122,16 @@ class PrescriptionApplicationServiceTest {
             ReflectionTestUtils.setField(saved, "id", 301L);
             return saved;
         });
+        when(billingServiceClient.createPrescriptionBill(any(), any()))
+                .thenReturn(new CreateChargeBillResult(71001L, "UNPAID", true));
         when(itemRepository.findByPrescriptionIdOrderByIdAsc(101L)).thenReturn(List.of(item(1L, 101L)));
 
         var confirmed = service.confirm(101L, new ConfirmPrescriptionRequest(201L, null, null));
 
         assertThat(confirmed.status()).isEqualTo(PrescriptionStatus.CONFIRMED);
+        assertThat(confirmed.chargeBillId()).isEqualTo(71001L);
         assertThat(record.getReviewStatus()).isEqualTo(PrescriptionAiReviewStatus.CONFIRMED_BOUND);
+        verify(billingServiceClient).createPrescriptionBill(any(), any());
         verify(outboxEventPublisher).publish(eq("PrescriptionConfirmedEvent"), eq("Prescription"), eq(101L),
                 eq(1L), eq("prescription.confirmed.v1"), anyMap());
     }
@@ -175,6 +181,8 @@ class PrescriptionApplicationServiceTest {
             ReflectionTestUtils.setField(saved, "id", 301L);
             return saved;
         });
+        when(billingServiceClient.createPrescriptionBill(any(), any()))
+                .thenReturn(new CreateChargeBillResult(71001L, "UNPAID", true));
         when(itemRepository.findByPrescriptionIdOrderByIdAsc(101L)).thenReturn(List.of(item(1L, 101L)));
 
         var confirmed = service.confirm(101L,

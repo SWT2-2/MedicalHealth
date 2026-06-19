@@ -33,6 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -48,10 +49,11 @@ class RegistrationApplicationServiceTest {
     private final CatalogServiceClient catalogServiceClient = mock(CatalogServiceClient.class);
     private final PatientServiceClient patientServiceClient = mock(PatientServiceClient.class);
     private final RegistrationOutboxEventPublisher outboxEventPublisher = mock(RegistrationOutboxEventPublisher.class);
+    private final RegistrationOutboxDispatcher outboxDispatcher = mock(RegistrationOutboxDispatcher.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final RegistrationApplicationService service = new RegistrationApplicationService(registrationRepository,
             queueTicketRepository, billingServiceClient, catalogServiceClient, patientServiceClient,
-            outboxEventPublisher, idempotencyService, new ObjectMapper().findAndRegisterModules());
+            outboxEventPublisher, outboxDispatcher, idempotencyService, new ObjectMapper().findAndRegisterModules());
 
     RegistrationApplicationServiceTest() {
         when(idempotencyService.execute(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
@@ -62,7 +64,7 @@ class RegistrationApplicationServiceTest {
 
     @Test
     void createCreatesBillAndBindsPreConsultation() {
-        when(catalogServiceClient.reserveSchedule(eq(2L), any(), eq(null)))
+        when(catalogServiceClient.reserveSchedule(eq(2L), any(), notNull()))
                 .thenReturn(new ReserveCatalogScheduleResult(true, null, catalogSchedule()));
         when(registrationRepository.save(any(Registration.class))).thenAnswer(invocation -> {
             Registration registration = invocation.getArgument(0);
@@ -88,14 +90,19 @@ class RegistrationApplicationServiceTest {
         assertThat(registrationCaptor.getValue().getAppointmentDate()).isEqualTo(LocalDate.now().plusDays(1));
         assertThat(registrationCaptor.getValue().getTimeSlot()).isEqualTo("MORNING");
         assertThat(registrationCaptor.getValue().getRegistrationFee()).isEqualByComparingTo("35.00");
-        verify(patientServiceClient).bindPreConsultationToRegistration(5L, 10L, null);
+        ArgumentCaptor<String> billingTraceCaptor = ArgumentCaptor.forClass(String.class);
+        verify(billingServiceClient).createRegistrationBill(any(), billingTraceCaptor.capture());
+        ArgumentCaptor<String> patientTraceCaptor = ArgumentCaptor.forClass(String.class);
+        verify(patientServiceClient).bindPreConsultationToRegistration(eq(5L), eq(10L), patientTraceCaptor.capture());
+        assertThat(billingTraceCaptor.getValue()).isNotBlank();
+        assertThat(patientTraceCaptor.getValue()).isEqualTo(billingTraceCaptor.getValue());
         verify(outboxEventPublisher).publish(eq("RegistrationCreatedEvent"), eq("Registration"), eq(10L),
                 any(), eq("registration.created.v1"), any());
     }
 
     @Test
     void createRejectsUnavailableCatalogScheduleBeforeSavingRegistration() {
-        when(catalogServiceClient.reserveSchedule(eq(2L), any(), eq(null)))
+        when(catalogServiceClient.reserveSchedule(eq(2L), any(), notNull()))
                 .thenReturn(new ReserveCatalogScheduleResult(false, "剩余号源不足", null));
 
         assertThatThrownBy(() -> service.create(patientUser(), createRequest(), "idem-create-1"))
@@ -142,6 +149,7 @@ class RegistrationApplicationServiceTest {
                 .containsEntry("traceId", "trace")
                 .containsEntry("status", "WAITING")
                 .containsEntry("paymentStatus", "PAID");
+        verify(outboxDispatcher).dispatchNewEvents();
     }
 
     @Test
@@ -162,6 +170,7 @@ class RegistrationApplicationServiceTest {
                 any(), eq("registration.paid.v1"), any());
         verify(outboxEventPublisher, never()).publish(eq("QueueChangedEvent"), eq("QueueTicket"), any(),
                 any(), eq("registration.queue.changed.v1"), any());
+        verify(outboxDispatcher, never()).dispatchNewEvents();
     }
 
     @Test

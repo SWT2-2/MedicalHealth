@@ -9,12 +9,14 @@ import com.neusoft.cloudclinic.outpatient.domain.AiSuggestionStatus;
 import com.neusoft.cloudclinic.outpatient.domain.DiagnosisRecord;
 import com.neusoft.cloudclinic.outpatient.domain.InitialConsultationRecord;
 import com.neusoft.cloudclinic.outpatient.domain.MedicalOrder;
+import com.neusoft.cloudclinic.outpatient.domain.MedicalOrderType;
 import com.neusoft.cloudclinic.outpatient.domain.VisitCase;
 import com.neusoft.cloudclinic.outpatient.domain.VisitCaseStatus;
 import com.neusoft.cloudclinic.outpatient.dto.AiSuggestionDraftResponse;
 import com.neusoft.cloudclinic.outpatient.dto.ApplyRegistrationPaidEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ConfirmMedicalOrderRequest;
 import com.neusoft.cloudclinic.outpatient.dto.CreateAiSuggestionDraftRequest;
+import com.neusoft.cloudclinic.outpatient.dto.CreateChargeBillCommand;
 import com.neusoft.cloudclinic.outpatient.dto.DiagnosisResponse;
 import com.neusoft.cloudclinic.outpatient.dto.InitialConsultationResponse;
 import com.neusoft.cloudclinic.outpatient.dto.MedicalOrderResponse;
@@ -27,6 +29,8 @@ import com.neusoft.cloudclinic.outpatient.repository.DiagnosisRecordRepository;
 import com.neusoft.cloudclinic.outpatient.repository.InitialConsultationRecordRepository;
 import com.neusoft.cloudclinic.outpatient.repository.MedicalOrderRepository;
 import com.neusoft.cloudclinic.outpatient.repository.VisitCaseRepository;
+import com.neusoft.cloudclinic.outpatient.infrastructure.billing.BillingServiceClient;
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +47,7 @@ public class OutpatientApplicationService {
     private final AiSuggestionDraftRepository aiSuggestionRepository;
     private final MedicalOrderRepository medicalOrderRepository;
     private final OutpatientOutboxEventPublisher outboxEventPublisher;
+    private final BillingServiceClient billingServiceClient;
     private final IdempotencyService idempotencyService;
 
     public OutpatientApplicationService(VisitCaseRepository visitCaseRepository,
@@ -51,6 +56,7 @@ public class OutpatientApplicationService {
             AiSuggestionDraftRepository aiSuggestionRepository,
             MedicalOrderRepository medicalOrderRepository,
             OutpatientOutboxEventPublisher outboxEventPublisher,
+            BillingServiceClient billingServiceClient,
             IdempotencyService idempotencyService) {
         this.visitCaseRepository = visitCaseRepository;
         this.initialRepository = initialRepository;
@@ -58,6 +64,7 @@ public class OutpatientApplicationService {
         this.aiSuggestionRepository = aiSuggestionRepository;
         this.medicalOrderRepository = medicalOrderRepository;
         this.outboxEventPublisher = outboxEventPublisher;
+        this.billingServiceClient = billingServiceClient;
         this.idempotencyService = idempotencyService;
     }
 
@@ -164,9 +171,34 @@ public class OutpatientApplicationService {
         order.setInstructions(request.instructions());
         order.setConfirmedByStaffId(currentUser == null ? null : currentUser.getStaffId());
         medicalOrderRepository.save(order);
+        var bill = billingServiceClient.createOrderBill(new CreateChargeBillCommand(
+                billingBusinessType(order.getOrderType()), order.getId(), visitCase.getPatientId(),
+                orderAmount(order.getOrderType()), order.getItemName(), order.getId(), visitCase.getId(),
+                visitCase.getRegistrationId(), order.getItemId(), visitCase.getDoctorStaffId(),
+                visitCase.getDoctorProfileId(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
+                "medical-order:" + order.getId()), UUID.randomUUID().toString());
+        order.setChargeBillId(bill.chargeBillId());
         visitCase.setStatus(VisitCaseStatus.ORDER_CONFIRMED);
         publishMedicalOrderConfirmed(visitCase, order);
         return toMedicalOrderResponse(order);
+    }
+
+    private String billingBusinessType(MedicalOrderType orderType) {
+        return switch (orderType) {
+            case EXAMINATION -> "EXAMINATION";
+            case LAB_TEST -> "LAB_TEST";
+            case TREATMENT -> "TREATMENT";
+            case PRESCRIPTION -> "PRESCRIPTION";
+        };
+    }
+
+    private BigDecimal orderAmount(MedicalOrderType orderType) {
+        return switch (orderType) {
+            case EXAMINATION -> new BigDecimal("68.00");
+            case LAB_TEST -> new BigDecimal("28.00");
+            case TREATMENT -> new BigDecimal("36.00");
+            case PRESCRIPTION -> new BigDecimal("12.00");
+        };
     }
 
     private VisitCaseResponse createVisitCase(ApplyRegistrationPaidEventRequest request) {
@@ -221,6 +253,7 @@ public class OutpatientApplicationService {
         payload.put("itemId", order.getItemId());
         payload.put("itemName", order.getItemName());
         payload.put("quantity", order.getQuantity());
+        payload.put("chargeBillId", order.getChargeBillId());
         outboxEventPublisher.publish("MedicalOrderConfirmedEvent", "MedicalOrder", order.getId(),
                 order.getVersion(), "medical-order.confirmed.v1", payload);
     }
@@ -330,6 +363,6 @@ public class OutpatientApplicationService {
     private MedicalOrderResponse toMedicalOrderResponse(MedicalOrder order) {
         return new MedicalOrderResponse(order.getId(), order.getVisitCaseId(), order.getOrderType(),
                 order.getItemId(), order.getItemName(), order.getQuantity(), order.getInstructions(),
-                order.getConfirmedByStaffId(), order.getVersion());
+                order.getConfirmedByStaffId(), order.getChargeBillId(), order.getVersion());
     }
 }

@@ -64,10 +64,11 @@ class BillingApplicationServiceTest {
     private final InvoiceRecordRepository invoiceRecordRepository = mock(InvoiceRecordRepository.class);
     private final SettlementRecordRepository settlementRecordRepository = mock(SettlementRecordRepository.class);
     private final BillingOutboxEventPublisher outboxEventPublisher = mock(BillingOutboxEventPublisher.class);
+    private final BillingOutboxDispatcher outboxDispatcher = mock(BillingOutboxDispatcher.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final BillingApplicationService service = new BillingApplicationService(chargeBillRepository,
             chargeItemRepository, paymentRecordRepository, refundRecordRepository, invoiceRecordRepository,
-            settlementRecordRepository, outboxEventPublisher, idempotencyService);
+            settlementRecordRepository, outboxEventPublisher, outboxDispatcher, idempotencyService);
 
     BillingApplicationServiceTest() {
         when(idempotencyService.execute(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
@@ -128,6 +129,7 @@ class BillingApplicationServiceTest {
         assertThat(bill.getPaidAmount()).isEqualByComparingTo("20.00");
         verify(outboxEventPublisher).publish(eq("PaymentSucceededEvent"), eq("PaymentRecord"), eq(100L),
                 any(), eq("billing.payment.succeeded.v1"), eq("REGISTRATION"), any());
+        verify(outboxDispatcher).dispatchNewEvents();
     }
 
     @Test
@@ -250,6 +252,7 @@ class BillingApplicationServiceTest {
         assertThat(bill.getStatus()).isEqualTo(ChargeBillStatus.PAID);
         verify(outboxEventPublisher).publish(eq("PaymentSucceededEvent"), eq("PaymentRecord"), eq(100L),
                 any(), eq("billing.payment.succeeded.v1"), eq("REGISTRATION"), any());
+        verify(outboxDispatcher).dispatchNewEvents();
     }
 
     @Test

@@ -5,10 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import com.neusoft.cloudclinic.common.security.ServiceTokenProvider;
 import com.neusoft.cloudclinic.prescription.dto.CancelChargeBillResult;
+import com.neusoft.cloudclinic.prescription.dto.CreateChargeBillCommand;
+import com.neusoft.cloudclinic.prescription.dto.CreateChargeBillResult;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 @Component
 public class BillingServiceClient {
@@ -43,5 +46,26 @@ public class BillingServiceClient {
             return new CancelChargeBillResult(chargeBillId, "UNKNOWN", false);
         }
         return objectMapper.convertValue(response.get("data"), CancelChargeBillResult.class);
+    }
+
+    public CreateChargeBillResult createPrescriptionBill(CreateChargeBillCommand command, String traceId) {
+        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE, "billing.charge.create",
+                traceId, null);
+        try {
+            JsonNode response = billingRestClient.post()
+                    .uri("/api/internal/billing/charge-bills")
+                    .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
+                    .header(SecurityConstants.X_TRACE_ID, traceId == null ? "" : traceId)
+                    .header("Idempotency-Key", command.idempotencyKey())
+                    .body(command)
+                    .retrieve()
+                    .body(JsonNode.class);
+            if (response == null || response.get("data") == null || response.get("data").isNull()) {
+                return new CreateChargeBillResult(null, "BILL_PENDING", false);
+            }
+            return objectMapper.convertValue(response.get("data"), CreateChargeBillResult.class);
+        } catch (RestClientException e) {
+            return new CreateChargeBillResult(null, "BILL_PENDING", false);
+        }
     }
 }

@@ -67,12 +67,13 @@ class RegistrationPaymentSucceededIntegrationTest {
         QueueTicket queueTicket = queueTicketRepository.findByRegistrationId(registration.getId()).orElseThrow();
         assertThat(queueTicket.getQueueNo()).isEqualTo(1);
 
-        List<OutboxEvent> events = outboxEventRepository.findByStatus(OutboxStatus.NEW);
+        List<OutboxEvent> events = outboxEventRepository.findAll();
         assertThat(events).extracting(OutboxEvent::getEventType)
                 .contains("RegistrationPaidEvent", "QueueChangedEvent");
         OutboxEvent paidEvent = events.stream()
                 .filter(event -> "RegistrationPaidEvent".equals(event.getEventType()))
                 .findFirst().orElseThrow();
+        assertThat(paidEvent.getStatus()).isIn(OutboxStatus.PUBLISHED, OutboxStatus.PARTIAL_FAILED);
         JsonNode envelope = objectMapper.readTree(paidEvent.getPayloadJson());
         JsonNode payload = envelope.path("payload");
         assertThat(envelope.path("traceId").asText()).isEmpty();

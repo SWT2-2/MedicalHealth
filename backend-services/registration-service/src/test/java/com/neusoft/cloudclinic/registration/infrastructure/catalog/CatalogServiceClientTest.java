@@ -43,7 +43,7 @@ class CatalogServiceClientTest {
                 .andExpect(jsonPath("$.registrationId").doesNotExist())
                 .andExpect(jsonPath("$.tenant").value("default"))
                 .andRespond(withSuccess("""
-                        {"code":"SUCCESS","data":{"reserved":true,"schedule":{"scheduleId":2,"doctorProfileId":31,"staffId":41,"doctorName":"真实医生","departmentId":11,"departmentName":"真实内科","scheduleDate":"2026-06-19","timeSlot":"MORNING","totalQuota":30,"remainingQuota":8,"registrationFee":35.00,"status":"OPEN","version":6}}}
+                        {"code":"SUCCESS","data":{"reserved":true,"schedule":{"scheduleId":2,"doctorProfileId":31,"staffId":41,"doctorName":"真实医生","departmentId":11,"departmentName":"真实内科","scheduleDate":"2026-06-19","timeSlot":"MORNING","totalQuota":30,"remainingQuota":8,"registrationFee":35.00,"status":"OPEN","version":6},"department":{"departmentId":11,"name":"真实内科"},"doctor":{"doctorProfileId":31,"name":"真实医生"}}}
                         """, MediaType.APPLICATION_JSON));
 
         var response = client.reserveSchedule(2L,

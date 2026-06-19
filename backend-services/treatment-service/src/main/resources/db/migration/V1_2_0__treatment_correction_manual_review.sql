@@ -1,5 +1,5 @@
 ALTER TABLE treatment_execution_task
-    ALTER COLUMN status VARCHAR(32) NOT NULL;
+    MODIFY COLUMN status VARCHAR(32) NOT NULL;
 
 ALTER TABLE treatment_execution_record
     ADD COLUMN record_status VARCHAR(32) NOT NULL DEFAULT 'CONFIRMED';

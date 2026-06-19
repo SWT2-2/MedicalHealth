@@ -43,20 +43,22 @@ public class RegistrationApplicationService {
     private final CatalogServiceClient catalogServiceClient;
     private final PatientServiceClient patientServiceClient;
     private final RegistrationOutboxEventPublisher outboxEventPublisher;
+    private final RegistrationOutboxDispatcher outboxDispatcher;
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
 
     public RegistrationApplicationService(RegistrationRepository registrationRepository,
             QueueTicketRepository queueTicketRepository, BillingServiceClient billingServiceClient,
             CatalogServiceClient catalogServiceClient, PatientServiceClient patientServiceClient,
-            RegistrationOutboxEventPublisher outboxEventPublisher, IdempotencyService idempotencyService,
-            ObjectMapper objectMapper) {
+            RegistrationOutboxEventPublisher outboxEventPublisher, RegistrationOutboxDispatcher outboxDispatcher,
+            IdempotencyService idempotencyService, ObjectMapper objectMapper) {
         this.registrationRepository = registrationRepository;
         this.queueTicketRepository = queueTicketRepository;
         this.billingServiceClient = billingServiceClient;
         this.catalogServiceClient = catalogServiceClient;
         this.patientServiceClient = patientServiceClient;
         this.outboxEventPublisher = outboxEventPublisher;
+        this.outboxDispatcher = outboxDispatcher;
         this.idempotencyService = idempotencyService;
         this.objectMapper = objectMapper;
     }
@@ -72,8 +74,9 @@ public class RegistrationApplicationService {
 
     private RegistrationResponse createRegistration(CurrentUserInfo currentUser, CreateRegistrationRequest request,
             Long patientId, String idempotencyKey) {
+        String traceId = UUID.randomUUID().toString();
         var reserveResult = catalogServiceClient.reserveSchedule(request.scheduleId(),
-                new ReserveCatalogScheduleCommand(patientId, null, currentUser.getTenant()), null);
+                new ReserveCatalogScheduleCommand(patientId, null, currentUser.getTenant()), traceId);
         if (!Boolean.TRUE.equals(reserveResult.reserved()) || reserveResult.schedule() == null) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, reserveResult.unavailableReason());
         }
@@ -99,7 +102,7 @@ public class RegistrationApplicationService {
 
         var bill = billingServiceClient.createRegistrationBill(new CreateChargeBillCommand("REGISTRATION",
                 registration.getId(), patientId, registration.getRegistrationFee(), "挂号费",
-                null, null, null, null, null, null, null, null, "registration:" + registration.getId()), null);
+                null, null, null, null, null, null, null, null, "registration:" + registration.getId()), traceId);
         if (bill.chargeBillId() != null) {
             registration.setChargeBillId(bill.chargeBillId());
             registration.setStatus(RegistrationStatus.WAITING_PAYMENT);
@@ -113,7 +116,7 @@ public class RegistrationApplicationService {
                     "billStatus", bill.status()));
         }
         patientServiceClient.bindPreConsultationToRegistration(registration.getPreConsultationSessionId(),
-                registration.getId(), null);
+                registration.getId(), traceId);
         return toRegistrationResponse(registration);
     }
 
@@ -207,6 +210,7 @@ public class RegistrationApplicationService {
         registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
         registration.setStatus(RegistrationStatus.WAITING);
         publishRegistrationPaid(registration, request);
+        outboxDispatcher.dispatchNewEvents();
         return toRegistrationResponse(registration);
     }
 

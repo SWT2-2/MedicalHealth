@@ -24,8 +24,10 @@ import com.neusoft.cloudclinic.outpatient.domain.VisitCaseStatus;
 import com.neusoft.cloudclinic.outpatient.dto.ApplyRegistrationPaidEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ConfirmMedicalOrderRequest;
 import com.neusoft.cloudclinic.outpatient.dto.CreateAiSuggestionDraftRequest;
+import com.neusoft.cloudclinic.outpatient.dto.CreateChargeBillResult;
 import com.neusoft.cloudclinic.outpatient.dto.SaveDiagnosisRequest;
 import com.neusoft.cloudclinic.outpatient.dto.SaveInitialConsultationRequest;
+import com.neusoft.cloudclinic.outpatient.infrastructure.billing.BillingServiceClient;
 import com.neusoft.cloudclinic.outpatient.repository.AiSuggestionDraftRepository;
 import com.neusoft.cloudclinic.outpatient.repository.DiagnosisRecordRepository;
 import com.neusoft.cloudclinic.outpatient.repository.InitialConsultationRecordRepository;
@@ -49,16 +51,19 @@ class OutpatientApplicationServiceTest {
     private final AiSuggestionDraftRepository aiSuggestionRepository = mock(AiSuggestionDraftRepository.class);
     private final MedicalOrderRepository medicalOrderRepository = mock(MedicalOrderRepository.class);
     private final OutpatientOutboxEventPublisher outboxEventPublisher = mock(OutpatientOutboxEventPublisher.class);
+    private final BillingServiceClient billingServiceClient = mock(BillingServiceClient.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final OutpatientApplicationService service = new OutpatientApplicationService(
             visitCaseRepository, initialRepository, diagnosisRepository, aiSuggestionRepository,
-            medicalOrderRepository, outboxEventPublisher, idempotencyService);
+            medicalOrderRepository, outboxEventPublisher, billingServiceClient, idempotencyService);
 
     OutpatientApplicationServiceTest() {
         when(idempotencyService.execute(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
             Supplier<?> supplier = invocation.getArgument(5);
             return supplier.get();
         });
+        when(billingServiceClient.createOrderBill(any(), any()))
+                .thenReturn(new CreateChargeBillResult(701L, "UNPAID", true));
     }
 
     @Test
@@ -181,7 +186,9 @@ class OutpatientApplicationServiceTest {
                 "idem-order");
 
         assertThat(response.id()).isEqualTo(501L);
+        assertThat(response.chargeBillId()).isEqualTo(701L);
         assertThat(visitCase.getStatus()).isEqualTo(VisitCaseStatus.ORDER_CONFIRMED);
+        verify(billingServiceClient).createOrderBill(any(), any());
         verify(outboxEventPublisher).publish(eq("MedicalOrderConfirmedEvent"), eq("MedicalOrder"), eq(501L),
                 isNull(), eq("medical-order.confirmed.v1"), org.mockito.ArgumentMatchers.anyMap());
     }

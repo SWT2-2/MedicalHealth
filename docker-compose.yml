@@ -4,7 +4,7 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: root
     ports:
-      - "3306:3306"
+      - "${MYSQL_PORT:-3306}:3306"
     command: ["mysqld", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
@@ -17,7 +17,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -41,11 +41,12 @@ services:
         CLOUDCLINIC_JWT_SIGNING_SECRET: cloudclinic-jwt-signing-secret-must-be-at-least-32-bytes
         SERVICE_TOKEN_SECRET: cloudclinic-service-token-secret-must-be-at-least-32-bytes
         CLOUDCLINIC_SERVICE_TOKEN_SECRET: cloudclinic-service-token-secret-must-be-at-least-32-bytes
+        JAVA_OPTS: ${JAVA_OPTS:--Xms64m -Xmx224m -XX:MaxMetaspaceSize=160m -XX:+ExitOnOutOfMemoryError}
     environment:
       <<: *common-env
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_auth?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
     ports:
-      - "8101:8101"
+      - "${AUTH_SERVICE_PORT:-8101}:8101"
 
   catalog-service:
     <<: *backend-service
@@ -58,7 +59,7 @@ services:
       <<: *common-env
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_catalog?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
       AUTH_SERVICE_BASE_URL: http://auth-service:8101
-    ports: ["8102:8102"]
+    ports: ["${CATALOG_SERVICE_PORT:-8102}:8102"]
 
   patient-service:
     <<: *backend-service
@@ -73,7 +74,7 @@ services:
       CLOUDCLINIC_PATIENT_AUTH_BASE_URL: http://auth-service:8101
       CLOUDCLINIC_PATIENT_CATALOG_BASE_URL: http://catalog-service:8102
       CLOUDCLINIC_PATIENT_AI_BASE_URL: http://ai-service:8112
-    ports: ["8103:8103"]
+    ports: ["${PATIENT_SERVICE_PORT:-8103}:8103"]
 
   registration-service:
     <<: *backend-service
@@ -87,7 +88,8 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_registration?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
       CLOUDCLINIC_REGISTRATION_BILLING_BASE_URL: http://billing-service:8109
       CLOUDCLINIC_REGISTRATION_PATIENT_BASE_URL: http://patient-service:8103
-    ports: ["8104:8104"]
+      CLOUDCLINIC_REGISTRATION_OUTPATIENT_BASE_URL: http://outpatient-service:8105
+    ports: ["${REGISTRATION_SERVICE_PORT:-8104}:8104"]
 
   outpatient-service:
     <<: *backend-service
@@ -99,7 +101,8 @@ services:
     environment:
       <<: *common-env
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_outpatient?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-    ports: ["8105:8105"]
+      CLOUDCLINIC_OUTPATIENT_BILLING_BASE_URL: http://billing-service:8109
+    ports: ["${OUTPATIENT_SERVICE_PORT:-8105}:8105"]
 
   medical-tech-service:
     <<: *backend-service
@@ -111,7 +114,7 @@ services:
     environment:
       <<: *common-env
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_medical_tech?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-    ports: ["8106:8106"]
+    ports: ["${MEDICAL_TECH_SERVICE_PORT:-8106}:8106"]
 
   treatment-service:
     <<: *backend-service
@@ -123,7 +126,7 @@ services:
     environment:
       <<: *common-env
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_treatment?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-    ports: ["8107:8107"]
+    ports: ["${TREATMENT_SERVICE_PORT:-8107}:8107"]
 
   prescription-service:
     <<: *backend-service
@@ -135,7 +138,7 @@ services:
     environment:
       <<: *common-env
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_prescription?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-    ports: ["8108:8108"]
+    ports: ["${PRESCRIPTION_SERVICE_PORT:-8108}:8108"]
 
   billing-service:
     <<: *backend-service
@@ -147,7 +150,8 @@ services:
     environment:
       <<: *common-env
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_billing?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-    ports: ["8109:8109"]
+      CLOUDCLINIC_BILLING_REGISTRATION_BASE_URL: http://registration-service:8104
+    ports: ["${BILLING_SERVICE_PORT:-8109}:8109"]
 
   pharmacy-service:
     <<: *backend-service
@@ -159,7 +163,7 @@ services:
     environment:
       <<: *common-env
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_pharmacy?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-    ports: ["8110:8110"]
+    ports: ["${PHARMACY_SERVICE_PORT:-8110}:8110"]
 
   medical-record-service:
     <<: *backend-service
@@ -171,7 +175,7 @@ services:
     environment:
       <<: *common-env
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_medical_record?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-    ports: ["8111:8111"]
+    ports: ["${MEDICAL_RECORD_SERVICE_PORT:-8111}:8111"]
 
   ai-service:
     <<: *backend-service
@@ -185,7 +189,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_ai?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
-    ports: ["8112:8112"]
+    ports: ["${AI_SERVICE_PORT:-8112}:8112"]
 
   notification-service:
     <<: *backend-service
@@ -197,7 +201,7 @@ services:
     environment:
       <<: *common-env
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_notification?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-    ports: ["8113:8113"]
+    ports: ["${NOTIFICATION_SERVICE_PORT:-8113}:8113"]
 
   ops-service:
     <<: *backend-service
@@ -209,7 +213,7 @@ services:
     environment:
       <<: *common-env
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_ops?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-    ports: ["8114:8114"]
+    ports: ["${OPS_SERVICE_PORT:-8114}:8114"]
 
   api-gateway:
     <<: *backend-service
@@ -218,16 +222,18 @@ services:
       dockerfile: docker/backend-service.Dockerfile
       args:
         SERVICE_MODULE: api-gateway
-    ports: ["8080:8080"]
+    ports: ["${API_GATEWAY_PORT:-8080}:8080"]
 
   frontend:
     build:
       context: .
       dockerfile: frontend/Dockerfile
-    environment:
-      VITE_API_BASE_URL: http://localhost:8080
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080}
+    depends_on:
+      - api-gateway
     ports:
-      - "5173:80"
+      - "${FRONTEND_PORT:-5173}:80"
 
 volumes:
   mysql-data:

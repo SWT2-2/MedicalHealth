@@ -49,15 +49,16 @@ public class ScheduleApplicationService {
     public List<ScheduleSnapshotResponse> findAvailableSchedules(Long departmentId, Long doctorProfileId,
             LocalDate startDate, LocalDate endDate) {
         if (startDate == null) {
-            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "startDate 必填");
+            startDate = LocalDate.now();
         }
-        LocalDate end = endDate == null ? startDate : endDate;
-        if (ChronoUnit.DAYS.between(startDate, end) > 31) {
+        LocalDate start = startDate;
+        LocalDate end = endDate == null ? start.plusDays(7) : endDate;
+        if (ChronoUnit.DAYS.between(start, end) > 31) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "排班查询范围不能超过31天");
         }
         return scheduleRepository.findAll((root, query, cb) -> {
             var predicates = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();
-            predicates.add(cb.between(root.get("scheduleDate"), startDate, end));
+            predicates.add(cb.between(root.get("scheduleDate"), start, end));
             predicates.add(cb.equal(root.get("status"), ScheduleStatus.OPEN));
             predicates.add(cb.greaterThan(root.get("remainingQuota"), 0));
             if (departmentId != null) {

@@ -25,6 +25,8 @@ public class MedicalOrder extends BaseEntity {
     private String instructions;
     @Column(name = "confirmed_by_staff_id")
     private Long confirmedByStaffId;
+    @Column(name = "charge_bill_id")
+    private Long chargeBillId;
 
     public Long getVisitCaseId() { return visitCaseId; }
     public void setVisitCaseId(Long visitCaseId) { this.visitCaseId = visitCaseId; }
@@ -40,4 +42,6 @@ public class MedicalOrder extends BaseEntity {
     public void setInstructions(String instructions) { this.instructions = instructions; }
     public Long getConfirmedByStaffId() { return confirmedByStaffId; }
     public void setConfirmedByStaffId(Long confirmedByStaffId) { this.confirmedByStaffId = confirmedByStaffId; }
+    public Long getChargeBillId() { return chargeBillId; }
+    public void setChargeBillId(Long chargeBillId) { this.chargeBillId = chargeBillId; }
 }

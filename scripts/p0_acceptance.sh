@@ -235,7 +235,7 @@ run_live() {
   require_value "pre consultation create" "sessionId" "$session_id" || true
 
   if [[ -n "$session_id" ]]; then
-    request POST "/api/patient/pre-consultations/$session_id/messages" "{\"role\":\"PATIENT\",\"content\":\"Temperature 37.8C, sore throat, no chest pain\"}" "$patient_token"
+    request POST "/api/patient/pre-consultations/$session_id/messages" "{\"content\":\"Temperature 37.8C, sore throat, no chest pain\"}" "$patient_token"
     assert_success "pre consultation message" "/api/patient/pre-consultations/{id}/messages" || true
     request POST "/api/patient/pre-consultations/$session_id/triage" "{}" "$patient_token"
     assert_success "pre consultation triage" "/api/patient/pre-consultations/{id}/triage" || true
@@ -244,7 +244,7 @@ run_live() {
   request GET "/api/catalog/schedules/available" "" "$patient_token"
   assert_success "schedule lookup" "/api/catalog/schedules/available" || true
   local schedule_id department_id department_name doctor_profile_id doctor_staff_id doctor_name appointment_date time_slot registration_fee
-  schedule_id="$(json_value "$LAST_BODY_FILE" data.0.id)"
+  schedule_id="$(json_value "$LAST_BODY_FILE" data.0.scheduleId)"
   department_id="$(json_value "$LAST_BODY_FILE" data.0.departmentId)"
   department_name="$(json_value "$LAST_BODY_FILE" data.0.departmentName)"
   doctor_profile_id="$(json_value "$LAST_BODY_FILE" data.0.doctorProfileId)"
@@ -259,7 +259,7 @@ run_live() {
     request POST /api/registration/create "{\"preConsultationSessionId\":${session_id:-null},\"scheduleId\":$schedule_id,\"departmentId\":$department_id,\"departmentName\":\"$department_name\",\"doctorProfileId\":$doctor_profile_id,\"doctorStaffId\":${doctor_staff_id:-null},\"doctorName\":\"$doctor_name\",\"doctorTitle\":\"Acceptance Doctor\",\"appointmentDate\":\"$appointment_date\",\"timeSlot\":\"$time_slot\",\"registrationFee\":${registration_fee:-0}}" "$patient_token"
     assert_success "registration create" "/api/registration/create" || true
   fi
-  local registration_id charge_bill_id queue_ticket_id
+  local registration_id="" charge_bill_id="" queue_ticket_id=""
   registration_id="$(json_value "$LAST_BODY_FILE" data.id)"
   charge_bill_id="$(json_value "$LAST_BODY_FILE" data.chargeBillId)"
   require_value "registration create" "registrationId" "$registration_id" || true
@@ -295,14 +295,27 @@ run_live() {
     require_value "visit case lookup" "visitCaseId" "$visit_case_id" || true
   fi
   if [[ -n "${visit_case_id:-}" ]]; then
+    local examination_bill_id treatment_bill_id
     request PUT "/api/outpatient/visit-cases/$visit_case_id/initial-consultation" "{\"chiefComplaint\":\"cough and fever\",\"presentIllness\":\"cough for two days with low fever\",\"physicalExam\":\"throat congestion\"}" "$doctor_token"
     assert_success "doctor initial consultation" "/api/outpatient/visit-cases/{id}/initial-consultation" || true
     request POST "/api/outpatient/visit-cases/$visit_case_id/diagnoses" "{\"diagnosisCode\":\"J06.900\",\"diagnosisName\":\"acute upper respiratory infection\",\"primaryDiagnosis\":true}" "$doctor_token"
     assert_success "doctor diagnosis" "/api/outpatient/visit-cases/{id}/diagnoses" || true
     request POST "/api/outpatient/visit-cases/$visit_case_id/medical-orders/confirm" "{\"orderType\":\"EXAMINATION\",\"itemId\":1,\"itemName\":\"Chest CT\",\"quantity\":1,\"instructions\":\"rule out lung infection\"}" "$doctor_token"
     assert_success "medical order examination" "/api/outpatient/visit-cases/{id}/medical-orders/confirm" || true
+    examination_bill_id="$(json_value "$LAST_BODY_FILE" data.chargeBillId)"
+    require_value "medical order examination" "chargeBillId" "$examination_bill_id" || true
+    if [[ -n "${examination_bill_id:-}" ]]; then
+      request POST "/api/billing/charge-bills/$examination_bill_id/pay" "{\"paymentMethod\":\"MOCK\",\"operatorSource\":\"acceptance\",\"traceId\":\"exam-$TS\"}" "$patient_token"
+      assert_success "medical order examination payment" "/api/billing/charge-bills/{id}/pay" || true
+    fi
     request POST "/api/outpatient/visit-cases/$visit_case_id/medical-orders/confirm" "{\"orderType\":\"TREATMENT\",\"itemId\":3,\"itemName\":\"Nebulization\",\"quantity\":1,\"instructions\":\"execute as ordered\"}" "$doctor_token"
     assert_success "medical order treatment" "/api/outpatient/visit-cases/{id}/medical-orders/confirm" || true
+    treatment_bill_id="$(json_value "$LAST_BODY_FILE" data.chargeBillId)"
+    require_value "medical order treatment" "chargeBillId" "$treatment_bill_id" || true
+    if [[ -n "${treatment_bill_id:-}" ]]; then
+      request POST "/api/billing/charge-bills/$treatment_bill_id/pay" "{\"paymentMethod\":\"MOCK\",\"operatorSource\":\"acceptance\",\"traceId\":\"treat-$TS\"}" "$patient_token"
+      assert_success "medical order treatment payment" "/api/billing/charge-bills/{id}/pay" || true
+    fi
   fi
 
   request GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$doctor_token"
@@ -310,14 +323,14 @@ run_live() {
   local medical_task_id
   medical_task_id="$(json_first_id "$LAST_BODY_FILE")"
   if [[ -n "$medical_task_id" ]]; then
-    request POST "/api/medical-tech/tasks/$medical_task_id/sample-collect" "" "$doctor_token"
-    assert_success "medical tech sample collect" "/api/medical-tech/tasks/{id}/sample-collect" || true
     request POST "/api/medical-tech/tasks/$medical_task_id/accept" "" "$doctor_token"
     assert_success "medical tech accept" "/api/medical-tech/tasks/{id}/accept" || true
     request POST "/api/medical-tech/tasks/$medical_task_id/start" "" "$doctor_token"
     assert_success "medical tech start" "/api/medical-tech/tasks/{id}/start" || true
     request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":true,\"extraInput\":{\"acceptance\":\"p0\"}}" "$doctor_token"
     assert_success "medical tech AI preliminary" "/api/medical-tech/tasks/{id}/ai-preliminary-reports/generate" || true
+    request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"Acceptance examination completed\"}" "$doctor_token"
+    assert_success "medical tech complete" "/api/medical-tech/tasks/{id}/complete" || true
     request POST "/api/medical-tech/tasks/$medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"follow clinical assessment\"}" "$doctor_token"
     assert_success "medical tech final result" "/api/medical-tech/tasks/{id}/final-result" || true
   else

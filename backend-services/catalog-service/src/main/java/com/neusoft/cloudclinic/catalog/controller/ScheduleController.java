@@ -32,7 +32,7 @@ public class ScheduleController {
     @GetMapping("/available")
     public Result<List<ScheduleSnapshotResponse>> available(@RequestParam(required = false) Long departmentId,
             @RequestParam(required = false) Long doctorProfileId,
-            @RequestParam LocalDate startDate,
+            @RequestParam(required = false) LocalDate startDate,
             @RequestParam(required = false) LocalDate endDate) {
         return Result.success(applicationService.findAvailableSchedules(departmentId, doctorProfileId, startDate, endDate));
     }

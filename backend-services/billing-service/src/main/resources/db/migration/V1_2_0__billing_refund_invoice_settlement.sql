@@ -33,10 +33,10 @@ SET refund_no = CONCAT('RFLEGACY', r.id),
     applied_at = CURRENT_TIMESTAMP
 WHERE refund_no IS NULL;
 
-ALTER TABLE refund_record ALTER COLUMN refund_no SET NOT NULL;
-ALTER TABLE refund_record ALTER COLUMN business_type SET NOT NULL;
-ALTER TABLE refund_record ALTER COLUMN business_id SET NOT NULL;
-ALTER TABLE refund_record ALTER COLUMN patient_id SET NOT NULL;
+ALTER TABLE refund_record MODIFY COLUMN refund_no VARCHAR(40) NOT NULL;
+ALTER TABLE refund_record MODIFY COLUMN business_type VARCHAR(32) NOT NULL;
+ALTER TABLE refund_record MODIFY COLUMN business_id BIGINT NOT NULL;
+ALTER TABLE refund_record MODIFY COLUMN patient_id BIGINT NOT NULL;
 
 CREATE UNIQUE INDEX uk_refund_no ON refund_record (refund_no);
 CREATE INDEX idx_refund_bill_status ON refund_record (charge_bill_id, status);

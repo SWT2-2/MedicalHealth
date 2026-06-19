@@ -12,6 +12,8 @@ import com.neusoft.cloudclinic.common.config.JacksonConfig;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import com.neusoft.cloudclinic.common.security.ServiceTokenProperties;
 import com.neusoft.cloudclinic.common.security.ServiceTokenProvider;
+import com.neusoft.cloudclinic.prescription.dto.CreateChargeBillCommand;
+import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -42,6 +44,31 @@ class BillingServiceClientTest {
         assertThat(result.chargeBillId()).isEqualTo(71001L);
         assertThat(result.status()).isEqualTo("CANCELLED");
         assertThat(result.cancelled()).isTrue();
+        server.verify();
+    }
+
+    @Test
+    void createPrescriptionBillCallsInternalBillingWithServiceTokenTraceAndIdempotencyKey() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://billing-service:8109");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        ObjectMapper objectMapper = new JacksonConfig().objectMapper();
+        BillingServiceClient client = new BillingServiceClient(builder.build(), provider(), objectMapper);
+
+        server.expect(once(), requestTo("http://billing-service:8109/api/internal/billing/charge-bills"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header(SecurityConstants.X_TRACE_ID, "trace-confirm"))
+                .andExpect(header("Idempotency-Key", "prescription:101"))
+                .andRespond(withSuccess("""
+                        {"code":"SUCCESS","data":{"chargeBillId":71021,"status":"UNPAID","created":true}}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.createPrescriptionBill(new CreateChargeBillCommand("PRESCRIPTION", 101L, 1001L,
+                new BigDecimal("28.00"), "处方费用", null, 80001L, 70001L, null,
+                301L, null, 21L, null, "prescription:101"), "trace-confirm");
+
+        assertThat(result.chargeBillId()).isEqualTo(71021L);
+        assertThat(result.status()).isEqualTo("UNPAID");
+        assertThat(result.created()).isTrue();
         server.verify();
     }
 
