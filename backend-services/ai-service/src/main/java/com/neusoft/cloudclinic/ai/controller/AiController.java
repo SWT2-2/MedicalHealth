@@ -21,7 +21,11 @@ import com.neusoft.cloudclinic.ai.dto.PromptTemplatePublishRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateResponse;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateRollbackRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateVersionResponse;
+import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.api.Result;
+import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.security.CurrentUser;
+import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -80,15 +84,19 @@ public class AiController {
 
     @PostMapping("/prompt-templates")
     public Result<PromptTemplateResponse> createPromptTemplate(
+            @CurrentUser CurrentUserInfo currentUser,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody PromptTemplateCreateRequest request) {
+        requireAdmin(currentUser);
         return Result.success(aiApplicationService.createPromptTemplate(request, idempotencyKey));
     }
 
     @PatchMapping("/prompt-templates/{templateId}")
-    public Result<PromptTemplateResponse> patchPromptTemplate(@PathVariable Long templateId,
+    public Result<PromptTemplateResponse> patchPromptTemplate(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long templateId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody PromptTemplatePatchRequest request) {
+        requireAdmin(currentUser);
         return Result.success(aiApplicationService.patchPromptTemplate(templateId, request, idempotencyKey));
     }
 
@@ -99,23 +107,29 @@ public class AiController {
     }
 
     @PostMapping("/prompt-templates/{templateId}/publish")
-    public Result<PromptTemplateResponse> publishPromptTemplate(@PathVariable Long templateId,
+    public Result<PromptTemplateResponse> publishPromptTemplate(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long templateId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody PromptTemplatePublishRequest request) {
+        requireAdmin(currentUser);
         return Result.success(aiApplicationService.publishPromptTemplate(templateId, request, idempotencyKey));
     }
 
     @PostMapping("/prompt-templates/{templateId}/rollback")
-    public Result<PromptTemplateResponse> rollbackPromptTemplate(@PathVariable Long templateId,
+    public Result<PromptTemplateResponse> rollbackPromptTemplate(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long templateId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody PromptTemplateRollbackRequest request) {
+        requireAdmin(currentUser);
         return Result.success(aiApplicationService.rollbackPromptTemplate(templateId, request, idempotencyKey));
     }
 
     @PostMapping("/prompt-templates/{templateId}/disable")
-    public Result<PromptTemplateResponse> disablePromptTemplate(@PathVariable Long templateId,
+    public Result<PromptTemplateResponse> disablePromptTemplate(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long templateId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody PromptTemplateDisableRequest request) {
+        requireAdmin(currentUser);
         return Result.success(aiApplicationService.disablePromptTemplate(templateId, request, idempotencyKey));
     }
 
@@ -205,6 +219,12 @@ public class AiController {
             emitter.complete();
         } catch (Exception ex) {
             emitter.completeWithError(ex);
+        }
+    }
+
+    private void requireAdmin(CurrentUserInfo currentUser) {
+        if (currentUser == null || !"ADMIN".equals(currentUser.getActiveRole())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only administrators can maintain AI prompt templates");
         }
     }
 }

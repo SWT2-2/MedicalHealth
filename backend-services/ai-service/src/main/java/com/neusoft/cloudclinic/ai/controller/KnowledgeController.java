@@ -9,7 +9,11 @@ import com.neusoft.cloudclinic.ai.dto.KnowledgeDocumentResponse;
 import com.neusoft.cloudclinic.ai.dto.RagQueryRequest;
 import com.neusoft.cloudclinic.ai.dto.RagQueryResponse;
 import com.neusoft.cloudclinic.ai.dto.VectorIndexMetadataResponse;
+import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.api.Result;
+import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.security.CurrentUser;
+import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,7 +37,9 @@ public class KnowledgeController {
 
     @PostMapping("/documents")
     public Result<KnowledgeDocumentResponse> importDocument(
+            @CurrentUser CurrentUserInfo currentUser,
             @Valid @RequestBody KnowledgeDocumentImportRequest request) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.importDocument(request));
     }
 
@@ -49,8 +55,10 @@ public class KnowledgeController {
     }
 
     @PutMapping("/documents/{documentId}/enabled")
-    public Result<KnowledgeDocumentResponse> setDocumentEnabled(@PathVariable Long documentId,
+    public Result<KnowledgeDocumentResponse> setDocumentEnabled(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long documentId,
             @RequestParam boolean enabled) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.setDocumentEnabled(documentId, enabled));
     }
 
@@ -60,12 +68,16 @@ public class KnowledgeController {
     }
 
     @PostMapping("/documents/{documentId}/embedding-jobs")
-    public Result<EmbeddingJobResponse> createEmbeddingJob(@PathVariable Long documentId) {
+    public Result<EmbeddingJobResponse> createEmbeddingJob(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long documentId) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.createEmbeddingJob(documentId));
     }
 
     @PostMapping("/embedding-jobs/{jobNo}/execute")
-    public Result<EmbeddingJobResponse> executeEmbeddingJob(@PathVariable String jobNo) {
+    public Result<EmbeddingJobResponse> executeEmbeddingJob(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String jobNo) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.executeEmbeddingJob(jobNo));
     }
 
@@ -80,18 +92,28 @@ public class KnowledgeController {
     }
 
     @PostMapping("/vector-indexes/{indexVersion}/activate")
-    public Result<VectorIndexMetadataResponse> activateIndex(@PathVariable String indexVersion) {
+    public Result<VectorIndexMetadataResponse> activateIndex(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String indexVersion) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.activateIndex(indexVersion));
     }
 
     @PutMapping("/vector-indexes/{indexVersion}/enabled")
-    public Result<VectorIndexMetadataResponse> setIndexEnabled(@PathVariable String indexVersion,
+    public Result<VectorIndexMetadataResponse> setIndexEnabled(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String indexVersion,
             @RequestParam boolean enabled) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.setIndexEnabled(indexVersion, enabled));
     }
 
     @PostMapping("/rag/query")
     public Result<RagQueryResponse> query(@Valid @RequestBody RagQueryRequest request) {
         return Result.success(knowledgeApplicationService.query(request));
+    }
+
+    private void requireAdmin(CurrentUserInfo currentUser) {
+        if (currentUser == null || !"ADMIN".equals(currentUser.getActiveRole())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only administrators can maintain the AI knowledge base");
+        }
     }
 }
