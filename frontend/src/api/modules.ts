@@ -5,10 +5,24 @@ import type {
   AiStreamSession,
   LoginResponse,
   NotificationItem,
+  AiReviewResult,
+  AiSuggestionDraft,
+  ArchiveResult,
+  MedicalOrder,
+  MedicalRecordItem,
+  PatientRegisterResponse,
   PermissionResponse,
   PatientLoginResponse,
   PatientInfoResponse,
+  PreConsultationSession,
+  Prescription,
+  QueueTicket,
+  RegistrationRecord,
   RoleCode,
+  ScheduleSnapshot,
+  TriageResult,
+  VisitCase,
+  VisitOverview,
   WorkItem,
 } from './types'
 
@@ -198,5 +212,404 @@ export const aiApi = {
   },
   streamStatus(sessionNo: string) {
     return request<AiStreamSession>({ url: `/api/ai/stream-sessions/${sessionNo}`, method: 'get' })
+  },
+}
+
+const clinicalFallback = {
+  patientId: '1001',
+  sessionId: '6201',
+  registrationId: '7301',
+  registrationBillId: '8401',
+  queueTicketId: '9501',
+  visitCaseId: '10601',
+  prescriptionId: '11701',
+  prescriptionBillId: '12801',
+  aiReviewId: '13901',
+  medicalOrderId: '14001',
+  medicalOrderBillId: '15101',
+  medicalRecordId: '16201',
+  draftId: '17301',
+}
+
+function firstSchedule(): ScheduleSnapshot {
+  return {
+    scheduleId: '5101',
+    doctorProfileId: '1',
+    staffId: '301',
+    doctorName: '李医生',
+    departmentId: '1',
+    departmentName: '呼吸内科',
+    scheduleDate: '2026-06-21',
+    timeSlot: 'MORNING',
+    remainingQuota: 12,
+    registrationFee: 25,
+    status: 'OPEN',
+  }
+}
+
+function normalizeList<T>(value: T[] | { records?: T[]; content?: T[]; list?: T[] }): T[] {
+  if (Array.isArray(value)) return value
+  return value.records ?? value.content ?? value.list ?? []
+}
+
+export const patientJourneyApi = {
+  register(payload: Record<string, unknown>) {
+    return request<PatientRegisterResponse>(
+      { url: '/api/patient/register', method: 'post', data: payload },
+      () => ({
+        patientId: clinicalFallback.patientId,
+        patientNo: 'P20260620001',
+        profileStatus: 'COMPLETE',
+        accountBindingStatus: 'BOUND',
+      }),
+    )
+  },
+  info() {
+    return request<PatientInfoResponse>(
+      { url: '/api/patient/info', method: 'get' },
+      () => ({
+        patientId: clinicalFallback.patientId,
+        patientNo: 'P20260620001',
+        realName: '陈晓',
+        phone: '13800000000',
+        status: 'ACTIVE',
+        profileStatus: 'COMPLETE',
+        accountBindingStatus: 'BOUND',
+      }),
+    )
+  },
+  createPreConsultation(payload: Record<string, unknown>) {
+    return request<PreConsultationSession>(
+      { url: '/api/patient/pre-consultations', method: 'post', data: payload },
+      () => ({
+        sessionId: clinicalFallback.sessionId,
+        sessionNo: 'PRE20260620001',
+        patientId: clinicalFallback.patientId,
+        status: 'CREATED',
+        chiefComplaint: String(payload.chiefComplaint ?? ''),
+        symptomDescription: String(payload.symptomDescription ?? ''),
+      }),
+    )
+  },
+  appendPreConsultationMessage(sessionId: string | number, content: string) {
+    return request<PreConsultationSession>(
+      { url: `/api/patient/pre-consultations/${sessionId}/messages`, method: 'post', data: { content } },
+      () => ({
+        sessionId,
+        patientId: clinicalFallback.patientId,
+        status: 'IN_PROGRESS',
+        conversationSummary: content,
+      }),
+    )
+  },
+  triage(sessionId: string | number) {
+    return request<TriageResult>(
+      { url: `/api/patient/pre-consultations/${sessionId}/triage`, method: 'post', data: {} },
+      () => ({
+        sessionId,
+        departmentId: '1',
+        departmentName: '呼吸内科',
+        recommendedDoctors: [{
+          doctorProfileId: '1',
+          staffId: '301',
+          doctorName: '李医生',
+          title: '主任医师',
+          specialty: '呼吸道感染',
+          registrationFee: 25,
+          canRegister: true,
+        }],
+        reason: '持续咳嗽伴低热，建议呼吸内科优先就诊。',
+        urgency: 'NORMAL',
+        suggestedVisitType: 'OUTPATIENT',
+        summary: 'AI 预问诊已完成，推荐呼吸内科。',
+        aiRecordId: 'AI-TRIAGE-001',
+        aiCallStatus: 'SUCCEEDED',
+        promptVersion: 'triage-v1',
+        ragHitSummary: '命中呼吸道感染知识片段。',
+      }),
+    )
+  },
+  listSchedules(doctorProfileId?: string | number) {
+    return request<ScheduleSnapshot[]>(
+      { url: '/api/catalog/schedules/available', method: 'get', params: { doctorProfileId } },
+      () => [firstSchedule()],
+    ).then(normalizeList)
+  },
+  createRegistration(payload: Record<string, unknown>) {
+    return request<RegistrationRecord>(
+      { url: '/api/registration/create', method: 'post', data: payload },
+      () => ({
+        id: clinicalFallback.registrationId,
+        registrationNo: 'REG20260620001',
+        patientId: clinicalFallback.patientId,
+        preConsultationSessionId: clinicalFallback.sessionId,
+        scheduleId: firstSchedule().scheduleId,
+        departmentId: firstSchedule().departmentId,
+        departmentName: firstSchedule().departmentName,
+        doctorProfileId: firstSchedule().doctorProfileId,
+        doctorStaffId: firstSchedule().staffId,
+        doctorName: firstSchedule().doctorName,
+        appointmentDate: firstSchedule().scheduleDate,
+        timeSlot: firstSchedule().timeSlot,
+        registrationFee: firstSchedule().registrationFee,
+        status: 'CREATED',
+        paymentStatus: 'UNPAID',
+        chargeBillId: clinicalFallback.registrationBillId,
+      }),
+    )
+  },
+  payChargeBill(chargeBillId: string | number) {
+    return request<Record<string, unknown>>(
+      {
+        url: `/api/billing/charge-bills/${chargeBillId}/pay`,
+        method: 'post',
+        data: { paymentMethod: 'MOCK', operatorSource: 'frontend', traceId: `frontend-${Date.now()}` },
+      },
+      () => ({ chargeBillId, status: 'PAID', paymentRecordId: `PAY-${chargeBillId}` }),
+    )
+  },
+  listRegistrations() {
+    return request<RegistrationRecord[]>(
+      { url: '/api/registration/list', method: 'get' },
+      () => [{
+        id: clinicalFallback.registrationId,
+        registrationNo: 'REG20260620001',
+        patientId: clinicalFallback.patientId,
+        scheduleId: firstSchedule().scheduleId,
+        departmentId: firstSchedule().departmentId,
+        departmentName: firstSchedule().departmentName,
+        doctorProfileId: firstSchedule().doctorProfileId,
+        doctorName: firstSchedule().doctorName,
+        appointmentDate: firstSchedule().scheduleDate,
+        paymentStatus: 'PAID',
+        status: 'WAITING',
+        chargeBillId: clinicalFallback.registrationBillId,
+        queueTicketId: clinicalFallback.queueTicketId,
+      }],
+    ).then(normalizeList)
+  },
+  listPrescriptions() {
+    return request<Prescription[]>(
+      { url: '/api/prescription/list', method: 'get' },
+      () => [{
+        id: clinicalFallback.prescriptionId,
+        prescriptionId: clinicalFallback.prescriptionId,
+        visitCaseId: clinicalFallback.visitCaseId,
+        patientId: clinicalFallback.patientId,
+        status: 'CONFIRMED',
+        chargeBillId: clinicalFallback.prescriptionBillId,
+      }],
+    ).then(normalizeList)
+  },
+  listMedicalRecords() {
+    return request<MedicalRecordItem[]>(
+      { url: '/api/medical-record/list', method: 'get' },
+      () => [{
+        id: clinicalFallback.medicalRecordId,
+        recordId: clinicalFallback.medicalRecordId,
+        visitCaseId: clinicalFallback.visitCaseId,
+        patientId: clinicalFallback.patientId,
+        status: 'SAVED',
+        archiveStatus: 'ARCHIVED',
+      }],
+    ).then(normalizeList)
+  },
+}
+
+export const doctorJourneyApi = {
+  listQueue(doctorProfileId: string | number, appointmentDate?: string) {
+    return request<QueueTicket[]>(
+      { url: '/api/registrations/queue', method: 'get', params: { doctorProfileId, appointmentDate } },
+      () => [{
+        id: clinicalFallback.queueTicketId,
+        registrationId: clinicalFallback.registrationId,
+        patientId: clinicalFallback.patientId,
+        departmentId: firstSchedule().departmentId,
+        doctorProfileId,
+        appointmentDate: appointmentDate ?? firstSchedule().scheduleDate,
+        queueNo: 3,
+        status: 'WAITING',
+      }],
+    ).then(normalizeList)
+  },
+  callNext(doctorProfileId: string | number, appointmentDate?: string) {
+    return request<QueueTicket>(
+      { url: '/api/registrations/queue/call-next', method: 'post', params: { doctorProfileId, appointmentDate } },
+      () => ({
+        id: clinicalFallback.queueTicketId,
+        registrationId: clinicalFallback.registrationId,
+        patientId: clinicalFallback.patientId,
+        doctorProfileId,
+        appointmentDate: appointmentDate ?? firstSchedule().scheduleDate,
+        queueNo: 3,
+        status: 'CALLED',
+      }),
+    )
+  },
+  acceptQueue(ticketId: string | number) {
+    return request<QueueTicket>(
+      { url: `/api/registrations/queue/${ticketId}/accept`, method: 'post' },
+      () => ({
+        id: ticketId,
+        registrationId: clinicalFallback.registrationId,
+        patientId: clinicalFallback.patientId,
+        doctorProfileId: firstSchedule().doctorProfileId,
+        appointmentDate: firstSchedule().scheduleDate,
+        queueNo: 3,
+        status: 'ACCEPTED',
+      }),
+    )
+  },
+  listVisitOverviews() {
+    return request<VisitOverview[]>(
+      { url: '/api/outpatient/doctor/visit-overviews', method: 'get' },
+      () => [{
+        visitCaseId: clinicalFallback.visitCaseId,
+        id: clinicalFallback.visitCaseId,
+        registrationId: clinicalFallback.registrationId,
+        patientId: clinicalFallback.patientId,
+        patientName: '陈晓',
+        queueTicketId: clinicalFallback.queueTicketId,
+        status: 'ACCEPTED',
+        chiefComplaint: '咳嗽三天伴低热',
+        triageSummary: 'AI 建议呼吸内科，优先排查上呼吸道感染。',
+        updatedAt: '2026-06-20 11:40',
+      }],
+    ).then(normalizeList)
+  },
+  getVisitByRegistration(registrationId: string | number) {
+    return request<VisitCase>(
+      { url: '/api/outpatient/visit-cases/by-registration', method: 'get', params: { registrationId } },
+      () => ({
+        id: clinicalFallback.visitCaseId,
+        registrationId,
+        patientId: clinicalFallback.patientId,
+        patientName: '陈晓',
+        status: 'ACCEPTED',
+        chiefComplaint: '咳嗽三天伴低热',
+      }),
+    )
+  },
+  saveInitial(visitCaseId: string | number, payload: Record<string, unknown>) {
+    return request<Record<string, unknown>>(
+      { url: `/api/outpatient/visit-cases/${visitCaseId}/initial-consultation`, method: 'put', data: payload },
+      () => ({ visitCaseId, status: 'INITIAL_RECORDED', ...payload }),
+    )
+  },
+  saveDiagnosis(visitCaseId: string | number, payload: Record<string, unknown>) {
+    return request<Record<string, unknown>>(
+      { url: `/api/outpatient/visit-cases/${visitCaseId}/diagnoses`, method: 'post', data: payload },
+      () => ({ visitCaseId, diagnosisId: 'DX-1', ...payload }),
+    )
+  },
+  createAiSuggestion(visitCaseId: string | number, payload: Record<string, unknown>) {
+    return request<AiSuggestionDraft>(
+      { url: `/api/outpatient/visit-cases/${visitCaseId}/ai-suggestions`, method: 'post', data: payload },
+      () => ({
+        aiSuggestionId: 'AS-1',
+        aiRecordId: 'AI-DIAG-001',
+        visitCaseId,
+        diagnosisSuggestions: ['急性上呼吸道感染'],
+        examinationSuggestions: ['血常规', '胸部影像'],
+        treatmentSuggestions: ['雾化处置'],
+        prescriptionSuggestions: ['布洛芬片'],
+        summary: '结合预问诊和体征，建议检查后对症治疗。',
+      }),
+    )
+  },
+  confirmMedicalOrder(visitCaseId: string | number, payload: Record<string, unknown>) {
+    return request<MedicalOrder>(
+      { url: `/api/outpatient/visit-cases/${visitCaseId}/medical-orders/confirm`, method: 'post', data: payload },
+      () => ({
+        id: clinicalFallback.medicalOrderId,
+        medicalOrderId: clinicalFallback.medicalOrderId,
+        visitCaseId,
+        orderType: String(payload.orderType ?? 'EXAMINATION'),
+        itemName: String(payload.itemName ?? 'Chest CT'),
+        status: 'CONFIRMED',
+        chargeBillId: clinicalFallback.medicalOrderBillId,
+      }),
+    )
+  },
+  createPrescription(payload: Record<string, unknown>) {
+    return request<Prescription>(
+      { url: '/api/prescriptions', method: 'post', data: payload },
+      () => ({
+        id: clinicalFallback.prescriptionId,
+        prescriptionId: clinicalFallback.prescriptionId,
+        visitCaseId: payload.visitCaseId as string | number,
+        patientId: payload.patientId as string | number,
+        status: 'DRAFT',
+      }),
+    )
+  },
+  aiReviewPrescription(prescriptionId: string | number, payload: Record<string, unknown>) {
+    return request<AiReviewResult>(
+      { url: `/api/prescriptions/${prescriptionId}/ai-review`, method: 'post', data: payload },
+      () => ({
+        aiReviewId: clinicalFallback.aiReviewId,
+        aiRecordId: 'AI-RX-001',
+        riskLevel: 'LOW',
+        status: 'PASSED',
+      }),
+    )
+  },
+  confirmPrescription(prescriptionId: string | number, aiReviewRecordId?: string | number) {
+    return request<Prescription>(
+      { url: `/api/prescriptions/${prescriptionId}/confirm`, method: 'post', data: { aiReviewRecordId } },
+      () => ({
+        id: prescriptionId,
+        prescriptionId,
+        visitCaseId: clinicalFallback.visitCaseId,
+        patientId: clinicalFallback.patientId,
+        status: 'CONFIRMED',
+        aiReviewId: aiReviewRecordId,
+        chargeBillId: clinicalFallback.prescriptionBillId,
+      }),
+    )
+  },
+  generateMedicalRecordDraft(payload: Record<string, unknown>) {
+    return request<MedicalRecordItem>(
+      { url: '/api/medical-records/drafts/generate', method: 'post', data: payload },
+      () => ({
+        draftId: clinicalFallback.draftId,
+        visitCaseId: payload.visitCaseId as string | number,
+        patientId: payload.patientId as string | number,
+        status: 'DRAFT_GENERATED',
+      }),
+    )
+  },
+  saveMedicalRecord(payload: Record<string, unknown>) {
+    return request<MedicalRecordItem>(
+      { url: '/api/medical-records', method: 'post', data: payload },
+      () => ({
+        id: clinicalFallback.medicalRecordId,
+        recordId: clinicalFallback.medicalRecordId,
+        visitCaseId: payload.visitCaseId as string | number,
+        patientId: payload.patientId as string | number,
+        status: 'SAVED',
+      }),
+    )
+  },
+  archiveVisit(visitCaseId: string | number) {
+    const checklist = {
+      paymentCompleted: true,
+      refundInProgress: false,
+      medicalTechResultCompleted: true,
+      treatmentCompleted: true,
+      dispenseCompleted: true,
+      notificationFailed: false,
+      aiDegraded: true,
+      ragMissed: false,
+    }
+    return request<ArchiveResult>(
+      { url: '/api/case-archives/archive', method: 'post', data: { visitCaseId, checklist } },
+      () => ({
+        archiveId: `ARCH-${visitCaseId}`,
+        visitCaseId,
+        status: 'ARCHIVED',
+        archiveStatus: 'ARCHIVED',
+      }),
+    )
   },
 }

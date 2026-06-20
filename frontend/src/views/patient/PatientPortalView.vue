@@ -1,0 +1,197 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  Bell,
+  Calendar,
+  CreditCard,
+  Document,
+  FirstAidKit,
+  MagicStick,
+  Refresh,
+  Tickets,
+  User,
+} from '@element-plus/icons-vue'
+import NotificationCenter from '@/components/NotificationCenter.vue'
+import { useAuthStore } from '@/stores/auth'
+import { useClinicalStore } from '@/stores/clinical'
+
+const auth = useAuthStore()
+const clinical = useClinicalStore()
+const router = useRouter()
+
+const flowSteps = computed(() => [
+  { label: '注册登录', value: clinical.patientId ? '完成' : '待处理', icon: User },
+  { label: 'AI 预问诊', value: clinical.preConsultationSessionId ? `sessionId ${clinical.preConsultationSessionId}` : '待处理', icon: MagicStick },
+  { label: '挂号缴费', value: clinical.registrationBillId ? `billId ${clinical.registrationBillId}` : '待处理', icon: CreditCard },
+  { label: '候诊队列', value: clinical.queueTicketId ? `queueTicketId ${clinical.queueTicketId}` : '待处理', icon: Tickets },
+  { label: '处方病历', value: clinical.medicalRecordId ? `recordId ${clinical.medicalRecordId}` : '待医生完成', icon: Document },
+])
+
+const selectedDoctor = computed(() => clinical.triage?.recommendedDoctors?.[0])
+const latestRegistration = computed(() => clinical.registration ?? clinical.registrations[0])
+
+async function logout() {
+  await auth.logout()
+  await router.push('/login')
+}
+</script>
+
+<template>
+  <main class="role-page patient-page">
+    <header class="role-topbar">
+      <div class="role-title">
+        <span class="role-icon"><el-icon><FirstAidKit /></el-icon></span>
+        <div>
+          <h1>患者端</h1>
+          <p>注册登录、AI 预问诊、分诊、挂号、缴费、候诊、处方与病历查看</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <NotificationCenter />
+        <el-button :icon="Refresh" @click="clinical.refreshPatientFollowUp()">刷新随访</el-button>
+        <el-button @click="router.push('/doctor')">医生端</el-button>
+        <el-button @click="router.push('/workspace')">工作台</el-button>
+        <el-button @click="logout">退出</el-button>
+      </div>
+    </header>
+
+    <section class="journey-strip" aria-label="患者业务流程">
+      <div v-for="step in flowSteps" :key="step.label" class="journey-step">
+        <el-icon><component :is="step.icon" /></el-icon>
+        <span>{{ step.label }}</span>
+        <strong>{{ step.value }}</strong>
+      </div>
+    </section>
+
+    <section class="role-layout">
+      <div class="role-column">
+        <section class="workflow-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Patient Intake</span>
+              <h2>建档、登录与 AI 预问诊</h2>
+            </div>
+            <el-button
+              data-testid="patient-intake"
+              type="primary"
+              :loading="clinical.loading"
+              @click="clinical.runPatientIntake()"
+            >
+              执行预问诊
+            </el-button>
+          </div>
+
+          <el-descriptions :column="2" border>
+            <el-descriptions-item label="patientId"><span data-testid="patient-id">{{ clinical.patientId || '-' }}</span></el-descriptions-item>
+            <el-descriptions-item label="姓名">{{ clinical.patientName }}</el-descriptions-item>
+            <el-descriptions-item label="sessionId"><span data-testid="session-id">{{ clinical.preConsultationSessionId || '-' }}</span></el-descriptions-item>
+            <el-descriptions-item label="aiRecordId"><span data-testid="triage-ai-record">{{ clinical.triage?.aiRecordId || '-' }}</span></el-descriptions-item>
+            <el-descriptions-item label="推荐科室">{{ clinical.triage?.departmentName || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="推荐医生">{{ selectedDoctor?.doctorName || '-' }}</el-descriptions-item>
+          </el-descriptions>
+
+          <div class="clinical-note">
+            <strong>{{ clinical.triage?.summary || '等待 AI 预问诊输出' }}</strong>
+            <span>{{ clinical.triage?.reason || '提交症状后展示分诊建议、RAG 命中摘要和医生推荐。' }}</span>
+          </div>
+        </section>
+
+        <section class="workflow-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Registration</span>
+              <h2>挂号、支付与候诊</h2>
+            </div>
+            <el-button
+              data-testid="patient-register-pay"
+              type="success"
+              :disabled="!clinical.preConsultationSessionId"
+              :loading="clinical.loading"
+              @click="clinical.runRegistrationPayment()"
+            >
+              挂号并支付
+            </el-button>
+          </div>
+
+          <el-table :data="latestRegistration ? [latestRegistration] : []" empty-text="等待挂号数据">
+            <el-table-column prop="id" label="registrationId" width="136" />
+            <el-table-column prop="chargeBillId" label="chargeBillId" width="132" />
+            <el-table-column prop="queueTicketId" label="queueTicketId" width="132" />
+            <el-table-column prop="departmentName" label="科室" min-width="120" />
+            <el-table-column prop="doctorName" label="医生" width="110" />
+            <el-table-column prop="paymentStatus" label="支付状态" width="110" />
+          </el-table>
+        </section>
+      </div>
+
+      <aside class="role-column">
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Queue</span>
+              <h2>候诊状态</h2>
+            </div>
+            <el-tag type="warning" effect="light" data-testid="patient-queue-status">
+              {{ clinical.queueTicket?.status || latestRegistration?.status || '未入队' }}
+            </el-tag>
+          </div>
+          <dl class="id-list">
+            <div><dt>registrationId</dt><dd data-testid="patient-registration-id">{{ clinical.registrationId || '-' }}</dd></div>
+            <div><dt>chargeBillId</dt><dd>{{ clinical.registrationBillId || '-' }}</dd></div>
+            <div><dt>queueTicketId</dt><dd data-testid="patient-queue-ticket-id">{{ clinical.queueTicketId || '-' }}</dd></div>
+            <div><dt>visitCaseId</dt><dd>{{ clinical.visitCaseId || '待接诊' }}</dd></div>
+          </dl>
+        </section>
+
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Follow Up</span>
+              <h2>处方、取药与电子病历</h2>
+            </div>
+            <el-button :icon="Bell" @click="clinical.refreshPatientFollowUp()">同步</el-button>
+          </div>
+          <div class="status-list">
+            <div>
+              <span>prescriptionId</span>
+              <strong data-testid="patient-prescription-id">{{ clinical.patientPrescriptions[0]?.id || clinical.prescriptionId || '-' }}</strong>
+            </div>
+            <div>
+              <span>dispenseOrderId</span>
+              <strong>{{ clinical.patientPrescriptions[0] ? '由药房端生成' : '-' }}</strong>
+            </div>
+            <div>
+              <span>medicalRecordId</span>
+              <strong data-testid="patient-medical-record-id">{{ clinical.patientMedicalRecords[0]?.recordId || clinical.medicalRecordId || '-' }}</strong>
+            </div>
+            <div>
+              <span>archiveStatus</span>
+              <strong>{{ clinical.patientMedicalRecords[0]?.archiveStatus || clinical.archiveStatus || '-' }}</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Schedule</span>
+              <h2>可用排班</h2>
+            </div>
+            <el-icon><Calendar /></el-icon>
+          </div>
+          <div class="status-list">
+            <div v-for="schedule in clinical.schedules" :key="String(schedule.scheduleId)">
+              <span>{{ schedule.departmentName }} / {{ schedule.timeSlot }}</span>
+              <strong>scheduleId {{ schedule.scheduleId }}</strong>
+            </div>
+            <div v-if="!clinical.schedules.length">
+              <span>等待分诊后查询</span>
+              <strong>-</strong>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </section>
+  </main>
+</template>

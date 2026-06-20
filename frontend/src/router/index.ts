@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import LoginView from '@/views/LoginView.vue'
 import WorkspaceView from '@/views/WorkspaceView.vue'
+import PatientPortalView from '@/views/patient/PatientPortalView.vue'
+import DoctorClinicView from '@/views/doctor/DoctorClinicView.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const router = createRouter({
@@ -9,6 +11,8 @@ const router = createRouter({
     { path: '/', redirect: '/workspace' },
     { path: '/login', component: LoginView },
     { path: '/workspace', component: WorkspaceView, meta: { requiresAuth: true } },
+    { path: '/patient', component: PatientPortalView, meta: { requiresAuth: true } },
+    { path: '/doctor', component: DoctorClinicView, meta: { requiresAuth: true } },
   ],
 })
 

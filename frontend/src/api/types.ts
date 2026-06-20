@@ -115,3 +115,178 @@ export interface NotificationPullResponse {
   hasMore: boolean
   notifications: NotificationItem[]
 }
+
+export interface PatientRegisterResponse {
+  patientId: string | number
+  patientNo?: string
+  profileStatus?: string
+  accountBindingStatus?: string
+  bindingFailureReason?: string
+}
+
+export interface PreConsultationSession {
+  sessionId: string | number
+  sessionNo?: string
+  patientId?: string | number
+  status?: string
+  chiefComplaint?: string
+  symptomDescription?: string
+  conversationSummary?: string
+  promptVersion?: string
+  aiCallStatus?: string
+  aiRecordId?: string | number
+  ragHitSummary?: string
+  registrationId?: string | number
+  visitCaseId?: string | number
+  triageResult?: TriageResult
+}
+
+export interface RecommendedDoctor {
+  doctorProfileId: string | number
+  staffId?: string | number
+  doctorName: string
+  title?: string
+  specialty?: string
+  registrationFee?: number
+  canRegister?: boolean
+}
+
+export interface TriageResult {
+  sessionId?: string | number
+  departmentId?: string | number
+  departmentName?: string
+  recommendedDoctors?: RecommendedDoctor[]
+  reason?: string
+  urgency?: string
+  suggestedVisitType?: string
+  summary?: string
+  aiRecordId?: string | number
+  aiCallStatus?: string
+  promptVersion?: string
+  ragHitSummary?: string
+}
+
+export interface ScheduleSnapshot {
+  scheduleId: string | number
+  doctorProfileId: string | number
+  staffId?: string | number
+  doctorName?: string
+  departmentId?: string | number
+  departmentName?: string
+  scheduleDate?: string
+  appointmentDate?: string
+  timeSlot?: string
+  remainingQuota?: number
+  registrationFee?: number
+  status?: string
+}
+
+export interface RegistrationRecord {
+  id: string | number
+  registrationNo?: string
+  patientId?: string | number
+  preConsultationSessionId?: string | number
+  scheduleId?: string | number
+  departmentId?: string | number
+  departmentName?: string
+  doctorProfileId?: string | number
+  doctorStaffId?: string | number
+  doctorName?: string
+  appointmentDate?: string
+  timeSlot?: string
+  registrationFee?: number
+  status?: string
+  paymentStatus?: string
+  chargeBillId?: string | number
+  queueTicketId?: string | number
+}
+
+export interface QueueTicket {
+  id: string | number
+  registrationId?: string | number
+  patientId?: string | number
+  departmentId?: string | number
+  doctorProfileId?: string | number
+  appointmentDate?: string
+  queueNo?: number
+  status?: string
+}
+
+export interface VisitOverview {
+  visitCaseId?: string | number
+  id?: string | number
+  registrationId?: string | number
+  patientId?: string | number
+  patientName?: string
+  queueTicketId?: string | number
+  status?: string
+  chiefComplaint?: string
+  triageSummary?: string
+  updatedAt?: string
+}
+
+export interface VisitCase {
+  id: string | number
+  registrationId?: string | number
+  patientId?: string | number
+  patientName?: string
+  status?: string
+  chiefComplaint?: string
+  initialConsultation?: Record<string, unknown>
+  diagnoses?: Array<Record<string, unknown>>
+}
+
+export interface AiSuggestionDraft {
+  aiSuggestionId?: string | number
+  aiRecordId?: string | number
+  visitCaseId?: string | number
+  diagnosisSuggestions?: string[]
+  examinationSuggestions?: string[]
+  treatmentSuggestions?: string[]
+  prescriptionSuggestions?: string[]
+  summary?: string
+}
+
+export interface MedicalOrder {
+  id?: string | number
+  medicalOrderId?: string | number
+  visitCaseId?: string | number
+  orderType?: string
+  itemName?: string
+  status?: string
+  chargeBillId?: string | number
+}
+
+export interface Prescription {
+  id: string | number
+  prescriptionId?: string | number
+  visitCaseId?: string | number
+  patientId?: string | number
+  status?: string
+  aiReviewId?: string | number
+  chargeBillId?: string | number
+}
+
+export interface AiReviewResult {
+  aiReviewId?: string | number
+  aiRecordId?: string | number
+  riskLevel?: string
+  status?: string
+}
+
+export interface MedicalRecordItem {
+  id?: string | number
+  recordId?: string | number
+  draftId?: string | number
+  visitCaseId?: string | number
+  patientId?: string | number
+  status?: string
+  archiveStatus?: string
+}
+
+export interface ArchiveResult {
+  archiveId?: string | number
+  visitCaseId?: string | number
+  status?: string
+  archiveStatus?: string
+}

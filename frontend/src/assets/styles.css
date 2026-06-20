@@ -799,6 +799,196 @@ textarea {
   --accent-soft: #e8eef5;
 }
 
+.role-page {
+  min-height: 100vh;
+  padding: 22px;
+  background: var(--bg);
+}
+
+.role-topbar,
+.role-title,
+.journey-step,
+.status-list > div,
+.id-list div {
+  display: flex;
+  align-items: center;
+}
+
+.role-topbar {
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.role-title {
+  gap: 12px;
+}
+
+.role-title h1,
+.workflow-panel h2 {
+  margin: 0;
+  letter-spacing: 0;
+  line-height: 1.2;
+}
+
+.role-title h1 {
+  font-size: 26px;
+}
+
+.role-title p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.role-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  color: #ffffff;
+  background: var(--accent);
+  border-radius: 8px;
+}
+
+.journey-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.journey-step {
+  min-height: 86px;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.journey-step .el-icon {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 8px;
+}
+
+.journey-step span,
+.journey-step strong {
+  display: block;
+}
+
+.journey-step span {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 720;
+}
+
+.journey-step strong {
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.role-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.36fr) minmax(320px, 0.64fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.role-column {
+  display: grid;
+  gap: 16px;
+}
+
+.workflow-panel {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 10px 26px rgba(22, 33, 47, 0.05);
+}
+
+.workflow-panel h2 {
+  font-size: 19px;
+}
+
+.compact-panel {
+  box-shadow: none;
+}
+
+.clinical-note {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  line-height: 1.55;
+}
+
+.clinical-note span {
+  color: #4a596b;
+}
+
+.id-list {
+  display: grid;
+  gap: 11px;
+  margin: 0;
+}
+
+.id-list div,
+.status-list > div {
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.id-list div:last-child,
+.status-list > div:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.id-list dt,
+.id-list dd {
+  margin: 0;
+}
+
+.id-list dt,
+.status-list span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.id-list dd,
+.status-list strong {
+  text-align: right;
+  font-weight: 760;
+}
+
+.status-list {
+  display: grid;
+  gap: 11px;
+}
+
+.patient-page {
+  --accent: #16756f;
+  --accent-strong: #0d5f5b;
+  --accent-soft: #e5f4f1;
+}
+
+.doctor-page {
+  --accent: #236b8e;
+  --accent-strong: #174f6d;
+  --accent-soft: #e7f0f6;
+}
+
 @media (max-width: 1180px) {
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -810,6 +1000,14 @@ textarea {
 
   .detail-card {
     position: static;
+  }
+
+  .journey-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .role-layout {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -841,7 +1039,8 @@ textarea {
 
   .topbar,
   .surface-head,
-  .panel-head {
+  .panel-head,
+  .role-topbar {
     align-items: flex-start;
     flex-direction: column;
   }
@@ -858,6 +1057,10 @@ textarea {
   .ai-grid,
   .notice-explainer {
     grid-template-columns: 1fr;
+  }
+
+  .role-page {
+    padding: 16px;
   }
 }
 
@@ -889,6 +1092,14 @@ textarea {
   }
 
   .work-surface {
+    padding: 12px;
+  }
+
+  .journey-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .workflow-panel {
     padding: 12px;
   }
 }

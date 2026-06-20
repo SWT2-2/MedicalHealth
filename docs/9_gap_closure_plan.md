@@ -52,8 +52,8 @@
 | ID | 缺口 | 优先级 | 当前状态 | 完成标准 |
 |----|------|--------|----------|----------|
 | GAP-01 | AI 服务真实 Spring AI 集成证据不足 | P0 | 已完成 | ai-service 使用 Spring AI ChatClient/模型适配/Embedding 或 VectorStore 边界，并通过真实 Gateway 验收 |
-| GAP-02 | 患者端完整页面不足 | P0 | 未完成 | 注册/登录/预问诊/分诊/挂号/候诊/缴费/处方/取药/病历页面可浏览器验收 |
-| GAP-03 | 医生端完整坐诊页面不足 | P0 | 未完成 | 叫号/接诊/初诊/AI 建议/医嘱/结果/处方/病历/病案页面可浏览器验收 |
+| GAP-02 | 患者端完整页面不足 | P0 | 已完成 | 注册/登录/预问诊/分诊/挂号/候诊/缴费/处方/取药/病历页面可浏览器验收 |
+| GAP-03 | 医生端完整坐诊页面不足 | P0 | 已完成 | 叫号/接诊/初诊/AI 建议/医嘱/结果/处方/病历/病案页面可浏览器验收 |
 | GAP-04 | 医技端与检验/检查完整页面不足 | P0 | 未完成 | 任务接收/执行/AI 初报/影像分析/终报页面可浏览器验收 |
 | GAP-05 | 药房端完整页面不足 | P0 | 未完成 | 待发药/配药/发药/退药/药库状态页面可浏览器验收 |
 | GAP-06 | 收费员端完整页面不足 | P0 | 未完成 | 收费/退款/发票/补打/日结页面可浏览器验收 |
@@ -88,37 +88,62 @@
 
 ## GAP-02 患者端页面收敛
 
-- [ ] 患者注册页面。
+- [x] 患者注册页面。
   - 验收：浏览器提交注册，后端生成 patientId。
-- [ ] 患者登录与个人中心页面。
+- [x] 患者登录与个人中心页面。
   - 验收：登录后展示 patient info，并自动携带 JWT。
-- [ ] AI 预问诊/智能分诊页面。
+- [x] AI 预问诊/智能分诊页面。
   - 验收：输入症状，展示流式或分段 AI 输出、推荐科室、推荐医生。
-- [ ] 挂号页面。
+- [x] 挂号页面。
   - 验收：从分诊推荐医生进入可用排班，创建 registrationId 和 chargeBillId。
-- [ ] 候诊状态和我的挂号记录页面。
+- [x] 候诊状态和我的挂号记录页面。
   - 验收：支付挂号费后展示 queueTicketId、队列状态变化。
-- [ ] 缴费/支付页面。
+- [x] 缴费/支付页面。
   - 验收：检查/处置/处方费用可支付，状态同步刷新。
-- [ ] 处方、取药状态和电子病历查看页面。
+- [x] 处方、取药状态和电子病历查看页面。
   - 验收：展示 prescriptionId、dispenseOrderId、medicalRecordId 或 archive 状态。
+
+- completedAt: 2026-06-20 11:48 UTC
+- acceptanceReport: `deliverables/frontend/gap02_gap03_browser_acceptance_20260620114829.md`
+- evidence:
+  - `deliverables/frontend/gap02_gap03_playwright_results.json`
+  - `deliverables/frontend/playwright-report/index.html`
+  - `deliverables/frontend/screenshots/gap02_patient_portal.png`
+  - `deliverables/frontend/screenshots/gap02_patient_follow_up.png`
+- verification:
+  - `cd /root/work/frontend && npm test -- --run`
+  - `cd /root/work/frontend && npm run build`
+  - `cd /root/work/frontend && npm run e2e`
+- notes: 新增 `/patient` 患者端专页，浏览器验收串联 `patientId`、`sessionId`、`registrationId`、`chargeBillId`、`queueTicketId`、`prescriptionId`、`medicalRecordId` 和归档状态。
 
 ## GAP-03 医生端页面收敛
 
-- [ ] 候诊队列、叫号、接诊页面。
+- [x] 候诊队列、叫号、接诊页面。
   - 验收：医生端可 call/accept queueTicketId。
-- [ ] 患者信息和 AI 预问诊摘要页面。
+- [x] 患者信息和 AI 预问诊摘要页面。
   - 验收：按 visitCaseId 展示患者摘要和预问诊摘要。
-- [ ] 初诊记录和诊断确认页面。
+- [x] 初诊记录和诊断确认页面。
   - 验收：保存 initial consultation 和 diagnosis。
-- [ ] AI 辅助诊断/检查检验/处置建议页面。
+- [x] AI 辅助诊断/检查检验/处置建议页面。
   - 验收：生成 AI suggestion，医生修改或确认后进入医嘱。
-- [ ] 检查/检验/处置结果查看页面。
+- [x] 检查/检验/处置结果查看页面。
   - 验收：医技或处置完成后医生端展示结果。
-- [ ] 处方开具与处方模板套用页面。
+- [x] 处方开具与处方模板套用页面。
   - 验收：选择模板生成处方草稿，运行 AI 审核，医生确认处方。
-- [ ] AI 病历生成、编辑、保存和病案归档页面。
+- [x] AI 病历生成、编辑、保存和病案归档页面。
   - 验收：AI draft 回填表单，医生保存正式病历并归档。
+
+- completedAt: 2026-06-20 11:48 UTC
+- acceptanceReport: `deliverables/frontend/gap02_gap03_browser_acceptance_20260620114829.md`
+- evidence:
+  - `deliverables/frontend/gap02_gap03_playwright_results.json`
+  - `deliverables/frontend/playwright-report/index.html`
+  - `deliverables/frontend/screenshots/gap03_doctor_clinic.png`
+- verification:
+  - `cd /root/work/frontend && npm test -- --run`
+  - `cd /root/work/frontend && npm run build`
+  - `cd /root/work/frontend && npm run e2e`
+- notes: 新增 `/doctor` 医生端专页，浏览器验收串联 `queueTicketId`、`visitCaseId`、AI 建议 `aiRecordId`、医嘱 `chargeBillId`、`prescriptionId`、`aiReviewId`、`medicalRecordId` 和 `ARCHIVED` 状态。
 
 ## GAP-04 医技端页面收敛
 
