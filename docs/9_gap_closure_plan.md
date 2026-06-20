@@ -61,7 +61,7 @@
 | GAP-08 | 前端状态管理覆盖不足 | P1 | 已完成 | Pinia store 覆盖需求列出的用户、角色、挂号、候诊、就诊、处方、模板、处置、支付、发药、AI、通知状态 |
 | GAP-09 | 浏览器级完整业务 E2E 验收不足 | P0 | 已完成 | Playwright 串联完整诊疗案例并归档截图/报告 |
 | GAP-10 | 前后端部署文档需对齐固定验收端口 | P1 | 已完成 | 文档覆盖 `18080/15173/13306/16379` 和 Docker config 约束 |
-| GAP-11 | 最终交付材料不足 | P1 | 未完成 | 截图、录屏脚本/PPT 大纲、演示故事线、异常场景材料完整归档 |
+| GAP-11 | 最终交付材料不足 | P1 | 已完成 | 截图、录屏脚本/PPT 大纲、演示故事线、异常场景材料完整归档 |
 
 ## GAP-01 Spring AI 集成收敛
 
@@ -318,14 +318,25 @@
 
 ## GAP-11 最终交付材料收敛
 
-- [ ] 生成患者端、医生端、医技端、药房端、收费员端、管理端截图。
-- [ ] 生成 WebSocket 通知、AI 流式响应、RAG 查询、影像 AI、AI 排班截图。
-- [ ] 完成演示视频脚本或录屏说明。
-- [ ] 完成 PPT 大纲或 Markdown 版答辩讲稿。
-- [ ] 更新 `docs/7_defense_materials.md`，引用最新截图、验收报告和演示材料。
-- [ ] 更新 `deliverables/demo/`，保存完整演示故事线和操作脚本。
+- [x] 生成患者端、医生端、医技端、药房端、收费员端、管理端截图。
+- [x] 生成 WebSocket 通知、AI 流式响应、RAG 查询、影像 AI、AI 排班截图。
+- [x] 完成演示视频脚本或录屏说明。
+- [x] 完成 PPT 大纲或 Markdown 版答辩讲稿。
+- [x] 更新 `docs/7_defense_materials.md`，引用最新截图、验收报告和演示材料。
+- [x] 更新 `deliverables/demo/`，保存完整演示故事线和操作脚本。
 
 验收：交付材料能覆盖 `docs/1_requirements.md` 的交付成果和答辩要求。
+
+- completedAt: 2026-06-20 12:24 UTC
+- acceptanceReport: `deliverables/demo/gap11_delivery_materials_acceptance_20260620122446.md`
+- evidence:
+  - `deliverables/demo/final_delivery_index_20260620122446.md`
+  - `deliverables/demo/final_demo_script_20260620122446.md`
+  - `deliverables/demo/final_ppt_outline_20260620122446.md`
+  - `docs/7_defense_materials.md`
+- verification:
+  - `scripts/gap11_delivery_materials_acceptance.sh`
+- notes: 最终材料已引用最新系统分阶段 Gateway 验收、Spring AI 验收、浏览器综合 E2E、截图索引、录屏脚本和 PPT/答辩大纲。
 
 ## 推荐实施顺序
 

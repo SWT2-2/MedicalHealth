@@ -1,5 +1,12 @@
 # Defense Materials
 
+- updatedAt: 2026-06-20 12:24 UTC
+- frontendUrl: `http://localhost:15173`
+- gatewayUrl: `http://localhost:18080`
+- latestSystemAcceptance: `deliverables/acceptance/system_staged_acceptance_20260620102735.md`
+- latestBrowserAcceptance: `deliverables/frontend/gap09_full_browser_e2e_acceptance_20260620122249.md`
+- finalDeliveryIndex: `deliverables/demo/final_delivery_index_20260620122446.md`
+
 ## Project Positioning
 
 The project is a smart outpatient platform built as 14 domain/platform services plus one Spring Cloud Gateway and one Vue 3 frontend. It covers patient self-service, triage, registration, doctor workstation, medical-tech execution, treatment, prescription, pharmacy, cashier, medical records, AI assistance, notifications, and operations governance.
@@ -30,6 +37,16 @@ The project is a smart outpatient platform built as 14 domain/platform services 
 | Medical record | AI draft, formal record save/list/detail, archive readiness check, archive |
 | AI/RAG | Prompt templates, AI scenes, stream sessions/SSE, knowledge import, chunks, embedding jobs, vector metadata, RAG query |
 | Notification/Ops | Notification pull/read/WebSocket, event source contract, ops target aggregation, outbox/inbox/dead-letter query, replay/skip audit |
+
+## Latest Verification Snapshot
+
+| Verification | Result |
+|--------------|--------|
+| Live staged Gateway acceptance | `LIVE_SYSTEM_ASSERTION_PASS`; all staged API Gateway scripts passed without starting all application services at once |
+| Spring AI acceptance | `LIVE_STAGE_ASSERTION_PASS`; dependency tree and runtime Gateway calls verify Spring AI boundary metadata |
+| Frontend Vitest | 5 test files, 22 tests passed |
+| Frontend build | `vue-tsc --noEmit` and `vite build` passed |
+| Browser E2E | 6 Playwright tests passed; expected=6, unexpected=0 |
 
 ## Core Business Demonstration
 
@@ -73,11 +90,29 @@ The project is a smart outpatient platform built as 14 domain/platform services 
 | Deployment and database design | `docs/4_deployment.md`, `docs/5_database_design.md` |
 | API and service inventory | `docs/6_api_service_inventory.md` |
 | Exception scenarios | `docs/8_exception_scenarios.md`, `scripts/exception_scenarios.sh` |
-| P0 acceptance | `scripts/p0_acceptance.sh`, `deliverables/acceptance/` |
-| Full-flow acceptance | `scripts/full_flow_acceptance.sh`, `deliverables/acceptance/` |
-| Demo storyboard | `scripts/demo_story.sh`, `deliverables/demo/` |
+| Staged API Gateway acceptance | `deliverables/acceptance/system_staged_acceptance_20260620102735.md` |
+| Spring AI acceptance | `deliverables/acceptance/spring_ai_acceptance_20260620113132.md`, `deliverables/acceptance/gap01_spring_ai_dependency_tree.txt` |
+| Browser E2E acceptance | `deliverables/frontend/gap09_full_browser_e2e_acceptance_20260620122249.md`, `deliverables/frontend/playwright-report/index.html` |
+| Screenshot inventory | `deliverables/demo/final_delivery_index_20260620122446.md` |
+| Demo storyboard and recording script | `deliverables/demo/final_demo_script_20260620122446.md` |
+| PPT / defense outline | `deliverables/demo/final_ppt_outline_20260620122446.md` |
 | Frontend build/test | `frontend/package.json` scripts `build` and `test` |
 | Backend test boundary | Maven tests under `backend-services/*/src/test` |
+
+## Frontend Screenshot Evidence
+
+| Area | Screenshot |
+|------|------------|
+| Patient portal | `deliverables/frontend/screenshots/gap02_patient_portal.png` |
+| Patient follow-up | `deliverables/frontend/screenshots/gap02_patient_follow_up.png` |
+| Doctor clinic | `deliverables/frontend/screenshots/gap03_doctor_clinic.png` |
+| Medical-tech | `deliverables/frontend/screenshots/gap04_medical_tech.png` |
+| Pharmacy | `deliverables/frontend/screenshots/gap05_pharmacy.png` |
+| Cashier | `deliverables/frontend/screenshots/gap06_cashier.png` |
+| Admin | `deliverables/frontend/screenshots/gap07_admin.png` |
+| Full clinical journey | `deliverables/frontend/screenshots/gap09_clinical_journey.png` |
+| AI stream | `deliverables/frontend/screenshots/gap09_ai_stream.png` |
+| Notification center | `deliverables/frontend/screenshots/gap09_notification_center.png` |
 
 ## Defense Risks and Boundaries
 
@@ -85,4 +120,4 @@ The project is a smart outpatient platform built as 14 domain/platform services 
 - External payment, SMS, and model-provider integrations are intentionally mocked or simulated.
 - RAG uses deterministic repository-backed behavior and vector-index metadata; Redis is included as an extension boundary.
 - Live acceptance is strict and should not be reported as pass when the gateway or generated IDs/tasks are missing.
-- `notification-service` currently contains two Flyway migration files with version `V1_3_0`; a clean strict database deployment should resolve that version collision before relying on Flyway validation.
+- Microservices should continue to be verified in stages under the low-memory JVM settings; do not start every application service at once for acceptance.
