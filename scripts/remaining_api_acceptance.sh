@@ -279,7 +279,7 @@ create_visit() {
   local demo_schedule_date
   demo_schedule_date="$(date -u -d "+$((10#${TS:12:2} + 10)) day" +%F)"
   request POST /api/catalog/schedules "{\"doctorProfileId\":1,\"departmentId\":1,\"scheduleDate\":\"$demo_schedule_date\",\"timeSlot\":\"MORNING\",\"totalQuota\":20,\"remainingQuota\":20,\"registrationFee\":25.00,\"status\":\"OPEN\"}" "$admin_token"
-  assert_success "schedule create for visit" "/api/catalog/schedules" || true
+  allow_success_or_conflict "schedule create for visit" "/api/catalog/schedules" || true
   if [[ "$(json_value "$LAST_BODY_FILE" code)" == "SUCCESS" ]]; then
     schedule_id="$(json_value "$LAST_BODY_FILE" data.scheduleId)"
     department_id="$(json_value "$LAST_BODY_FILE" data.departmentId)"

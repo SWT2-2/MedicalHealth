@@ -114,6 +114,27 @@ assert_success() {
   return 1
 }
 
+assert_success_or_state_conflict() {
+  local step="$1"
+  local endpoint="$2"
+  local code message body
+  code="$(json_value "$LAST_BODY_FILE" code)"
+  if [[ "$LAST_STATUS" =~ ^2 && "$code" == "SUCCESS" ]]; then
+    record "$step" "$endpoint" "LIVE_ASSERT_PASS HTTP_$LAST_STATUS code=$code"
+    return 0
+  fi
+  if [[ "$LAST_STATUS" == "409" && "$code" == "STATE_CONFLICT" ]]; then
+    message="$(json_value "$LAST_BODY_FILE" message)"
+    record "$step" "$endpoint" "LIVE_ASSERT_PASS expected_state_conflict HTTP_$LAST_STATUS code=$code message=${message:-N/A}"
+    return 2
+  fi
+  message="$(json_value "$LAST_BODY_FILE" message)"
+  body="$(tr '\n' ' ' < "$LAST_BODY_FILE" | cut -c 1-420)"
+  record "$step" "$endpoint" "LIVE_ASSERT_FAIL HTTP_$LAST_STATUS code=${code:-N/A} message=${message:-N/A} body=${body:-N/A}"
+  STEP_FAILURES=$((STEP_FAILURES + 1))
+  return 1
+}
+
 require_value() {
   local step="$1"
   local name="$2"
@@ -365,18 +386,16 @@ adjustment_reason="$(json_value "$LAST_BODY_FILE" data.adjustmentReason)"
 assert_equals "settlement adjustment confirm" "adjustmentReason" "$adjustment_reason" "finance acceptance balanced" || true
 
 request POST "/api/billing/settlements/$settlement_id/confirm" "{\"operatorId\":\"finance-acceptance\"}" "$admin_token" "finance-settlement-confirm-$TS"
-if assert_success "settlement confirm" "/api/billing/settlements/{id}/confirm"; then
+confirm_result=0
+assert_success_or_state_conflict "settlement confirm" "/api/billing/settlements/{id}/confirm" || confirm_result=$?
+if [[ "$confirm_result" -eq 0 ]]; then
   settlement_status="$(json_value "$LAST_BODY_FILE" data.status)"
   assert_equals "settlement confirm" "status" "$settlement_status" "CONFIRMED" || true
-else
-  confirm_code="$(json_value "$LAST_BODY_FILE" code)"
-  if [[ "$confirm_code" == "STATE_CONFLICT" ]]; then
-    STEP_FAILURES=$((STEP_FAILURES - 1))
-    request GET "/api/billing/settlements/$settlement_id" "" "$admin_token"
-    assert_success "settlement confirm already terminal detail" "/api/billing/settlements/{id}" || true
-    settlement_status="$(json_value "$LAST_BODY_FILE" data.status)"
-    assert_equals "settlement confirm already terminal detail" "status" "$settlement_status" "CONFIRMED" || true
-  fi
+elif [[ "$confirm_result" -eq 2 ]]; then
+  request GET "/api/billing/settlements/$settlement_id" "" "$admin_token"
+  assert_success "settlement confirm already terminal detail" "/api/billing/settlements/{id}" || true
+  settlement_status="$(json_value "$LAST_BODY_FILE" data.status)"
+  assert_equals "settlement confirm already terminal detail" "status" "$settlement_status" "CONFIRMED" || true
 fi
 
 request POST "/api/billing/settlements/$settlement_id/export" "{\"exportFormat\":\"CSV\"}" "$admin_token" "finance-settlement-export-$TS"
