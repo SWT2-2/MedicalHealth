@@ -147,6 +147,9 @@ async function logout() {
           <div class="status-list">
             <div><span>settlementId</span><strong data-testid="cashier-settlement-id">{{ cashier.settlementId || '-' }}</strong></div>
             <div><span>status</span><strong data-testid="cashier-settlement-status">{{ cashier.settlement?.status || '-' }}</strong></div>
+            <div><span>queriedStatus</span><strong data-testid="cashier-settlement-query-status">{{ cashier.settlementDetail?.status || '-' }}</strong></div>
+            <div><span>paidAmount</span><strong>{{ cashier.settlementDetail?.totalPaidAmount ?? '-' }}</strong></div>
+            <div><span>refundCount</span><strong>{{ cashier.settlementDetail?.refundCount ?? '-' }}</strong></div>
             <div><span>adjustmentReason</span><strong>{{ cashier.settlement?.adjustmentReason || '-' }}</strong></div>
             <div><span>exportFormat</span><strong data-testid="cashier-settlement-export-format">{{ cashier.settlement?.exportFormat || '-' }}</strong></div>
             <div><span>exportCount</span><strong>{{ cashier.settlement?.exportCount ?? '-' }}</strong></div>

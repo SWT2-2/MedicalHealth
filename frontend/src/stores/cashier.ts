@@ -14,6 +14,7 @@ interface CashierState {
   invoice?: InvoiceRecord
   invoices: InvoiceRecord[]
   settlement?: SettlementRecord
+  settlementDetail?: SettlementRecord
   lastAction?: string
 }
 
@@ -93,6 +94,7 @@ export const useCashierStore = defineStore('cashier', {
         this.settlement = await billingJourneyApi.confirmSettlementAdjustment(this.settlement.id)
         this.settlement = await billingJourneyApi.confirmSettlement(this.settlement.id)
         this.settlement = await billingJourneyApi.exportSettlement(this.settlement.id)
+        this.settlementDetail = await billingJourneyApi.getSettlement(this.settlement.id)
         this.lastAction = 'settlement'
       } finally {
         this.loading = false
