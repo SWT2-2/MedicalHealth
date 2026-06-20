@@ -222,6 +222,8 @@ export const workspaceApi = {
       PATIENT: '/api/registration/list',
       DOCTOR: '/api/outpatient/doctor/visit-overviews',
       MEDICAL_TECH: '/api/medical-tech/tasks',
+      EXAM_DOCTOR: '/api/medical-tech/tasks?taskType=EXAMINATION',
+      LAB_DOCTOR: '/api/medical-tech/tasks?taskType=LAB_TEST',
       TREATMENT: '/api/treatment/tasks',
       PHARMACY: '/api/pharmacy/dispense-orders',
       CASHIER: '/api/billing/charge-bills',
@@ -234,6 +236,8 @@ export const workspaceApi = {
       PATIENT: action === 'pay' ? `/api/billing/charge-bills/${itemId}/pay` : '/api/triage/consult',
       DOCTOR: action === 'ai' ? `/api/outpatient/visit-cases/${itemId}/ai-suggestions` : `/api/outpatient/visit-cases/${itemId}/medical-orders/confirm`,
       MEDICAL_TECH: action === 'ai' ? `/api/medical-tech/tasks/${itemId}/ai-preliminary-reports/generate` : `/api/medical-tech/tasks/${itemId}/final-result`,
+      EXAM_DOCTOR: action === 'ai' ? `/api/medical-tech/tasks/${itemId}/ai-preliminary-reports/generate` : `/api/medical-tech/tasks/${itemId}/final-result`,
+      LAB_DOCTOR: action === 'ai' ? `/api/medical-tech/tasks/${itemId}/ai-preliminary-reports/generate` : `/api/medical-tech/tasks/${itemId}/final-result`,
       TREATMENT: action === 'complete' ? `/api/treatment/tasks/${itemId}/complete` : `/api/treatment/tasks/${itemId}/execution-records`,
       PHARMACY: action === 'return' ? `/api/pharmacy/dispense-orders/${itemId}/returns` : `/api/pharmacy/dispense-orders/${itemId}/dispense`,
       CASHIER: action === 'invoice' ? `/api/billing/charge-bills/${itemId}/invoices` : `/api/billing/charge-bills/${itemId}/pay`,
@@ -267,6 +271,18 @@ export const workspaceApi = {
         : {
             resultContent: '工作台快速录入最终检查/检验结果，已由医技人员确认。',
             conclusion: '未见明显急性异常',
+          },
+      EXAM_DOCTOR: action === 'ai'
+        ? { forceDegraded: true, extraInput: { source: 'workspace', taskId: itemId, taskType: 'EXAMINATION' } }
+        : {
+            resultContent: '检查医生已完成人工复核并录入最终检查结果。',
+            conclusion: '未见明显急性异常',
+          },
+      LAB_DOCTOR: action === 'ai'
+        ? { forceDegraded: true, extraInput: { source: 'workspace', taskId: itemId, taskType: 'LAB_TEST' } }
+        : {
+            resultContent: '检验医生已完成人工复核并录入最终检验结果。',
+            conclusion: '指标未见明显异常',
           },
       TREATMENT: action === 'complete'
         ? { executionSummary: '处置已在通用工作台确认完成', materialsUsed: '工作台快速闭合' }
@@ -355,6 +371,8 @@ export const roleAiScenario: Record<RoleCode, AiScenario> = {
   PATIENT: 'TRIAGE',
   DOCTOR: 'DIAGNOSTIC_ASSIST',
   MEDICAL_TECH: 'EXAMINATION_REPORT_ASSIST',
+  EXAM_DOCTOR: 'EXAMINATION_REPORT_ASSIST',
+  LAB_DOCTOR: 'LAB_REPORT_ASSIST',
   TREATMENT: 'ORDER_SUGGESTION',
   PHARMACY: 'PRESCRIPTION_REVIEW',
   CASHIER: 'MEDICAL_RECORD_DRAFT',
@@ -843,6 +861,13 @@ function mockMedicalTechTask(taskType: 'EXAMINATION' | 'LAB_TEST', status = 'CRE
   }
 }
 
+function mockMedicalTechTaskById(taskId: string | number, status = 'CREATED'): MedicalTechTask {
+  const taskType = String(taskId) === medicalTechFallback.labTaskId || String(taskId).startsWith('LAB')
+    ? 'LAB_TEST'
+    : 'EXAMINATION'
+  return { ...mockMedicalTechTask(taskType, status), id: taskId }
+}
+
 export const medicalTechJourneyApi = {
   listByType(taskType: 'EXAMINATION' | 'LAB_TEST') {
     return request<MedicalTechTask[]>(
@@ -859,31 +884,31 @@ export const medicalTechJourneyApi = {
   getTask(taskId: string | number) {
     return request<MedicalTechTask>(
       { url: `/api/medical-tech/tasks/${taskId}`, method: 'get' },
-      () => mockMedicalTechTask(String(taskId) === medicalTechFallback.labTaskId ? 'LAB_TEST' : 'EXAMINATION'),
+      () => mockMedicalTechTaskById(taskId),
     )
   },
   collectSample(taskId: string | number) {
     return request<MedicalTechTask>(
       { url: `/api/medical-tech/tasks/${taskId}/sample-collect`, method: 'post' },
-      () => ({ ...mockMedicalTechTask('LAB_TEST'), id: taskId, status: 'SAMPLE_COLLECTED', sampleCollectedAt: new Date().toISOString() }),
+      () => ({ ...mockMedicalTechTaskById(taskId, 'SAMPLE_COLLECTED'), sampleCollectedAt: new Date().toISOString() }),
     )
   },
   accept(taskId: string | number) {
     return request<MedicalTechTask>(
       { url: `/api/medical-tech/tasks/${taskId}/accept`, method: 'post' },
-      () => ({ ...mockMedicalTechTask('EXAMINATION'), id: taskId, status: 'ACCEPTED', acceptedAt: new Date().toISOString() }),
+      () => ({ ...mockMedicalTechTaskById(taskId, 'ACCEPTED'), acceptedAt: new Date().toISOString() }),
     )
   },
   start(taskId: string | number) {
     return request<MedicalTechTask>(
       { url: `/api/medical-tech/tasks/${taskId}/start`, method: 'post' },
-      () => ({ ...mockMedicalTechTask('EXAMINATION'), id: taskId, status: 'IN_PROGRESS', startedAt: new Date().toISOString() }),
+      () => ({ ...mockMedicalTechTaskById(taskId, 'IN_PROGRESS'), startedAt: new Date().toISOString() }),
     )
   },
   complete(taskId: string | number, executionSummary: string) {
     return request<MedicalTechTask>(
       { url: `/api/medical-tech/tasks/${taskId}/complete`, method: 'post', data: { executionSummary } },
-      () => ({ ...mockMedicalTechTask('EXAMINATION'), id: taskId, status: 'COMPLETED', executionSummary, completedAt: new Date().toISOString() }),
+      () => ({ ...mockMedicalTechTaskById(taskId, 'COMPLETED'), executionSummary, completedAt: new Date().toISOString() }),
     )
   },
   createAiReport(taskId: string | number, reportContent: string) {

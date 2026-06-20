@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Checked,
@@ -20,18 +20,73 @@ const auth = useAuthStore()
 const medicalTech = useMedicalTechStore()
 const router = useRouter()
 
-const flowSteps = computed(() => [
-  { label: '任务接收', value: medicalTech.taskId ? `taskId ${medicalTech.taskId}` : '待加载', icon: Select },
-  { label: '采样执行', value: medicalTech.taskStatus, icon: Histogram },
-  { label: 'AI 初报', value: medicalTech.aiReportId ? `reportId ${medicalTech.aiReportId}` : '待生成', icon: MagicStick },
-  { label: '影像分析', value: medicalTech.imageAnalysisId ? `analysisId ${medicalTech.imageAnalysisId}` : '待生成', icon: Picture },
-  { label: '最终报告', value: medicalTech.finalResultId ? `finalResultId ${medicalTech.finalResultId}` : '待确认', icon: Files },
-])
+const roleCopy = computed(() => {
+  if (auth.activeRole === 'EXAM_DOCTOR') {
+    return {
+      title: '检查医生端',
+      subtitle: '已缴费影像/医技检查任务、影像 AI 分析、检查初报复核与最终检查结果',
+      taskTitle: '检查任务列表',
+      executionTitle: '接收、执行与完成检查',
+      aiTitle: 'AI 初步检查报告与复核',
+      finalTitle: '最终检查结果录入',
+      finalPlaceholder: '录入最终检查结果',
+      reportPlaceholder: '录入或修改 AI 初步检查报告内容',
+      commentPlaceholder: '录入检查医生复核意见',
+      showImage: true,
+      segmentedDisabled: true,
+    }
+  }
+  if (auth.activeRole === 'LAB_DOCTOR') {
+    return {
+      title: '检验医生端',
+      subtitle: '已缴费取样化验任务、样本采集、AI 初步检验报告复核与最终检验结果',
+      taskTitle: '检验任务列表',
+      executionTitle: '接收、采样、化验与完成',
+      aiTitle: 'AI 初步检验报告与复核',
+      finalTitle: '最终检验结果录入',
+      finalPlaceholder: '录入最终检验结果',
+      reportPlaceholder: '录入或修改 AI 初步检验报告内容',
+      commentPlaceholder: '录入检验医生复核意见',
+      showImage: false,
+      segmentedDisabled: true,
+    }
+  }
+  return {
+    title: '医技端',
+    subtitle: '检查检验任务、采样执行、AI 初报、影像分析、复核与最终结果',
+    taskTitle: '检查/检验任务列表',
+    executionTitle: '接收、采样、开始与完成',
+    aiTitle: 'AI 初步报告与复核',
+    finalTitle: '最终结果录入',
+    finalPlaceholder: '录入最终检查/检验结果',
+    reportPlaceholder: '录入或修改 AI 初步报告内容',
+    commentPlaceholder: '录入检查/检验医生复核意见',
+    showImage: medicalTech.isExamination,
+    segmentedDisabled: false,
+  }
+})
+
+const flowSteps = computed(() => {
+  const steps = [
+    { label: '任务接收', value: medicalTech.taskId ? `taskId ${medicalTech.taskId}` : '待加载', icon: Select },
+    { label: medicalTech.taskType === 'LAB_TEST' ? '采样化验' : '检查执行', value: medicalTech.taskStatus, icon: Histogram },
+    { label: 'AI 初报', value: medicalTech.aiReportId ? `reportId ${medicalTech.aiReportId}` : '待生成', icon: MagicStick },
+  ]
+  if (roleCopy.value.showImage) {
+    steps.push({ label: '影像分析', value: medicalTech.imageAnalysisId ? `analysisId ${medicalTech.imageAnalysisId}` : '待生成', icon: Picture })
+  }
+  steps.push({ label: '最终报告', value: medicalTech.finalResultId ? `finalResultId ${medicalTech.finalResultId}` : '待确认', icon: Files })
+  return steps
+})
 
 onMounted(() => {
   if (!medicalTech.tasks.length) {
-    void medicalTech.load('EXAMINATION')
+    void medicalTech.loadForRole(auth.activeRole)
   }
+})
+
+watch(() => auth.activeRole, (role) => {
+  void medicalTech.loadForRole(role)
 })
 
 async function logout() {
@@ -46,8 +101,8 @@ async function logout() {
       <div class="role-title">
         <span class="role-icon"><el-icon><DataAnalysis /></el-icon></span>
         <div>
-          <h1>医技端</h1>
-          <p>检查检验任务、采样执行、AI 初报、影像分析、复核与最终结果</p>
+          <h1>{{ roleCopy.title }}</h1>
+          <p>{{ roleCopy.subtitle }}</p>
         </div>
       </div>
       <div class="topbar-actions">
@@ -72,10 +127,11 @@ async function logout() {
           <div class="panel-head">
             <div>
               <span class="section-kicker">Task Board</span>
-              <h2>检查/检验任务列表</h2>
+              <h2>{{ roleCopy.taskTitle }}</h2>
             </div>
             <el-segmented
               v-model="medicalTech.taskType"
+              :disabled="roleCopy.segmentedDisabled"
               :options="[{ label: '检查', value: 'EXAMINATION' }, { label: '检验', value: 'LAB_TEST' }]"
               @change="(value: string | number) => medicalTech.load(value as 'EXAMINATION' | 'LAB_TEST')"
             />
@@ -95,7 +151,7 @@ async function logout() {
           <div class="panel-head">
             <div>
               <span class="section-kicker">Execution</span>
-              <h2>接收、采样、开始与完成</h2>
+              <h2>{{ roleCopy.executionTitle }}</h2>
             </div>
             <el-button
               data-testid="medical-tech-lifecycle"
@@ -123,7 +179,7 @@ async function logout() {
           <div class="panel-head">
             <div>
               <span class="section-kicker">AI Report</span>
-              <h2>AI 初步报告与复核</h2>
+              <h2>{{ roleCopy.aiTitle }}</h2>
             </div>
             <el-button
               data-testid="medical-tech-ai-review"
@@ -147,16 +203,16 @@ async function logout() {
                 v-model="medicalTech.aiReportDraft"
                 type="textarea"
                 :autosize="{ minRows: 3, maxRows: 6 }"
-                placeholder="录入或修改 AI 初步报告内容"
+                :placeholder="roleCopy.reportPlaceholder"
               />
             </el-form-item>
             <el-form-item label="复核意见">
-              <el-input v-model="medicalTech.aiReportReviewComment" placeholder="录入检查/检验医生复核意见" />
+              <el-input v-model="medicalTech.aiReportReviewComment" :placeholder="roleCopy.commentPlaceholder" />
             </el-form-item>
           </el-form>
         </section>
 
-        <section class="workflow-panel compact-panel">
+        <section v-if="roleCopy.showImage" class="workflow-panel compact-panel">
           <div class="panel-head">
             <div>
               <span class="section-kicker">Image AI</span>
@@ -210,7 +266,7 @@ async function logout() {
           <div class="panel-head">
             <div>
               <span class="section-kicker">Final Result</span>
-              <h2>最终结果录入</h2>
+              <h2>{{ roleCopy.finalTitle }}</h2>
             </div>
             <el-button
               data-testid="medical-tech-final-result"
@@ -234,7 +290,7 @@ async function logout() {
                 v-model="medicalTech.finalResultDraft"
                 type="textarea"
                 :autosize="{ minRows: 4, maxRows: 7 }"
-                placeholder="录入最终检查/检验结果"
+                :placeholder="roleCopy.finalPlaceholder"
               />
             </el-form-item>
             <el-form-item label="终报结论">

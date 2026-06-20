@@ -7,7 +7,17 @@ interface AuthState {
   restored: boolean
 }
 
-const DEFAULT_ROLES: RoleCode[] = ['PATIENT', 'DOCTOR', 'MEDICAL_TECH', 'TREATMENT', 'PHARMACY', 'CASHIER', 'ADMIN']
+const DEFAULT_ROLES: RoleCode[] = [
+  'PATIENT',
+  'DOCTOR',
+  'EXAM_DOCTOR',
+  'LAB_DOCTOR',
+  'MEDICAL_TECH',
+  'TREATMENT',
+  'PHARMACY',
+  'CASHIER',
+  'ADMIN',
+]
 
 function stringify(value?: string | number) {
   return value === undefined || value === null ? undefined : String(value)

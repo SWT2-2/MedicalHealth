@@ -3,7 +3,9 @@ import type { LoginResponse, NotificationItem, RoleCode, WorkItem } from './type
 export const roleOptions: Array<{ code: RoleCode; label: string; account: string }> = [
   { code: 'PATIENT', label: '患者端', account: 'patient_demo' },
   { code: 'DOCTOR', label: '医生端', account: 'doctor_demo' },
-  { code: 'MEDICAL_TECH', label: '医技端', account: 'tech_demo' },
+  { code: 'EXAM_DOCTOR', label: '检查医生端', account: 'exam_doctor_demo' },
+  { code: 'LAB_DOCTOR', label: '检验医生端', account: 'lab_doctor_demo' },
+  { code: 'MEDICAL_TECH', label: '医技管理端', account: 'tech_demo' },
   { code: 'TREATMENT', label: '处置端', account: 'treatment_demo' },
   { code: 'PHARMACY', label: '药房端', account: 'pharmacy_demo' },
   { code: 'CASHIER', label: '收费员端', account: 'cashier_demo' },
@@ -50,6 +52,14 @@ export const workItems: Record<RoleCode, WorkItem[]> = {
   MEDICAL_TECH: [
     { id: 'MT-3001', title: '胸部 CT 检查', patient: '陈晓', status: 'PAID_WAITING', priority: 'high', owner: '影像室', updatedAt: now, summary: '可生成影像 AI 分析并录入最终结果。' },
     { id: 'LAB-8820', title: '血常规检验', patient: '王琪', status: 'SAMPLE_COLLECTED', priority: 'normal', owner: '检验科', updatedAt: now, summary: 'AI 初步报告已生成，待复核。' },
+  ],
+  EXAM_DOCTOR: [
+    { id: 'MT-3001', title: '胸部 CT 检查', patient: '陈晓', status: 'PAID_WAITING', priority: 'high', owner: '影像室', updatedAt: now, summary: '检查医生复核影像 AI 分析并录入最终检查结果。' },
+    { id: 'MT-3002', title: '头部 CT 检查', patient: '周敏', status: 'IN_PROGRESS', priority: 'normal', owner: '影像室', updatedAt: now, summary: '已开始检查，待完成采集并生成初步检查报告。' },
+  ],
+  LAB_DOCTOR: [
+    { id: 'LAB-8820', title: '血常规检验', patient: '王琪', status: 'SAMPLE_COLLECTED', priority: 'normal', owner: '检验科', updatedAt: now, summary: '检验医生复核 AI 初步检验报告并录入最终检验结果。' },
+    { id: 'LAB-8821', title: 'C 反应蛋白检验', patient: '赵明', status: 'PAID_WAITING', priority: 'high', owner: '检验科', updatedAt: now, summary: '待采样后进入检验执行，不触发影像 AI 分析。' },
   ],
   TREATMENT: [
     { id: 'TRT-0901', title: '雾化处置', patient: '赵明', status: 'ACCEPTED', priority: 'normal', owner: '处置室 A', updatedAt: now, summary: '待开始执行并记录药品批号。' },

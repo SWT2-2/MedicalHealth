@@ -82,6 +82,22 @@ class AuthServiceApplicationTest {
         assertThat(seedSql).doesNotContain("PHARMACIST");
     }
 
+    @Test
+    void authSeedSeparatesExaminationAndLabDoctorRoleContracts() throws IOException {
+        String seedSql = resourceText("db/migration/V1_1_0__auth_seed_demo.sql");
+        String acceptanceSql = resourceText("db/migration/V1_3_0__auth_demo_acceptance_contract.sql");
+
+        assertThat(seedSql).contains("('EXAM_DOCTOR', '检查医生', '影像和医技检查角色'");
+        assertThat(seedSql).contains("('LAB_DOCTOR', '检验医生', '取样化验检验角色'");
+        assertThat(seedSql).contains("('EXAM_DOCTOR', 'menu.medical-tech'");
+        assertThat(seedSql).contains("('LAB_DOCTOR', 'menu.medical-tech'");
+        assertThat(seedSql).contains("'exam_doctor_demo'");
+        assertThat(seedSql).contains("'lab_doctor_demo'");
+        assertThat(seedSql).contains("SELECT id, 'EXAM_DOCTOR' FROM user_account WHERE account_id = 100005");
+        assertThat(seedSql).contains("SELECT id, 'LAB_DOCTOR' FROM user_account WHERE account_id = 100006");
+        assertThat(acceptanceSql).contains("'exam_doctor_demo'", "'lab_doctor_demo'");
+    }
+
     private StandardEnvironment loadApplicationYaml() throws IOException {
         StandardEnvironment environment = new StandardEnvironment();
         List<PropertySource<?>> propertySources = new YamlPropertySourceLoader()

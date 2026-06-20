@@ -1,10 +1,18 @@
 import { defineStore } from 'pinia'
 import { medicalTechJourneyApi } from '@/api/modules'
-import type { AiPreliminaryReport, FinalResult, ImageAiAnalysis, MedicalTechTask } from '@/api/types'
+import type { AiPreliminaryReport, FinalResult, ImageAiAnalysis, MedicalTechTask, RoleCode } from '@/api/types'
+
+type MedicalTechTaskKind = 'EXAMINATION' | 'LAB_TEST'
+
+function taskTypeForRole(role: RoleCode): MedicalTechTaskKind | undefined {
+  if (role === 'EXAM_DOCTOR') return 'EXAMINATION'
+  if (role === 'LAB_DOCTOR') return 'LAB_TEST'
+  return undefined
+}
 
 interface MedicalTechState {
   loading: boolean
-  taskType: 'EXAMINATION' | 'LAB_TEST'
+  taskType: MedicalTechTaskKind
   tasks: MedicalTechTask[]
   mine: MedicalTechTask[]
   selectedTask?: MedicalTechTask
@@ -36,6 +44,7 @@ export const useMedicalTechStore = defineStore('medicalTech', {
     finalConclusionDraft: '未见明显急性异常',
   }),
   getters: {
+    isExamination: (state) => state.taskType === 'EXAMINATION',
     taskId: (state) => state.selectedTask?.id,
     taskStatus: (state) => state.selectedTask?.status ?? '-',
     aiReportId: (state) => state.aiReport?.id,
@@ -59,17 +68,23 @@ export const useMedicalTechStore = defineStore('medicalTech', {
     finalResultId: (state) => state.finalResult?.id,
   },
   actions: {
-    async load(taskType: 'EXAMINATION' | 'LAB_TEST' = this.taskType) {
+    async load(taskType: MedicalTechTaskKind = this.taskType) {
       this.loading = true
       try {
         this.taskType = taskType
+        this.aiReport = undefined
+        this.imageAnalysis = undefined
+        this.finalResult = undefined
         this.tasks = await medicalTechJourneyApi.listByType(taskType)
-        this.mine = await medicalTechJourneyApi.listMine()
-        this.selectedTask = this.tasks[0] ?? this.mine[0]
+        this.mine = this.tasks
+        this.selectedTask = this.tasks[0]
         this.lastAction = 'load'
       } finally {
         this.loading = false
       }
+    },
+    async loadForRole(role: RoleCode) {
+      await this.load(taskTypeForRole(role) ?? this.taskType)
     },
     async runTaskLifecycle() {
       if (!this.selectedTask) {
@@ -100,14 +115,18 @@ export const useMedicalTechStore = defineStore('medicalTech', {
           modifiedReportContent: this.aiReportDraft.trim() || undefined,
           reviewComment: this.aiReportReviewComment.trim() || '已完成人工复核',
         })
-        this.imageAnalysis = await medicalTechJourneyApi.requestImageAnalysis(this.selectedTask.id)
-        this.imageAnalysis = await medicalTechJourneyApi.reviewImageAnalysis(this.imageAnalysis.id, {
-          action: this.imageFindingDraft.trim() || this.imageOverlayDraft.trim() ? 'MODIFY' : 'ADOPT',
-          modifiedFindingText: this.imageFindingDraft.trim() || undefined,
-          modifiedOverlayJson: this.imageOverlayDraft.trim() || undefined,
-          reviewComment: this.imageReviewComment.trim() || '已完成影像 AI 复核',
-          version: 0,
-        })
+        if (this.selectedTask.taskType === 'EXAMINATION') {
+          this.imageAnalysis = await medicalTechJourneyApi.requestImageAnalysis(this.selectedTask.id)
+          this.imageAnalysis = await medicalTechJourneyApi.reviewImageAnalysis(this.imageAnalysis.id, {
+            action: this.imageFindingDraft.trim() || this.imageOverlayDraft.trim() ? 'MODIFY' : 'ADOPT',
+            modifiedFindingText: this.imageFindingDraft.trim() || undefined,
+            modifiedOverlayJson: this.imageOverlayDraft.trim() || undefined,
+            reviewComment: this.imageReviewComment.trim() || '已完成影像 AI 复核',
+            version: 0,
+          })
+        } else {
+          this.imageAnalysis = undefined
+        }
         this.lastAction = 'ai-review'
       } finally {
         this.loading = false

@@ -3,6 +3,7 @@ package com.neusoft.cloudclinic.medicaltech.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -167,7 +168,7 @@ class MedicalTechApplicationServiceTest {
         });
         when(aiReportRepository.findById(201L)).thenReturn(Optional.of(report));
 
-        var created = service.createAiReport(101L,
+        var created = service.createAiReport(staffUser(), 101L,
                 new CreateAiPreliminaryReportRequest("AI 初步提示轻微炎症", "mock-ai"));
         var reviewed = service.reviewAiReport(staffUser(), 201L,
                 new ReviewAiReportRequest(true, null, null, "同意", null));
@@ -254,6 +255,29 @@ class MedicalTechApplicationServiceTest {
         assertThat(reviewed.findingText()).contains("医技复核后");
     }
 
+    @Test
+    void examinationAndLabRolesCannotOperateEachOthersTasks() {
+        MedicalTechTask examination = task(101L, MedicalTechTaskType.EXAMINATION, MedicalTechTaskStatus.CREATED);
+        MedicalTechTask lab = task(102L, MedicalTechTaskType.LAB_TEST, MedicalTechTaskStatus.CREATED);
+        when(taskRepository.findById(101L)).thenReturn(Optional.of(examination));
+        when(taskRepository.findById(102L)).thenReturn(Optional.of(lab));
+
+        assertThat(service.accept(examDoctor(), 101L).status()).isEqualTo(MedicalTechTaskStatus.ACCEPTED);
+        assertThatThrownBy(() -> service.accept(examDoctor(), 102L)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.collectSample(labDoctor(), 101L)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void labDoctorCannotRequestImageAnalysisForLabTask() {
+        MedicalTechTask lab = task(102L, MedicalTechTaskType.LAB_TEST, MedicalTechTaskStatus.COMPLETED);
+        when(taskRepository.findById(102L)).thenReturn(Optional.of(lab));
+
+        assertThatThrownBy(() -> service.requestImageAnalysis(labDoctor(), 102L,
+                new RequestAiReportRequest(false, java.util.Map.of())))
+                .isInstanceOf(BusinessException.class);
+        verify(aiSceneClient, never()).invoke(eq("IMAGE_ANALYSIS"), any(), any(), any(), any(), anyMap(), anyBoolean());
+    }
+
     private ApplyPaymentSucceededEventRequest payment(String businessType, Long chargeBillId,
             Long paymentRecordId, String itemName) {
         return new ApplyPaymentSucceededEventRequest("event-" + paymentRecordId, paymentRecordId, chargeBillId,
@@ -282,5 +306,15 @@ class MedicalTechApplicationServiceTest {
     private CurrentUserInfo staffUser() {
         return new CurrentUserInfo(2L, "MEDICAL_TECH", Set.of("MEDICAL_TECH"), null,
                 301L, 12L, 21L, "default", 1L, 1L);
+    }
+
+    private CurrentUserInfo examDoctor() {
+        return new CurrentUserInfo(3L, "EXAM_DOCTOR", Set.of("EXAM_DOCTOR"), null,
+                302L, 12L, 21L, "default", 1L, 1L);
+    }
+
+    private CurrentUserInfo labDoctor() {
+        return new CurrentUserInfo(4L, "LAB_DOCTOR", Set.of("LAB_DOCTOR"), null,
+                303L, 12L, 21L, "default", 1L, 1L);
     }
 }

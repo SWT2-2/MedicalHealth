@@ -124,8 +124,10 @@ public class MedicalTechApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public MedicalTechTaskResponse getTask(Long taskId) {
-        return toTaskResponse(requireTask(taskId));
+    public MedicalTechTaskResponse getTask(CurrentUserInfo currentUser, Long taskId) {
+        MedicalTechTask task = requireTask(taskId);
+        requireTaskRole(currentUser, task);
+        return toTaskResponse(task);
     }
 
     @Transactional(readOnly = true)
@@ -138,7 +140,8 @@ public class MedicalTechApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public List<MedicalTechTaskResponse> listByType(MedicalTechTaskType taskType) {
+    public List<MedicalTechTaskResponse> listByType(CurrentUserInfo currentUser, MedicalTechTaskType taskType) {
+        requireTaskTypeRole(currentUser, taskType);
         return taskRepository.findByTaskTypeOrderByCreatedAtDesc(taskType).stream()
                 .map(this::toTaskResponse).toList();
     }
@@ -146,6 +149,7 @@ public class MedicalTechApplicationService {
     @Transactional
     public MedicalTechTaskResponse collectSample(CurrentUserInfo currentUser, Long taskId) {
         MedicalTechTask task = requireTask(taskId);
+        requireTaskRole(currentUser, task);
         if (!task.requiresSample()) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "examination task does not require sample");
         }
@@ -159,6 +163,7 @@ public class MedicalTechApplicationService {
     @Transactional
     public MedicalTechTaskResponse accept(CurrentUserInfo currentUser, Long taskId) {
         MedicalTechTask task = requireTask(taskId);
+        requireTaskRole(currentUser, task);
         if (task.requiresSample()) {
             requireStatus(task, MedicalTechTaskStatus.SAMPLE_COLLECTED);
         } else {
@@ -173,6 +178,7 @@ public class MedicalTechApplicationService {
     @Transactional
     public MedicalTechTaskResponse start(CurrentUserInfo currentUser, Long taskId) {
         MedicalTechTask task = requireTask(taskId);
+        requireTaskRole(currentUser, task);
         requireStatus(task, MedicalTechTaskStatus.ACCEPTED);
         task.setStartedAt(LocalDateTime.now());
         task.setStartedByStaffId(staffId(currentUser));
@@ -183,6 +189,7 @@ public class MedicalTechApplicationService {
     @Transactional
     public MedicalTechTaskResponse complete(CurrentUserInfo currentUser, Long taskId, CompleteTaskRequest request) {
         MedicalTechTask task = requireTask(taskId);
+        requireTaskRole(currentUser, task);
         requireStatus(task, MedicalTechTaskStatus.IN_PROGRESS);
         task.setCompletedAt(LocalDateTime.now());
         task.setCompletedByStaffId(staffId(currentUser));
@@ -192,8 +199,10 @@ public class MedicalTechApplicationService {
     }
 
     @Transactional
-    public AiPreliminaryReportResponse createAiReport(Long taskId, CreateAiPreliminaryReportRequest request) {
-        requireTask(taskId);
+    public AiPreliminaryReportResponse createAiReport(CurrentUserInfo currentUser, Long taskId,
+            CreateAiPreliminaryReportRequest request) {
+        MedicalTechTask task = requireTask(taskId);
+        requireTaskRole(currentUser, task);
         AiPreliminaryReport report = new AiPreliminaryReport();
         report.setTaskId(taskId);
         report.setReportContent(request.reportContent());
@@ -207,6 +216,7 @@ public class MedicalTechApplicationService {
     public AiPreliminaryReportResponse requestAiReport(CurrentUserInfo currentUser, Long taskId,
             RequestAiReportRequest request) {
         MedicalTechTask task = requireTask(taskId);
+        requireTaskRole(currentUser, task);
         String scenario = task.getTaskType() == MedicalTechTaskType.EXAMINATION
                 ? "EXAMINATION_REPORT_ASSIST" : "LAB_REPORT_ASSIST";
         return saveAiGeneratedReport(task, scenario, currentUser, request);
@@ -216,6 +226,7 @@ public class MedicalTechApplicationService {
     public ImageAiAnalysisResponse requestImageAnalysis(CurrentUserInfo currentUser, Long taskId,
             RequestAiReportRequest request) {
         MedicalTechTask task = requireTask(taskId);
+        requireTaskRole(currentUser, task);
         if (task.getTaskType() != MedicalTechTaskType.EXAMINATION) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "image analysis is only available for examination tasks");
         }
@@ -227,6 +238,7 @@ public class MedicalTechApplicationService {
             ReviewAiReportRequest request) {
         AiPreliminaryReport report = aiReportRepository.findById(reportId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        requireTaskRole(currentUser, requireTask(report.getTaskId()));
         if (!isReviewable(report.getStatus())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }
@@ -253,6 +265,7 @@ public class MedicalTechApplicationService {
             ReviewAiAnalysisRequest request) {
         ImageAiAnalysisRecord analysis = imageAnalysisRepository.findById(analysisId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        requireTaskRole(currentUser, requireTask(analysis.getTaskId()));
         if (!isReviewable(analysis.getReviewStatus())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }
@@ -284,6 +297,7 @@ public class MedicalTechApplicationService {
     public FinalResultResponse confirmFinalResult(CurrentUserInfo currentUser, Long taskId,
             CreateFinalResultRequest request) {
         MedicalTechTask task = requireTask(taskId);
+        requireTaskRole(currentUser, task);
         requireStatus(task, MedicalTechTaskStatus.COMPLETED);
         if (finalResultRepository.findByTaskId(taskId).isPresent()) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
@@ -390,6 +404,27 @@ public class MedicalTechApplicationService {
 
     private Long staffId(CurrentUserInfo currentUser) {
         return currentUser == null ? null : currentUser.getStaffId();
+    }
+
+    private void requireTaskRole(CurrentUserInfo currentUser, MedicalTechTask task) {
+        requireTaskTypeRole(currentUser, task.getTaskType());
+    }
+
+    private void requireTaskTypeRole(CurrentUserInfo currentUser, MedicalTechTaskType taskType) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        String activeRole = currentUser.getActiveRole();
+        if ("MEDICAL_TECH".equals(activeRole)) {
+            return;
+        }
+        if (taskType == MedicalTechTaskType.EXAMINATION && "EXAM_DOCTOR".equals(activeRole)) {
+            return;
+        }
+        if (taskType == MedicalTechTaskType.LAB_TEST && "LAB_DOCTOR".equals(activeRole)) {
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "medical tech role cannot operate this task type");
     }
 
     private AiPreliminaryReportResponse saveAiGeneratedReport(MedicalTechTask task, String scenario,

@@ -2,6 +2,8 @@ export type RoleCode =
   | 'PATIENT'
   | 'DOCTOR'
   | 'MEDICAL_TECH'
+  | 'EXAM_DOCTOR'
+  | 'LAB_DOCTOR'
   | 'TREATMENT'
   | 'PHARMACY'
   | 'CASHIER'

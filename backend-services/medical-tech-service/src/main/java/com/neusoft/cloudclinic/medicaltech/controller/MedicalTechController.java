@@ -36,8 +36,9 @@ public class MedicalTechController {
     }
 
     @GetMapping("/tasks/{taskId}")
-    public Result<MedicalTechTaskResponse> getTask(@PathVariable Long taskId) {
-        return Result.success(medicalTechApplicationService.getTask(taskId));
+    public Result<MedicalTechTaskResponse> getTask(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long taskId) {
+        return Result.success(medicalTechApplicationService.getTask(currentUser, taskId));
     }
 
     @GetMapping("/tasks/mine")
@@ -46,8 +47,9 @@ public class MedicalTechController {
     }
 
     @GetMapping("/tasks")
-    public Result<List<MedicalTechTaskResponse>> listByType(@RequestParam MedicalTechTaskType taskType) {
-        return Result.success(medicalTechApplicationService.listByType(taskType));
+    public Result<List<MedicalTechTaskResponse>> listByType(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam MedicalTechTaskType taskType) {
+        return Result.success(medicalTechApplicationService.listByType(currentUser, taskType));
     }
 
     @PostMapping("/tasks/{taskId}/sample-collect")
@@ -75,9 +77,10 @@ public class MedicalTechController {
     }
 
     @PostMapping("/tasks/{taskId}/ai-preliminary-reports")
-    public Result<AiPreliminaryReportResponse> createAiReport(@PathVariable Long taskId,
+    public Result<AiPreliminaryReportResponse> createAiReport(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long taskId,
             @Valid @RequestBody CreateAiPreliminaryReportRequest request) {
-        return Result.success(medicalTechApplicationService.createAiReport(taskId, request));
+        return Result.success(medicalTechApplicationService.createAiReport(currentUser, taskId, request));
     }
 
     @PostMapping("/tasks/{taskId}/ai-preliminary-reports/generate")

@@ -18,7 +18,7 @@ const router = createRouter({
     { path: '/workspace', component: WorkspaceView, meta: { requiresAuth: true } },
     { path: '/patient', component: PatientPortalView, meta: { requiresAuth: true, roles: ['PATIENT'] } },
     { path: '/doctor', component: DoctorClinicView, meta: { requiresAuth: true, roles: ['DOCTOR'] } },
-    { path: '/medical-tech', component: MedicalTechView, meta: { requiresAuth: true, roles: ['MEDICAL_TECH'] } },
+    { path: '/medical-tech', component: MedicalTechView, meta: { requiresAuth: true, roles: ['MEDICAL_TECH', 'EXAM_DOCTOR', 'LAB_DOCTOR'] } },
     { path: '/treatment', component: TreatmentView, meta: { requiresAuth: true, roles: ['TREATMENT'] } },
     { path: '/pharmacy', component: PharmacyView, meta: { requiresAuth: true, roles: ['PHARMACY'] } },
     { path: '/cashier', component: CashierView, meta: { requiresAuth: true, roles: ['CASHIER'] } },
