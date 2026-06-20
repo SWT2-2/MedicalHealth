@@ -35,13 +35,15 @@ public class PharmacyController {
     }
 
     @GetMapping({"/dispense-orders", "/queue"})
-    public Result<List<DispenseOrderResponse>> queue(@RequestParam(required = false) DispenseStatus status) {
-        return Result.success(pharmacyApplicationService.queue(status));
+    public Result<List<DispenseOrderResponse>> queue(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam(required = false) DispenseStatus status) {
+        return Result.success(pharmacyApplicationService.queue(currentUser, status));
     }
 
     @GetMapping("/dispense-orders/{orderId}")
-    public Result<DispenseOrderResponse> getOrder(@PathVariable Long orderId) {
-        return Result.success(pharmacyApplicationService.getOrder(orderId));
+    public Result<DispenseOrderResponse> getOrder(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long orderId) {
+        return Result.success(pharmacyApplicationService.getOrder(currentUser, orderId));
     }
 
     @GetMapping("/dispense-orders/mine")
@@ -50,24 +52,28 @@ public class PharmacyController {
     }
 
     @GetMapping("/inventory")
-    public Result<List<PharmacyInventoryResponse>> inventory(@RequestParam(required = false) String status) {
-        return Result.success(pharmacyApplicationService.inventory(status));
+    public Result<List<PharmacyInventoryResponse>> inventory(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam(required = false) String status) {
+        return Result.success(pharmacyApplicationService.inventory(currentUser, status));
     }
 
     @PostMapping("/inventory")
-    public Result<PharmacyInventoryResponse> createInventory(@Valid @RequestBody PharmacyInventoryRequest request) {
-        return Result.success(pharmacyApplicationService.createInventory(request));
+    public Result<PharmacyInventoryResponse> createInventory(@CurrentUser CurrentUserInfo currentUser,
+            @Valid @RequestBody PharmacyInventoryRequest request) {
+        return Result.success(pharmacyApplicationService.createInventory(currentUser, request));
     }
 
     @PutMapping("/inventory/{inventoryId}")
-    public Result<PharmacyInventoryResponse> updateInventory(@PathVariable Long inventoryId,
+    public Result<PharmacyInventoryResponse> updateInventory(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long inventoryId,
             @Valid @RequestBody PharmacyInventoryRequest request) {
-        return Result.success(pharmacyApplicationService.updateInventory(inventoryId, request));
+        return Result.success(pharmacyApplicationService.updateInventory(currentUser, inventoryId, request));
     }
 
     @PostMapping("/inventory/{inventoryId}/disable")
-    public Result<PharmacyInventoryResponse> disableInventory(@PathVariable Long inventoryId) {
-        return Result.success(pharmacyApplicationService.disableInventory(inventoryId));
+    public Result<PharmacyInventoryResponse> disableInventory(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long inventoryId) {
+        return Result.success(pharmacyApplicationService.disableInventory(currentUser, inventoryId));
     }
 
     @PostMapping("/dispense-orders/{orderId}/prepare")
@@ -89,8 +95,9 @@ public class PharmacyController {
     }
 
     @GetMapping("/dispense-orders/{orderId}/returns")
-    public Result<List<PharmacyReturnResponse>> listReturns(@PathVariable Long orderId) {
-        return Result.success(pharmacyApplicationService.listReturns(orderId));
+    public Result<List<PharmacyReturnResponse>> listReturns(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long orderId) {
+        return Result.success(pharmacyApplicationService.listReturns(currentUser, orderId));
     }
 
     @PostMapping("/returns/{returnId}/complete")

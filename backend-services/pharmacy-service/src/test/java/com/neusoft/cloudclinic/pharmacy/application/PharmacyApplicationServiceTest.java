@@ -100,8 +100,8 @@ class PharmacyApplicationServiceTest {
         when(orderRepository.findByStatusOrderByCreatedAtAsc(DispenseStatus.PREPARED))
                 .thenReturn(List.of(order(502L, DispenseStatus.PREPARED)));
 
-        assertThat(service.queue(null)).extracting("status").containsExactly(DispenseStatus.WAITING);
-        assertThat(service.queue(DispenseStatus.PREPARED)).extracting("id").containsExactly(502L);
+        assertThat(service.queue(staffUser(), null)).extracting("status").containsExactly(DispenseStatus.WAITING);
+        assertThat(service.queue(staffUser(), DispenseStatus.PREPARED)).extracting("id").containsExactly(502L);
     }
 
     @Test
@@ -148,6 +148,23 @@ class PharmacyApplicationServiceTest {
     @Test
     void listMineRequiresPatientIdentity() {
         assertThatThrownBy(() -> service.listMine(null)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void patientCannotAccessOrOperatePharmacyWorkspace() {
+        assertThatThrownBy(() -> service.queue(patientUser(), null)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.getOrder(patientUser(), 501L)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.inventory(patientUser(), "ACTIVE")).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.prepare(501L, patientUser(), new PrepareDispenseRequest(null)))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.complete(501L, patientUser(), new CompleteDispenseRequest(null)))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.requestReturn(501L, patientUser(),
+                new RequestPharmacyReturnRequest("患者退药"))).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.listReturns(patientUser(), 501L)).isInstanceOf(BusinessException.class);
+
+        verify(orderRepository, never()).findById(501L);
+        verify(inventoryRepository, never()).findByStatusOrderByDrugNameAsc("ACTIVE");
     }
 
     @Test
@@ -245,6 +262,11 @@ class PharmacyApplicationServiceTest {
     private CurrentUserInfo staffUser() {
         return new CurrentUserInfo(2L, "PHARMACY", Set.of("PHARMACY"), null,
                 401L, 12L, 21L, "default", 1L, 1L);
+    }
+
+    private CurrentUserInfo patientUser() {
+        return new CurrentUserInfo(3L, "PATIENT", Set.of("PATIENT"), 1001L,
+                null, null, null, "default", 1L, 1L);
     }
 
     private PharmacyReturnRecord returnRecord(Long id, Long orderId, PharmacyReturnStatus status) {

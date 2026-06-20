@@ -118,7 +118,8 @@ public class PharmacyApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public List<DispenseOrderResponse> queue(DispenseStatus status) {
+    public List<DispenseOrderResponse> queue(CurrentUserInfo currentUser, DispenseStatus status) {
+        requirePharmacyOperator(currentUser);
         List<DispenseOrder> orders = status == null
                 ? dispenseOrderRepository.findByStatusInOrderByCreatedAtAsc(ACTIVE_QUEUE_STATUSES)
                 : dispenseOrderRepository.findByStatusOrderByCreatedAtAsc(status);
@@ -126,7 +127,8 @@ public class PharmacyApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public DispenseOrderResponse getOrder(Long orderId) {
+    public DispenseOrderResponse getOrder(CurrentUserInfo currentUser, Long orderId) {
+        requirePharmacyOperator(currentUser);
         DispenseOrder order = requireOrder(orderId);
         return toResponse(order, items(order.getId()));
     }
@@ -142,7 +144,8 @@ public class PharmacyApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public List<PharmacyInventoryResponse> inventory(String status) {
+    public List<PharmacyInventoryResponse> inventory(CurrentUserInfo currentUser, String status) {
+        requirePharmacyOperator(currentUser);
         List<PharmacyInventoryItem> items = status == null || status.isBlank()
                 ? inventoryRepository.findAll()
                 : inventoryRepository.findByStatusOrderByDrugNameAsc(status);
@@ -150,14 +153,17 @@ public class PharmacyApplicationService {
     }
 
     @Transactional
-    public PharmacyInventoryResponse createInventory(PharmacyInventoryRequest request) {
+    public PharmacyInventoryResponse createInventory(CurrentUserInfo currentUser, PharmacyInventoryRequest request) {
+        requirePharmacyOperator(currentUser);
         PharmacyInventoryItem item = new PharmacyInventoryItem();
         applyInventory(item, request);
         return toInventoryResponse(inventoryRepository.save(item));
     }
 
     @Transactional
-    public PharmacyInventoryResponse updateInventory(Long inventoryId, PharmacyInventoryRequest request) {
+    public PharmacyInventoryResponse updateInventory(CurrentUserInfo currentUser, Long inventoryId,
+            PharmacyInventoryRequest request) {
+        requirePharmacyOperator(currentUser);
         PharmacyInventoryItem item = inventoryRepository.findById(inventoryId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         applyInventory(item, request);
@@ -165,7 +171,8 @@ public class PharmacyApplicationService {
     }
 
     @Transactional
-    public PharmacyInventoryResponse disableInventory(Long inventoryId) {
+    public PharmacyInventoryResponse disableInventory(CurrentUserInfo currentUser, Long inventoryId) {
+        requirePharmacyOperator(currentUser);
         PharmacyInventoryItem item = inventoryRepository.findById(inventoryId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         item.setStatus("DISABLED");
@@ -174,6 +181,7 @@ public class PharmacyApplicationService {
 
     @Transactional
     public DispenseOrderResponse prepare(Long orderId, CurrentUserInfo currentUser, PrepareDispenseRequest request) {
+        requirePharmacyOperator(currentUser);
         DispenseOrder order = requireOrder(orderId);
         List<DispenseItem> orderItems = items(orderId);
         if (order.getStatus() == DispenseStatus.WAITING) {
@@ -191,6 +199,7 @@ public class PharmacyApplicationService {
 
     @Transactional
     public DispenseOrderResponse complete(Long orderId, CurrentUserInfo currentUser, CompleteDispenseRequest request) {
+        requirePharmacyOperator(currentUser);
         DispenseOrder order = requireOrder(orderId);
         if (order.getStatus() != DispenseStatus.PREPARED) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "dispense order is not prepared");
@@ -235,6 +244,7 @@ public class PharmacyApplicationService {
     @Transactional
     public PharmacyReturnResponse requestReturn(Long orderId, CurrentUserInfo currentUser,
             RequestPharmacyReturnRequest request) {
+        requirePharmacyOperator(currentUser);
         DispenseOrder order = requireOrder(orderId);
         if (order.getStatus() != DispenseStatus.DISPENSED) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "only dispensed orders can be returned");
@@ -267,6 +277,7 @@ public class PharmacyApplicationService {
     @Transactional
     public PharmacyReturnResponse completeReturn(Long returnId, CurrentUserInfo currentUser,
             CompletePharmacyReturnRequest request) {
+        requirePharmacyOperator(currentUser);
         throw new BusinessException(ErrorCode.STATE_CONFLICT,
                 "pharmacy return completion is driven by billing refund terminal events");
     }
@@ -318,7 +329,8 @@ public class PharmacyApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public List<PharmacyReturnResponse> listReturns(Long orderId) {
+    public List<PharmacyReturnResponse> listReturns(CurrentUserInfo currentUser, Long orderId) {
+        requirePharmacyOperator(currentUser);
         requireOrder(orderId);
         return returnRecordRepository.findByDispenseOrderIdOrderByCreatedAtDesc(orderId).stream()
                 .map(this::toReturnResponse).toList();
@@ -406,6 +418,16 @@ public class PharmacyApplicationService {
 
     private Long staffId(CurrentUserInfo currentUser) {
         return currentUser == null ? null : currentUser.getStaffId();
+    }
+
+    private void requirePharmacyOperator(CurrentUserInfo currentUser) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        String role = currentUser.getActiveRole();
+        if (!"PHARMACY".equals(role) && !"ADMIN".equals(role)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only pharmacy staff can operate pharmacy tasks");
+        }
     }
 
     private String mergeRemarks(String existing, String next) {
