@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -80,13 +81,22 @@ class MedicalRecordApplicationServiceTest {
             return saved;
         });
 
-        var response = service.generateDraft(generateRequest(false));
+        var response = service.generateDraft(staffUser(), generateRequest(false));
 
         assertThat(response.id()).isEqualTo(101L);
         assertThat(response.status()).isEqualTo(MedicalRecordDraftStatus.READY);
         assertThat(response.aiRecordId()).isEqualTo("AIR701");
         assertThat(response.chiefComplaint()).isEqualTo("咳嗽三天");
         verify(draftRepository).save(any(MedicalRecordDraft.class));
+    }
+
+    @Test
+    void generateDraftRequiresDoctorOrAdminIdentity() {
+        assertThatThrownBy(() -> service.generateDraft(patientUser(), generateRequest(false)))
+                .isInstanceOf(BusinessException.class);
+
+        verify(aiSceneClient, never()).invoke(any(), any(), any(), any(), any(), any(), anyBoolean());
+        verify(draftRepository, never()).save(any());
     }
 
     @Test
@@ -174,6 +184,16 @@ class MedicalRecordApplicationServiceTest {
     }
 
     @Test
+    void saveConfirmedRequiresDoctorOrAdminIdentity() {
+        stubIdempotency();
+
+        assertThatThrownBy(() -> service.saveConfirmed(patientUser(), saveRequest(), "medical-record-save-patient"))
+                .isInstanceOf(BusinessException.class);
+
+        verify(recordRepository, never()).save(any());
+    }
+
+    @Test
     void compatibleListAndDetailUseSameFormalRecordModel() {
         MedicalRecord record = record(201L, MedicalRecordStatus.CONFIRMED);
         when(recordRepository.findByVisitCaseIdOrderByCreatedAtDesc(80001L)).thenReturn(List.of(record));
@@ -211,6 +231,17 @@ class MedicalRecordApplicationServiceTest {
     }
 
     @Test
+    void anonymousCannotListOrReadMedicalRecords() {
+        MedicalRecord record = record(201L, MedicalRecordStatus.CONFIRMED);
+        when(recordRepository.findById(201L)).thenReturn(Optional.of(record));
+
+        assertThatThrownBy(() -> service.list(null, null, 1001L, null))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.detail(null, 201L))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
     void patientCannotReadOtherPatientRecordDetail() {
         MedicalRecord record = record(201L, MedicalRecordStatus.CONFIRMED);
         record.setPatientId(1002L);
@@ -232,7 +263,7 @@ class MedicalRecordApplicationServiceTest {
             return saved;
         });
 
-        var checked = service.checkArchive(80001L,
+        var checked = service.checkArchive(staffUser(), 80001L,
                 new ArchiveChecklistRequest(false, true, false, true, false, true, true, true));
 
         assertThat(checked.blocking()).extracting("code")
@@ -247,11 +278,20 @@ class MedicalRecordApplicationServiceTest {
         when(archiveRepository.findByVisitCaseId(80001L)).thenReturn(Optional.empty());
         when(archiveRepository.save(any(CaseArchive.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        var checked = service.checkArchive(80001L,
+        var checked = service.checkArchive(staffUser(), 80001L,
                 new ArchiveChecklistRequest(true, false, true, true, true, false, false, false));
 
         assertThat(checked.blocking()).extracting("code")
                 .contains("UNPAID", "REFUND_IN_PROGRESS", "RESULT_NOT_COMPLETED", "DISPENSE_NOT_COMPLETED");
+    }
+
+    @Test
+    void archiveCheckRequiresDoctorOrAdminIdentity() {
+        assertThatThrownBy(() -> service.checkArchive(patientUser(), 80001L,
+                new ArchiveChecklistRequest(false, false, false, false, false, false, false, false)))
+                .isInstanceOf(BusinessException.class);
+
+        verify(archiveRepository, never()).save(any());
     }
 
     @Test

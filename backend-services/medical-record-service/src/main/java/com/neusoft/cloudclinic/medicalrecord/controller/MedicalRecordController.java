@@ -32,8 +32,9 @@ public class MedicalRecordController {
     }
 
     @PostMapping({"/api/medical-records/drafts/generate", "/api/medical-record/generate"})
-    public Result<MedicalRecordDraftResponse> generate(@Valid @RequestBody GenerateMedicalRecordRequest request) {
-        return Result.success(medicalRecordApplicationService.generateDraft(request));
+    public Result<MedicalRecordDraftResponse> generate(@CurrentUser CurrentUserInfo currentUser,
+            @Valid @RequestBody GenerateMedicalRecordRequest request) {
+        return Result.success(medicalRecordApplicationService.generateDraft(currentUser, request));
     }
 
     @PostMapping({"/api/medical-records", "/api/medical-record/save"})
@@ -64,9 +65,10 @@ public class MedicalRecordController {
     }
 
     @PostMapping("/api/case-archives/check")
-    public Result<CaseArchiveResponse> check(@RequestParam Long visitCaseId,
+    public Result<CaseArchiveResponse> check(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam Long visitCaseId,
             @RequestBody(required = false) ArchiveChecklistRequest checklist) {
-        return Result.success(medicalRecordApplicationService.checkArchive(visitCaseId, checklist));
+        return Result.success(medicalRecordApplicationService.checkArchive(currentUser, visitCaseId, checklist));
     }
 
     @PostMapping("/api/case-archives/archive")

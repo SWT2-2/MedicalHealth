@@ -133,14 +133,14 @@ class MedicalRecordServiceApplicationTest {
         recordRepository.findByVisitCaseId(91001L).ifPresent(recordRepository::delete);
         MedicalRecord record = saveConfirmedRecord(91001L);
 
-        var missingFacts = medicalRecordApplicationService.checkArchive(91001L,
+        var missingFacts = medicalRecordApplicationService.checkArchive(staffUser(), 91001L,
                 new ArchiveChecklistRequest(true, false, true, true, true, false, false, false));
         assertThat(missingFacts.blocking()).extracting("code")
                 .contains("UNPAID", "REFUND_IN_PROGRESS", "RESULT_NOT_COMPLETED", "DISPENSE_NOT_COMPLETED");
 
         medicalRecordApplicationService.updateArchiveReadiness(new UpdateArchiveReadinessRequest(
                 91001L, true, false, true, true, true, Map.of("paymentEvent", "evt-payment-91001")));
-        var ready = medicalRecordApplicationService.checkArchive(91001L,
+        var ready = medicalRecordApplicationService.checkArchive(staffUser(), 91001L,
                 new ArchiveChecklistRequest(false, true, false, false, false, true, true, true));
         assertThat(ready.blocking()).isEmpty();
         assertThat(ready.warnings()).extracting("code")

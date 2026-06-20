@@ -79,7 +79,8 @@ public class MedicalRecordApplicationService {
     }
 
     @Transactional
-    public MedicalRecordDraftResponse generateDraft(GenerateMedicalRecordRequest request) {
+    public MedicalRecordDraftResponse generateDraft(CurrentUserInfo currentUser, GenerateMedicalRecordRequest request) {
+        Long doctorStaffId = requireMedicalRecordWriteAccess(currentUser, request.doctorStaffId());
         MedicalRecordDraft draft = draftRepository.findTopByVisitCaseIdOrderByIdDesc(request.visitCaseId())
                 .orElseGet(MedicalRecordDraft::new);
         if (draft.getId() == null) {
@@ -87,10 +88,10 @@ public class MedicalRecordApplicationService {
         }
         draft.setVisitCaseId(request.visitCaseId());
         draft.setPatientId(request.patientId());
-        draft.setDoctorStaffId(request.doctorStaffId());
+        draft.setDoctorStaffId(doctorStaffId);
         draft.setDepartmentId(request.departmentId());
         var aiResponse = aiSceneClient.invoke(MEDICAL_RECORD_DRAFT_SCENE, "VISIT", String.valueOf(request.visitCaseId()),
-                request.patientId(), request.doctorStaffId(), medicalRecordInput(request), false);
+                request.patientId(), doctorStaffId, medicalRecordInput(request), false);
         draft.setAiRecordId(aiResponse.aiRecordNo() == null ? String.valueOf(aiResponse.aiRecordId()) : aiResponse.aiRecordNo());
         draft.setAiStreamSessionId(request.aiStreamSessionId());
         draft.setSourceSnapshot(writeMap(Map.of(
@@ -214,6 +215,7 @@ public class MedicalRecordApplicationService {
     }
 
     private MedicalRecordResponse doSaveConfirmed(CurrentUserInfo currentUser, SaveMedicalRecordRequest request) {
+        Long doctorStaffId = requireMedicalRecordWriteAccess(currentUser, request.doctorStaffId());
         recordRepository.findByVisitCaseId(request.visitCaseId()).ifPresent(existing -> {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "medical record already confirmed");
         });
@@ -224,10 +226,10 @@ public class MedicalRecordApplicationService {
         record.setVisitCaseId(request.visitCaseId());
         record.setPatientId(request.patientId());
         record.setPatientName(trim(request.patientName()));
-        record.setDoctorStaffId(request.doctorStaffId());
+        record.setDoctorStaffId(doctorStaffId);
         record.setDepartmentId(request.departmentId());
         record.setStatus(MedicalRecordStatus.CONFIRMED);
-        record.setConfirmedByStaffId(staffId(currentUser, request.doctorStaffId()));
+        record.setConfirmedByStaffId(doctorStaffId);
         record.setConfirmedAt(LocalDateTime.now());
         copyContent(request.content(), record);
         recordRepository.save(record);
@@ -247,8 +249,10 @@ public class MedicalRecordApplicationService {
             String patientKeyword) {
         if (visitCaseId != null) {
             return recordRepository.findByVisitCaseIdOrderByCreatedAtDesc(visitCaseId).stream()
+                    .peek(record -> requireRecordAccess(currentUser, record))
                     .map(this::toRecordResponse).toList();
         }
+        requireRecordListAccess(currentUser, patientKeyword);
         Long effectivePatientId = effectivePatientId(currentUser, patientId, patientKeyword);
         if (effectivePatientId == null) {
             String keyword = trim(patientKeyword);
@@ -282,14 +286,28 @@ public class MedicalRecordApplicationService {
     }
 
     private void requireRecordAccess(CurrentUserInfo currentUser, MedicalRecord record) {
-        Long tokenPatientId = currentUser == null ? null : currentUser.getPatientId();
-        if (tokenPatientId != null && !tokenPatientId.equals(record.getPatientId())) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "patient can only query own medical records");
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
         }
+        if ("ADMIN".equals(currentUser.getActiveRole()) || "DOCTOR".equals(currentUser.getActiveRole())) {
+            return;
+        }
+        if ("PATIENT".equals(currentUser.getActiveRole())
+                && currentUser.getPatientId() != null
+                && currentUser.getPatientId().equals(record.getPatientId())) {
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "patient can only query own medical records");
     }
 
     @Transactional
-    public CaseArchiveResponse checkArchive(Long visitCaseId, ArchiveChecklistRequest checklist) {
+    public CaseArchiveResponse checkArchive(CurrentUserInfo currentUser, Long visitCaseId,
+            ArchiveChecklistRequest checklist) {
+        requireDoctorOrAdmin(currentUser);
+        return doCheckArchive(visitCaseId, checklist);
+    }
+
+    private CaseArchiveResponse doCheckArchive(Long visitCaseId, ArchiveChecklistRequest checklist) {
         MedicalRecord record = recordRepository.findByVisitCaseId(visitCaseId).orElse(null);
         CaseArchiveReadiness readiness = readinessRepository.findByVisitCaseId(visitCaseId).orElse(null);
         List<ArchiveIssueResponse> blocking = blockingIssues(record, readiness);
@@ -311,6 +329,7 @@ public class MedicalRecordApplicationService {
 
     @Transactional
     public CaseArchiveResponse archive(CurrentUserInfo currentUser, ArchiveCaseRequest request, String idempotencyKey) {
+        requireDoctorOrAdmin(currentUser);
         return idempotencyService.execute(idempotencyKey, "CASE_ARCHIVE",
                 "visit:" + request.visitCaseId() + ":operator:" + idempotencyPrincipal(currentUser),
                 new ArchiveIdempotencyRequest(idempotencyPrincipal(currentUser), request), CaseArchiveResponse.class,
@@ -318,15 +337,16 @@ public class MedicalRecordApplicationService {
     }
 
     private CaseArchiveResponse doArchive(CurrentUserInfo currentUser, ArchiveCaseRequest request) {
-        CaseArchiveResponse checked = checkArchive(request.visitCaseId(), request.checklist());
+        CaseArchiveResponse checked = doCheckArchive(request.visitCaseId(), request.checklist());
         if (!checked.blocking().isEmpty()) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "case archive has blocking issues");
         }
         CaseArchive archive = archiveRepository.findByVisitCaseId(request.visitCaseId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         MedicalRecord record = requireRecordByVisit(request.visitCaseId());
+        requireMedicalRecordWriteAccess(currentUser, record.getDoctorStaffId());
         archive.setStatus(CaseArchiveStatus.ARCHIVED);
-        archive.setArchivedByStaffId(staffId(currentUser, record.getDoctorStaffId()));
+        archive.setArchivedByStaffId(record.getDoctorStaffId());
         archive.setArchivedAt(LocalDateTime.now());
         record.setStatus(MedicalRecordStatus.ARCHIVED);
         publishCaseArchived(archive, record);
@@ -415,6 +435,47 @@ public class MedicalRecordApplicationService {
             return patientId;
         }
         return numericKeyword(patientKeyword);
+    }
+
+    private void requireRecordListAccess(CurrentUserInfo currentUser, String patientKeyword) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if ("ADMIN".equals(currentUser.getActiveRole()) || "DOCTOR".equals(currentUser.getActiveRole())) {
+            return;
+        }
+        if ("PATIENT".equals(currentUser.getActiveRole()) && currentUser.getPatientId() != null) {
+            String keyword = trim(patientKeyword);
+            if (keyword == null || keyword.chars().allMatch(Character::isDigit)) {
+                return;
+            }
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "only doctors can query patient medical record histories");
+    }
+
+    private Long requireMedicalRecordWriteAccess(CurrentUserInfo currentUser, Long requestedDoctorStaffId) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if ("ADMIN".equals(currentUser.getActiveRole())) {
+            return requestedDoctorStaffId;
+        }
+        if ("DOCTOR".equals(currentUser.getActiveRole()) && currentUser.getStaffId() != null) {
+            if (requestedDoctorStaffId != null && !currentUser.getStaffId().equals(requestedDoctorStaffId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "doctor can only confirm own medical records");
+            }
+            return currentUser.getStaffId();
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "only doctors can maintain medical records");
+    }
+
+    private void requireDoctorOrAdmin(CurrentUserInfo currentUser) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if (!"DOCTOR".equals(currentUser.getActiveRole()) && !"ADMIN".equals(currentUser.getActiveRole())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only doctors can archive cases");
+        }
     }
 
     private Long numericKeyword(String keyword) {
