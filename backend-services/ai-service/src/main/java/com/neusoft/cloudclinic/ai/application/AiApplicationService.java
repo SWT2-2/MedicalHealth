@@ -13,11 +13,16 @@ import com.neusoft.cloudclinic.ai.domain.AiStreamStatus;
 import com.neusoft.cloudclinic.ai.domain.PromptTemplateDefinition;
 import com.neusoft.cloudclinic.ai.domain.PromptTemplateStatus;
 import com.neusoft.cloudclinic.ai.domain.PromptTemplateVersion;
+import com.neusoft.cloudclinic.ai.dto.AiRecordSummaryResponse;
 import com.neusoft.cloudclinic.ai.dto.AiSceneRequest;
 import com.neusoft.cloudclinic.ai.dto.AiSceneResponse;
+import com.neusoft.cloudclinic.ai.dto.AiStreamCancelRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamChunkRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamChunkResponse;
 import com.neusoft.cloudclinic.ai.dto.AiStreamCreateRequest;
+import com.neusoft.cloudclinic.ai.dto.AiStreamFinalResultResponse;
+import com.neusoft.cloudclinic.ai.dto.AiStreamFragmentsResponse;
+import com.neusoft.cloudclinic.ai.dto.AiStreamReadTokenRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamSessionResponse;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateCreateRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateDisableRequest;
@@ -34,8 +39,12 @@ import com.neusoft.cloudclinic.ai.repository.PromptTemplateVersionRepository;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -123,6 +132,23 @@ public class AiApplicationService {
     @Transactional(readOnly = true)
     public AiSceneResponse record(Long recordId) {
         return toSceneResponse(requireRecord(recordId));
+    }
+
+    @Transactional(readOnly = true)
+    public List<AiRecordSummaryResponse> records(AiScenario scenario, String businessType, String businessId,
+            int limit) {
+        int cappedLimit = limit <= 0 ? 20 : Math.min(limit, 100);
+        List<AiInteractionRecord> records;
+        if (businessType != null && !businessType.isBlank() && businessId != null && !businessId.isBlank()) {
+            records = recordRepository.findByBusinessTypeAndBusinessIdOrderByIdDesc(businessType, businessId);
+        } else if (scenario != null) {
+            records = recordRepository.findByScenarioOrderByIdDesc(scenario);
+        } else {
+            records = recordRepository.findAll().stream()
+                    .sorted((left, right) -> right.getId().compareTo(left.getId()))
+                    .toList();
+        }
+        return records.stream().limit(cappedLimit).map(this::toRecordSummaryResponse).toList();
     }
 
     @Transactional(readOnly = true)
@@ -320,6 +346,10 @@ public class AiApplicationService {
         session.setScenario(request.scenario());
         session.setStatus(AiStreamStatus.OPEN);
         session.setStreamAccessToken(UUID.randomUUID().toString().replace("-", ""));
+        session.setBusinessType(request.businessType());
+        session.setBusinessId(request.businessId());
+        session.setPatientId(request.patientId());
+        session.setOperatorStaffId(request.operatorStaffId());
         streamSessionRepository.save(session);
 
         return toStreamResponse(session);
@@ -349,6 +379,8 @@ public class AiApplicationService {
         fragment.setSequenceNo(existing.size() + 1);
         fragment.setContent(request.content());
         fragment.setFinalChunk(Boolean.TRUE.equals(request.finalChunk()));
+        fragment.setEventType(fragment.isFinalChunk() ? "final" : "chunk");
+        fragment.setChecksum(sha256(fragment.getSequenceNo() + ":" + fragment.getContent()));
         streamFragmentRepository.save(fragment);
 
         if (fragment.isFinalChunk()) {
@@ -363,6 +395,8 @@ public class AiApplicationService {
             record.setCompletedAt(LocalDateTime.now());
             Map<String, Object> finalResult = readMap(record.getResultJson());
             finalResult.put("streamFinal", finalText);
+            finalResult.put("finalVersion", 1);
+            finalResult.put("streamChecksum", sha256(finalText));
             record.setResultJson(write(finalResult));
             publishAiStreamCompleted(record, session, finalText, finalResult, traceId);
         }
@@ -372,6 +406,101 @@ public class AiApplicationService {
     @Transactional(readOnly = true)
     public AiStreamSessionResponse streamStatus(String sessionNo) {
         return toStreamResponse(requireSession(sessionNo));
+    }
+
+    @Transactional(readOnly = true)
+    public List<AiStreamChunkResponse> streamChunks(String sessionNo, Integer afterSequence) {
+        AiStreamSession session = requireSession(sessionNo);
+        int cursor = afterSequence == null ? 0 : Math.max(afterSequence, 0);
+        return streamFragmentRepository
+                .findByStreamSessionIdAndSequenceNoGreaterThanOrderBySequenceNoAsc(session.getId(), cursor)
+                .stream()
+                .map(this::toStreamChunkResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public AiStreamFragmentsResponse streamFragments(String sessionNo, Integer fromSequence, Integer toSequence) {
+        AiStreamSession session = requireSession(sessionNo);
+        int cursor = fromSequence == null ? 0 : Math.max(fromSequence - 1, 0);
+        List<AiStreamChunkResponse> fragments = streamFragmentRepository
+                .findByStreamSessionIdAndSequenceNoGreaterThanOrderBySequenceNoAsc(session.getId(), cursor)
+                .stream()
+                .filter(fragment -> toSequence == null || fragment.getSequenceNo() <= toSequence)
+                .map(this::toStreamChunkResponse)
+                .toList();
+        int nextSequence = fragments.stream().mapToInt(AiStreamChunkResponse::sequenceNo).max().orElse(cursor) + 1;
+        AiStreamStatus terminalStatus = session.getStatus() == AiStreamStatus.OPEN ? null : session.getStatus();
+        return new AiStreamFragmentsResponse(session.getId(), session.getSessionNo(), fragments, nextSequence,
+                false, terminalStatus);
+    }
+
+    @Transactional(readOnly = true)
+    public AiStreamFinalResultResponse streamFinalResult(String sessionNo) {
+        AiStreamSession session = requireSession(sessionNo);
+        AiInteractionRecord record = requireRecord(session.getAiRecordId());
+        if (session.getStatus() != AiStreamStatus.COMPLETED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "stream session has no final result");
+        }
+        Map<String, Object> result = readMap(record.getResultJson());
+        Integer finalVersion = result.get("finalVersion") instanceof Number number ? number.intValue() : 1;
+        return new AiStreamFinalResultResponse(record.getId(), record.getRecordNo(), session.getId(),
+                session.getSessionNo(), session.getScenario(), session.getStatus(), finalVersion,
+                session.getFinalResult(), result, sha256(session.getFinalResult()));
+    }
+
+    @Transactional
+    public AiStreamSessionResponse renewReadToken(String sessionNo, AiStreamReadTokenRequest request,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "AI_STREAM_READ_TOKEN", "stream:" + sessionNo + ":read-token",
+                Map.of("sessionNo", sessionNo, "request", request == null ? Map.of() : request),
+                AiStreamSessionResponse.class, () -> doRenewReadToken(sessionNo, request));
+    }
+
+    private AiStreamSessionResponse doRenewReadToken(String sessionNo, AiStreamReadTokenRequest request) {
+        AiStreamSession session = requireSession(sessionNo);
+        if (request != null) {
+            if (request.scenario() != null && request.scenario() != session.getScenario()) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT, "stream session scene mismatch");
+            }
+            if (request.businessType() != null && session.getBusinessType() != null
+                    && !request.businessType().equals(session.getBusinessType())) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT, "stream session business type mismatch");
+            }
+            if (request.businessId() != null && session.getBusinessId() != null
+                    && !request.businessId().equals(session.getBusinessId())) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT, "stream session business id mismatch");
+            }
+        }
+        session.setStreamAccessToken(UUID.randomUUID().toString().replace("-", ""));
+        return toStreamResponse(session);
+    }
+
+    @Transactional
+    public AiStreamSessionResponse cancelStreamSession(String sessionNo, AiStreamCancelRequest request,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "AI_STREAM_CANCEL", "stream:" + sessionNo + ":cancel",
+                Map.of("sessionNo", sessionNo, "reason", request == null ? "" : textOrDefault(request.reason(), "")),
+                AiStreamSessionResponse.class, () -> doCancelStreamSession(sessionNo, request));
+    }
+
+    private AiStreamSessionResponse doCancelStreamSession(String sessionNo, AiStreamCancelRequest request) {
+        AiStreamSession session = requireSession(sessionNo);
+        if (session.getStatus() == AiStreamStatus.COMPLETED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "completed stream cannot be cancelled");
+        }
+        if (session.getStatus() != AiStreamStatus.CANCELLED) {
+            session.setStatus(AiStreamStatus.CANCELLED);
+            session.setCancelledAt(LocalDateTime.now());
+            session.setFailureReason(textOrDefault(request == null ? null : request.reason(), "cancelled"));
+            AiInteractionRecord record = requireRecord(session.getAiRecordId());
+            record.setStatus(AiCallStatus.FAILED);
+            Map<String, Object> result = new LinkedHashMap<>(readMap(record.getResultJson()));
+            result.put("cancelled", true);
+            result.put("cancelReason", session.getFailureReason());
+            record.setResultJson(write(result));
+        }
+        return toStreamResponse(session);
     }
 
     private MockResult mockResult(AiScenario scenario, boolean degraded) {
@@ -433,7 +562,11 @@ public class AiApplicationService {
         }
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("provider", degraded ? "degraded-mock" : "stable-mock");
-        metadata.put("springAiBoundary", "ai-service");
+        metadata.put("springAiBoundary", Map.of(
+                "adapter", degraded ? "MockChatModelAdapter" : "MockStreamingAdapter",
+                "chatClient", "Spring AI ChatClient boundary",
+                "embeddingModel", "Spring AI EmbeddingModel boundary",
+                "vectorStore", "mock-vector-store"));
         return new MockResult(result, warnings, metadata);
     }
 
@@ -524,18 +657,39 @@ public class AiApplicationService {
                 readList(record.getWarningJson()), readMap(record.getMetadataJson()));
     }
 
+    private AiRecordSummaryResponse toRecordSummaryResponse(AiInteractionRecord record) {
+        return new AiRecordSummaryResponse(record.getId(), record.getRecordNo(), record.getScenario(),
+                record.getBusinessType(), record.getBusinessId(), record.getPromptVersion(), record.getMode(),
+                record.getStatus(), record.isRagHit(), record.getCompletedAt());
+    }
+
     private AiStreamSessionResponse toStreamResponse(AiStreamSession session) {
         List<AiStreamChunkResponse> chunks = streamFragmentRepository.findByStreamSessionIdOrderBySequenceNoAsc(session.getId())
                 .stream()
-                .map(fragment -> new AiStreamChunkResponse(fragment.getSequenceNo(), fragment.getContent(),
-                        fragment.isFinalChunk()))
+                .map(this::toStreamChunkResponse)
                 .toList();
         AiInteractionRecord record = requireRecord(session.getAiRecordId());
         String sseUrl = "/api/ai/stream-sessions/" + session.getSessionNo()
                 + "/events?streamAccessToken=" + session.getStreamAccessToken();
+        String streamStatusUrl = "/api/ai/stream-sessions/" + session.getSessionNo();
+        String finalResultUrl = "/api/ai/stream-sessions/" + session.getSessionNo() + "/final-result";
+        Map<String, Object> authClaims = new LinkedHashMap<>();
+        authClaims.put("sessionId", session.getSessionNo());
+        authClaims.put("ownerAccountId", session.getPatientId());
+        authClaims.put("scene", session.getScenario().name());
+        authClaims.put("businessObjectType", session.getBusinessType());
+        authClaims.put("businessObjectId", session.getBusinessId());
+        authClaims.put("scope", "ai.stream.read");
+        authClaims.put("expiresAt", LocalDateTime.now().plusMinutes(30).toString());
         return new AiStreamSessionResponse(record.getId(), record.getRecordNo(), session.getId(),
                 session.getSessionNo(), session.getStatus(), sseUrl, session.getStreamAccessToken(),
-                session.getFinalResult(), chunks);
+                streamStatusUrl, finalResultUrl, session.getFinalResult(), chunks.size() + 1,
+                session.getFailureReason(), authClaims, chunks);
+    }
+
+    private AiStreamChunkResponse toStreamChunkResponse(AiStreamFragment fragment) {
+        return new AiStreamChunkResponse(fragment.getSequenceNo(), fragment.getEventType(), fragment.getContent(),
+                fragment.isFinalChunk(), fragment.getChecksum());
     }
 
     private void publishAiStreamCompleted(AiInteractionRecord record, AiStreamSession session, String finalText,
@@ -557,6 +711,8 @@ public class AiApplicationService {
         payload.put("status", record.getStatus().name());
         payload.put("finalText", finalText);
         payload.put("finalResult", finalResult);
+        payload.put("finalVersion", finalResult.get("finalVersion"));
+        payload.put("checksum", finalResult.get("streamChecksum"));
         payload.put("ragHit", record.isRagHit());
         payload.put("ragSummary", record.getRagSummary());
         payload.put("warnings", readList(record.getWarningJson()));
@@ -581,6 +737,16 @@ public class AiApplicationService {
 
     private String nextNo(String prefix) {
         return prefix + UUID.randomUUID().toString().replace("-", "").substring(0, 29);
+    }
+
+    private String sha256(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest((value == null ? "" : value)
+                    .getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "checksum failed");
+        }
     }
 
     private String businessKey(AiSceneRequest request) {

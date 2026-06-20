@@ -33,6 +33,24 @@ public class AiStreamSession extends BaseEntity {
     @Column(name = "stream_access_token", nullable = false, length = 64)
     private String streamAccessToken;
 
+    @Column(name = "business_type", length = 64)
+    private String businessType;
+
+    @Column(name = "business_id", length = 64)
+    private String businessId;
+
+    @Column(name = "patient_id")
+    private Long patientId;
+
+    @Column(name = "operator_staff_id")
+    private Long operatorStaffId;
+
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
+    @Column(name = "failure_reason", length = 512)
+    private String failureReason;
+
     @Column(name = "final_result", columnDefinition = "TEXT")
     private String finalResult;
 
@@ -77,6 +95,54 @@ public class AiStreamSession extends BaseEntity {
 
     public void setStreamAccessToken(String streamAccessToken) {
         this.streamAccessToken = streamAccessToken;
+    }
+
+    public String getBusinessType() {
+        return businessType;
+    }
+
+    public void setBusinessType(String businessType) {
+        this.businessType = businessType;
+    }
+
+    public String getBusinessId() {
+        return businessId;
+    }
+
+    public void setBusinessId(String businessId) {
+        this.businessId = businessId;
+    }
+
+    public Long getPatientId() {
+        return patientId;
+    }
+
+    public void setPatientId(Long patientId) {
+        this.patientId = patientId;
+    }
+
+    public Long getOperatorStaffId() {
+        return operatorStaffId;
+    }
+
+    public void setOperatorStaffId(Long operatorStaffId) {
+        this.operatorStaffId = operatorStaffId;
+    }
+
+    public LocalDateTime getCancelledAt() {
+        return cancelledAt;
+    }
+
+    public void setCancelledAt(LocalDateTime cancelledAt) {
+        this.cancelledAt = cancelledAt;
+    }
+
+    public String getFailureReason() {
+        return failureReason;
+    }
+
+    public void setFailureReason(String failureReason) {
+        this.failureReason = failureReason;
     }
 
     public String getFinalResult() {

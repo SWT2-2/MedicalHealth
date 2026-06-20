@@ -26,6 +26,12 @@ public class AiStreamFragment extends BaseEntity {
     @Column(name = "final_chunk", nullable = false)
     private boolean finalChunk;
 
+    @Column(name = "event_type", nullable = false, length = 32)
+    private String eventType = "chunk";
+
+    @Column(name = "checksum", length = 64)
+    private String checksum;
+
     public Long getStreamSessionId() {
         return streamSessionId;
     }
@@ -56,5 +62,21 @@ public class AiStreamFragment extends BaseEntity {
 
     public void setFinalChunk(boolean finalChunk) {
         this.finalChunk = finalChunk;
+    }
+
+    public String getEventType() {
+        return eventType;
+    }
+
+    public void setEventType(String eventType) {
+        this.eventType = eventType;
+    }
+
+    public String getChecksum() {
+        return checksum;
+    }
+
+    public void setChecksum(String checksum) {
+        this.checksum = checksum;
     }
 }

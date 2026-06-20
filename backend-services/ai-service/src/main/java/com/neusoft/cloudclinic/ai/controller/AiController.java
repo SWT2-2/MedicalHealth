@@ -1,11 +1,18 @@
 package com.neusoft.cloudclinic.ai.controller;
 
 import com.neusoft.cloudclinic.ai.application.AiApplicationService;
+import com.neusoft.cloudclinic.ai.domain.AiScenario;
 import com.neusoft.cloudclinic.ai.domain.PromptTemplateStatus;
+import com.neusoft.cloudclinic.ai.dto.AiRecordSummaryResponse;
 import com.neusoft.cloudclinic.ai.dto.AiSceneRequest;
 import com.neusoft.cloudclinic.ai.dto.AiSceneResponse;
+import com.neusoft.cloudclinic.ai.dto.AiStreamCancelRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamChunkRequest;
+import com.neusoft.cloudclinic.ai.dto.AiStreamChunkResponse;
 import com.neusoft.cloudclinic.ai.dto.AiStreamCreateRequest;
+import com.neusoft.cloudclinic.ai.dto.AiStreamFinalResultResponse;
+import com.neusoft.cloudclinic.ai.dto.AiStreamFragmentsResponse;
+import com.neusoft.cloudclinic.ai.dto.AiStreamReadTokenRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamSessionResponse;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateCreateRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateDisableRequest;
@@ -49,6 +56,14 @@ public class AiController {
     @GetMapping("/records/{recordId}")
     public Result<AiSceneResponse> record(@PathVariable Long recordId) {
         return Result.success(aiApplicationService.record(recordId));
+    }
+
+    @GetMapping("/records")
+    public Result<List<AiRecordSummaryResponse>> records(@RequestParam(required = false) AiScenario scene,
+            @RequestParam(required = false) String businessObjectType,
+            @RequestParam(required = false) String businessObjectId,
+            @RequestParam(defaultValue = "20") int size) {
+        return Result.success(aiApplicationService.records(scene, businessObjectType, businessObjectId, size));
     }
 
     @GetMapping("/prompt-templates")
@@ -117,12 +132,46 @@ public class AiController {
         return Result.success(aiApplicationService.streamStatus(sessionNo));
     }
 
+    @GetMapping("/stream-sessions/{sessionNo}/chunks")
+    public Result<List<AiStreamChunkResponse>> streamChunks(@PathVariable String sessionNo,
+            @RequestParam(required = false) Integer afterSequence) {
+        return Result.success(aiApplicationService.streamChunks(sessionNo, afterSequence));
+    }
+
+    @GetMapping("/stream-sessions/{sessionNo}/fragments")
+    public Result<AiStreamFragmentsResponse> streamFragments(@PathVariable String sessionNo,
+            @RequestParam(required = false) Integer fromSequence,
+            @RequestParam(required = false) Integer toSequence,
+            @RequestParam(required = false, defaultValue = "true") Boolean includePayload) {
+        return Result.success(aiApplicationService.streamFragments(sessionNo, fromSequence, toSequence));
+    }
+
+    @GetMapping("/stream-sessions/{sessionNo}/final-result")
+    public Result<AiStreamFinalResultResponse> finalResult(@PathVariable String sessionNo) {
+        return Result.success(aiApplicationService.streamFinalResult(sessionNo));
+    }
+
+    @PostMapping("/stream-sessions/{sessionNo}/read-token")
+    public Result<AiStreamSessionResponse> readToken(@PathVariable String sessionNo,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestBody(required = false) AiStreamReadTokenRequest request) {
+        return Result.success(aiApplicationService.renewReadToken(sessionNo, request, idempotencyKey));
+    }
+
+    @PostMapping("/stream-sessions/{sessionNo}/cancel")
+    public Result<AiStreamSessionResponse> cancel(@PathVariable String sessionNo,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestBody(required = false) AiStreamCancelRequest request) {
+        return Result.success(aiApplicationService.cancelStreamSession(sessionNo, request, idempotencyKey));
+    }
+
     @GetMapping(path = "/stream-sessions/{sessionNo}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter events(@PathVariable String sessionNo) throws java.io.IOException {
         AiStreamSessionResponse status = aiApplicationService.streamStatus(sessionNo);
         SseEmitter emitter = new SseEmitter(30_000L);
         for (var chunk : status.chunks()) {
-            emitter.send(SseEmitter.event().name(chunk.finalChunk() ? "final" : "chunk").data(chunk.content()));
+            emitter.send(SseEmitter.event().id(String.valueOf(chunk.sequenceNo()))
+                    .name(chunk.finalChunk() ? "final" : chunk.eventType()).data(chunk.content()));
         }
         if (status.finalResult() != null) {
             emitter.send(SseEmitter.event().name("complete").data(status.finalResult()));

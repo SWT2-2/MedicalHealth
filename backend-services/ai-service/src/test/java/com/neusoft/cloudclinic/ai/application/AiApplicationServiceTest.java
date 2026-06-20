@@ -21,8 +21,10 @@ import com.neusoft.cloudclinic.ai.domain.PromptTemplateDefinition;
 import com.neusoft.cloudclinic.ai.domain.PromptTemplateStatus;
 import com.neusoft.cloudclinic.ai.domain.PromptTemplateVersion;
 import com.neusoft.cloudclinic.ai.dto.AiSceneRequest;
+import com.neusoft.cloudclinic.ai.dto.AiStreamCancelRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamChunkRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamCreateRequest;
+import com.neusoft.cloudclinic.ai.dto.AiStreamReadTokenRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateCreateRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplatePublishRequest;
 import com.neusoft.cloudclinic.ai.repository.AiInteractionRecordRepository;
@@ -147,7 +149,8 @@ class AiApplicationServiceTest {
     void streamSessionAppendsChunksAndWritesFinalBackToRecord() {
         stubRepositories();
         var created = service.createStreamSession(new AiStreamCreateRequest(AiScenario.MEDICAL_RECORD_DRAFT,
-                "VISIT", "9001", 1001L, 301L, Map.of("source", "visit snapshot")), "ai-stream-create-1");
+                "VISIT", "9001", 1001L, 301L, Map.of("source", "visit snapshot"),
+                null, null, null, null), "ai-stream-create-1");
 
         assertThat(created.status()).isEqualTo(AiStreamStatus.OPEN);
 
@@ -160,11 +163,46 @@ class AiApplicationServiceTest {
 
         assertThat(completed.status()).isEqualTo(AiStreamStatus.COMPLETED);
         assertThat(completed.finalResult()).isEqualTo("主诉：咳嗽。诊断待确认。");
+        assertThat(completed.finalResultUrl()).endsWith("/final-result");
+        assertThat(completed.streamAuthClaims()).containsEntry("businessObjectType", "VISIT");
+        assertThat(completed.chunks()).extracting("eventType").containsExactly("chunk", "final");
+        assertThat(service.streamChunks(created.streamSessionNo(), 1)).hasSize(1)
+                .first()
+                .extracting("finalChunk")
+                .isEqualTo(true);
+        var fragments = service.streamFragments(created.streamSessionNo(), 1, 2);
+        assertThat(fragments.fragments()).hasSize(2);
+        assertThat(fragments.terminalStatus()).isEqualTo(AiStreamStatus.COMPLETED);
+        assertThat(service.streamFinalResult(created.streamSessionNo()).finalVersion()).isEqualTo(1);
+        var renewed = service.renewReadToken(created.streamSessionNo(),
+                new AiStreamReadTokenRequest(AiScenario.MEDICAL_RECORD_DRAFT, "VISIT", "9001",
+                        "TOKEN_EXPIRED", 2),
+                "ai-stream-read-token-1");
+        assertThat(renewed.streamAccessToken()).isNotEqualTo(completed.streamAccessToken());
+        assertThat(renewed.streamStatusUrl()).endsWith(created.streamSessionNo());
+        assertThat(service.records(AiScenario.MEDICAL_RECORD_DRAFT, "VISIT", "9001", 10))
+                .extracting("aiRecordId")
+                .contains(completed.aiRecordId());
         assertThat(records.get(completed.aiRecordId()).getStatus()).isEqualTo(AiCallStatus.COMPLETED);
         verify(outboxEventPublisher).publish(eq("AiStreamCompletedEvent"), eq("AiStreamSession"),
                 eq(completed.streamSessionId()), eq(0L), eq("ai.stream.completed.v1"), eq("VISIT"),
                 eq("9001"), eq("301"), eq("trace-ai-stream-1"),
                 eq("ai-stream-completed:" + completed.streamSessionNo()), anyMap());
+    }
+
+    @Test
+    void streamSessionCanBeCancelledBeforeFinalChunk() {
+        stubRepositories();
+        var created = service.createStreamSession(new AiStreamCreateRequest(AiScenario.TRIAGE,
+                "VISIT", "cancel-1", 1001L, 301L, Map.of("source", "cancel"),
+                null, null, null, null), "ai-stream-cancel-create");
+
+        var cancelled = service.cancelStreamSession(created.streamSessionNo(),
+                new AiStreamCancelRequest("user closed panel", 0), "ai-stream-cancel-1");
+
+        assertThat(cancelled.status()).isEqualTo(AiStreamStatus.CANCELLED);
+        assertThat(cancelled.failureReason()).isEqualTo("user closed panel");
+        assertThat(records.get(cancelled.aiRecordId()).getStatus()).isEqualTo(AiCallStatus.FAILED);
     }
 
     private void stubRepositories() {
@@ -236,6 +274,16 @@ class AiApplicationServiceTest {
             return record;
         });
         when(recordRepository.findById(any(Long.class))).thenAnswer(invocation -> Optional.ofNullable(records.get(invocation.getArgument(0))));
+        when(recordRepository.findAll()).thenAnswer(invocation -> List.copyOf(records.values()));
+        when(recordRepository.findByScenarioOrderByIdDesc(any(AiScenario.class))).thenAnswer(invocation -> records
+                .values().stream()
+                .filter(record -> record.getScenario() == invocation.getArgument(0))
+                .toList());
+        when(recordRepository.findByBusinessTypeAndBusinessIdOrderByIdDesc(any(String.class), any(String.class)))
+                .thenAnswer(invocation -> records.values().stream()
+                        .filter(record -> invocation.getArgument(0).equals(record.getBusinessType())
+                                && invocation.getArgument(1).equals(record.getBusinessId()))
+                        .toList());
         when(knowledgeApplicationService.query(any(AiScenario.class), any(String.class), any(Integer.class)))
                 .thenReturn(new RagQueryResponse(AiScenario.TRIAGE, "咳嗽", false, List.of("RAG_MISSED"),
                         List.of(), Map.of("provider", "mock-vector-index")));
@@ -259,6 +307,11 @@ class AiApplicationServiceTest {
         });
         when(streamFragmentRepository.findByStreamSessionIdOrderBySequenceNoAsc(any(Long.class)))
                 .thenAnswer(invocation -> List.copyOf(fragments.getOrDefault(invocation.getArgument(0), List.of())));
+        when(streamFragmentRepository.findByStreamSessionIdAndSequenceNoGreaterThanOrderBySequenceNoAsc(
+                any(Long.class), any(Integer.class)))
+                .thenAnswer(invocation -> fragments.getOrDefault(invocation.getArgument(0), List.of()).stream()
+                        .filter(fragment -> fragment.getSequenceNo() > invocation.<Integer>getArgument(1))
+                        .toList());
     }
 
     @SuppressWarnings("unchecked")

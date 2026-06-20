@@ -64,7 +64,7 @@ class AiServiceApplicationTest {
         outboxEventRepository.deleteAll();
         var created = aiApplicationService.createStreamSession(new AiStreamCreateRequest(
                 AiScenario.MEDICAL_RECORD_DRAFT, "VISIT", "80001", 1001L, 301L,
-                Map.of("chiefComplaint", "咳嗽三天")), "ai-stream-create-event-test");
+                Map.of("chiefComplaint", "咳嗽三天"), null, null, null, null), "ai-stream-create-event-test");
 
         aiApplicationService.appendChunk(created.streamSessionNo(), new AiStreamChunkRequest("主诉：咳嗽三天。", false),
                 "ai-stream-fragment-event-test-1");
@@ -92,14 +92,19 @@ class AiServiceApplicationTest {
                 .containsEntry("patientId", 1001)
                 .containsEntry("operatorStaffId", 301)
                 .containsEntry("traceId", "trace-ai-stream-1")
+                .containsEntry("finalVersion", 1)
                 .containsEntry("finalText", "主诉：咳嗽三天。诊断：上呼吸道感染。");
+        assertThat(envelope.getPayload().get("checksum")).isNotNull();
+        assertThat(aiApplicationService.streamFinalResult(created.streamSessionNo()).finalText())
+                .isEqualTo("主诉：咳嗽三天。诊断：上呼吸道感染。");
     }
 
     @Test
     void streamSessionCreateIsIdempotentByKeyAndRequestHash() {
         idempotencyRecordRepository.deleteAll();
         AiStreamCreateRequest request = new AiStreamCreateRequest(AiScenario.TRIAGE,
-                "VISIT", "81001", 1001L, 301L, Map.of("chiefComplaint", "发热"));
+                "VISIT", "81001", 1001L, 301L, Map.of("chiefComplaint", "发热"),
+                null, null, null, null);
 
         var first = aiApplicationService.createStreamSession(request, "ai-stream-idem-1");
         var replay = aiApplicationService.createStreamSession(request, "ai-stream-idem-1");
@@ -112,7 +117,8 @@ class AiServiceApplicationTest {
                 .isEqualTo("AI_STREAM_CREATE");
 
         AiStreamCreateRequest conflicting = new AiStreamCreateRequest(AiScenario.TRIAGE,
-                "VISIT", "81002", 1001L, 301L, Map.of("chiefComplaint", "头痛"));
+                "VISIT", "81002", 1001L, 301L, Map.of("chiefComplaint", "头痛"),
+                null, null, null, null);
         assertThatThrownBy(() -> aiApplicationService.createStreamSession(conflicting, "ai-stream-idem-1"))
                 .isInstanceOf(BusinessException.class);
     }
