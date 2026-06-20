@@ -98,6 +98,23 @@ class AuthServiceApplicationTest {
         assertThat(acceptanceSql).contains("'exam_doctor_demo'", "'lab_doctor_demo'");
     }
 
+    @Test
+    void authSeedProvidesCashierAndTreatmentDemoLoginContracts() throws IOException {
+        String seedSql = resourceText("db/migration/V1_1_0__auth_seed_demo.sql");
+        String demoSql = resourceText("db/migration/V1_4_0__auth_cashier_treatment_demo_accounts.sql");
+
+        assertThat(seedSql).contains("('CASHIER', '收费员', '收费结算角色'");
+        assertThat(seedSql).contains("('TREATMENT', '处置', '治疗处置角色'");
+        assertThat(demoSql).contains("'CASHIER' AS role_code, 'menu.cashier' AS permission_code");
+        assertThat(demoSql).contains("UNION ALL SELECT 'TREATMENT', 'menu.treatment'");
+        assertThat(demoSql).contains("'cashier_demo'");
+        assertThat(demoSql).contains("'treatment_demo'");
+        assertThat(demoSql).contains("'ACTIVE', 'CASHIER'");
+        assertThat(demoSql).contains("'ACTIVE', 'TREATMENT'");
+        assertThat(demoSql).contains("SELECT id, 'CASHIER'");
+        assertThat(demoSql).contains("SELECT id, 'TREATMENT'");
+    }
+
     private StandardEnvironment loadApplicationYaml() throws IOException {
         StandardEnvironment environment = new StandardEnvironment();
         List<PropertySource<?>> propertySources = new YamlPropertySourceLoader()
