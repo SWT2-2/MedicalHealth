@@ -201,12 +201,12 @@ run_script() {
 
 run_remaining_stage() {
   local stage="$1"
-  STAGE="$stage" "$ROOT_DIR/scripts/remaining_api_acceptance.sh"
+  STAGE="$stage" bash "$ROOT_DIR/scripts/remaining_api_acceptance.sh"
 }
 
 run_staged_stage() {
   local stage="$1"
-  STAGE="$stage" "$ROOT_DIR/scripts/staged_acceptance.sh"
+  STAGE="$stage" bash "$ROOT_DIR/scripts/staged_acceptance.sh"
 }
 
 {
