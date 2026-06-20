@@ -5,6 +5,7 @@ import com.neusoft.cloudclinic.catalog.domain.MedicalItem;
 import com.neusoft.cloudclinic.catalog.domain.MedicineCatalog;
 import com.neusoft.cloudclinic.catalog.domain.PrescriptionTemplate;
 import com.neusoft.cloudclinic.catalog.domain.PrescriptionTemplateItem;
+import com.neusoft.cloudclinic.catalog.domain.TemplateScope;
 import com.neusoft.cloudclinic.catalog.dto.MedicalItemRequest;
 import com.neusoft.cloudclinic.catalog.dto.MedicalItemResponse;
 import com.neusoft.cloudclinic.catalog.dto.MedicineCatalogRequest;
@@ -95,7 +96,9 @@ public class CatalogMaintenanceService {
     }
 
     @Transactional
-    public PrescriptionTemplateDetailResponse createTemplate(PrescriptionTemplateRequest request) {
+    public PrescriptionTemplateDetailResponse createTemplate(PrescriptionTemplateRequest request,
+            CurrentUserInfo operator) {
+        requireTemplateMaintenanceAccess(operator, null, request);
         PrescriptionTemplate template = new PrescriptionTemplate();
         applyTemplate(template, request);
         templateRepository.save(template);
@@ -104,18 +107,21 @@ public class CatalogMaintenanceService {
     }
 
     @Transactional
-    public PrescriptionTemplateDetailResponse updateTemplate(Long templateId, PrescriptionTemplateRequest request) {
+    public PrescriptionTemplateDetailResponse updateTemplate(Long templateId, PrescriptionTemplateRequest request,
+            CurrentUserInfo operator) {
         PrescriptionTemplate template = templateRepository.findById(templateId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        requireTemplateMaintenanceAccess(operator, template, request);
         applyTemplate(template, request);
         replaceTemplateItems(template.getId(), request.items());
         return templateDetail(template);
     }
 
     @Transactional
-    public PrescriptionTemplateDetailResponse disableTemplate(Long templateId) {
+    public PrescriptionTemplateDetailResponse disableTemplate(Long templateId, CurrentUserInfo operator) {
         PrescriptionTemplate template = templateRepository.findById(templateId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        requireTemplateMaintenanceAccess(operator, template, null);
         template.setStatus(CatalogStatus.DISABLED);
         return templateDetail(template);
     }
@@ -153,6 +159,32 @@ public class CatalogMaintenanceService {
         template.setDoctorProfileId(request.doctorProfileId());
         template.setDescription(trim(request.description()));
         template.setStatus(request.status() == null ? CatalogStatus.ENABLED : request.status());
+    }
+
+    private void requireTemplateMaintenanceAccess(CurrentUserInfo operator, PrescriptionTemplate currentTemplate,
+            PrescriptionTemplateRequest request) {
+        if (operator == null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only doctors or administrators can maintain prescription templates");
+        }
+        if ("ADMIN".equals(operator.getActiveRole())) {
+            return;
+        }
+        if (!"DOCTOR".equals(operator.getActiveRole()) || operator.getProfileId() == null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only doctors or administrators can maintain prescription templates");
+        }
+        if (currentTemplate != null && !isOwnDoctorTemplate(operator, currentTemplate.getScope(),
+                currentTemplate.getDoctorProfileId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "doctors can only maintain their own prescription templates");
+        }
+        if (request != null && !isOwnDoctorTemplate(operator, request.scope(), request.doctorProfileId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "doctors can only maintain their own prescription templates");
+        }
+    }
+
+    private boolean isOwnDoctorTemplate(CurrentUserInfo operator, TemplateScope scope, Long doctorProfileId) {
+        return scope == TemplateScope.DOCTOR
+                && doctorProfileId != null
+                && doctorProfileId.equals(operator.getProfileId());
     }
 
     private void replaceTemplateItems(Long templateId, List<PrescriptionTemplateRequest.Item> requestItems) {

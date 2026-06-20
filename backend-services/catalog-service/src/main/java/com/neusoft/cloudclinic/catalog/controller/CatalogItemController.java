@@ -103,8 +103,9 @@ public class CatalogItemController {
 
     @PostMapping("/prescription-templates")
     public Result<PrescriptionTemplateDetailResponse> createTemplate(
-            @Valid @RequestBody PrescriptionTemplateRequest request) {
-        return Result.success(maintenanceService.createTemplate(request));
+            @Valid @RequestBody PrescriptionTemplateRequest request,
+            @CurrentUser CurrentUserInfo currentUser) {
+        return Result.success(maintenanceService.createTemplate(request, currentUser));
     }
 
     @GetMapping("/prescription-templates/{id}")
@@ -114,12 +115,14 @@ public class CatalogItemController {
 
     @PutMapping("/prescription-templates/{id}")
     public Result<PrescriptionTemplateDetailResponse> updateTemplate(@PathVariable Long id,
-            @Valid @RequestBody PrescriptionTemplateRequest request) {
-        return Result.success(maintenanceService.updateTemplate(id, request));
+            @Valid @RequestBody PrescriptionTemplateRequest request,
+            @CurrentUser CurrentUserInfo currentUser) {
+        return Result.success(maintenanceService.updateTemplate(id, request, currentUser));
     }
 
     @PostMapping("/prescription-templates/{id}/disable")
-    public Result<PrescriptionTemplateDetailResponse> disableTemplate(@PathVariable Long id) {
-        return Result.success(maintenanceService.disableTemplate(id));
+    public Result<PrescriptionTemplateDetailResponse> disableTemplate(@PathVariable Long id,
+            @CurrentUser CurrentUserInfo currentUser) {
+        return Result.success(maintenanceService.disableTemplate(id, currentUser));
     }
 }
