@@ -15,12 +15,12 @@ const router = createRouter({
     { path: '/', redirect: '/workspace' },
     { path: '/login', component: LoginView },
     { path: '/workspace', component: WorkspaceView, meta: { requiresAuth: true } },
-    { path: '/patient', component: PatientPortalView, meta: { requiresAuth: true } },
-    { path: '/doctor', component: DoctorClinicView, meta: { requiresAuth: true } },
-    { path: '/medical-tech', component: MedicalTechView, meta: { requiresAuth: true } },
-    { path: '/pharmacy', component: PharmacyView, meta: { requiresAuth: true } },
-    { path: '/cashier', component: CashierView, meta: { requiresAuth: true } },
-    { path: '/admin', component: AdminConsoleView, meta: { requiresAuth: true } },
+    { path: '/patient', component: PatientPortalView, meta: { requiresAuth: true, roles: ['PATIENT'] } },
+    { path: '/doctor', component: DoctorClinicView, meta: { requiresAuth: true, roles: ['DOCTOR'] } },
+    { path: '/medical-tech', component: MedicalTechView, meta: { requiresAuth: true, roles: ['MEDICAL_TECH'] } },
+    { path: '/pharmacy', component: PharmacyView, meta: { requiresAuth: true, roles: ['PHARMACY'] } },
+    { path: '/cashier', component: CashierView, meta: { requiresAuth: true, roles: ['CASHIER'] } },
+    { path: '/admin', component: AdminConsoleView, meta: { requiresAuth: true, roles: ['ADMIN'] } },
   ],
 })
 
@@ -31,6 +31,10 @@ router.beforeEach(async (to) => {
     return '/login'
   }
   if (to.path === '/login' && auth.isAuthenticated) {
+    return '/workspace'
+  }
+  const allowedRoles = to.meta.roles as string[] | undefined
+  if (allowedRoles?.length && !allowedRoles.includes(auth.activeRole)) {
     return '/workspace'
   }
   return true

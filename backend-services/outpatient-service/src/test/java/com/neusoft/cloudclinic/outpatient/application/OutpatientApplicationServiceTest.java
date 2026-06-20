@@ -3,6 +3,7 @@ package com.neusoft.cloudclinic.outpatient.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -27,6 +28,7 @@ import com.neusoft.cloudclinic.outpatient.dto.CreateAiSuggestionDraftRequest;
 import com.neusoft.cloudclinic.outpatient.dto.CreateChargeBillResult;
 import com.neusoft.cloudclinic.outpatient.dto.SaveDiagnosisRequest;
 import com.neusoft.cloudclinic.outpatient.dto.SaveInitialConsultationRequest;
+import com.neusoft.cloudclinic.outpatient.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.billing.BillingServiceClient;
 import com.neusoft.cloudclinic.outpatient.repository.AiSuggestionDraftRepository;
 import com.neusoft.cloudclinic.outpatient.repository.DiagnosisRecordRepository;
@@ -53,9 +55,11 @@ class OutpatientApplicationServiceTest {
     private final OutpatientOutboxEventPublisher outboxEventPublisher = mock(OutpatientOutboxEventPublisher.class);
     private final BillingServiceClient billingServiceClient = mock(BillingServiceClient.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
+    private final AiSceneClient aiSceneClient = mock(AiSceneClient.class);
     private final OutpatientApplicationService service = new OutpatientApplicationService(
             visitCaseRepository, initialRepository, diagnosisRepository, aiSuggestionRepository,
-            medicalOrderRepository, outboxEventPublisher, billingServiceClient, idempotencyService);
+            medicalOrderRepository, outboxEventPublisher, billingServiceClient, idempotencyService,
+            aiSceneClient, new com.fasterxml.jackson.databind.ObjectMapper());
 
     OutpatientApplicationServiceTest() {
         when(idempotencyService.execute(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
@@ -64,6 +68,11 @@ class OutpatientApplicationServiceTest {
         });
         when(billingServiceClient.createOrderBill(any(), any()))
                 .thenReturn(new CreateChargeBillResult(701L, "UNPAID", true));
+        when(aiSceneClient.invoke(any(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenReturn(new AiSceneClient.AiSceneInvokeResponse(901L, "AIR901", "ORDER_SUGGESTION",
+                        "SUCCEEDED", "SPRING_AI", "order-v1", true,
+                        Map.of("examSuggestions", List.of("血常规"), "treatmentSuggestions", List.of("雾化评估")),
+                        List.of(), Map.of()));
     }
 
     @Test
@@ -164,10 +173,12 @@ class OutpatientApplicationServiceTest {
         });
 
         var response = service.createAiSuggestionDraft(doctorUser(), 101L,
-                new CreateAiSuggestionDraftRequest(SuggestionType.MEDICAL_ORDER, "{\"orders\":[]}", "mock"));
+                new CreateAiSuggestionDraftRequest(SuggestionType.MEDICAL_ORDER, "{\"orders\":[]}", null));
 
         assertThat(response.id()).isEqualTo(401L);
         assertThat(response.status().name()).isEqualTo("DRAFT");
+        assertThat(response.source()).isEqualTo("SPRING_AI");
+        assertThat(response.contentJson()).contains("AIR901", "血常规");
         verify(outboxEventPublisher, never()).publish(any(), any(), any(), any(), any(), any());
     }
 

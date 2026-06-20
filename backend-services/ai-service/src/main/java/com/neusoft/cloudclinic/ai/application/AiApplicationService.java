@@ -115,8 +115,8 @@ public class AiApplicationService {
         record.setPatientId(request.patientId());
         record.setOperatorStaffId(request.operatorStaffId());
         record.setPromptVersion(template.getTemplateVersion());
-        record.setMode(degraded ? AiCallMode.DEGRADED : AiCallMode.MOCK);
-        record.setStatus(degraded ? AiCallStatus.DEGRADED : AiCallStatus.SUCCEEDED);
+        record.setMode(modelResult.mode());
+        record.setStatus(modelResult.status());
         record.setInputSnapshot(write(request.input() == null ? Map.of() : request.input()));
         record.setResultJson(write(modelResult.result()));
         List<String> warnings = new ArrayList<>(modelResult.warnings());

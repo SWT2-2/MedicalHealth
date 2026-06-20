@@ -4,14 +4,14 @@ import com.neusoft.cloudclinic.patient.domain.AiCallStatus;
 import com.neusoft.cloudclinic.patient.domain.TriageUrgency;
 import com.neusoft.cloudclinic.patient.dto.PreConsultationMessageResponse;
 import com.neusoft.cloudclinic.patient.dto.RecommendedDoctorSnapshot;
-import org.springframework.context.annotation.Primary;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.util.List;
 
-@Primary
 @Component
+@ConditionalOnMissingBean(PreConsultationAiClient.class)
 public class MockDegradedPreConsultationAiClient implements PreConsultationAiClient {
 
     @Override

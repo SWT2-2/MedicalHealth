@@ -4,6 +4,8 @@ server:
 spring:
   application:
     name: ai-service
+  config:
+    import: optional:classpath:application-local-ai.yml
   datasource:
     url: jdbc:mysql://localhost:3306/his_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&createDatabaseIfNotExist=true
     username: root
@@ -21,6 +23,15 @@ spring:
         format_sql: true
 
 cloudclinic:
+  ai:
+    deepseek:
+      enabled: false
+      base-url: https://api.deepseek.com
+      chat-completions-path: /chat/completions
+      model: deepseek-v4-flash
+      api-key: ""
+      temperature: 0.2
+      max-tokens: 1600
   jwt:
     issuer: cloudclinic
     signing-secret: cloudclinic-jwt-signing-secret-must-be-at-least-32-bytes

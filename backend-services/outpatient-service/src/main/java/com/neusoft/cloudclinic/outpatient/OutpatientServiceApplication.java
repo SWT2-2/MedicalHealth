@@ -1,6 +1,7 @@
 package com.neusoft.cloudclinic.outpatient;
 
 import com.neusoft.cloudclinic.outpatient.config.BillingClientProperties;
+import com.neusoft.cloudclinic.outpatient.config.AiClientProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
@@ -8,7 +9,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 
 @SpringBootApplication(scanBasePackages = "com.neusoft.cloudclinic")
-@EnableConfigurationProperties(BillingClientProperties.class)
+@EnableConfigurationProperties({BillingClientProperties.class, AiClientProperties.class})
 @EntityScan({
         "com.neusoft.cloudclinic.outpatient.domain",
         "com.neusoft.cloudclinic.common.domain"

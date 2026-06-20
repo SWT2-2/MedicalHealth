@@ -30,6 +30,10 @@ cloudclinic:
     secret: cloudclinic-service-token-secret-must-be-at-least-32-bytes
     ttl-seconds: 300
 
+services:
+  ai:
+    base-url: http://ai-service:8112
+
 management:
   endpoints:
     web:

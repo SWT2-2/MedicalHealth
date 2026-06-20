@@ -22,6 +22,12 @@ public class RestClientConfig {
         return restClient(properties.getBaseUrl(), objectMapper);
     }
 
+    @Bean
+    @Qualifier("aiRestClient")
+    public RestClient aiRestClient(AiClientProperties properties, ObjectMapper objectMapper) {
+        return restClient(properties.getBaseUrl(), objectMapper);
+    }
+
     private RestClient restClient(String baseUrl, ObjectMapper objectMapper) {
         return RestClient.builder()
                 .baseUrl(baseUrl)

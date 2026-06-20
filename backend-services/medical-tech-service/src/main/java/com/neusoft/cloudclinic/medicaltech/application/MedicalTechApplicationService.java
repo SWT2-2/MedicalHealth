@@ -189,7 +189,7 @@ public class MedicalTechApplicationService {
         AiPreliminaryReport report = new AiPreliminaryReport();
         report.setTaskId(taskId);
         report.setReportContent(request.reportContent());
-        report.setSource(request.source() == null || request.source().isBlank() ? "mock-ai" : request.source());
+        report.setSource(request.source() == null || request.source().isBlank() ? "manual" : request.source());
         report.setStatus(AiReportStatus.READY_FOR_REVIEW);
         aiReportRepository.save(report);
         return toAiReportResponse(report);
@@ -437,7 +437,7 @@ public class MedicalTechApplicationService {
         analysis.setImageId(imageId);
         analysis.setFindingText(findingText(ai));
         analysis.setRiskLevel(text(ai.result().get("riskLevel"), "LOW"));
-        analysis.setConfidence(text(ai.result().get("confidence"), "MOCK_STABLE"));
+        analysis.setConfidence(text(ai.result().get("confidence"), "MODEL_UNSPECIFIED"));
         analysis.setOverlaySchemaVersion("1.0");
         analysis.setOverlayCoordinateSystem("NORMALIZED");
         analysis.setOverlayJson(write(overlay(ai, imageId)));
@@ -487,7 +487,7 @@ public class MedicalTechApplicationService {
         overlay.put("masks", List.of());
         overlay.put("heatmaps", List.of());
         overlay.put("labels", ai.result().getOrDefault("overlayHints", List.of("肺野区域")));
-        overlay.put("confidence", text(ai.result().get("confidence"), "MOCK_STABLE"));
+        overlay.put("confidence", text(ai.result().get("confidence"), "MODEL_UNSPECIFIED"));
         overlay.put("checksum", UUID.nameUUIDFromBytes((imageId + ":" + ai.aiRecordNo()).getBytes()).toString());
         return overlay;
     }

@@ -33,4 +33,6 @@ Thumbs.db
 *.swo
 .env.local
 .env.*.local
+backend-services/**/application-local*.yml
+backend-services/**/application-local*.yaml
 deliverables/acceptance/staged_record_ai_state.env

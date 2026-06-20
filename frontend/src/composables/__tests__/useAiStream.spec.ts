@@ -69,7 +69,7 @@ describe('AI stream state machine contract', () => {
     expect(stream.status.value).toBe('completed')
   })
 
-  it('supports explicit mock stream completion', async () => {
+  it('treats mock stream tokens as ordinary SSE sessions when mock mode is disabled', async () => {
     aiApi.createStream.mockResolvedValueOnce({
       streamSessionNo: 'mock-1',
       status: 'OPEN',
@@ -78,12 +78,11 @@ describe('AI stream state machine contract', () => {
     })
 
     const stream = useAiStream()
-    const promise = stream.start('MEDICAL_RECORD_DRAFT', 'demo prompt')
-    await vi.runAllTimersAsync()
-    await promise
+    await stream.start('MEDICAL_RECORD_DRAFT', 'demo prompt')
+    TestEventSource.instances[0].emit('complete', 'backend final')
 
     expect(stream.status.value).toBe('completed')
-    expect(stream.content.value).toContain('demo prompt')
+    expect(stream.content.value).toBe('backend final')
   })
 
   it('can cancel a running stream without marking it completed', async () => {

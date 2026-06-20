@@ -31,6 +31,7 @@ import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordDraftResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.SaveMedicalRecordRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.UpdateArchiveReadinessRequest;
+import com.neusoft.cloudclinic.medicalrecord.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveReadinessRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordDraftRepository;
@@ -59,12 +60,13 @@ public class MedicalRecordApplicationService {
     private final MedicalRecordOutboxEventPublisher outboxEventPublisher;
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
+    private final AiSceneClient aiSceneClient;
 
     public MedicalRecordApplicationService(MedicalRecordDraftRepository draftRepository,
             MedicalRecordRepository recordRepository, CaseArchiveRepository archiveRepository,
             CaseArchiveReadinessRepository readinessRepository, InboxEventRepository inboxEventRepository,
             MedicalRecordOutboxEventPublisher outboxEventPublisher, IdempotencyService idempotencyService,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper, AiSceneClient aiSceneClient) {
         this.draftRepository = draftRepository;
         this.recordRepository = recordRepository;
         this.archiveRepository = archiveRepository;
@@ -73,6 +75,7 @@ public class MedicalRecordApplicationService {
         this.outboxEventPublisher = outboxEventPublisher;
         this.idempotencyService = idempotencyService;
         this.objectMapper = objectMapper;
+        this.aiSceneClient = aiSceneClient;
     }
 
     @Transactional
@@ -86,16 +89,36 @@ public class MedicalRecordApplicationService {
         draft.setPatientId(request.patientId());
         draft.setDoctorStaffId(request.doctorStaffId());
         draft.setDepartmentId(request.departmentId());
-        draft.setAiRecordId(request.aiRecordId());
+        var aiResponse = aiSceneClient.invoke(MEDICAL_RECORD_DRAFT_SCENE, "VISIT", String.valueOf(request.visitCaseId()),
+                request.patientId(), request.doctorStaffId(), medicalRecordInput(request), false);
+        draft.setAiRecordId(aiResponse.aiRecordNo() == null ? String.valueOf(aiResponse.aiRecordId()) : aiResponse.aiRecordNo());
         draft.setAiStreamSessionId(request.aiStreamSessionId());
-        draft.setSourceSnapshot(request.sourceSnapshot());
-        draft.setRagHit(Boolean.TRUE.equals(request.ragHit()));
-        draft.setAiDegraded(Boolean.TRUE.equals(request.aiDegraded()));
-        draft.setStatus(Boolean.TRUE.equals(request.aiDegraded())
-                ? MedicalRecordDraftStatus.AI_DEGRADED : MedicalRecordDraftStatus.GENERATING);
-        copyContent(request.content(), draft);
+        draft.setSourceSnapshot(writeMap(Map.of(
+                "requestSourceSnapshot", request.sourceSnapshot() == null ? "" : request.sourceSnapshot(),
+                "aiRecordId", aiResponse.aiRecordId(),
+                "aiRecordNo", aiResponse.aiRecordNo() == null ? "" : aiResponse.aiRecordNo(),
+                "mode", aiResponse.mode(),
+                "promptVersion", aiResponse.promptVersion(),
+                "warnings", aiResponse.warnings())));
+        draft.setRagHit(aiResponse.ragHit());
+        draft.setAiDegraded("DEGRADED".equals(aiResponse.status()));
+        draft.setStatus("DEGRADED".equals(aiResponse.status())
+                ? MedicalRecordDraftStatus.AI_DEGRADED : MedicalRecordDraftStatus.READY);
+        copyContent(contentFromAiResult(aiResponse.result(), request.content()), draft);
+        draft.setFinalWrittenAt(LocalDateTime.now());
         draftRepository.save(draft);
         return toDraftResponse(draft);
+    }
+
+    private Map<String, Object> medicalRecordInput(GenerateMedicalRecordRequest request) {
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("visitCaseId", request.visitCaseId());
+        input.put("patientId", request.patientId());
+        input.put("doctorStaffId", request.doctorStaffId());
+        input.put("departmentId", request.departmentId());
+        input.put("sourceSnapshot", request.sourceSnapshot());
+        input.put("doctorProvidedContent", request.content());
+        return input;
     }
 
     @Transactional
@@ -360,6 +383,20 @@ public class MedicalRecordApplicationService {
                 stringValue(result, "treatmentSummary", null),
                 stringValue(result, "diagnosis", null),
                 stringValue(result, "treatmentAdvice", null));
+    }
+
+    private MedicalRecordContentRequest contentFromAiResult(Map<String, Object> result,
+            MedicalRecordContentRequest fallback) {
+        Map<String, Object> values = result == null ? Map.of() : result;
+        return new MedicalRecordContentRequest(
+                stringValue(values, "chiefComplaint", fallback == null ? null : fallback.chiefComplaint()),
+                stringValue(values, "presentIllness", fallback == null ? null : fallback.presentIllness()),
+                stringValue(values, "pastHistory", fallback == null ? null : fallback.pastHistory()),
+                stringValue(values, "physicalExam", fallback == null ? null : fallback.physicalExam()),
+                stringValue(values, "auxiliaryExamSummary", fallback == null ? null : fallback.auxiliaryExamSummary()),
+                stringValue(values, "treatmentSummary", fallback == null ? null : fallback.treatmentSummary()),
+                stringValue(values, "diagnosis", fallback == null ? null : fallback.diagnosis()),
+                stringValue(values, "treatmentAdvice", fallback == null ? null : fallback.treatmentAdvice()));
     }
 
     private String stringValue(Map<String, Object> values, String key, String fallback) {

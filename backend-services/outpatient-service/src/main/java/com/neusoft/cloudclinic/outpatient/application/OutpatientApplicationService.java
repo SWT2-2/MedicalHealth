@@ -24,6 +24,7 @@ import com.neusoft.cloudclinic.outpatient.dto.SaveDiagnosisRequest;
 import com.neusoft.cloudclinic.outpatient.dto.SaveInitialConsultationRequest;
 import com.neusoft.cloudclinic.outpatient.dto.VisitCaseResponse;
 import com.neusoft.cloudclinic.outpatient.dto.VisitOverviewResponse;
+import com.neusoft.cloudclinic.outpatient.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.outpatient.repository.AiSuggestionDraftRepository;
 import com.neusoft.cloudclinic.outpatient.repository.DiagnosisRecordRepository;
 import com.neusoft.cloudclinic.outpatient.repository.InitialConsultationRecordRepository;
@@ -49,6 +50,8 @@ public class OutpatientApplicationService {
     private final OutpatientOutboxEventPublisher outboxEventPublisher;
     private final BillingServiceClient billingServiceClient;
     private final IdempotencyService idempotencyService;
+    private final AiSceneClient aiSceneClient;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     public OutpatientApplicationService(VisitCaseRepository visitCaseRepository,
             InitialConsultationRecordRepository initialRepository,
@@ -57,7 +60,9 @@ public class OutpatientApplicationService {
             MedicalOrderRepository medicalOrderRepository,
             OutpatientOutboxEventPublisher outboxEventPublisher,
             BillingServiceClient billingServiceClient,
-            IdempotencyService idempotencyService) {
+            IdempotencyService idempotencyService,
+            AiSceneClient aiSceneClient,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
         this.visitCaseRepository = visitCaseRepository;
         this.initialRepository = initialRepository;
         this.diagnosisRepository = diagnosisRepository;
@@ -66,6 +71,8 @@ public class OutpatientApplicationService {
         this.outboxEventPublisher = outboxEventPublisher;
         this.billingServiceClient = billingServiceClient;
         this.idempotencyService = idempotencyService;
+        this.aiSceneClient = aiSceneClient;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional
@@ -139,14 +146,48 @@ public class OutpatientApplicationService {
             CreateAiSuggestionDraftRequest request) {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseWriteAccess(currentUser, visitCase);
+        var response = aiSceneClient.invoke(scenarioFor(request.suggestionType()), "VISIT",
+                String.valueOf(visitCaseId), visitCase.getPatientId(), currentUser == null ? null : currentUser.getStaffId(),
+                aiSuggestionInput(visitCase, request), false);
         AiSuggestionDraft draft = new AiSuggestionDraft();
         draft.setVisitCaseId(visitCaseId);
         draft.setSuggestionType(request.suggestionType());
-        draft.setContentJson(request.contentJson());
-        draft.setSource(request.source() == null || request.source().isBlank() ? "mock-ai" : request.source());
+        draft.setContentJson(writeAiSuggestionContent(response));
+        draft.setSource(response.mode());
         draft.setStatus(AiSuggestionStatus.DRAFT);
         aiSuggestionRepository.save(draft);
         return toAiSuggestionResponse(draft);
+    }
+
+    private String scenarioFor(com.neusoft.cloudclinic.outpatient.domain.SuggestionType suggestionType) {
+        return suggestionType == com.neusoft.cloudclinic.outpatient.domain.SuggestionType.DIAGNOSIS
+                ? "DIAGNOSTIC_ASSIST" : "ORDER_SUGGESTION";
+    }
+
+    private Map<String, Object> aiSuggestionInput(VisitCase visitCase, CreateAiSuggestionDraftRequest request) {
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("visitCase", toVisitCaseResponse(visitCase));
+        input.put("initialConsultation", initialRepository.findByVisitCaseId(visitCase.getId()).orElse(null));
+        input.put("diagnoses", diagnosisRepository.findByVisitCaseIdOrderByIdAsc(visitCase.getId()));
+        input.put("doctorProvidedContext", request.contentJson());
+        return input;
+    }
+
+    private String writeAiSuggestionContent(AiSceneClient.AiSceneInvokeResponse response) {
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("aiRecordId", response.aiRecordId());
+        content.put("aiRecordNo", response.aiRecordNo());
+        content.put("status", response.status());
+        content.put("mode", response.mode());
+        content.put("promptVersion", response.promptVersion());
+        content.put("ragHit", response.ragHit());
+        content.put("result", response.result());
+        content.put("warnings", response.warnings());
+        try {
+            return objectMapper.writeValueAsString(content);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "AI suggestion serialize failed");
+        }
     }
 
     @Transactional

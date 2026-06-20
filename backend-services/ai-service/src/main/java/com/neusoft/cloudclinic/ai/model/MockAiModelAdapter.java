@@ -7,9 +7,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 @Component
+@ConditionalOnProperty(prefix = "cloudclinic.ai.deepseek", name = "enabled", havingValue = "false", matchIfMissing = true)
 public class MockAiModelAdapter implements AiModelAdapter {
 
     private final SpringAiBoundary springAiBoundary;
@@ -90,6 +92,10 @@ public class MockAiModelAdapter implements AiModelAdapter {
         metadata.put("renderedPromptChecksumSource", renderedPrompt);
         metadata.put("promptVersion", request.promptVersion());
         metadata.put("scenario", request.scenario().name());
-        return new AiModelResult(result, warnings, metadata);
+        return new AiModelResult(result, warnings, metadata,
+                request.degraded() ? com.neusoft.cloudclinic.ai.domain.AiCallMode.DEGRADED
+                        : com.neusoft.cloudclinic.ai.domain.AiCallMode.MOCK,
+                request.degraded() ? com.neusoft.cloudclinic.ai.domain.AiCallStatus.DEGRADED
+                        : com.neusoft.cloudclinic.ai.domain.AiCallStatus.SUCCEEDED);
     }
 }

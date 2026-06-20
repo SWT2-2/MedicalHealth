@@ -515,7 +515,14 @@ export const doctorJourneyApi = {
   },
   createAiSuggestion(visitCaseId: string | number, payload: Record<string, unknown>) {
     return request<AiSuggestionDraft>(
-      { url: `/api/outpatient/visit-cases/${visitCaseId}/ai-suggestions`, method: 'post', data: payload },
+      {
+        url: `/api/outpatient/visit-cases/${visitCaseId}/ai-suggestions`,
+        method: 'post',
+        data: {
+          suggestionType: payload.suggestionType ?? 'MEDICAL_ORDER',
+          contentJson: JSON.stringify(payload),
+        },
+      },
       () => ({
         aiSuggestionId: 'AS-1',
         aiRecordId: 'AI-DIAG-001',
@@ -536,7 +543,7 @@ export const doctorJourneyApi = {
         medicalOrderId: clinicalFallback.medicalOrderId,
         visitCaseId,
         orderType: String(payload.orderType ?? 'EXAMINATION'),
-        itemName: String(payload.itemName ?? 'Chest CT'),
+        itemName: String(payload.itemName ?? '血常规'),
         status: 'CONFIRMED',
         chargeBillId: clinicalFallback.medicalOrderBillId,
       }),
@@ -558,6 +565,7 @@ export const doctorJourneyApi = {
     return request<AiReviewResult>(
       { url: `/api/prescriptions/${prescriptionId}/ai-review`, method: 'post', data: payload },
       () => ({
+        id: clinicalFallback.aiReviewId,
         aiReviewId: clinicalFallback.aiReviewId,
         aiRecordId: 'AI-RX-001',
         riskLevel: 'LOW',
@@ -587,6 +595,7 @@ export const doctorJourneyApi = {
         visitCaseId: payload.visitCaseId as string | number,
         patientId: payload.patientId as string | number,
         status: 'DRAFT_GENERATED',
+        ...(payload.content as Record<string, unknown>),
       }),
     )
   },

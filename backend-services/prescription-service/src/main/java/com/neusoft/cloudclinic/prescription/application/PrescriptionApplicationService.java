@@ -30,6 +30,7 @@ import com.neusoft.cloudclinic.prescription.dto.PrescriptionItemResponse;
 import com.neusoft.cloudclinic.prescription.dto.PrescriptionPaymentResponse;
 import com.neusoft.cloudclinic.prescription.dto.PrescriptionResponse;
 import com.neusoft.cloudclinic.prescription.dto.WithdrawPrescriptionRequest;
+import com.neusoft.cloudclinic.prescription.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.prescription.infrastructure.billing.BillingServiceClient;
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionAiReviewRecordRepository;
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionItemRepository;
@@ -58,6 +59,7 @@ public class PrescriptionApplicationService {
     private final PrescriptionOutboxEventPublisher outboxEventPublisher;
     private final PrescriptionOutboxDispatcher outboxDispatcher;
     private final BillingServiceClient billingServiceClient;
+    private final AiSceneClient aiSceneClient;
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
 
@@ -68,7 +70,7 @@ public class PrescriptionApplicationService {
             InboxEventRepository inboxEventRepository,
             PrescriptionOutboxEventPublisher outboxEventPublisher,
             PrescriptionOutboxDispatcher outboxDispatcher,
-            BillingServiceClient billingServiceClient, IdempotencyService idempotencyService,
+            BillingServiceClient billingServiceClient, AiSceneClient aiSceneClient, IdempotencyService idempotencyService,
             ObjectMapper objectMapper) {
         this.prescriptionRepository = prescriptionRepository;
         this.itemRepository = itemRepository;
@@ -78,6 +80,7 @@ public class PrescriptionApplicationService {
         this.outboxEventPublisher = outboxEventPublisher;
         this.outboxDispatcher = outboxDispatcher;
         this.billingServiceClient = billingServiceClient;
+        this.aiSceneClient = aiSceneClient;
         this.idempotencyService = idempotencyService;
         this.objectMapper = objectMapper;
     }
@@ -137,13 +140,49 @@ public class PrescriptionApplicationService {
         if (!prescription.getVersion().equals(record.getPrescriptionVersion())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "AI_REVIEW_REQUIRED: prescription version changed");
         }
+        AiSceneClient.AiSceneInvokeResponse aiResponse = aiSceneClient.invoke("PRESCRIPTION_REVIEW", BUSINESS_TYPE,
+                String.valueOf(prescriptionId), prescription.getPatientId(), prescription.getDoctorStaffId(),
+                aiReviewInput(prescription, items(prescriptionId), request), false);
+        Map<String, Object> result = aiResponse.result();
         record.setReviewStatus(PrescriptionAiReviewStatus.READY_FOR_CONFIRM);
-        record.setRiskLevel(blankToDefault(request.riskLevel(), "LOW"));
-        record.setMedicationSuggestions(blankToDefault(request.medicationSuggestions(), "AI审核通过，可由医生确认后使用。"));
-        record.setInteractionWarnings(blankToDefault(request.interactionWarnings(), "未发现明确药物相互作用风险。"));
-        record.setRawResult(request.rawResult());
+        record.setRiskLevel(blankToDefault(text(result, "riskLevel", request.riskLevel()), "LOW"));
+        record.setMedicationSuggestions(blankToDefault(text(result, "medicationSuggestions",
+                text(result, "suggestions", request.medicationSuggestions())), "AI审核通过，可由医生确认后使用。"));
+        record.setInteractionWarnings(blankToDefault(text(result, "interactionWarnings",
+                text(result, "warnings", request.interactionWarnings())), "未发现明确药物相互作用风险。"));
+        record.setRawResult(writeAiReviewRaw(aiResponse, request.rawResult()));
         record.setReviewedAt(LocalDateTime.now());
         return toAiReviewResponse(record);
+    }
+
+    private Map<String, Object> aiReviewInput(Prescription prescription, List<PrescriptionItem> items,
+            CreateAiReviewRequest request) {
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("prescription", prescriptionPayload(prescription, items));
+        input.put("doctorProvidedReviewContext", Map.of(
+                "riskLevel", request.riskLevel() == null ? "" : request.riskLevel(),
+                "medicationSuggestions", request.medicationSuggestions() == null ? "" : request.medicationSuggestions(),
+                "interactionWarnings", request.interactionWarnings() == null ? "" : request.interactionWarnings(),
+                "rawResult", request.rawResult() == null ? "" : request.rawResult()));
+        return input;
+    }
+
+    private String writeAiReviewRaw(AiSceneClient.AiSceneInvokeResponse response, String fallbackRaw) {
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("aiRecordId", response.aiRecordId());
+        raw.put("aiRecordNo", response.aiRecordNo());
+        raw.put("status", response.status());
+        raw.put("mode", response.mode());
+        raw.put("promptVersion", response.promptVersion());
+        raw.put("ragHit", response.ragHit());
+        raw.put("result", response.result());
+        raw.put("warnings", response.warnings());
+        raw.put("doctorProvidedRawResult", fallbackRaw);
+        try {
+            return objectMapper.writeValueAsString(raw);
+        } catch (JsonProcessingException e) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "AI review serialize failed");
+        }
     }
 
     @Transactional
@@ -537,6 +576,17 @@ public class PrescriptionApplicationService {
 
     private String blankToDefault(String value, String defaultValue) {
         return value == null || value.isBlank() ? defaultValue : value;
+    }
+
+    private String text(Map<String, Object> values, String key, String fallback) {
+        Object value = values.get(key);
+        if (value instanceof List<?> list) {
+            String joined = list.stream().map(Object::toString).filter(item -> !item.isBlank())
+                    .reduce((left, right) -> left + "；" + right).orElse("");
+            return joined.isBlank() ? fallback : joined;
+        }
+        String text = value == null ? null : value.toString();
+        return text == null || text.isBlank() ? fallback : text;
     }
 
     private String trimToNull(String value) {

@@ -30,9 +30,9 @@ public class SpringAiBoundary {
     public Map<String, Object> metadata(String adapterName) {
         return Map.of(
                 "adapter", adapterName,
-                "chatClient", chatClientBuilder == null ? "Spring AI ChatClient.Builder not configured; mock adapter active" : "Spring AI ChatClient.Builder configured",
+                "chatClient", chatClientBuilder == null ? "Spring AI ChatClient.Builder not configured" : "Spring AI ChatClient.Builder configured",
                 "promptTemplate", PromptTemplate.class.getName(),
-                "embeddingModel", embeddingModel == null ? "Spring AI EmbeddingModel not configured; mock embedding active" : embeddingModel.getClass().getName(),
-                "vectorStore", vectorStore == null ? "Spring AI VectorStore not configured; mock vector store active" : vectorStore.getClass().getName());
+                "embeddingModel", embeddingModel == null ? "Spring AI EmbeddingModel not configured; local deterministic embedding active" : embeddingModel.getClass().getName(),
+                "vectorStore", vectorStore == null ? "Spring AI VectorStore not configured; local knowledge index active" : vectorStore.getClass().getName());
     }
 }

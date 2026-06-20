@@ -3,6 +3,7 @@ package com.neusoft.cloudclinic.prescription.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -30,6 +31,7 @@ import com.neusoft.cloudclinic.prescription.dto.CreateAiReviewRequest;
 import com.neusoft.cloudclinic.prescription.dto.CreatePrescriptionDraftRequest;
 import com.neusoft.cloudclinic.prescription.dto.PrescriptionItemRequest;
 import com.neusoft.cloudclinic.prescription.dto.WithdrawPrescriptionRequest;
+import com.neusoft.cloudclinic.prescription.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.prescription.infrastructure.billing.BillingServiceClient;
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionAiReviewRecordRepository;
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionItemRepository;
@@ -57,10 +59,11 @@ class PrescriptionApplicationServiceTest {
     private final PrescriptionOutboxEventPublisher outboxEventPublisher = mock(PrescriptionOutboxEventPublisher.class);
     private final PrescriptionOutboxDispatcher outboxDispatcher = mock(PrescriptionOutboxDispatcher.class);
     private final BillingServiceClient billingServiceClient = mock(BillingServiceClient.class);
+    private final AiSceneClient aiSceneClient = mock(AiSceneClient.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final PrescriptionApplicationService service = new PrescriptionApplicationService(
             prescriptionRepository, itemRepository, aiReviewRecordRepository, paymentReadModelRepository,
-            inboxEventRepository, outboxEventPublisher, outboxDispatcher, billingServiceClient, idempotencyService,
+            inboxEventRepository, outboxEventPublisher, outboxDispatcher, billingServiceClient, aiSceneClient, idempotencyService,
             new ObjectMapper());
 
     @BeforeEach
@@ -69,6 +72,12 @@ class PrescriptionApplicationServiceTest {
             Supplier<?> supplier = invocation.getArgument(5);
             return supplier.get();
         });
+        when(aiSceneClient.invoke(any(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenReturn(new AiSceneClient.AiSceneInvokeResponse(301L, "AIR301", "PRESCRIPTION_REVIEW",
+                        "SUCCEEDED", "SPRING_AI", "rx-review-v1", true,
+                        Map.of("riskLevel", "LOW", "suggestions", List.of("可确认"),
+                                "interactionWarnings", "无相互作用"),
+                        List.of(), Map.of()));
     }
 
     @Test
@@ -110,6 +119,7 @@ class PrescriptionApplicationServiceTest {
 
         assertThat(review.reviewStatus()).isEqualTo(PrescriptionAiReviewStatus.READY_FOR_CONFIRM);
         assertThat(review.prescriptionId()).isEqualTo(101L);
+        assertThat(review.rawResult()).contains("AIR301");
     }
 
     @Test

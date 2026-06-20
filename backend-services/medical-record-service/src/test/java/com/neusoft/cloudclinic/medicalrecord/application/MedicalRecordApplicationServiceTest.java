@@ -3,6 +3,7 @@ package com.neusoft.cloudclinic.medicalrecord.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -32,6 +33,7 @@ import com.neusoft.cloudclinic.medicalrecord.dto.GenerateMedicalRecordRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordContentRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.SaveMedicalRecordRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.UpdateArchiveReadinessRequest;
+import com.neusoft.cloudclinic.medicalrecord.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveReadinessRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordDraftRepository;
@@ -54,9 +56,19 @@ class MedicalRecordApplicationServiceTest {
     private final InboxEventRepository inboxEventRepository = mock(InboxEventRepository.class);
     private final MedicalRecordOutboxEventPublisher outboxEventPublisher = mock(MedicalRecordOutboxEventPublisher.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
+    private final AiSceneClient aiSceneClient = mock(AiSceneClient.class);
     private final MedicalRecordApplicationService service = new MedicalRecordApplicationService(
             draftRepository, recordRepository, archiveRepository, readinessRepository, inboxEventRepository,
-            outboxEventPublisher, idempotencyService, new ObjectMapper());
+            outboxEventPublisher, idempotencyService, new ObjectMapper(), aiSceneClient);
+
+    MedicalRecordApplicationServiceTest() {
+        when(aiSceneClient.invoke(any(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenReturn(new AiSceneClient.AiSceneInvokeResponse(701L, "AIR701", "MEDICAL_RECORD_DRAFT",
+                        "SUCCEEDED", "SPRING_AI", "record-v1", true,
+                        Map.of("chiefComplaint", "咳嗽三天", "presentIllness", "咳嗽伴低热",
+                                "diagnosis", "上呼吸道感染", "treatmentAdvice", "按医嘱治疗"),
+                        List.of(), Map.of()));
+    }
 
     @Test
     void generateDraftCreatesOrUpdatesAiMedicalRecordDraft() {
@@ -71,7 +83,8 @@ class MedicalRecordApplicationServiceTest {
         var response = service.generateDraft(generateRequest(false));
 
         assertThat(response.id()).isEqualTo(101L);
-        assertThat(response.status()).isEqualTo(MedicalRecordDraftStatus.GENERATING);
+        assertThat(response.status()).isEqualTo(MedicalRecordDraftStatus.READY);
+        assertThat(response.aiRecordId()).isEqualTo("AIR701");
         assertThat(response.chiefComplaint()).isEqualTo("咳嗽三天");
         verify(draftRepository).save(any(MedicalRecordDraft.class));
     }

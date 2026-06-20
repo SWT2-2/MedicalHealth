@@ -144,10 +144,10 @@ public class KnowledgeApplicationService {
         job.setStatus(EmbeddingJobStatus.RUNNING);
         job.setStartedAt(LocalDateTime.now());
         try {
-            String indexVersion = "mock-" + job.getJobNo().toLowerCase(Locale.ROOT);
+            String indexVersion = "local-" + job.getJobNo().toLowerCase(Locale.ROOT);
             List<KnowledgeChunk> chunks = chunkRepository.findByDocumentIdOrderBySequenceNoAsc(document.getId());
             for (KnowledgeChunk chunk : chunks) {
-                chunk.setEmbeddingJson(mockEmbedding(chunk.getContent()));
+                chunk.setEmbeddingJson(localEmbedding(chunk.getContent()));
                 chunk.setIndexVersion(indexVersion);
                 chunk.setEnabled(document.isEnabled());
             }
@@ -159,12 +159,12 @@ public class KnowledgeApplicationService {
             VectorIndexMetadata index = new VectorIndexMetadata();
             index.setIndexNo(nextNo("VIDX"));
             index.setIndexVersion(indexVersion);
-            index.setProvider("MOCK");
+            index.setProvider("LOCAL_DETERMINISTIC");
             index.setStatus("READY");
             index.setChunkCount(chunks.size());
             index.setEnabled(true);
             index.setActive(vectorIndexRepository.findFirstByActiveTrueAndEnabledTrueOrderByIdDesc().isEmpty());
-            index.setDescription("P0 mock vector index; Redis VectorStore boundary reserved by provider field.");
+            index.setDescription("Local deterministic vector index; Redis VectorStore boundary reserved by provider field.");
             vectorIndexRepository.save(index);
         } catch (RuntimeException ex) {
             job.setStatus(EmbeddingJobStatus.FAILED);
@@ -221,7 +221,7 @@ public class KnowledgeApplicationService {
         int limit = topK == null || topK <= 0 ? 3 : Math.min(topK, 10);
         List<String> warnings = new ArrayList<>();
         Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("provider", "mock-vector-index");
+        metadata.put("provider", "local-deterministic-index");
         metadata.put("redisVectorStoreBoundary", "reserved-by-vector-index-provider");
 
         var activeIndex = vectorIndexRepository.findFirstByActiveTrueAndEnabledTrueOrderByIdDesc();
@@ -337,7 +337,7 @@ public class KnowledgeApplicationService {
                 .toList();
     }
 
-    private String mockEmbedding(String content) {
+    private String localEmbedding(String content) {
         try {
             return objectMapper.writeValueAsString(List.of(
                     Math.abs(content.hashCode() % 1000) / 1000.0,

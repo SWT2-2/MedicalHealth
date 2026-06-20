@@ -19,4 +19,10 @@ public class RestClientConfig {
     public RestClient catalogRestClient(CatalogClientProperties properties) {
         return RestClient.builder().baseUrl(properties.getBaseUrl()).build();
     }
+
+    @Bean
+    @Qualifier("aiRestClient")
+    public RestClient aiRestClient(AiClientProperties properties) {
+        return RestClient.builder().baseUrl(properties.getBaseUrl()).build();
+    }
 }

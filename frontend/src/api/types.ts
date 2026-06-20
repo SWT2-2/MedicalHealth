@@ -238,8 +238,14 @@ export interface VisitCase {
 
 export interface AiSuggestionDraft {
   aiSuggestionId?: string | number
+  id?: string | number
   aiRecordId?: string | number
+  aiRecordNo?: string
   visitCaseId?: string | number
+  suggestionType?: string
+  contentJson?: string
+  source?: string
+  status?: string
   diagnosisSuggestions?: string[]
   examinationSuggestions?: string[]
   treatmentSuggestions?: string[]
@@ -268,10 +274,15 @@ export interface Prescription {
 }
 
 export interface AiReviewResult {
+  id?: string | number
   aiReviewId?: string | number
   aiRecordId?: string | number
   riskLevel?: string
   status?: string
+  reviewStatus?: string
+  medicationSuggestions?: string
+  interactionWarnings?: string
+  rawResult?: string
 }
 
 export interface MedicalRecordItem {
@@ -282,6 +293,14 @@ export interface MedicalRecordItem {
   patientId?: string | number
   status?: string
   archiveStatus?: string
+  chiefComplaint?: string
+  presentIllness?: string
+  pastHistory?: string
+  physicalExam?: string
+  auxiliaryExamSummary?: string
+  treatmentSummary?: string
+  diagnosis?: string
+  treatmentAdvice?: string
 }
 
 export interface ArchiveResult {

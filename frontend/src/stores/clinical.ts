@@ -66,6 +66,53 @@ function firstId<T extends { id?: string | number; visitCaseId?: string | number
   return item?.id ?? item?.visitCaseId
 }
 
+function parseAiSuggestionContent(suggestion?: AiSuggestionDraft): Record<string, unknown> {
+  if (!suggestion?.contentJson) return {}
+  try {
+    const parsed = JSON.parse(suggestion.contentJson) as Record<string, unknown>
+    return (parsed.result && typeof parsed.result === 'object') ? parsed.result as Record<string, unknown> : parsed
+  } catch {
+    return {}
+  }
+}
+
+function firstString(value: unknown): string | undefined {
+  if (Array.isArray(value)) {
+    return value.find((item) => typeof item === 'string' && item.trim()) as string | undefined
+  }
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+function aiSuggestedMedicalOrder(suggestion?: AiSuggestionDraft) {
+  const result = parseAiSuggestionContent(suggestion)
+  const itemName = firstString(result.examSuggestions)
+    ?? firstString(result.labSuggestions)
+    ?? firstString(result.examinationSuggestions)
+    ?? firstString(suggestion?.examinationSuggestions)
+    ?? '血常规'
+  const isLab = itemName.includes('血') || itemName.toLowerCase().includes('blood')
+  return {
+    orderType: isLab ? 'LAB_TEST' : 'EXAMINATION',
+    itemId: isLab ? 2 : 1,
+    itemName,
+    quantity: 1,
+    instructions: '医生复核 AI 建议后确认执行',
+  }
+}
+
+function contentFromDraft(draft?: MedicalRecordItem) {
+  return {
+    chiefComplaint: draft?.chiefComplaint ?? defaultComplaint.chiefComplaint,
+    presentIllness: draft?.presentIllness ?? defaultComplaint.symptomDescription,
+    pastHistory: draft?.pastHistory ?? defaultComplaint.medicalHistory,
+    physicalExam: draft?.physicalExam ?? '医生复核后补充体格检查',
+    auxiliaryExamSummary: draft?.auxiliaryExamSummary ?? '检查/检验结果由医生复核后归档',
+    treatmentSummary: draft?.treatmentSummary ?? '已完成门诊处置和用药审核',
+    diagnosis: draft?.diagnosis ?? '急性上呼吸道感染',
+    treatmentAdvice: draft?.treatmentAdvice ?? '对症治疗，必要时复诊',
+  }
+}
+
 export const useClinicalStore = defineStore('clinical', {
   state: (): ClinicalState => ({
     loading: false,
@@ -203,17 +250,12 @@ export const useClinicalStore = defineStore('clinical', {
           primaryDiagnosis: true,
         })
         this.aiSuggestion = await doctorJourneyApi.createAiSuggestion(visitCaseId, {
+          suggestionType: 'MEDICAL_ORDER',
           chiefComplaint: defaultComplaint.chiefComplaint,
           triageSummary: this.triage?.summary,
           diagnosis: '急性上呼吸道感染',
         })
-        const examination = await doctorJourneyApi.confirmMedicalOrder(visitCaseId, {
-          orderType: 'EXAMINATION',
-          itemId: 1,
-          itemName: 'Chest CT',
-          quantity: 1,
-          instructions: 'rule out lung infection',
-        })
+        const examination = await doctorJourneyApi.confirmMedicalOrder(visitCaseId, aiSuggestedMedicalOrder(this.aiSuggestion))
         this.medicalOrders = [examination]
         if (examination.chargeBillId) {
           await patientJourneyApi.payChargeBill(examination.chargeBillId)
@@ -248,12 +290,13 @@ export const useClinicalStore = defineStore('clinical', {
           }],
         })
         this.aiReview = await doctorJourneyApi.aiReviewPrescription(this.prescription.id, {
-          riskLevel: 'LOW',
-          medicationSuggestions: '按说明服用',
-          interactionWarnings: '未见明显相互作用',
-          rawResult: 'frontend doctor page review',
+          diagnosisSummary: '急性上呼吸道感染',
+          patientContext: defaultComplaint,
         })
-        this.prescription = await doctorJourneyApi.confirmPrescription(this.prescription.id, this.aiReview.aiReviewId)
+        this.prescription = await doctorJourneyApi.confirmPrescription(
+          this.prescription.id,
+          this.aiReview.aiReviewId ?? this.aiReview.id,
+        )
         if (this.prescription.chargeBillId) {
           await patientJourneyApi.payChargeBill(this.prescription.chargeBillId)
         }
@@ -268,17 +311,21 @@ export const useClinicalStore = defineStore('clinical', {
           patientId,
           doctorStaffId: this.registration?.doctorStaffId ?? '301',
           departmentId: this.registration?.departmentId ?? this.triage?.departmentId,
-          ragHit: true,
-          aiDegraded: true,
+          sourceSnapshot: JSON.stringify({
+            preConsultation: this.triage,
+            aiSuggestion: this.aiSuggestion,
+            prescription: this.prescription,
+          }),
           content,
         })
+        const confirmedContent = contentFromDraft(this.medicalRecordDraft)
         this.medicalRecord = await doctorJourneyApi.saveMedicalRecord({
           draftId: this.medicalRecordDraft.draftId,
           visitCaseId,
           patientId,
           doctorStaffId: this.registration?.doctorStaffId ?? '301',
           departmentId: this.registration?.departmentId ?? this.triage?.departmentId,
-          content,
+          content: confirmedContent,
         })
         this.archive = await doctorJourneyApi.archiveVisit(visitCaseId)
         this.lastAction = 'doctor-prescription-record'
