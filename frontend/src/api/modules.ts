@@ -598,7 +598,7 @@ export const patientJourneyApi = {
   },
   listTreatmentRecords() {
     return request<Record<string, unknown>[]>(
-      { url: '/api/treatment/tasks', method: 'get' },
+      { url: '/api/treatment/tasks/mine', method: 'get' },
       () => [{
         id: 'TRT-1001',
         itemName: '雾化处置',
