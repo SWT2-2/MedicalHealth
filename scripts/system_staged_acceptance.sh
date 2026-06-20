@@ -225,7 +225,7 @@ run_staged_stage() {
 
 ensure_infra
 
-core_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service)
+core_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service ai-service)
 rx_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service prescription-service pharmacy-service)
 clinical_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service medical-tech-service treatment-service)
 record_ai_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service medical-record-service ai-service)
