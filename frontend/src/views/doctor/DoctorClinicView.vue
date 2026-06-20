@@ -28,6 +28,7 @@ const flowSteps = computed(() => [
 ])
 
 const currentVisit = computed(() => clinical.visitCase ?? clinical.visitOverviews[0])
+const activeAiStream = computed(() => clinical.activeAiStreamKey ? clinical.aiStreams[clinical.activeAiStreamKey] : undefined)
 
 onMounted(() => {
   void clinical.loadPrescriptionTemplates()
@@ -240,6 +241,24 @@ async function logout() {
             <div><dt>chargeBillId</dt><dd>{{ clinical.prescriptionBillId || '-' }}</dd></div>
             <div><dt>riskLevel</dt><dd>{{ clinical.aiReview?.riskLevel || '-' }}</dd></div>
           </dl>
+        </section>
+
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">AI Stream</span>
+              <h2>业务流式响应</h2>
+            </div>
+            <el-tag :type="activeAiStream?.status === 'COMPLETED' ? 'success' : activeAiStream?.status === 'FAILED' ? 'danger' : 'warning'" effect="light">
+              {{ activeAiStream?.status || 'READY' }}
+            </el-tag>
+          </div>
+          <dl class="id-list">
+            <div><dt>场景</dt><dd>{{ activeAiStream?.title || '-' }}</dd></div>
+            <div><dt>sessionNo</dt><dd data-testid="doctor-business-stream-session">{{ activeAiStream?.streamSessionNo || '-' }}</dd></div>
+            <div><dt>aiRecordId</dt><dd>{{ activeAiStream?.aiRecordId || '-' }}</dd></div>
+          </dl>
+          <pre data-testid="doctor-business-stream-output" class="stream-output compact-stream">{{ activeAiStream?.content || activeAiStream?.error || '诊疗建议、处方审核和病历生成会在业务按钮执行时先产生流式结果。' }}</pre>
         </section>
 
         <section class="workflow-panel compact-panel">

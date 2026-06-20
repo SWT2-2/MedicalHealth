@@ -337,7 +337,17 @@ export const aiApi = {
     )
   },
   streamStatus(sessionNo: string) {
-    return request<AiStreamSession>({ url: `/api/ai/stream-sessions/${sessionNo}`, method: 'get' })
+    return request<AiStreamSession>(
+      { url: `/api/ai/stream-sessions/${sessionNo}`, method: 'get' },
+      () => ({
+        streamSessionNo: sessionNo,
+        status: 'COMPLETED',
+        sseUrl: gatewayUrl(`/api/ai/stream-sessions/${sessionNo}/events`),
+        streamAccessToken: 'mock-stream-token',
+        finalResult: 'mock stream final result',
+        chunks: [{ sequenceNo: 1, content: 'mock stream final result', finalChunk: true }],
+      }),
+    )
   },
 }
 

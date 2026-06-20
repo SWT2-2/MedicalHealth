@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
-import { authApi, catalogJourneyApi, doctorJourneyApi, patientJourneyApi } from '@/api/modules'
+import { aiApi, authApi, catalogJourneyApi, doctorJourneyApi, patientJourneyApi } from '@/api/modules'
 import type {
+  AiScenario,
+  AiStreamSession,
   AiReviewResult,
   AiSuggestionDraft,
   ArchiveResult,
@@ -56,7 +58,23 @@ interface ClinicalState {
   prescriptionDraftItems: PrescriptionItem[]
   prescriptionDiagnosisSummary: string
   medicalRecordContent: ReturnType<typeof contentFromDraft>
+  aiStreams: Partial<Record<ClinicalAiStreamKey, ClinicalAiStreamState>>
+  activeAiStreamKey?: ClinicalAiStreamKey
   lastAction?: string
+}
+
+type ClinicalAiStreamKey = 'preConsultation' | 'diagnosisSuggestion' | 'prescriptionReview' | 'medicalRecordDraft'
+
+interface ClinicalAiStreamState {
+  title: string
+  scenario: AiScenario
+  businessType: string
+  businessId?: string | number
+  streamSessionNo?: string
+  aiRecordId?: string | number
+  status: AiStreamSession['status'] | 'STARTING'
+  content: string
+  error?: string
 }
 
 const defaultPatient = {
@@ -177,6 +195,12 @@ function contentFromDraft(draft?: MedicalRecordItem) {
   }
 }
 
+const clinicalStreamPollDelayMs = 250
+
+function waitClinicalStreamPoll() {
+  return new Promise((resolve) => window.setTimeout(resolve, clinicalStreamPollDelayMs))
+}
+
 export const useClinicalStore = defineStore('clinical', {
   state: (): ClinicalState => ({
     loading: false,
@@ -199,6 +223,7 @@ export const useClinicalStore = defineStore('clinical', {
     prescriptionDraftItems: [],
     prescriptionDiagnosisSummary: '急性上呼吸道感染',
     medicalRecordContent: contentFromDraft(),
+    aiStreams: {},
   }),
   getters: {
     patientId: (state) => state.patientProfile?.patientId
@@ -233,6 +258,17 @@ export const useClinicalStore = defineStore('clinical', {
         })
         this.patientProfile = await patientJourneyApi.info()
         this.preConsultation = await patientJourneyApi.createPreConsultation(this.complaintForm)
+        await this.startClinicalAiStream('preConsultation', {
+          title: '预问诊流式响应',
+          scenario: 'PRE_CONSULTATION_CHAT',
+          businessType: 'PRE_CONSULTATION',
+          businessId: this.preConsultation.sessionId,
+          patientId: this.patientId,
+          input: {
+            ...this.complaintForm,
+            followUpMessage: this.followUpMessage,
+          },
+        })
         await patientJourneyApi.appendPreConsultationMessage(
           this.preConsultation.sessionId,
           this.followUpMessage,
@@ -335,6 +371,19 @@ export const useClinicalStore = defineStore('clinical', {
           diagnosisCode: 'J06.900',
           diagnosisName: '急性上呼吸道感染',
           primaryDiagnosis: true,
+        })
+        await this.startClinicalAiStream('diagnosisSuggestion', {
+          title: '辅助诊断与医嘱建议流式响应',
+          scenario: 'ORDER_SUGGESTION',
+          businessType: 'VISIT',
+          businessId: visitCaseId,
+          patientId: this.patientId,
+          input: {
+            chiefComplaint: this.complaintForm.chiefComplaint,
+            presentIllness: this.complaintForm.symptomDescription,
+            triageSummary: this.triage?.summary,
+            diagnosis: this.prescriptionDiagnosisSummary,
+          },
         })
         this.aiSuggestion = await doctorJourneyApi.createAiSuggestion(visitCaseId, {
           suggestionType: 'MEDICAL_ORDER',
@@ -473,6 +522,18 @@ export const useClinicalStore = defineStore('clinical', {
             remarks: 'use when fever occurs',
           }],
         })
+        await this.startClinicalAiStream('prescriptionReview', {
+          title: '处方审核流式响应',
+          scenario: 'PRESCRIPTION_REVIEW',
+          businessType: 'PRESCRIPTION',
+          businessId: this.prescription.id,
+          patientId,
+          input: {
+            diagnosisSummary: this.prescriptionDiagnosisSummary,
+            patientContext: this.complaintForm,
+            prescription: this.prescription,
+          },
+        })
         this.aiReview = await doctorJourneyApi.aiReviewPrescription(this.prescription.id, {
           diagnosisSummary: this.prescriptionDiagnosisSummary,
           patientContext: this.complaintForm,
@@ -485,6 +546,20 @@ export const useClinicalStore = defineStore('clinical', {
           await patientJourneyApi.payChargeBill(this.prescription.chargeBillId)
         }
         const content = { ...this.medicalRecordContent }
+        await this.startClinicalAiStream('medicalRecordDraft', {
+          title: '病历草稿流式响应',
+          scenario: 'MEDICAL_RECORD_DRAFT',
+          businessType: 'VISIT',
+          businessId: visitCaseId,
+          patientId,
+          input: {
+            patientName: this.patientName,
+            preConsultation: this.triage,
+            aiSuggestion: this.aiSuggestion,
+            prescription: this.prescription,
+            content,
+          },
+        })
         this.medicalRecordDraft = await doctorJourneyApi.generateMedicalRecordDraft({
           visitCaseId,
           patientId,
@@ -516,6 +591,78 @@ export const useClinicalStore = defineStore('clinical', {
         this.lastAction = 'doctor-prescription-record'
       } finally {
         this.loading = false
+      }
+    },
+    async startClinicalAiStream(key: ClinicalAiStreamKey, payload: {
+      title: string
+      scenario: AiScenario
+      businessType: string
+      businessId?: string | number
+      patientId?: string | number
+      operatorStaffId?: string | number
+      input: Record<string, unknown>
+    }) {
+      this.activeAiStreamKey = key
+      this.aiStreams[key] = {
+        title: payload.title,
+        scenario: payload.scenario,
+        businessType: payload.businessType,
+        businessId: payload.businessId,
+        status: 'STARTING',
+        content: '',
+      }
+      try {
+        const session = await aiApi.createStream({
+          scenario: payload.scenario,
+          businessType: payload.businessType,
+          businessId: payload.businessId,
+          patientId: payload.patientId,
+          operatorStaffId: payload.operatorStaffId,
+          input: payload.input,
+          streamMode: 'MODEL',
+          ragEnabled: true,
+          clientRequestId: `${key}-${Date.now()}`,
+        })
+        this.captureClinicalAiStream(key, session)
+        await this.awaitClinicalAiStreamFinal(key, session.streamSessionNo)
+      } catch (err) {
+        const existing = this.aiStreams[key]
+        this.aiStreams[key] = {
+          title: existing?.title ?? payload.title,
+          scenario: existing?.scenario ?? payload.scenario,
+          businessType: existing?.businessType ?? payload.businessType,
+          businessId: existing?.businessId ?? payload.businessId,
+          status: 'FAILED',
+          content: existing?.content ?? '',
+          error: err instanceof Error ? err.message : 'AI 流式会话失败',
+        }
+      }
+    },
+    async awaitClinicalAiStreamFinal(key: ClinicalAiStreamKey, sessionNo: string) {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const latest = await aiApi.streamStatus(sessionNo)
+        this.captureClinicalAiStream(key, latest)
+        if (latest.status === 'COMPLETED' || latest.status === 'FAILED' || latest.status === 'CANCELLED') {
+          return
+        }
+        await waitClinicalStreamPoll()
+      }
+    },
+    captureClinicalAiStream(key: ClinicalAiStreamKey, session: AiStreamSession) {
+      const existing = this.aiStreams[key]
+      this.aiStreams[key] = {
+        title: existing?.title ?? session.streamSessionNo,
+        scenario: existing?.scenario ?? 'MEDICAL_RECORD_DRAFT',
+        businessType: existing?.businessType ?? 'VISIT',
+        businessId: existing?.businessId,
+        streamSessionNo: session.streamSessionNo,
+        aiRecordId: session.aiRecordId,
+        status: session.status,
+        content: session.finalResult
+          ?? session.chunks?.map((chunk) => chunk.content).join('')
+          ?? existing?.content
+          ?? '',
+        error: session.status === 'FAILED' ? 'AI 流式会话已失败' : existing?.error,
       }
     },
   },
