@@ -124,7 +124,7 @@ class TreatmentApplicationServiceTest {
 
         var created = service.createExecutionRecord(staffUser(), 101L,
                 new CreateTreatmentExecutionRecordRequest("治疗中追加记录", "敷料"));
-        var records = service.listExecutionRecords(101L);
+        var records = service.listExecutionRecords(staffUser(), 101L);
 
         assertThat(created.id()).isEqualTo(301L);
         assertThat(records).hasSize(1);
@@ -176,6 +176,19 @@ class TreatmentApplicationServiceTest {
                 eq("treatment.manual-review.resolved.v1"), anyMap());
     }
 
+    @Test
+    void patientCannotListOrOperateTreatmentTasks() {
+        TreatmentTask task = task(101L, TreatmentTaskStatus.CREATED);
+        when(taskRepository.findById(101L)).thenReturn(Optional.of(task));
+
+        assertThatThrownBy(() -> service.listByType(patientUser(), TreatmentTaskType.TREATMENT))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.getTask(patientUser(), 101L))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.accept(patientUser(), 101L))
+                .isInstanceOf(BusinessException.class);
+    }
+
     private ApplyPaymentSucceededEventRequest payment(String businessType, Long chargeBillId,
             Long paymentRecordId, String itemName) {
         return new ApplyPaymentSucceededEventRequest("event-" + paymentRecordId, paymentRecordId, chargeBillId,
@@ -216,5 +229,10 @@ class TreatmentApplicationServiceTest {
     private CurrentUserInfo staffUser() {
         return new CurrentUserInfo(2L, "TREATMENT", Set.of("TREATMENT"), null,
                 301L, 12L, 21L, "default", 1L, 1L);
+    }
+
+    private CurrentUserInfo patientUser() {
+        return new CurrentUserInfo(3L, "PATIENT", Set.of("PATIENT"), 1001L,
+                null, null, null, "default", 1L, 1L);
     }
 }

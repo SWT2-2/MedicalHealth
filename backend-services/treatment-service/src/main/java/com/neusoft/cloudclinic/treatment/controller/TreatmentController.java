@@ -33,8 +33,9 @@ public class TreatmentController {
     }
 
     @GetMapping("/tasks/{taskId}")
-    public Result<TreatmentTaskResponse> getTask(@PathVariable Long taskId) {
-        return Result.success(treatmentApplicationService.getTask(taskId));
+    public Result<TreatmentTaskResponse> getTask(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long taskId) {
+        return Result.success(treatmentApplicationService.getTask(currentUser, taskId));
     }
 
     @GetMapping("/tasks/mine")
@@ -43,8 +44,9 @@ public class TreatmentController {
     }
 
     @GetMapping("/tasks")
-    public Result<List<TreatmentTaskResponse>> listByType(@RequestParam TreatmentTaskType taskType) {
-        return Result.success(treatmentApplicationService.listByType(taskType));
+    public Result<List<TreatmentTaskResponse>> listByType(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam TreatmentTaskType taskType) {
+        return Result.success(treatmentApplicationService.listByType(currentUser, taskType));
     }
 
     @PostMapping("/tasks/{taskId}/accept")
@@ -72,8 +74,9 @@ public class TreatmentController {
     }
 
     @GetMapping("/tasks/{taskId}/execution-records")
-    public Result<List<TreatmentExecutionRecordResponse>> listExecutionRecords(@PathVariable Long taskId) {
-        return Result.success(treatmentApplicationService.listExecutionRecords(taskId));
+    public Result<List<TreatmentExecutionRecordResponse>> listExecutionRecords(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long taskId) {
+        return Result.success(treatmentApplicationService.listExecutionRecords(currentUser, taskId));
     }
 
     @PostMapping("/execution-records/{recordId}/correct")
@@ -90,7 +93,8 @@ public class TreatmentController {
     }
 
     @GetMapping("/tasks/{taskId}/manual-reviews")
-    public Result<List<TreatmentManualReviewResponse>> listManualReviews(@PathVariable Long taskId) {
-        return Result.success(treatmentApplicationService.listManualReviews(taskId));
+    public Result<List<TreatmentManualReviewResponse>> listManualReviews(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long taskId) {
+        return Result.success(treatmentApplicationService.listManualReviews(currentUser, taskId));
     }
 }

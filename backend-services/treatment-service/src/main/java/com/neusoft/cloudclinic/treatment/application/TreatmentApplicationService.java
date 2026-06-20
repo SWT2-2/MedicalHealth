@@ -107,7 +107,8 @@ public class TreatmentApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public TreatmentTaskResponse getTask(Long taskId) {
+    public TreatmentTaskResponse getTask(CurrentUserInfo currentUser, Long taskId) {
+        requireTreatmentOperator(currentUser);
         return toTaskResponse(requireTask(taskId));
     }
 
@@ -121,13 +122,15 @@ public class TreatmentApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public List<TreatmentTaskResponse> listByType(TreatmentTaskType taskType) {
+    public List<TreatmentTaskResponse> listByType(CurrentUserInfo currentUser, TreatmentTaskType taskType) {
+        requireTreatmentOperator(currentUser);
         return taskRepository.findByTaskTypeOrderByCreatedAtDesc(taskType).stream()
                 .map(this::toTaskResponse).toList();
     }
 
     @Transactional
     public TreatmentTaskResponse accept(CurrentUserInfo currentUser, Long taskId) {
+        requireTreatmentOperator(currentUser);
         TreatmentTask task = requireTask(taskId);
         requireStatus(task, TreatmentTaskStatus.CREATED);
         task.setAcceptedAt(LocalDateTime.now());
@@ -138,6 +141,7 @@ public class TreatmentApplicationService {
 
     @Transactional
     public TreatmentTaskResponse start(CurrentUserInfo currentUser, Long taskId) {
+        requireTreatmentOperator(currentUser);
         TreatmentTask task = requireTask(taskId);
         requireStatus(task, TreatmentTaskStatus.ACCEPTED);
         task.setStartedAt(LocalDateTime.now());
@@ -148,6 +152,7 @@ public class TreatmentApplicationService {
 
     @Transactional
     public TreatmentTaskResponse complete(CurrentUserInfo currentUser, Long taskId, CompleteTaskRequest request) {
+        requireTreatmentOperator(currentUser);
         TreatmentTask task = requireTask(taskId);
         requireStatus(task, TreatmentTaskStatus.IN_PROGRESS);
         task.setCompletedAt(LocalDateTime.now());
@@ -172,6 +177,7 @@ public class TreatmentApplicationService {
     @Transactional
     public TreatmentExecutionRecordResponse createExecutionRecord(CurrentUserInfo currentUser, Long taskId,
             CreateTreatmentExecutionRecordRequest request) {
+        requireTreatmentOperator(currentUser);
         TreatmentTask task = requireTask(taskId);
         if (task.getStatus() != TreatmentTaskStatus.IN_PROGRESS && task.getStatus() != TreatmentTaskStatus.COMPLETED) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
@@ -190,6 +196,7 @@ public class TreatmentApplicationService {
     @Transactional
     public TreatmentExecutionRecordResponse correctExecutionRecord(CurrentUserInfo currentUser, Long recordId,
             CorrectTreatmentExecutionRecordRequest request) {
+        requireTreatmentOperator(currentUser);
         TreatmentExecutionRecord oldRecord = recordRepository.findById(recordId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (oldRecord.getRecordStatus() != TreatmentExecutionRecordStatus.CONFIRMED) {
@@ -219,6 +226,7 @@ public class TreatmentApplicationService {
     @Transactional
     public TreatmentManualReviewResponse resolveManualReview(CurrentUserInfo currentUser, Long taskId,
             ResolveManualReviewRequest request) {
+        requireTreatmentOperator(currentUser);
         TreatmentTask task = requireTask(taskId);
         if (task.getStatus() == TreatmentTaskStatus.CREATED || task.getStatus() == TreatmentTaskStatus.ACCEPTED) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "manual review requires started or completed task");
@@ -241,14 +249,16 @@ public class TreatmentApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public List<TreatmentManualReviewResponse> listManualReviews(Long taskId) {
+    public List<TreatmentManualReviewResponse> listManualReviews(CurrentUserInfo currentUser, Long taskId) {
+        requireTreatmentOperator(currentUser);
         requireTask(taskId);
         return manualReviewRecordRepository.findByTaskIdOrderByResolvedAtDesc(taskId).stream()
                 .map(this::toManualReviewResponse).toList();
     }
 
     @Transactional(readOnly = true)
-    public List<TreatmentExecutionRecordResponse> listExecutionRecords(Long taskId) {
+    public List<TreatmentExecutionRecordResponse> listExecutionRecords(CurrentUserInfo currentUser, Long taskId) {
+        requireTreatmentOperator(currentUser);
         requireTask(taskId);
         return recordRepository.findByTaskIdOrderByRecordedAtDesc(taskId).stream()
                 .map(this::toRecordResponse).toList();
@@ -343,6 +353,16 @@ public class TreatmentApplicationService {
 
     private Long staffId(CurrentUserInfo currentUser) {
         return currentUser == null ? null : currentUser.getStaffId();
+    }
+
+    private void requireTreatmentOperator(CurrentUserInfo currentUser) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        String role = currentUser.getActiveRole();
+        if (!"TREATMENT".equals(role) && !"ADMIN".equals(role)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only treatment staff can operate treatment tasks");
+        }
     }
 
     private void publishTreatmentCompleted(TreatmentTask task, TreatmentExecutionRecord record) {
