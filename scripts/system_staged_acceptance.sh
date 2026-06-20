@@ -89,7 +89,7 @@ wait_gateway() {
 
 service_port() {
   case "$1" in
-    api-gateway) printf '%s' "$API_GATEWAY_PORT" ;;
+    api-gateway) printf '%s' 8080 ;;
     auth-service) printf '%s' "${AUTH_SERVICE_PORT:-8101}" ;;
     catalog-service) printf '%s' "${CATALOG_SERVICE_PORT:-8102}" ;;
     patient-service) printf '%s' "${PATIENT_SERVICE_PORT:-8103}" ;;
@@ -108,19 +108,28 @@ service_port() {
   esac
 }
 
+service_container_ip() {
+  DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker inspect "work-$1-1" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null || true
+}
+
 wait_service() {
   local service="$1"
-  local port status i
+  local ip port status i
   port="$(service_port "$service")"
   for ((i = 1; i <= 70; i++)); do
-    status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 "http://127.0.0.1:$port/actuator/health" || true)"
+    ip="$(service_container_ip "$service")"
+    if [[ -n "$ip" ]]; then
+      status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 "http://$ip:$port/actuator/health" || true)"
+    else
+      status="000"
+    fi
     if [[ "$status" != "000" && "$status" != "503" ]]; then
-      append "- service ready: $service returned HTTP_$status on attempt $i"
+      append "- service ready: $service returned HTTP_$status on $ip:$port attempt $i"
       return 0
     fi
     sleep 2
   done
-  append "- service not ready: $service did not become reachable on port $port"
+  append "- service not ready: $service did not become reachable on container port $port"
   return 1
 }
 
