@@ -151,6 +151,20 @@ async function logout() {
           >
             复核确认全部建议
           </el-button>
+          <div class="panel-subhead">
+            <strong>检查/检验结果回流</strong>
+            <el-button text type="primary" :disabled="!clinical.visitCaseId" @click="clinical.loadMedicalTechResults()">刷新</el-button>
+          </div>
+          <el-table :data="clinical.medicalTechResults" empty-text="暂无检查/检验结果" data-testid="doctor-medical-tech-results">
+            <el-table-column prop="taskType" label="类型" width="116" />
+            <el-table-column prop="itemName" label="项目" min-width="140" />
+            <el-table-column prop="status" label="状态" width="148" />
+            <el-table-column label="终报结论" min-width="170">
+              <template #default="{ row }">
+                {{ row.finalResult?.conclusion || row.executionSummary || '-' }}
+              </template>
+            </el-table-column>
+          </el-table>
         </section>
       </div>
 

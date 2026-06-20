@@ -413,6 +413,7 @@ export interface MedicalTechTask {
   startedAt?: string
   completedAt?: string
   executionSummary?: string
+  finalResult?: FinalResult
 }
 
 export interface AiPreliminaryReport {

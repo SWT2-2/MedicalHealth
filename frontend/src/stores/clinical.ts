@@ -7,6 +7,7 @@ import type {
   AiSuggestionDraft,
   ArchiveResult,
   MedicalOrder,
+  MedicalTechTask,
   MedicalRecordItem,
   PatientInfoResponse,
   PatientRegisterResponse,
@@ -44,6 +45,7 @@ interface ClinicalState {
   aiSuggestion?: AiSuggestionDraft
   medicalOrders: MedicalOrder[]
   pendingMedicalOrders: MedicalOrder[]
+  medicalTechResults: MedicalTechTask[]
   prescription?: Prescription
   aiReview?: AiReviewResult
   medicalRecordDraft?: MedicalRecordItem
@@ -216,6 +218,7 @@ export const useClinicalStore = defineStore('clinical', {
     visitOverviews: [],
     medicalOrders: [],
     pendingMedicalOrders: [],
+    medicalTechResults: [],
     patientPrescriptions: [],
     patientMedicalRecords: [],
     patientTreatmentRecords: [],
@@ -419,6 +422,7 @@ export const useClinicalStore = defineStore('clinical', {
             await patientJourneyApi.payChargeBill(confirmed.chargeBillId)
           }
         }
+        await this.loadMedicalTechResults()
         this.lastAction = 'doctor-clinical-plan'
       } finally {
         this.loading = false
@@ -438,10 +442,20 @@ export const useClinicalStore = defineStore('clinical', {
           }
         }
         this.medicalOrders = confirmedOrders
+        await this.loadMedicalTechResults()
         this.lastAction = 'medical-orders-confirmed'
       } finally {
         this.loading = false
       }
+    },
+    async loadMedicalTechResults() {
+      const visitCaseId = this.visitCaseId
+      if (!visitCaseId) {
+        this.medicalTechResults = []
+        return this.medicalTechResults
+      }
+      this.medicalTechResults = await doctorJourneyApi.listMedicalTechResults(visitCaseId)
+      return this.medicalTechResults
     },
     async searchMedicalRecords() {
       this.loading = true

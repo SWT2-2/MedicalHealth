@@ -22,5 +22,6 @@ public record MedicalTechTaskResponse(
         LocalDateTime startedAt,
         LocalDateTime completedAt,
         String executionSummary,
-        Long version) {
+        Long version,
+        FinalResultResponse finalResult) {
 }

@@ -256,6 +256,32 @@ class MedicalTechApplicationServiceTest {
     }
 
     @Test
+    void doctorCanReadVisitMedicalTechResultsWithFinalResult() {
+        MedicalTechTask task = task(101L, MedicalTechTaskType.EXAMINATION,
+                MedicalTechTaskStatus.FINAL_RESULT_CONFIRMED);
+        FinalResult result = new FinalResult();
+        ReflectionTestUtils.setField(result, "id", 301L);
+        result.setTaskId(101L);
+        result.setResultContent("影像所见正常");
+        result.setConclusion("未见明显异常");
+        when(taskRepository.findByVisitCaseIdOrderByCreatedAtDesc(80001L)).thenReturn(java.util.List.of(task));
+        when(finalResultRepository.findByTaskId(101L)).thenReturn(Optional.of(result));
+
+        var results = service.listVisitResults(doctorUser(), 80001L);
+
+        assertThat(results).hasSize(1);
+        assertThat(results.get(0).status()).isEqualTo(MedicalTechTaskStatus.FINAL_RESULT_CONFIRMED);
+        assertThat(results.get(0).finalResult()).isNotNull();
+        assertThat(results.get(0).finalResult().conclusion()).isEqualTo("未见明显异常");
+    }
+
+    @Test
+    void patientCannotReadVisitMedicalTechResults() {
+        assertThatThrownBy(() -> service.listVisitResults(patientUser(), 80001L))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
     void examinationAndLabRolesCannotOperateEachOthersTasks() {
         MedicalTechTask examination = task(101L, MedicalTechTaskType.EXAMINATION, MedicalTechTaskStatus.CREATED);
         MedicalTechTask lab = task(102L, MedicalTechTaskType.LAB_TEST, MedicalTechTaskStatus.CREATED);
@@ -316,5 +342,15 @@ class MedicalTechApplicationServiceTest {
     private CurrentUserInfo labDoctor() {
         return new CurrentUserInfo(4L, "LAB_DOCTOR", Set.of("LAB_DOCTOR"), null,
                 303L, 12L, 21L, "default", 1L, 1L);
+    }
+
+    private CurrentUserInfo doctorUser() {
+        return new CurrentUserInfo(5L, "DOCTOR", Set.of("DOCTOR"), null,
+                304L, 12L, 21L, "default", 1L, 1L);
+    }
+
+    private CurrentUserInfo patientUser() {
+        return new CurrentUserInfo(6L, "PATIENT", Set.of("PATIENT"), 1001L,
+                null, null, null, "default", 1L, 1L);
     }
 }

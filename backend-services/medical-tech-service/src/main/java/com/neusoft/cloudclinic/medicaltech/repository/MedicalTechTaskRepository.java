@@ -10,5 +10,6 @@ public interface MedicalTechTaskRepository extends JpaRepository<MedicalTechTask
     Optional<MedicalTechTask> findByPaymentRecordId(Long paymentRecordId);
     Optional<MedicalTechTask> findByChargeBillId(Long chargeBillId);
     List<MedicalTechTask> findByPatientIdOrderByCreatedAtDesc(Long patientId);
+    List<MedicalTechTask> findByVisitCaseIdOrderByCreatedAtDesc(Long visitCaseId);
     List<MedicalTechTask> findByTaskTypeOrderByCreatedAtDesc(MedicalTechTaskType taskType);
 }

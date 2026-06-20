@@ -146,6 +146,22 @@ public class MedicalTechApplicationService {
                 .map(this::toTaskResponse).toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<MedicalTechTaskResponse> listVisitResults(CurrentUserInfo currentUser, Long visitCaseId) {
+        if (visitCaseId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "visitCaseId is required");
+        }
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if (!"DOCTOR".equals(currentUser.getActiveRole()) && !"ADMIN".equals(currentUser.getActiveRole())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only doctor can read visit medical tech results");
+        }
+        return taskRepository.findByVisitCaseIdOrderByCreatedAtDesc(visitCaseId).stream()
+                .map(this::toTaskResponse)
+                .toList();
+    }
+
     @Transactional
     public MedicalTechTaskResponse collectSample(CurrentUserInfo currentUser, Long taskId) {
         MedicalTechTask task = requireTask(taskId);
@@ -652,7 +668,9 @@ public class MedicalTechApplicationService {
                 task.getMedicalOrderId(), task.getVisitCaseId(), task.getRegistrationId(), task.getPatientId(),
                 task.getChargeBillId(), task.getPaymentRecordId(), task.getItemId(), task.getItemName(),
                 task.getSampleCollectedAt(), task.getAcceptedAt(), task.getStartedAt(), task.getCompletedAt(),
-                task.getExecutionSummary(), task.getVersion());
+                task.getExecutionSummary(), task.getVersion(), finalResultRepository.findByTaskId(task.getId())
+                        .map(this::toFinalResultResponse)
+                        .orElse(null));
     }
 
     private AiPreliminaryReportResponse toAiReportResponse(AiPreliminaryReport report) {

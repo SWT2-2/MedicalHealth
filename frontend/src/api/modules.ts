@@ -802,6 +802,24 @@ export const doctorJourneyApi = {
       }],
     ).then(normalizeList)
   },
+  listMedicalTechResults(visitCaseId: string | number) {
+    return request<MedicalTechTask[]>(
+      { url: '/api/medical-tech/visit-results', method: 'get', params: { visitCaseId } },
+      () => [{
+        ...mockMedicalTechTask('EXAMINATION', 'FINAL_RESULT_CONFIRMED'),
+        id: medicalTechFallback.examinationTaskId,
+        visitCaseId,
+        finalResult: {
+          id: medicalTechFallback.finalResultId,
+          taskId: medicalTechFallback.examinationTaskId,
+          resultContent: '检查执行完成，未见明显急性异常。',
+          conclusion: '未见明显急性异常',
+          confirmedByStaffId: '301',
+          confirmedAt: new Date().toISOString(),
+        },
+      }],
+    ).then(normalizeList)
+  },
   generateMedicalRecordDraft(payload: Record<string, unknown>) {
     return request<MedicalRecordItem>(
       { url: '/api/medical-records/drafts/generate', method: 'post', data: payload },

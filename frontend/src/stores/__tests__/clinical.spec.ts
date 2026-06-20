@@ -72,6 +72,13 @@ vi.mock('@/api/modules', () => ({
       contentJson: JSON.stringify({ result: { labSuggestions: ['血常规'] } }),
     })),
     confirmMedicalOrder: vi.fn(async () => ({ id: 'mo1', chargeBillId: 'cb1' })),
+    listMedicalTechResults: vi.fn(async () => [{
+      id: 'mt1',
+      taskType: 'LAB_TEST',
+      itemName: '血常规',
+      status: 'FINAL_RESULT_CONFIRMED',
+      finalResult: { id: 'fr1', conclusion: '指标未见明显异常' },
+    }]),
     createPrescription: vi.fn(async () => ({ id: 'rx1', patientId: 'p1', items: [] })),
     aiReviewPrescription: vi.fn(async () => ({ aiReviewId: 'ar1', riskLevel: 'LOW' })),
     confirmPrescription: vi.fn(async () => ({ id: 'rx1', chargeBillId: 'cb2' })),
@@ -148,6 +155,8 @@ describe('clinical store AI stream integration', () => {
     await store.runDoctorPrescriptionRecord()
 
     expect(doctorJourneyApi.createAiSuggestion).toHaveBeenCalled()
+    expect(doctorJourneyApi.listMedicalTechResults).toHaveBeenCalledWith('v1')
+    expect(store.medicalTechResults[0].finalResult?.conclusion).toBe('指标未见明显异常')
     expect(doctorJourneyApi.aiReviewPrescription).toHaveBeenCalled()
     expect(doctorJourneyApi.generateMedicalRecordDraft).toHaveBeenCalled()
     expect(doctorJourneyApi.listPrescriptions).toHaveBeenCalled()

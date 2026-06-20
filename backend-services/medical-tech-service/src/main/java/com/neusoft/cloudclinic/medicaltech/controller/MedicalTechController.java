@@ -52,6 +52,12 @@ public class MedicalTechController {
         return Result.success(medicalTechApplicationService.listByType(currentUser, taskType));
     }
 
+    @GetMapping("/visit-results")
+    public Result<List<MedicalTechTaskResponse>> listVisitResults(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam Long visitCaseId) {
+        return Result.success(medicalTechApplicationService.listVisitResults(currentUser, visitCaseId));
+    }
+
     @PostMapping("/tasks/{taskId}/sample-collect")
     public Result<MedicalTechTaskResponse> collectSample(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long taskId) {
