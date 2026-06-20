@@ -9,13 +9,19 @@ import com.neusoft.cloudclinic.catalog.domain.DoctorSchedule;
 import com.neusoft.cloudclinic.catalog.domain.ScheduleStatus;
 import com.neusoft.cloudclinic.catalog.domain.ScheduleSuggestionDraft;
 import com.neusoft.cloudclinic.catalog.domain.ScheduleSuggestionItem;
+import com.neusoft.cloudclinic.catalog.domain.ScheduleSuggestionItemStatus;
 import com.neusoft.cloudclinic.catalog.domain.ScheduleSuggestionStatus;
 import com.neusoft.cloudclinic.catalog.domain.ScheduleTimeSlot;
 import com.neusoft.cloudclinic.catalog.domain.StaffProfile;
 import com.neusoft.cloudclinic.catalog.domain.StaffStatus;
+import com.neusoft.cloudclinic.catalog.dto.ScheduleSuggestionApplyRequest;
+import com.neusoft.cloudclinic.catalog.dto.ScheduleSuggestionConflictResponse;
 import com.neusoft.cloudclinic.catalog.dto.ScheduleSuggestionCreateRequest;
+import com.neusoft.cloudclinic.catalog.dto.ScheduleSuggestionItemPatchRequest;
 import com.neusoft.cloudclinic.catalog.dto.ScheduleSuggestionItemResponse;
 import com.neusoft.cloudclinic.catalog.dto.ScheduleSuggestionResponse;
+import com.neusoft.cloudclinic.catalog.infrastructure.ai.AiSceneClient;
+import com.neusoft.cloudclinic.catalog.infrastructure.ai.AiSceneInvokeResponse;
 import com.neusoft.cloudclinic.catalog.repository.DepartmentRepository;
 import com.neusoft.cloudclinic.catalog.repository.DoctorProfileRepository;
 import com.neusoft.cloudclinic.catalog.repository.DoctorScheduleRepository;
@@ -31,9 +37,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,13 +57,14 @@ public class ScheduleSuggestionApplicationService {
     private final DepartmentRepository departmentRepository;
     private final OperationAuditRepository operationAuditRepository;
     private final CatalogOutboxEventPublisher outboxEventPublisher;
+    private final AiSceneClient aiSceneClient;
     private final ObjectMapper objectMapper;
 
     public ScheduleSuggestionApplicationService(ScheduleSuggestionDraftRepository draftRepository,
             ScheduleSuggestionItemRepository itemRepository, DoctorScheduleRepository scheduleRepository,
             DoctorProfileRepository doctorProfileRepository, StaffProfileRepository staffProfileRepository,
             DepartmentRepository departmentRepository, OperationAuditRepository operationAuditRepository,
-            CatalogOutboxEventPublisher outboxEventPublisher, ObjectMapper objectMapper) {
+            CatalogOutboxEventPublisher outboxEventPublisher, AiSceneClient aiSceneClient, ObjectMapper objectMapper) {
         this.draftRepository = draftRepository;
         this.itemRepository = itemRepository;
         this.scheduleRepository = scheduleRepository;
@@ -64,6 +73,7 @@ public class ScheduleSuggestionApplicationService {
         this.departmentRepository = departmentRepository;
         this.operationAuditRepository = operationAuditRepository;
         this.outboxEventPublisher = outboxEventPublisher;
+        this.aiSceneClient = aiSceneClient;
         this.objectMapper = objectMapper;
     }
 
@@ -95,6 +105,19 @@ public class ScheduleSuggestionApplicationService {
         draft.setCreatedByStaffId(staffId(operator));
         draftRepository.save(draft);
 
+        AiSceneInvokeResponse ai = aiSceneClient.invoke("SCHEDULE_SUGGESTION", "SCHEDULE_SUGGESTION_DRAFT",
+                String.valueOf(draft.getId()), staffId(operator), Map.of(
+                        "departmentId", department.getId(),
+                        "departmentName", department.getName(),
+                        "startDate", start.toString(),
+                        "endDate", end.toString(),
+                        "doctorProfileIds", doctorIds,
+                        "constraints", request.getConstraints() == null ? Map.of() : request.getConstraints(),
+                        "stream", Boolean.TRUE.equals(request.getStream())),
+                false);
+        draft.setAiRecordId(ai.aiRecordId());
+        draft.setStatus(ScheduleSuggestionStatus.READY_FOR_REVIEW);
+
         List<ScheduleSuggestionItem> items = new ArrayList<>();
         for (Long doctorId : doctorIds) {
             DoctorProfile doctor = doctorProfileRepository.findById(doctorId)
@@ -107,8 +130,8 @@ public class ScheduleSuggestionApplicationService {
             }
             LocalDate date = start;
             while (!date.isAfter(end)) {
-                items.add(item(draft, doctor, staff, department, date, ScheduleTimeSlot.MORNING));
-                items.add(item(draft, doctor, staff, department, date, ScheduleTimeSlot.AFTERNOON));
+                items.add(item(draft, doctor, staff, department, date, ScheduleTimeSlot.MORNING, ai));
+                items.add(item(draft, doctor, staff, department, date, ScheduleTimeSlot.AFTERNOON, ai));
                 date = date.plusDays(1);
             }
         }
@@ -134,20 +157,88 @@ public class ScheduleSuggestionApplicationService {
     }
 
     @Transactional
-    public ScheduleSuggestionResponse apply(Long draftId, CurrentUserInfo operator) {
+    public ScheduleSuggestionResponse updateItem(Long draftId, Long itemId, ScheduleSuggestionItemPatchRequest request,
+            CurrentUserInfo operator) {
+        ScheduleSuggestionDraft draft = requireEditableDraft(draftId);
+        ScheduleSuggestionItem item = itemRepository.findById(itemId)
+                .filter(candidate -> draftId.equals(candidate.getDraftId()))
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (item.getAppliedScheduleId() != null || item.getItemStatus() == ScheduleSuggestionItemStatus.APPLIED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "已应用明细不能编辑");
+        }
+        if (Boolean.TRUE.equals(request.excluded())) {
+            item.setItemStatus(ScheduleSuggestionItemStatus.EXCLUDED);
+            item.setConflictReason("管理员排除");
+        } else {
+            if (request.doctorProfileId() != null && !request.doctorProfileId().equals(item.getDoctorProfileId())) {
+                DoctorProfile doctor = doctorProfileRepository.findById(request.doctorProfileId())
+                        .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+                StaffProfile staff = staffProfileRepository.findById(doctor.getStaffId())
+                        .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+                if (!Boolean.TRUE.equals(doctor.getCanRegister()) || staff.getStatus() != StaffStatus.ACTIVE
+                        || !draft.getDepartmentId().equals(staff.getDepartmentId())) {
+                    throw new BusinessException(ErrorCode.STATE_CONFLICT, "医生不可排班到当前科室");
+                }
+                item.setDoctorProfileId(doctor.getId());
+                item.setStaffId(staff.getId());
+                item.setDoctorName(staff.getName());
+                item.setRegistrationFee(doctor.getRegistrationFee());
+            }
+            if (request.scheduleDate() != null) {
+                item.setScheduleDate(request.scheduleDate());
+            }
+            if (request.timeSlot() != null) {
+                item.setTimeSlot(request.timeSlot());
+            }
+            if (request.totalQuota() != null) {
+                item.setTotalQuota(request.totalQuota());
+            }
+            if (request.registrationFee() != null) {
+                item.setRegistrationFee(request.registrationFee());
+            }
+            item.setItemStatus(ScheduleSuggestionItemStatus.PENDING);
+            item.setConflictReason(null);
+        }
+        if (request.aiReason() != null && !request.aiReason().isBlank()) {
+            item.setAiReason(request.aiReason());
+        }
+        audit("SCHEDULE_SUGGESTION_ITEM_EDITED", draft, operator, "SUCCESS");
+        return toResponse(draft, itemRepository.findByDraftIdOrderByScheduleDateAscTimeSlotAscDoctorProfileIdAsc(draftId));
+    }
+
+    @Transactional
+    public ScheduleSuggestionConflictResponse checkConflicts(Long draftId) {
         ScheduleSuggestionDraft draft = draftRepository.findById(draftId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        if (draft.getStatus() != ScheduleSuggestionStatus.DRAFT) {
-            throw new BusinessException(ErrorCode.STATE_CONFLICT, "草案已应用");
+        List<ScheduleSuggestionItem> items = itemRepository.findByDraftIdOrderByScheduleDateAscTimeSlotAscDoctorProfileIdAsc(draftId);
+        List<ScheduleSuggestionItem> conflicts = markConflicts(draft, items);
+        int applicable = (int) items.stream()
+                .filter(item -> item.getItemStatus() == ScheduleSuggestionItemStatus.PENDING)
+                .count();
+        return new ScheduleSuggestionConflictResponse(draftId, items.size(), conflicts.size(), applicable,
+                conflicts.stream().map(this::toItemResponse).toList());
+    }
+
+    @Transactional
+    public ScheduleSuggestionResponse apply(Long draftId, ScheduleSuggestionApplyRequest request,
+            CurrentUserInfo operator) {
+        ScheduleSuggestionDraft draft = draftRepository.findById(draftId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (draft.getStatus() == ScheduleSuggestionStatus.APPLIED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "草案已全部应用");
         }
         List<ScheduleSuggestionItem> items = itemRepository.findByDraftIdOrderByScheduleDateAscTimeSlotAscDoctorProfileIdAsc(draftId);
-        for (ScheduleSuggestionItem item : items) {
-            if (scheduleRepository.existsByDoctorProfileIdAndDepartmentIdAndScheduleDateAndTimeSlot(
-                    item.getDoctorProfileId(), item.getDepartmentId(), item.getScheduleDate(), item.getTimeSlot())) {
-                throw new BusinessException(ErrorCode.STATE_CONFLICT, "正式排班唯一约束冲突");
-            }
+        List<ScheduleSuggestionItem> conflicts = markConflicts(draft, items);
+        if (!conflicts.isEmpty() && selectedItems(request, items).stream().anyMatch(conflicts::contains)) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "正式排班唯一约束冲突");
         }
-        for (ScheduleSuggestionItem item : items) {
+        List<ScheduleSuggestionItem> selected = selectedItems(request, items).stream()
+                .filter(item -> item.getItemStatus() == ScheduleSuggestionItemStatus.PENDING)
+                .toList();
+        if (selected.isEmpty()) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "没有可应用的排班明细");
+        }
+        for (ScheduleSuggestionItem item : selected) {
             DoctorSchedule schedule = new DoctorSchedule();
             schedule.setDoctorProfileId(item.getDoctorProfileId());
             schedule.setStaffId(item.getStaffId());
@@ -163,20 +254,25 @@ public class ScheduleSuggestionApplicationService {
             schedule.setSource("AI_SUGGESTION");
             scheduleRepository.save(schedule);
             item.setAppliedScheduleId(schedule.getId());
+            item.setItemStatus(ScheduleSuggestionItemStatus.APPLIED);
+            item.setConflictReason(null);
         }
-        draft.setStatus(ScheduleSuggestionStatus.APPLIED);
+        boolean allApplied = items.stream().allMatch(item -> item.getItemStatus() == ScheduleSuggestionItemStatus.APPLIED
+                || item.getItemStatus() == ScheduleSuggestionItemStatus.EXCLUDED);
+        draft.setStatus(allApplied ? ScheduleSuggestionStatus.APPLIED : ScheduleSuggestionStatus.PARTIALLY_APPLIED);
         draft.setAppliedByStaffId(staffId(operator));
         draft.setAppliedAt(LocalDateTime.now());
         audit("SCHEDULE_SUGGESTION_APPLIED", draft, operator, "SUCCESS");
         outboxEventPublisher.publish("ScheduleSuggestionAppliedEvent", "ScheduleSuggestionDraft", draft.getId(),
                 draft.getVersion(), "catalog.schedule-suggestion.applied.v1",
                 Map.of("draftId", draft.getId(), "departmentId", draft.getDepartmentId(),
-                        "appliedItemCount", items.size(), "appliedAt", draft.getAppliedAt().toString()));
+                        "appliedItemCount", selected.size(), "applyStatus", draft.getStatus().name(),
+                        "appliedAt", draft.getAppliedAt().toString()));
         return toResponse(draft, items);
     }
 
     private ScheduleSuggestionItem item(ScheduleSuggestionDraft draft, DoctorProfile doctor, StaffProfile staff,
-            Department department, LocalDate date, ScheduleTimeSlot slot) {
+            Department department, LocalDate date, ScheduleTimeSlot slot, AiSceneInvokeResponse ai) {
         ScheduleSuggestionItem item = new ScheduleSuggestionItem();
         item.setDraftId(draft.getId());
         item.setDoctorProfileId(doctor.getId());
@@ -188,6 +284,9 @@ public class ScheduleSuggestionApplicationService {
         item.setTimeSlot(slot);
         item.setTotalQuota(doctor.getConsultationCapacity() == null ? 20 : doctor.getConsultationCapacity());
         item.setRegistrationFee(doctor.getRegistrationFee());
+        item.setItemStatus(ScheduleSuggestionItemStatus.PENDING);
+        item.setAiReason("AI " + (ai.promptVersion() == null ? "mock" : ai.promptVersion()) + " 建议覆盖 "
+                + department.getName() + " " + date + " " + slot.name());
         return item;
     }
 
@@ -201,7 +300,50 @@ public class ScheduleSuggestionApplicationService {
     private ScheduleSuggestionItemResponse toItemResponse(ScheduleSuggestionItem item) {
         return new ScheduleSuggestionItemResponse(item.getId(), item.getDoctorProfileId(), item.getStaffId(),
                 item.getDoctorName(), item.getDepartmentId(), item.getDepartmentName(), item.getScheduleDate(),
-                item.getTimeSlot(), item.getTotalQuota(), item.getRegistrationFee(), item.getAppliedScheduleId());
+                item.getTimeSlot(), item.getTotalQuota(), item.getRegistrationFee(), item.getAppliedScheduleId(),
+                item.getItemStatus(), item.getConflictReason(), item.getAiReason());
+    }
+
+    private ScheduleSuggestionDraft requireEditableDraft(Long draftId) {
+        ScheduleSuggestionDraft draft = draftRepository.findById(draftId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (draft.getStatus() == ScheduleSuggestionStatus.APPLIED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "已全部应用的草案不能编辑");
+        }
+        return draft;
+    }
+
+    private List<ScheduleSuggestionItem> markConflicts(ScheduleSuggestionDraft draft, List<ScheduleSuggestionItem> items) {
+        List<ScheduleSuggestionItem> conflicts = new ArrayList<>();
+        for (ScheduleSuggestionItem item : items) {
+            if (item.getItemStatus() == ScheduleSuggestionItemStatus.APPLIED
+                    || item.getItemStatus() == ScheduleSuggestionItemStatus.EXCLUDED) {
+                continue;
+            }
+            boolean conflict = scheduleRepository.existsByDoctorProfileIdAndDepartmentIdAndScheduleDateAndTimeSlot(
+                    item.getDoctorProfileId(), item.getDepartmentId(), item.getScheduleDate(), item.getTimeSlot());
+            if (conflict) {
+                item.setItemStatus(ScheduleSuggestionItemStatus.CONFLICT);
+                item.setConflictReason("正式排班已存在相同医生、科室、日期和时段");
+                conflicts.add(item);
+            } else {
+                item.setItemStatus(ScheduleSuggestionItemStatus.PENDING);
+                item.setConflictReason(null);
+            }
+        }
+        draft.setStatus(conflicts.isEmpty() ? ScheduleSuggestionStatus.READY_FOR_REVIEW
+                : ScheduleSuggestionStatus.CONFLICTED);
+        return conflicts;
+    }
+
+    private List<ScheduleSuggestionItem> selectedItems(ScheduleSuggestionApplyRequest request,
+            List<ScheduleSuggestionItem> items) {
+        if (request == null || Boolean.TRUE.equals(request.applyAll())
+                || request.itemIds() == null || request.itemIds().isEmpty()) {
+            return items;
+        }
+        Set<Long> selectedIds = new HashSet<>(request.itemIds());
+        return items.stream().filter(item -> selectedIds.contains(item.getId())).toList();
     }
 
     private LocalDate requireDate(LocalDate value, String message) {

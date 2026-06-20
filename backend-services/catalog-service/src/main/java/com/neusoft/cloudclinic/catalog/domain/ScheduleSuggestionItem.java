@@ -33,6 +33,13 @@ public class ScheduleSuggestionItem extends BaseEntity {
     private Integer totalQuota;
     @Column(name = "registration_fee", precision = 10, scale = 2)
     private BigDecimal registrationFee;
+    @Enumerated(EnumType.STRING)
+    @Column(name = "item_status", nullable = false, length = 32)
+    private ScheduleSuggestionItemStatus itemStatus = ScheduleSuggestionItemStatus.PENDING;
+    @Column(name = "conflict_reason", length = 512)
+    private String conflictReason;
+    @Column(name = "ai_reason", length = 512)
+    private String aiReason;
     @Column(name = "applied_schedule_id")
     private Long appliedScheduleId;
 
@@ -56,6 +63,12 @@ public class ScheduleSuggestionItem extends BaseEntity {
     public void setTotalQuota(Integer totalQuota) { this.totalQuota = totalQuota; }
     public BigDecimal getRegistrationFee() { return registrationFee; }
     public void setRegistrationFee(BigDecimal registrationFee) { this.registrationFee = registrationFee; }
+    public ScheduleSuggestionItemStatus getItemStatus() { return itemStatus; }
+    public void setItemStatus(ScheduleSuggestionItemStatus itemStatus) { this.itemStatus = itemStatus; }
+    public String getConflictReason() { return conflictReason; }
+    public void setConflictReason(String conflictReason) { this.conflictReason = conflictReason; }
+    public String getAiReason() { return aiReason; }
+    public void setAiReason(String aiReason) { this.aiReason = aiReason; }
     public Long getAppliedScheduleId() { return appliedScheduleId; }
     public void setAppliedScheduleId(Long appliedScheduleId) { this.appliedScheduleId = appliedScheduleId; }
 }

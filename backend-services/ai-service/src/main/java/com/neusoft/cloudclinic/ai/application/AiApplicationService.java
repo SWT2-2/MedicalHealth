@@ -553,6 +553,13 @@ public class AiApplicationService {
                 result.put("confidence", "MOCK_STABLE");
                 result.put("doctorReviewRequired", true);
             }
+            case SCHEDULE_SUGGESTION -> {
+                result.put("suggestionType", "OUTPATIENT_SCHEDULE");
+                result.put("strategy", "平衡医生接诊能力、历史就诊量和号源冗余，生成待管理员确认的排班草案。");
+                result.put("recommendedSlots", List.of("MORNING", "AFTERNOON"));
+                result.put("conflictPolicy", "APPLY_AFTER_RECHECK");
+                result.put("adminReviewRequired", true);
+            }
             default -> throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported ai scenario");
         }
 

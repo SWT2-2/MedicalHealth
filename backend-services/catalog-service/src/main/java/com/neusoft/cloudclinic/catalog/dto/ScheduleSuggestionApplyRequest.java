@@ -1,4 +1,6 @@
 package com.neusoft.cloudclinic.catalog.dto;
 
-public record ScheduleSuggestionApplyRequest(String applyReason) {
+import java.util.List;
+
+public record ScheduleSuggestionApplyRequest(String applyReason, List<Long> itemIds, Boolean applyAll) {
 }
