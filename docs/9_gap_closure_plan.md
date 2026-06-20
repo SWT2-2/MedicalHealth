@@ -58,7 +58,7 @@
 | GAP-05 | 药房端完整页面不足 | P0 | 已完成 | 待发药/配药/发药/退药/药库状态页面可浏览器验收 |
 | GAP-06 | 收费员端完整页面不足 | P0 | 已完成 | 收费/退款/发票/补打/日结页面可浏览器验收 |
 | GAP-07 | 管理端完整页面不足 | P0 | 已完成 | 医生/科室/药品/项目/模板/知识库/权限/AI 排班页面可浏览器验收 |
-| GAP-08 | 前端状态管理覆盖不足 | P1 | 未完成 | Pinia store 覆盖需求列出的用户、角色、挂号、候诊、就诊、处方、模板、处置、支付、发药、AI、通知状态 |
+| GAP-08 | 前端状态管理覆盖不足 | P1 | 已完成 | Pinia store 覆盖需求列出的用户、角色、挂号、候诊、就诊、处方、模板、处置、支付、发药、AI、通知状态 |
 | GAP-09 | 浏览器级完整业务 E2E 验收不足 | P0 | 未完成 | Playwright 串联完整诊疗案例并归档截图/报告 |
 | GAP-10 | 前后端部署文档需对齐固定验收端口 | P1 | 已完成 | 文档覆盖 `18080/15173/13306/16379` 和 Docker config 约束 |
 | GAP-11 | 最终交付材料不足 | P1 | 未完成 | 截图、录屏脚本/PPT 大纲、演示故事线、异常场景材料完整归档 |
@@ -239,16 +239,29 @@
 
 当前前端已有 auth、workspace、notifications store，但需求要求状态更细。
 
-- [ ] 新增或拆分 registration/queue store。
-- [ ] 新增 visit/encounter store。
-- [ ] 新增 prescription/template store。
-- [ ] 新增 treatment store。
-- [ ] 新增 billing/payment store。
-- [ ] 新增 pharmacy store。
-- [ ] 新增 ai store，统一 AI 调用、流式状态、失败降级。
-- [ ] 保留 notification store，并覆盖 WebSocket 断线重连、游标补拉、已读状态。
+- [x] 新增或拆分 registration/queue store。
+- [x] 新增 visit/encounter store。
+- [x] 新增 prescription/template store。
+- [x] 新增 treatment store。
+- [x] 新增 billing/payment store。
+- [x] 新增 pharmacy store。
+- [x] 新增 ai store，统一 AI 调用、流式状态、失败降级。
+- [x] 保留 notification store，并覆盖 WebSocket 断线重连、游标补拉、已读状态。
 
 验收：前端 Vitest 覆盖每个 store 的关键状态流转，Playwright 验收能观察长流程状态刷新。
+
+- completedAt: 2026-06-20 12:15 UTC
+- acceptanceReport: `deliverables/frontend/gap08_state_management_acceptance_20260620121528.md`
+- evidence:
+  - `frontend/src/stores/__tests__/domain-stores.spec.ts`
+  - `frontend/src/stores/__tests__/notifications.spec.ts`
+  - `deliverables/frontend/gap02_gap03_playwright_results.json`
+  - `deliverables/frontend/playwright-report/index.html`
+- verification:
+  - `cd /root/work/frontend && npm test -- --run`
+  - `cd /root/work/frontend && npm run build`
+  - `cd /root/work/frontend && npm run e2e`
+- notes: 新增 `registrationQueue`、`visitEncounter`、`prescriptionTemplate`、`treatment`、`billingPayment`、`ai` 领域 store，并复用/覆盖 `pharmacy` 和 `notifications` 状态；Vitest 共 22 项通过，Playwright 5 条浏览器流通过。
 
 ## GAP-09 浏览器级 E2E 验收
 
