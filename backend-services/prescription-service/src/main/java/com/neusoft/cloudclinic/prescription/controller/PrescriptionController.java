@@ -57,16 +57,19 @@ public class PrescriptionController {
 
     @PostMapping({"/api/prescriptions/{prescriptionId}/ai-review", "/api/prescription/check"})
     public Result<PrescriptionAiReviewResponse> createAiReview(
+            @CurrentUser CurrentUserInfo currentUser,
             @PathVariable(name = "prescriptionId", required = false) Long prescriptionId,
             @Valid @RequestBody CreateAiReviewRequest request) {
         Long targetPrescriptionId = prescriptionId == null ? request.prescriptionId() : prescriptionId;
-        return Result.success(prescriptionApplicationService.createOrUpdateAiReview(targetPrescriptionId, request));
+        return Result.success(prescriptionApplicationService.createOrUpdateAiReview(currentUser,
+                targetPrescriptionId, request));
     }
 
     @PostMapping("/api/prescriptions/{prescriptionId}/confirm")
-    public Result<PrescriptionResponse> confirm(@PathVariable Long prescriptionId,
+    public Result<PrescriptionResponse> confirm(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long prescriptionId,
             @Valid @RequestBody ConfirmPrescriptionRequest request) {
-        return Result.success(prescriptionApplicationService.confirm(prescriptionId, request));
+        return Result.success(prescriptionApplicationService.confirm(currentUser, prescriptionId, request));
     }
 
     @PostMapping("/api/prescriptions/{prescriptionId}/withdraw")

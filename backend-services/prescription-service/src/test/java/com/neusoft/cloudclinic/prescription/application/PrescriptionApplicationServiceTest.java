@@ -92,13 +92,22 @@ class PrescriptionApplicationServiceTest {
         when(itemRepository.findByPrescriptionIdOrderByIdAsc(101L)).thenReturn(List.of(item(1L, 101L)));
         when(paymentReadModelRepository.findByPrescriptionId(101L)).thenReturn(Optional.empty());
 
-        var response = service.createDraft(staffUser(), draftRequest());
+        var response = service.createDraft(doctorUser(), draftRequest());
 
         assertThat(response.status()).isEqualTo(PrescriptionStatus.DRAFT);
         assertThat(response.totalAmount()).isEqualByComparingTo("28.00");
         assertThat(response.items()).hasSize(1);
         verify(prescriptionRepository).save(any(Prescription.class));
         verify(itemRepository).saveAll(any());
+    }
+
+    @Test
+    void createDraftRequiresDoctorOrAdminIdentity() {
+        assertThatThrownBy(() -> service.createDraft(patientUser(), draftRequest()))
+                .isInstanceOf(BusinessException.class);
+
+        verify(prescriptionRepository, never()).save(any());
+        verify(itemRepository, never()).saveAll(any());
     }
 
     @Test
@@ -114,12 +123,26 @@ class PrescriptionApplicationServiceTest {
             return saved;
         });
 
-        var review = service.createOrUpdateAiReview(101L, new CreateAiReviewRequest(101L, null, "LOW",
+        var review = service.createOrUpdateAiReview(doctorUser(), 101L, new CreateAiReviewRequest(101L, null, "LOW",
                 "可确认", "无相互作用", "{}"));
 
         assertThat(review.reviewStatus()).isEqualTo(PrescriptionAiReviewStatus.READY_FOR_CONFIRM);
         assertThat(review.prescriptionId()).isEqualTo(101L);
         assertThat(review.rawResult()).contains("AIR301");
+    }
+
+    @Test
+    void createOrUpdateAiReviewRequiresOwningDoctorOrAdmin() {
+        Prescription prescription = prescription(101L, 0L, PrescriptionStatus.DRAFT);
+        prescription.setDoctorStaffId(302L);
+        when(prescriptionRepository.findById(101L)).thenReturn(Optional.of(prescription));
+
+        assertThatThrownBy(() -> service.createOrUpdateAiReview(doctorUser(), 101L,
+                new CreateAiReviewRequest(101L, null, "LOW", "可确认", "无相互作用", "{}")))
+                .isInstanceOf(BusinessException.class);
+
+        verify(aiSceneClient, never()).invoke(any(), any(), any(), any(), any(), any(), anyBoolean());
+        verify(aiReviewRecordRepository, never()).save(any());
     }
 
     @Test
@@ -138,7 +161,7 @@ class PrescriptionApplicationServiceTest {
                 .thenReturn(new CreateChargeBillResult(71001L, "UNPAID", true));
         when(itemRepository.findByPrescriptionIdOrderByIdAsc(101L)).thenReturn(List.of(item(1L, 101L)));
 
-        var confirmed = service.confirm(101L, new ConfirmPrescriptionRequest(201L, null, null));
+        var confirmed = service.confirm(doctorUser(), 101L, new ConfirmPrescriptionRequest(201L, null, null));
 
         assertThat(confirmed.status()).isEqualTo(PrescriptionStatus.CONFIRMED);
         assertThat(confirmed.chargeBillId()).isEqualTo(71001L);
@@ -154,9 +177,24 @@ class PrescriptionApplicationServiceTest {
         when(prescriptionRepository.findById(101L)).thenReturn(Optional.of(prescription));
         when(aiReviewRecordRepository.findById(999L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.confirm(101L, new ConfirmPrescriptionRequest(999L, null, null)))
+        assertThatThrownBy(() -> service.confirm(doctorUser(), 101L,
+                new ConfirmPrescriptionRequest(999L, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("AI_REVIEW_REQUIRED");
+    }
+
+    @Test
+    void confirmRequiresOwningDoctorOrAdmin() {
+        Prescription prescription = prescription(101L, 1L, PrescriptionStatus.DRAFT);
+        prescription.setDoctorStaffId(302L);
+        when(prescriptionRepository.findById(101L)).thenReturn(Optional.of(prescription));
+
+        assertThatThrownBy(() -> service.confirm(doctorUser(), 101L,
+                new ConfirmPrescriptionRequest(201L, null, null)))
+                .isInstanceOf(BusinessException.class);
+
+        verify(aiReviewRecordRepository, never()).findById(any());
+        verify(billingServiceClient, never()).createPrescriptionBill(any(), any());
     }
 
     @Test
@@ -167,7 +205,7 @@ class PrescriptionApplicationServiceTest {
         when(prescriptionRepository.findById(101L)).thenReturn(Optional.of(prescription));
         when(aiReviewRecordRepository.findById(201L)).thenReturn(Optional.of(record));
 
-        assertThatThrownBy(() -> service.confirm(101L,
+        assertThatThrownBy(() -> service.confirm(doctorUser(), 101L,
                 new ConfirmPrescriptionRequest(201L, "   ", null)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("AI_HIGH_RISK_OVERRIDE_REQUIRED");
@@ -197,7 +235,7 @@ class PrescriptionApplicationServiceTest {
                 .thenReturn(new CreateChargeBillResult(71001L, "UNPAID", true));
         when(itemRepository.findByPrescriptionIdOrderByIdAsc(101L)).thenReturn(List.of(item(1L, 101L)));
 
-        var confirmed = service.confirm(101L,
+        var confirmed = service.confirm(doctorUser(), 101L,
                 new ConfirmPrescriptionRequest(201L, " 药师已复核，可短期使用 ", " APPROVAL-20260618 "));
 
         assertThat(confirmed.status()).isEqualTo(PrescriptionStatus.CONFIRMED);
@@ -421,6 +459,7 @@ class PrescriptionApplicationServiceTest {
         prescription.setStatus(status);
         prescription.setVisitCaseId(80001L);
         prescription.setPatientId(1001L);
+        prescription.setDoctorStaffId(301L);
         prescription.setTotalAmount(new BigDecimal("28.00"));
         prescription.setMedicalOrderId(90011L);
         prescription.setRegistrationId(70001L);
@@ -457,11 +496,6 @@ class PrescriptionApplicationServiceTest {
         payment.setChargeBillId(chargeBillId);
         payment.setPaymentStatus(PrescriptionPaymentStatus.UNPAID);
         return payment;
-    }
-
-    private CurrentUserInfo staffUser() {
-        return new CurrentUserInfo(2L, "PRESCRIPTION", Set.of("PRESCRIPTION"), null,
-                301L, 12L, 21L, "default", 1L, 1L);
     }
 
     private CurrentUserInfo doctorUser() {

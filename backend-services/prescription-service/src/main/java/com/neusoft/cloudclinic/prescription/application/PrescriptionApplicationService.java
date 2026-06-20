@@ -87,6 +87,7 @@ public class PrescriptionApplicationService {
 
     @Transactional
     public PrescriptionResponse createDraft(CurrentUserInfo currentUser, CreatePrescriptionDraftRequest request) {
+        requirePrescriptionCreationAccess(currentUser);
         Prescription prescription = new Prescription();
         prescription.setPrescriptionNo("RX" + UUID.randomUUID().toString().replace("-", "").substring(0, 22));
         prescription.setStatus(PrescriptionStatus.DRAFT);
@@ -148,11 +149,13 @@ public class PrescriptionApplicationService {
     }
 
     @Transactional
-    public PrescriptionAiReviewResponse createOrUpdateAiReview(Long prescriptionId, CreateAiReviewRequest request) {
+    public PrescriptionAiReviewResponse createOrUpdateAiReview(CurrentUserInfo currentUser, Long prescriptionId,
+            CreateAiReviewRequest request) {
         if (prescriptionId == null) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "prescriptionId is required");
         }
         Prescription prescription = requirePrescription(prescriptionId);
+        requirePrescriptionDecisionAccess(currentUser, prescription);
         requireStatus(prescription, PrescriptionStatus.DRAFT);
         PrescriptionAiReviewRecord record = request.reviewRecordId() == null
                 ? createAiReviewRecord(prescription)
@@ -210,8 +213,10 @@ public class PrescriptionApplicationService {
     }
 
     @Transactional
-    public PrescriptionResponse confirm(Long prescriptionId, ConfirmPrescriptionRequest request) {
+    public PrescriptionResponse confirm(CurrentUserInfo currentUser, Long prescriptionId,
+            ConfirmPrescriptionRequest request) {
         Prescription prescription = requirePrescription(prescriptionId);
+        requirePrescriptionDecisionAccess(currentUser, prescription);
         requireStatus(prescription, PrescriptionStatus.DRAFT);
         PrescriptionAiReviewRecord record = aiReviewRecordRepository.findById(request.aiReviewRecordId())
                 .orElseThrow(() -> aiReviewRequired("missing ai review record"));
@@ -508,6 +513,33 @@ public class PrescriptionApplicationService {
             return;
         }
         throw new BusinessException(ErrorCode.FORBIDDEN);
+    }
+
+    private void requirePrescriptionCreationAccess(CurrentUserInfo currentUser) {
+        if (currentUser == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if ("ADMIN".equals(currentUser.getActiveRole())) {
+            return;
+        }
+        if ("DOCTOR".equals(currentUser.getActiveRole()) && currentUser.getStaffId() != null) {
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "only doctors can create prescriptions");
+    }
+
+    private void requirePrescriptionDecisionAccess(CurrentUserInfo currentUser, Prescription prescription) {
+        if (currentUser == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if ("ADMIN".equals(currentUser.getActiveRole())) {
+            return;
+        }
+        if ("DOCTOR".equals(currentUser.getActiveRole()) && currentUser.getStaffId() != null
+                && currentUser.getStaffId().equals(prescription.getDoctorStaffId())) {
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "doctors can only review and confirm their own prescriptions");
     }
 
     private String idempotencyPrincipal(CurrentUserInfo currentUser) {
