@@ -6,6 +6,8 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.domain.OutboxEvent;
 import com.neusoft.cloudclinic.common.domain.OutboxStatus;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.repository.OutboxEventRepository;
 import com.neusoft.cloudclinic.registration.dto.ApplyOutpatientRegistrationPaidCommand;
 import com.neusoft.cloudclinic.registration.infrastructure.outpatient.OutpatientServiceClient;
@@ -21,12 +23,14 @@ public class RegistrationOutboxDispatcher {
     private final OutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
     private final OutpatientServiceClient outpatientServiceClient;
+    private final NotificationPublishClient notificationPublishClient;
 
     public RegistrationOutboxDispatcher(OutboxEventRepository outboxEventRepository, ObjectMapper objectMapper,
-            OutpatientServiceClient outpatientServiceClient) {
+            OutpatientServiceClient outpatientServiceClient, NotificationPublishClient notificationPublishClient) {
         this.outboxEventRepository = outboxEventRepository;
         this.objectMapper = objectMapper;
         this.outpatientServiceClient = outpatientServiceClient;
+        this.notificationPublishClient = notificationPublishClient;
     }
 
     @Transactional
@@ -37,12 +41,13 @@ public class RegistrationOutboxDispatcher {
     int dispatch(List<OutboxEvent> events) {
         int published = 0;
         for (OutboxEvent event : events) {
-            if (!"RegistrationPaidEvent".equals(event.getEventType())) {
+            if (!"RegistrationPaidEvent".equals(event.getEventType())
+                    && !"QueueChangedEvent".equals(event.getEventType())) {
                 continue;
             }
             event.setStatus(OutboxStatus.PUBLISHING);
             try {
-                dispatchRegistrationPaid(event);
+                dispatchEvent(event);
                 event.setStatus(OutboxStatus.PUBLISHED);
                 event.setPublishedAt(LocalDateTime.now());
                 published++;
@@ -53,6 +58,16 @@ public class RegistrationOutboxDispatcher {
             }
         }
         return published;
+    }
+
+    private void dispatchEvent(OutboxEvent event) {
+        if ("RegistrationPaidEvent".equals(event.getEventType())) {
+            dispatchRegistrationPaid(event);
+            return;
+        }
+        if ("QueueChangedEvent".equals(event.getEventType())) {
+            dispatchQueueChanged(event);
+        }
     }
 
     private void dispatchRegistrationPaid(OutboxEvent event) {
@@ -73,6 +88,30 @@ public class RegistrationOutboxDispatcher {
                 nullableLong(payload, "queueTicketId"),
                 text(payload, "sourcePaymentEventId"),
                 coalesce(text(envelope, "traceId"), text(payload, "traceId"))));
+    }
+
+    private void dispatchQueueChanged(OutboxEvent event) {
+        JsonNode envelope = readJson(event.getPayloadJson());
+        JsonNode payload = envelope.path("payload");
+        String eventId = text(envelope, "eventId");
+        String traceId = coalesce(text(envelope, "traceId"), eventId);
+        notificationPublishClient.publish(new NotificationRequestedEventRequest(
+                eventId,
+                "QueueChangedEvent",
+                null,
+                null,
+                "registration-service",
+                "QUEUE_CHANGED",
+                nullableLong(payload, "patientId"),
+                "DOCTOR",
+                nullableLong(payload, "departmentId"),
+                null,
+                "候诊队列已更新",
+                "队列号 " + text(payload, "queueNo") + " 状态变更为 " + text(payload, "status"),
+                "INFO",
+                "QUEUE",
+                String.valueOf(longValue(payload, "queueTicketId")),
+                "queue-changed:" + eventId), traceId, "notification:queue:" + eventId);
     }
 
     private JsonNode readJson(String json) {

@@ -1,6 +1,9 @@
 package com.neusoft.cloudclinic.registration.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.neusoft.cloudclinic.common.notification.NotificationClientProperties;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.security.ServiceTokenProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,6 +35,13 @@ public class RestClientConfig {
     @Qualifier("catalogRestClient")
     public RestClient catalogRestClient(CatalogClientProperties properties, ObjectMapper objectMapper) {
         return restClient(properties.getBaseUrl(), objectMapper);
+    }
+
+    @Bean
+    public NotificationPublishClient notificationPublishClient(NotificationClientProperties properties,
+            ServiceTokenProvider serviceTokenProvider) {
+        return new NotificationPublishClient(RestClient.builder(), properties, serviceTokenProvider,
+                "registration-service");
     }
 
     private RestClient restClient(String baseUrl, ObjectMapper objectMapper) {

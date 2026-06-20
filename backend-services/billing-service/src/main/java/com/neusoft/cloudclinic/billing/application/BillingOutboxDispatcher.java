@@ -19,6 +19,8 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.domain.OutboxEvent;
 import com.neusoft.cloudclinic.common.domain.OutboxStatus;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.repository.OutboxEventRepository;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -40,11 +42,12 @@ public class BillingOutboxDispatcher {
     private final TreatmentServiceClient treatmentServiceClient;
     private final PrescriptionServiceClient prescriptionServiceClient;
     private final PharmacyServiceClient pharmacyServiceClient;
+    private final NotificationPublishClient notificationPublishClient;
 
     public BillingOutboxDispatcher(OutboxEventRepository outboxEventRepository, ObjectMapper objectMapper,
             RegistrationServiceClient registrationServiceClient, MedicalTechServiceClient medicalTechServiceClient,
             TreatmentServiceClient treatmentServiceClient, PrescriptionServiceClient prescriptionServiceClient,
-            PharmacyServiceClient pharmacyServiceClient) {
+            PharmacyServiceClient pharmacyServiceClient, NotificationPublishClient notificationPublishClient) {
         this.outboxEventRepository = outboxEventRepository;
         this.objectMapper = objectMapper;
         this.registrationServiceClient = registrationServiceClient;
@@ -52,6 +55,7 @@ public class BillingOutboxDispatcher {
         this.treatmentServiceClient = treatmentServiceClient;
         this.prescriptionServiceClient = prescriptionServiceClient;
         this.pharmacyServiceClient = pharmacyServiceClient;
+        this.notificationPublishClient = notificationPublishClient;
     }
 
     @Transactional
@@ -116,6 +120,7 @@ public class BillingOutboxDispatcher {
         String businessType = text(payload, "businessType");
         String eventId = text(envelope, "eventId");
         String traceId = coalesce(text(envelope, "traceId"), text(payload, "traceId"));
+        publishPaymentNotification(payload, eventId, traceId);
         if ("REGISTRATION".equals(businessType)) {
             dispatchRegistrationPaymentSucceeded(payload, eventId, traceId);
             return;
@@ -176,6 +181,30 @@ public class BillingOutboxDispatcher {
                     dateTime(payload, "paidAt"),
                     traceId));
         }
+    }
+
+    private void publishPaymentNotification(JsonNode payload, String eventId, String traceId) {
+        String businessType = text(payload, "businessType");
+        Long patientId = nullableLong(payload, "patientId");
+        Long visitCaseId = nullableLong(payload, "visitCaseId");
+        String itemName = coalesce(text(payload, "itemName"), "门诊费用");
+        notificationPublishClient.publish(new NotificationRequestedEventRequest(
+                eventId,
+                "PaymentSucceededEvent",
+                null,
+                null,
+                "billing-service",
+                "PAYMENT_STATUS_CHANGED",
+                patientId,
+                "PATIENT",
+                nullableLong(payload, "departmentId"),
+                visitCaseId,
+                "收费状态已更新",
+                businessType + " 已完成模拟支付：" + itemName,
+                "INFO",
+                businessType,
+                String.valueOf(longValue(payload, "businessId")),
+                "payment-status:" + eventId), traceId, "notification:payment:" + eventId);
     }
 
     private void dispatchRefundTerminal(OutboxEvent event) {

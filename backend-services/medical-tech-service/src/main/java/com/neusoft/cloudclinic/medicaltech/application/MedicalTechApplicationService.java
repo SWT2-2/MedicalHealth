@@ -4,6 +4,8 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.domain.InboxEvent;
 import com.neusoft.cloudclinic.common.domain.InboxStatus;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.medicaltech.domain.AiPreliminaryReport;
@@ -39,11 +41,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class MedicalTechApplicationService {
+
+    private static final Logger log = LoggerFactory.getLogger(MedicalTechApplicationService.class);
 
     private final MedicalTechTaskRepository taskRepository;
     private final AiPreliminaryReportRepository aiReportRepository;
@@ -54,13 +60,14 @@ public class MedicalTechApplicationService {
     private final AiSceneClient aiSceneClient;
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
     private final ObjectMapper objectMapper;
+    private final NotificationPublishClient notificationPublishClient;
 
     public MedicalTechApplicationService(MedicalTechTaskRepository taskRepository,
             AiPreliminaryReportRepository aiReportRepository, FinalResultRepository finalResultRepository,
             ImageAiAnalysisRecordRepository imageAnalysisRepository, InboxEventRepository inboxEventRepository,
             MedicalTechOutboxEventPublisher outboxEventPublisher, AiSceneClient aiSceneClient,
             MedicalRecordArchiveReadinessClient archiveReadinessClient,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper, NotificationPublishClient notificationPublishClient) {
         this.taskRepository = taskRepository;
         this.aiReportRepository = aiReportRepository;
         this.finalResultRepository = finalResultRepository;
@@ -70,6 +77,7 @@ public class MedicalTechApplicationService {
         this.aiSceneClient = aiSceneClient;
         this.archiveReadinessClient = archiveReadinessClient;
         this.objectMapper = objectMapper;
+        this.notificationPublishClient = notificationPublishClient;
     }
 
     @Transactional
@@ -524,6 +532,33 @@ public class MedicalTechApplicationService {
         payload.put("confirmedAt", result.getConfirmedAt().toString());
         outboxEventPublisher.publish("MedicalTechTaskCompletedEvent", "MedicalTechTask", task.getId(),
                 task.getVersion(), "medical-tech.task.completed.v1", payload);
+        publishTaskCompletedNotification(task, result);
+    }
+
+    private void publishTaskCompletedNotification(MedicalTechTask task, FinalResult result) {
+        String sourceEventId = "medical-tech-task-completed:" + task.getId() + ":" + result.getId();
+        try {
+            notificationPublishClient.publish(new NotificationRequestedEventRequest(
+                    sourceEventId,
+                    "MedicalTechTaskCompletedEvent",
+                    null,
+                    null,
+                    "medical-tech-service",
+                    "MEDICAL_TECH_RESULT_COMPLETED",
+                    task.getPatientId(),
+                    "DOCTOR",
+                    null,
+                    task.getVisitCaseId(),
+                    "检查/检验结果已完成",
+                    task.getItemName() + " 已完成复核：" + result.getConclusion(),
+                    "INFO",
+                    task.getTaskType().name(),
+                    String.valueOf(task.getId()),
+                    "medical-tech-completed:" + task.getId()), sourceEventId,
+                    "notification:medical-tech-completed:" + task.getId());
+        } catch (RuntimeException ex) {
+            log.warn("Failed to publish medical tech completion notification taskId={}", task.getId(), ex);
+        }
     }
 
     private void publishTaskCreated(MedicalTechTask task, ApplyPaymentSucceededEventRequest request) {

@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.treatment.domain.TreatmentExecutionRecord;
@@ -45,9 +46,10 @@ class TreatmentApplicationServiceTest {
     private final TreatmentOutboxEventPublisher outboxEventPublisher = mock(TreatmentOutboxEventPublisher.class);
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient =
             mock(MedicalRecordArchiveReadinessClient.class);
+    private final NotificationPublishClient notificationPublishClient = mock(NotificationPublishClient.class);
     private final TreatmentApplicationService service = new TreatmentApplicationService(
             taskRepository, recordRepository, manualReviewRecordRepository, inboxEventRepository, outboxEventPublisher,
-            archiveReadinessClient);
+            archiveReadinessClient, notificationPublishClient);
 
     @Test
     void paymentSucceededCreatesTreatmentTaskIdempotently() {

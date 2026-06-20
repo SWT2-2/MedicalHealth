@@ -1,6 +1,8 @@
 package com.neusoft.cloudclinic.billing.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.client.ExpectedCount.once;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
@@ -17,6 +19,8 @@ import com.neusoft.cloudclinic.billing.infrastructure.registration.RegistrationS
 import com.neusoft.cloudclinic.billing.infrastructure.treatment.TreatmentServiceClient;
 import com.neusoft.cloudclinic.common.domain.OutboxEvent;
 import com.neusoft.cloudclinic.common.domain.OutboxStatus;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.repository.OutboxEventRepository;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import com.neusoft.cloudclinic.common.security.ServiceTokenProperties;
@@ -24,6 +28,7 @@ import com.neusoft.cloudclinic.common.security.ServiceTokenProvider;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpMethod;
@@ -55,8 +60,9 @@ class BillingOutboxDispatcherTest {
     void dispatchesRegistrationPaymentSucceededEventFromRealOutboxRow() {
         RestClient.Builder builder = RestClient.builder().baseUrl("http://registration-service:8106");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        NotificationPublishClient notificationPublishClient = mock(NotificationPublishClient.class);
         BillingOutboxDispatcher dispatcher = dispatcher(new RegistrationServiceClient(builder.build(), provider()),
-                null, null, null, null);
+                null, null, null, null, notificationPublishClient);
         OutboxEvent event = outboxEventRepository.saveAndFlush(event("PaymentSucceededEvent", """
                 {"eventId":"payment-event-1","eventType":"PaymentSucceededEvent","traceId":"trace-17","payload":{"businessType":"REGISTRATION","businessId":11,"chargeBillId":701,"paymentRecordId":801}}
                 """));
@@ -78,6 +84,12 @@ class BillingOutboxDispatcherTest {
         assertThat(published).isEqualTo(1);
         assertThat(outboxEventRepository.findById(event.getId()).orElseThrow().getStatus())
                 .isEqualTo(OutboxStatus.PUBLISHED);
+        ArgumentCaptor<NotificationRequestedEventRequest> captor =
+                ArgumentCaptor.forClass(NotificationRequestedEventRequest.class);
+        verify(notificationPublishClient).publish(captor.capture(), org.mockito.ArgumentMatchers.eq("trace-17"),
+                org.mockito.ArgumentMatchers.eq("notification:payment:payment-event-1"));
+        assertThat(captor.getValue().notificationType()).isEqualTo("PAYMENT_STATUS_CHANGED");
+        assertThat(captor.getValue().recipientRole()).isEqualTo("PATIENT");
         server.verify();
     }
 
@@ -253,6 +265,14 @@ class BillingOutboxDispatcherTest {
     private BillingOutboxDispatcher dispatcher(RegistrationServiceClient registrationServiceClient,
             MedicalTechServiceClient medicalTechServiceClient, TreatmentServiceClient treatmentServiceClient,
             PrescriptionServiceClient prescriptionServiceClient, PharmacyServiceClient pharmacyServiceClient) {
+        return dispatcher(registrationServiceClient, medicalTechServiceClient, treatmentServiceClient,
+                prescriptionServiceClient, pharmacyServiceClient, mock(NotificationPublishClient.class));
+    }
+
+    private BillingOutboxDispatcher dispatcher(RegistrationServiceClient registrationServiceClient,
+            MedicalTechServiceClient medicalTechServiceClient, TreatmentServiceClient treatmentServiceClient,
+            PrescriptionServiceClient prescriptionServiceClient, PharmacyServiceClient pharmacyServiceClient,
+            NotificationPublishClient notificationPublishClient) {
         ServiceTokenProvider provider = provider();
         return new BillingOutboxDispatcher(outboxEventRepository, objectMapper,
                 registrationServiceClient == null
@@ -269,7 +289,8 @@ class BillingOutboxDispatcherTest {
                         : prescriptionServiceClient,
                 pharmacyServiceClient == null
                         ? new PharmacyServiceClient(RestClient.builder().baseUrl("http://127.0.0.1:9").build(), provider)
-                        : pharmacyServiceClient);
+                        : pharmacyServiceClient,
+                notificationPublishClient);
     }
 
     private OutboxEvent event(String eventType, String payloadJson) {

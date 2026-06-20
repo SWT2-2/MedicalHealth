@@ -37,6 +37,7 @@ import com.neusoft.cloudclinic.ai.model.MockAiModelAdapter;
 import com.neusoft.cloudclinic.ai.model.SpringAiBoundary;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -62,6 +63,7 @@ class AiApplicationServiceTest {
     private final AiOutboxEventPublisher outboxEventPublisher = mock(AiOutboxEventPublisher.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final TransactionTemplate transactionTemplate = mock(TransactionTemplate.class);
+    private final NotificationPublishClient notificationPublishClient = mock(NotificationPublishClient.class);
     private final Map<Long, AiInteractionRecord> records = new HashMap<>();
     private final Map<Long, PromptTemplateDefinition> templates = new HashMap<>();
     private final Map<Long, List<PromptTemplateVersion>> templateVersions = new HashMap<>();
@@ -69,7 +71,8 @@ class AiApplicationServiceTest {
     private final Map<Long, List<AiStreamFragment>> fragments = new HashMap<>();
     private final AiApplicationService service = new AiApplicationService(recordRepository, templateRepository,
             templateVersionRepository, streamSessionRepository, streamFragmentRepository, knowledgeApplicationService,
-            aiModelAdapter, outboxEventPublisher, idempotencyService, new ObjectMapper(), transactionTemplate);
+            aiModelAdapter, outboxEventPublisher, idempotencyService, new ObjectMapper(), transactionTemplate,
+            notificationPublishClient);
 
     @Test
     void allRequiredScenesCreateRecordAndReturnStableMockContract() {

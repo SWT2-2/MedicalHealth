@@ -1,6 +1,8 @@
 package com.neusoft.cloudclinic.registration.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.client.ExpectedCount.once;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
@@ -12,6 +14,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neusoft.cloudclinic.common.config.JacksonConfig;
 import com.neusoft.cloudclinic.common.domain.OutboxEvent;
 import com.neusoft.cloudclinic.common.domain.OutboxStatus;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.repository.OutboxEventRepository;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import com.neusoft.cloudclinic.common.security.ServiceTokenProperties;
@@ -21,6 +25,7 @@ import com.neusoft.cloudclinic.registration.infrastructure.outpatient.Outpatient
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpMethod;
@@ -54,7 +59,8 @@ class RegistrationOutboxDispatcherTest {
         RestClient.Builder builder = restClientBuilder("http://outpatient-service:8107");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         RegistrationOutboxDispatcher dispatcher = new RegistrationOutboxDispatcher(outboxEventRepository,
-                objectMapper, new OutpatientServiceClient(builder.build(), provider()));
+                objectMapper, new OutpatientServiceClient(builder.build(), provider()),
+                mock(NotificationPublishClient.class));
         OutboxEvent event = outboxEventRepository.saveAndFlush(event("RegistrationPaidEvent", """
                 {"eventId":"registration-paid-event-1","eventType":"RegistrationPaidEvent","traceId":"trace-17","payload":{"registrationId":11,"patientId":501,"departmentId":12,"departmentName":"全科门诊","doctorProfileId":21,"doctorStaffId":301,"doctorName":"医生A","appointmentDate":"2026-06-17","chargeBillId":701,"paymentRecordId":801,"queueTicketId":901,"sourcePaymentEventId":"payment-event-1"}}
                 """));
@@ -89,18 +95,25 @@ class RegistrationOutboxDispatcherTest {
     }
 
     @Test
-    void ignoresOtherRegistrationEvents() {
+    void dispatchesQueueChangedEventToNotificationService() {
+        NotificationPublishClient notificationPublishClient = mock(NotificationPublishClient.class);
         RegistrationOutboxDispatcher dispatcher = new RegistrationOutboxDispatcher(outboxEventRepository,
                 objectMapper, new OutpatientServiceClient(
-                RestClient.builder().baseUrl("http://127.0.0.1:9").build(), provider()));
+                RestClient.builder().baseUrl("http://127.0.0.1:9").build(), provider()), notificationPublishClient);
         OutboxEvent event = outboxEventRepository.saveAndFlush(event("QueueChangedEvent", """
-                {"eventId":"queue-event-1","eventType":"QueueChangedEvent","payload":{"registrationId":11}}
+                {"eventId":"queue-event-1","eventType":"QueueChangedEvent","payload":{"queueTicketId":901,"registrationId":11,"patientId":501,"departmentId":12,"queueNo":"A001","status":"WAITING","reason":"payment-succeeded"}}
                 """));
 
         int published = dispatcher.dispatch(List.of(event));
 
-        assertThat(published).isZero();
-        assertThat(event.getStatus()).isEqualTo(OutboxStatus.NEW);
+        assertThat(published).isEqualTo(1);
+        assertThat(event.getStatus()).isEqualTo(OutboxStatus.PUBLISHED);
+        ArgumentCaptor<NotificationRequestedEventRequest> captor =
+                ArgumentCaptor.forClass(NotificationRequestedEventRequest.class);
+        verify(notificationPublishClient).publish(captor.capture(), org.mockito.ArgumentMatchers.eq("queue-event-1"),
+                org.mockito.ArgumentMatchers.eq("notification:queue:queue-event-1"));
+        assertThat(captor.getValue().notificationType()).isEqualTo("QUEUE_CHANGED");
+        assertThat(captor.getValue().recipientRole()).isEqualTo("DOCTOR");
     }
 
     private OutboxEvent event(String eventType, String payloadJson) {

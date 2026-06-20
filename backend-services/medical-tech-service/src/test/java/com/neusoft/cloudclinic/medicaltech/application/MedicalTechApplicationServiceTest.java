@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.medicaltech.domain.AiPreliminaryReport;
@@ -53,9 +54,11 @@ class MedicalTechApplicationServiceTest {
     private final AiSceneClient aiSceneClient = mock(AiSceneClient.class);
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient =
             mock(MedicalRecordArchiveReadinessClient.class);
+    private final NotificationPublishClient notificationPublishClient = mock(NotificationPublishClient.class);
     private final MedicalTechApplicationService service = new MedicalTechApplicationService(
             taskRepository, aiReportRepository, finalResultRepository, imageAnalysisRepository,
-            inboxEventRepository, outboxEventPublisher, aiSceneClient, archiveReadinessClient, new ObjectMapper());
+            inboxEventRepository, outboxEventPublisher, aiSceneClient, archiveReadinessClient, new ObjectMapper(),
+            notificationPublishClient);
 
     @Test
     void paymentSucceededCreatesExaminationTaskIdempotently() {

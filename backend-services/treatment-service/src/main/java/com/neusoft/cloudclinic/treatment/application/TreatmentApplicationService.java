@@ -4,6 +4,8 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.domain.InboxEvent;
 import com.neusoft.cloudclinic.common.domain.InboxStatus;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.treatment.domain.TreatmentExecutionRecord;
@@ -30,11 +32,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class TreatmentApplicationService {
+
+    private static final Logger log = LoggerFactory.getLogger(TreatmentApplicationService.class);
 
     private final TreatmentTaskRepository taskRepository;
     private final TreatmentExecutionRecordRepository recordRepository;
@@ -42,19 +48,22 @@ public class TreatmentApplicationService {
     private final InboxEventRepository inboxEventRepository;
     private final TreatmentOutboxEventPublisher outboxEventPublisher;
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
+    private final NotificationPublishClient notificationPublishClient;
 
     public TreatmentApplicationService(TreatmentTaskRepository taskRepository,
             TreatmentExecutionRecordRepository recordRepository,
             TreatmentManualReviewRecordRepository manualReviewRecordRepository,
             InboxEventRepository inboxEventRepository,
             TreatmentOutboxEventPublisher outboxEventPublisher,
-            MedicalRecordArchiveReadinessClient archiveReadinessClient) {
+            MedicalRecordArchiveReadinessClient archiveReadinessClient,
+            NotificationPublishClient notificationPublishClient) {
         this.taskRepository = taskRepository;
         this.recordRepository = recordRepository;
         this.manualReviewRecordRepository = manualReviewRecordRepository;
         this.inboxEventRepository = inboxEventRepository;
         this.outboxEventPublisher = outboxEventPublisher;
         this.archiveReadinessClient = archiveReadinessClient;
+        this.notificationPublishClient = notificationPublishClient;
     }
 
     @Transactional
@@ -349,6 +358,33 @@ public class TreatmentApplicationService {
         payload.put("completedAt", task.getCompletedAt().toString());
         outboxEventPublisher.publish("TreatmentCompletedEvent", "TreatmentTask", task.getId(),
                 task.getVersion(), "treatment.completed.v1", payload);
+        publishTreatmentCompletedNotification(task, record);
+    }
+
+    private void publishTreatmentCompletedNotification(TreatmentTask task, TreatmentExecutionRecord record) {
+        String sourceEventId = "treatment-completed:" + task.getId() + ":" + record.getId();
+        try {
+            notificationPublishClient.publish(new NotificationRequestedEventRequest(
+                    sourceEventId,
+                    "TreatmentCompletedEvent",
+                    null,
+                    null,
+                    "treatment-service",
+                    "TREATMENT_COMPLETED",
+                    task.getPatientId(),
+                    "DOCTOR",
+                    null,
+                    task.getVisitCaseId(),
+                    "处置执行已完成",
+                    task.getItemName() + " 已完成：" + task.getExecutionSummary(),
+                    "INFO",
+                    task.getTaskType().name(),
+                    String.valueOf(task.getId()),
+                    "treatment-completed:" + task.getId()), sourceEventId,
+                    "notification:treatment-completed:" + task.getId());
+        } catch (RuntimeException ex) {
+            log.warn("Failed to publish treatment completion notification taskId={}", task.getId(), ex);
+        }
     }
 
     private void publishTaskCreated(TreatmentTask task, ApplyPaymentSucceededEventRequest request) {

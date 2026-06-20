@@ -42,6 +42,8 @@ import com.neusoft.cloudclinic.ai.repository.PromptTemplateVersionRepository;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -54,12 +56,16 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class AiApplicationService {
+
+    private static final Logger log = LoggerFactory.getLogger(AiApplicationService.class);
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
@@ -77,6 +83,7 @@ public class AiApplicationService {
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final NotificationPublishClient notificationPublishClient;
     private final Executor streamExecutor;
 
     public AiApplicationService(AiInteractionRecordRepository recordRepository,
@@ -85,7 +92,8 @@ public class AiApplicationService {
             AiStreamSessionRepository streamSessionRepository,
             AiStreamFragmentRepository streamFragmentRepository, KnowledgeApplicationService knowledgeApplicationService,
             AiModelAdapter aiModelAdapter, AiOutboxEventPublisher outboxEventPublisher,
-            IdempotencyService idempotencyService, ObjectMapper objectMapper, TransactionTemplate transactionTemplate) {
+            IdempotencyService idempotencyService, ObjectMapper objectMapper, TransactionTemplate transactionTemplate,
+            NotificationPublishClient notificationPublishClient) {
         this.recordRepository = recordRepository;
         this.templateRepository = templateRepository;
         this.templateVersionRepository = templateVersionRepository;
@@ -97,6 +105,7 @@ public class AiApplicationService {
         this.idempotencyService = idempotencyService;
         this.objectMapper = objectMapper;
         this.transactionTemplate = transactionTemplate;
+        this.notificationPublishClient = notificationPublishClient;
         this.streamExecutor = Executors.newCachedThreadPool(runnable -> {
             Thread thread = new Thread(runnable, "ai-stream-worker");
             thread.setDaemon(true);
@@ -143,8 +152,46 @@ public class AiApplicationService {
                 : "RAG_MISSED: active mock vector index returned no knowledge chunks");
         record.setCompletedAt(LocalDateTime.now());
         recordRepository.save(record);
+        publishHighRiskNotificationIfNeeded(request, record, modelResult.result());
 
         return toSceneResponse(record);
+    }
+
+    private void publishHighRiskNotificationIfNeeded(AiSceneRequest request, AiInteractionRecord record,
+            Map<String, Object> result) {
+        if (request.scenario() != AiScenario.PRESCRIPTION_REVIEW || !isHighRisk(result.get("riskLevel"))) {
+            return;
+        }
+        String eventId = "ai-high-risk:" + record.getId();
+        try {
+            notificationPublishClient.publish(new NotificationRequestedEventRequest(
+                    eventId,
+                    "AiHighRiskDetectedEvent",
+                    null,
+                    null,
+                    "ai-service",
+                    "AI_HIGH_RISK",
+                    null,
+                    "DOCTOR",
+                    null,
+                    null,
+                    "AI 发现高风险用药",
+                    "处方 " + request.businessId() + " 的 AI 审核风险等级为 " + result.get("riskLevel"),
+                    "CRITICAL",
+                    request.businessType(),
+                    request.businessId(),
+                    "ai-high-risk:" + record.getId()), eventId, "notification:ai-high-risk:" + record.getId());
+        } catch (RuntimeException ex) {
+            log.warn("Failed to publish AI high risk notification recordId={}", record.getId(), ex);
+        }
+    }
+
+    private boolean isHighRisk(Object value) {
+        if (value == null) {
+            return false;
+        }
+        String normalized = value.toString().trim().toUpperCase();
+        return normalized.contains("HIGH") || normalized.contains("CRITICAL") || normalized.contains("高风险");
     }
 
     @Transactional(readOnly = true)

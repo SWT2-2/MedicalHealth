@@ -523,7 +523,10 @@ public class RegistrationApplicationService {
     private void publishQueueChanged(QueueTicket ticket, String reason) {
         outboxEventPublisher.publish("QueueChangedEvent", "QueueTicket", ticket.getId(), ticket.getVersion(),
                 "registration.queue.changed.v1", Map.of("queueTicketId", ticket.getId(),
-                        "registrationId", ticket.getRegistrationId(), "status", ticket.getStatus().name(),
+                        "registrationId", ticket.getRegistrationId(), "patientId", ticket.getPatientId(),
+                        "departmentId", ticket.getDepartmentId(), "doctorProfileId", ticket.getDoctorProfileId(),
+                        "appointmentDate", ticket.getAppointmentDate().toString(),
+                        "queueNo", ticket.getQueueNo(), "status", ticket.getStatus().name(),
                         "reason", reason));
     }
 

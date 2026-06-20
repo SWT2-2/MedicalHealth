@@ -4,6 +4,8 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.domain.InboxEvent;
 import com.neusoft.cloudclinic.common.domain.InboxStatus;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.pharmacy.domain.DispenseItem;
@@ -37,11 +39,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PharmacyApplicationService {
+
+    private static final Logger log = LoggerFactory.getLogger(PharmacyApplicationService.class);
 
     private static final List<DispenseStatus> ACTIVE_QUEUE_STATUSES = List.of(
             DispenseStatus.WAITING, DispenseStatus.PREPARING, DispenseStatus.PREPARED);
@@ -54,12 +60,14 @@ public class PharmacyApplicationService {
     private final PharmacyOutboxEventPublisher outboxEventPublisher;
     private final BillingServiceClient billingServiceClient;
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
+    private final NotificationPublishClient notificationPublishClient;
 
     public PharmacyApplicationService(DispenseOrderRepository dispenseOrderRepository,
             DispenseItemRepository dispenseItemRepository, PharmacyReturnRecordRepository returnRecordRepository,
             PharmacyInventoryItemRepository inventoryRepository, InboxEventRepository inboxEventRepository,
             PharmacyOutboxEventPublisher outboxEventPublisher,
-            BillingServiceClient billingServiceClient, MedicalRecordArchiveReadinessClient archiveReadinessClient) {
+            BillingServiceClient billingServiceClient, MedicalRecordArchiveReadinessClient archiveReadinessClient,
+            NotificationPublishClient notificationPublishClient) {
         this.dispenseOrderRepository = dispenseOrderRepository;
         this.dispenseItemRepository = dispenseItemRepository;
         this.returnRecordRepository = returnRecordRepository;
@@ -68,6 +76,7 @@ public class PharmacyApplicationService {
         this.outboxEventPublisher = outboxEventPublisher;
         this.billingServiceClient = billingServiceClient;
         this.archiveReadinessClient = archiveReadinessClient;
+        this.notificationPublishClient = notificationPublishClient;
     }
 
     @Transactional
@@ -411,6 +420,33 @@ public class PharmacyApplicationService {
         payload.put("dispensedAt", order.getDispensedAt().toString());
         outboxEventPublisher.publish("DispenseCompletedEvent", "DispenseOrder", order.getId(),
                 order.getVersion(), "pharmacy.dispense.completed.v1", payload);
+        publishDispenseCompletedNotification(order);
+    }
+
+    private void publishDispenseCompletedNotification(DispenseOrder order) {
+        String sourceEventId = "dispense-completed:" + order.getId();
+        try {
+            notificationPublishClient.publish(new NotificationRequestedEventRequest(
+                    sourceEventId,
+                    "DispenseCompletedEvent",
+                    null,
+                    null,
+                    "pharmacy-service",
+                    "DISPENSE_COMPLETED",
+                    order.getPatientId(),
+                    "PATIENT",
+                    order.getDepartmentId(),
+                    order.getVisitCaseId(),
+                    "药房已完成发药",
+                    "处方 " + order.getPrescriptionNo() + " 已完成发药，可查看取药状态。",
+                    "INFO",
+                    "DISPENSE",
+                    String.valueOf(order.getId()),
+                    "dispense-completed:" + order.getId()), sourceEventId,
+                    "notification:dispense-completed:" + order.getId());
+        } catch (RuntimeException ex) {
+            log.warn("Failed to publish dispense completion notification orderId={}", order.getId(), ex);
+        }
     }
 
     private void publishPharmacyReturnRequested(DispenseOrder order, PharmacyReturnRecord record) {
