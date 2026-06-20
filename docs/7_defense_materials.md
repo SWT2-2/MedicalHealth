@@ -1,9 +1,9 @@
 # Defense Materials
 
-- updatedAt: 2026-06-20 12:24 UTC
+- updatedAt: 2026-06-20 13:16 UTC
 - frontendUrl: `http://localhost:15173`
 - gatewayUrl: `http://localhost:18080`
-- latestSystemAcceptance: `deliverables/acceptance/system_staged_acceptance_20260620102735.md`
+- latestSystemAcceptance: `deliverables/acceptance/system_staged_acceptance_20260620130714.md`
 - latestBrowserAcceptance: `deliverables/frontend/gap09_full_browser_e2e_acceptance_20260620122249.md`
 - finalDeliveryIndex: `deliverables/demo/final_delivery_index_20260620122446.md`
 
@@ -90,7 +90,7 @@ The project is a smart outpatient platform built as 14 domain/platform services 
 | Deployment and database design | `docs/4_deployment.md`, `docs/5_database_design.md` |
 | API and service inventory | `docs/6_api_service_inventory.md` |
 | Exception scenarios | `docs/8_exception_scenarios.md`, `scripts/exception_scenarios.sh` |
-| Staged API Gateway acceptance | `deliverables/acceptance/system_staged_acceptance_20260620102735.md` |
+| Staged API Gateway acceptance | `deliverables/acceptance/system_staged_acceptance_20260620130714.md` |
 | Spring AI acceptance | `deliverables/acceptance/spring_ai_acceptance_20260620113132.md`, `deliverables/acceptance/gap01_spring_ai_dependency_tree.txt` |
 | Browser E2E acceptance | `deliverables/frontend/gap09_full_browser_e2e_acceptance_20260620122249.md`, `deliverables/frontend/playwright-report/index.html` |
 | Screenshot inventory | `deliverables/demo/final_delivery_index_20260620122446.md` |

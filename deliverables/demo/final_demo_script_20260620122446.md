@@ -36,7 +36,7 @@ export JAVA_OPTS='-Xms32m -Xmx144m -XX:MaxMetaspaceSize=112m -XX:ReservedCodeCac
 11. Open the workspace AI stream panel. Paste the linked business IDs from the journey and generate stream output; highlight the RAG hit.
 12. Open notification center. Show WebSocket state, `/api/notifications/pull`, notification rows, and mark-read action.
 13. Close with evidence:
-    - staged live Gateway pass: `deliverables/acceptance/system_staged_acceptance_20260620102735.md`
+    - staged live Gateway pass: `deliverables/acceptance/system_staged_acceptance_20260620130714.md`
     - Spring AI pass: `deliverables/acceptance/spring_ai_acceptance_20260620113132.md`
     - browser E2E pass: `deliverables/frontend/gap09_full_browser_e2e_acceptance_20260620122249.md`
 

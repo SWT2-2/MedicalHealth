@@ -150,7 +150,7 @@ STRICT_LIVE=1 ./scripts/system_staged_acceptance.sh
 The latest passing constrained-profile report is:
 
 ```text
-deliverables/acceptance/system_staged_acceptance_20260620102735.md
+deliverables/acceptance/system_staged_acceptance_20260620130714.md
 ```
 
 That report records:

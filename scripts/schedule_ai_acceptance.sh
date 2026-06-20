@@ -195,7 +195,8 @@ assert_positive() {
 future_date() {
   node - "$TS" <<'NODE'
 const ts = process.argv[2] || '';
-const offset = 35 + (Number(ts.slice(-2)) % 20);
+const numericTs = Number(ts.replace(/\D/g, '').slice(-10)) || Date.now();
+const offset = 45 + (numericTs % 180);
 const d = new Date();
 d.setUTCDate(d.getUTCDate() + offset);
 process.stdout.write(d.toISOString().slice(0, 10));

@@ -51,7 +51,7 @@ require_text "docker config path" "$DOC" "DOCKER_CONFIG=/tmp/cloudclinic-docker-
 require_text "docker config warning" "$DOC" "Do not modify \`~/.docker/config.json\`"
 require_text "low memory java opts" "$DOC" "-Xms32m -Xmx144m -XX:MaxMetaspaceSize=112m"
 require_text "staged command" "$DOC" "STRICT_LIVE=1 ./scripts/system_staged_acceptance.sh"
-require_text "latest passing report" "$DOC" "system_staged_acceptance_20260620102735.md"
+require_text "latest passing report" "$DOC" "system_staged_acceptance_20260620130714.md"
 require_text "gateway constrained url" "$DOC" "http://localhost:18080"
 require_text "frontend constrained url" "$DOC" "http://localhost:15173"
 require_text "exited 137 note" "$DOC" "Exited (137)"

@@ -21,7 +21,7 @@ The final delivery index references screenshots for patient, doctor, medical-tec
 
 ## Verification Basis
 
-- Latest live staged Gateway report: `deliverables/acceptance/system_staged_acceptance_20260620102735.md`
+- Latest live staged Gateway report: `deliverables/acceptance/system_staged_acceptance_20260620130714.md`
 - Latest Spring AI report: `deliverables/acceptance/spring_ai_acceptance_20260620113132.md`
 - Latest full browser E2E report: `deliverables/frontend/gap09_full_browser_e2e_acceptance_20260620122249.md`
 - Latest Playwright JSON stats: expected=6, unexpected=0

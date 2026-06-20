@@ -10,12 +10,12 @@
 
 | Area | Evidence |
 | --- | --- |
-| Staged live Gateway acceptance | `deliverables/acceptance/system_staged_acceptance_20260620102735.md` |
+| Staged live Gateway acceptance | `deliverables/acceptance/system_staged_acceptance_20260620130714.md` |
 | Spring AI dependency and boundary | `deliverables/acceptance/spring_ai_acceptance_20260620113132.md` |
 | Frontend full browser E2E | `deliverables/frontend/gap09_full_browser_e2e_acceptance_20260620122249.md` |
 | Playwright JSON | `deliverables/frontend/gap02_gap03_playwright_results.json` |
 | Playwright HTML | `deliverables/frontend/playwright-report/index.html` |
-| Deployment constraint acceptance | `deliverables/acceptance/gap10_deployment_docs_acceptance_20260620111808.md` |
+| Deployment constraint acceptance | `deliverables/acceptance/gap10_deployment_docs_acceptance_20260620132053.md` |
 
 ## Screenshot Inventory
 
@@ -56,4 +56,4 @@ cd /root/work/frontend && npm run build
 FRONTEND_PORT=15173 VITE_API_BASE_URL=http://localhost:18080 npm --prefix frontend run e2e
 ```
 
-Backend live verification was completed through staged Gateway scripts without starting all application services at once. The final passing system report is `deliverables/acceptance/system_staged_acceptance_20260620102735.md`.
+Backend live verification was completed through staged Gateway scripts without starting all application services at once. The final passing system report is `deliverables/acceptance/system_staged_acceptance_20260620130714.md`.

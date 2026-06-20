@@ -7,11 +7,13 @@
   - `docs/2_design.md`
   - `docs/3_technical_design.md`
   - `deliverables/acceptance/system_staged_acceptance_20260620102735.md`
+  - `deliverables/acceptance/system_staged_acceptance_20260620111403.md`
+  - `deliverables/acceptance/system_staged_acceptance_20260620130714.md`
   - current backend/frontend source tree
 
 ## 目标
 
-本计划用于跟踪当前项目距离 `docs/1_requirements.md` 完整交付口径的剩余缺口。后端真实 API Gateway 分阶段验收已经通过，但仍存在前端完整角色页面、真实 Spring AI 集成证据、浏览器级端到端验收和最终交付材料不足等缺口。
+本计划用于跟踪当前项目距离 `docs/1_requirements.md` 完整交付口径的剩余缺口。后端真实 API Gateway 分阶段验收、前端角色页面、浏览器级端到端验收、Spring AI 集成证据和最终交付材料均已有通过证据；但任何后续验收一旦失败，必须在本计划中作为当前缺口重新打开，直到修复并通过最新验收。
 
 本文件是后续收敛清单。每个条目只有在功能实现、验收通过、验收报告归档后，才允许由 `[ ]` 改为 `[x]`。
 
@@ -24,6 +26,7 @@
 3. 验收脚本或 E2E 报告已保存到 `deliverables/acceptance/` 或 `deliverables/frontend/`。
 4. 报告中不得出现 `LIVE_ASSERT_FAIL`、`LIVE_STAGE_ASSERTION_FAIL`、`STAGE_FAIL`、`HTTP_5`。
 5. 如涉及微服务验收，仍需遵守分阶段小批量启动、测试、停止的约束，不能一次启动全部应用服务。
+6. 如果同一能力后续生成了更新的失败报告，必须新增回归缺口或将对应条目回退为未完成；旧 PASS 报告只能作为历史证据，不能覆盖最新失败。
 
 推荐在完成后追加：
 
@@ -37,7 +40,7 @@
 ## 当前已确认能力
 
 - [x] 后端真实 API Gateway 分阶段系统验收已通过。
-  - evidence: `deliverables/acceptance/system_staged_acceptance_20260620102735.md`
+  - evidence: `deliverables/acceptance/system_staged_acceptance_20260620130714.md`
   - result: `LIVE_SYSTEM_ASSERTION_PASS`
 - [x] 后端主要业务链路已有分阶段验收报告：Foundation、Billing/Pharmacy/Finance、Medtech/Treatment、Record/AI、Prompt/RAG、AI Stream、Schedule AI、Notification/Ops。
 - [x] 前端基础测试已通过。
@@ -62,6 +65,35 @@
 | GAP-09 | 浏览器级完整业务 E2E 验收不足 | P0 | 已完成 | Playwright 串联完整诊疗案例并归档截图/报告 |
 | GAP-10 | 前后端部署文档需对齐固定验收端口 | P1 | 已完成 | 文档覆盖 `18080/15173/13306/16379` 和 Docker config 约束 |
 | GAP-11 | 最终交付材料不足 | P1 | 已完成 | 截图、录屏脚本/PPT 大纲、演示故事线、异常场景材料完整归档 |
+| GAP-12 | Schedule AI 最新回归验收失败 | P0 | 已完成 | 最新 `scripts/schedule_ai_acceptance.sh` 和系统分阶段验收均通过，且无更新失败报告 |
+
+## 当前打开缺口
+
+- [x] 当前无打开缺口。
+
+## GAP-12 Schedule AI 回归收敛
+
+- [x] GAP-12 Schedule AI 最新回归验收失败。
+  - latestFailingSystemReport: `deliverables/acceptance/system_staged_acceptance_20260620111403.md`
+  - latestFailingChildReport: `deliverables/acceptance/schedule_ai_acceptance_20260620112221.md`
+  - observedFailures:
+    - conflict check 返回 `applicableItemCount=0`，脚本期望存在可应用项。
+    - suggestion detail 缺少 `pendingItemId`。
+    - partial apply 返回 `HTTP_409 STATE_CONFLICT`，未进入 `APPLIED`。
+  - historicalPass:
+    - `deliverables/acceptance/system_staged_acceptance_20260620102735.md`
+    - `deliverables/acceptance/schedule_ai_acceptance_20260620103601.md`
+  - completedAt: 2026-06-20 13:16 UTC
+  - fix: `scripts/schedule_ai_acceptance.sh` 的验收日期从 20 天短循环调整为基于完整时间戳的 45-224 天偏移，避免重复验收把同一医生、科室、日期、时段全部污染为正式排班冲突。
+  - acceptanceReport:
+    - `deliverables/acceptance/schedule_ai_acceptance_20260620130638.md`
+    - `deliverables/acceptance/schedule_ai_acceptance_20260620131440.md`
+    - `deliverables/acceptance/system_staged_acceptance_20260620130714.md`
+  - verification:
+    - `cd /root/work/backend-services && mvn -pl catalog-service -am test -q`
+    - `GATEWAY_URL=http://172.19.0.6:8080 scripts/schedule_ai_acceptance.sh`
+    - `STRICT_LIVE=1 DOCKER_CONFIG=/tmp/cloudclinic-docker-config COMPOSE_PARALLEL_LIMIT=1 MYSQL_PORT=13306 REDIS_PORT=16379 API_GATEWAY_PORT=18080 FRONTEND_PORT=15173 VITE_API_BASE_URL=http://localhost:18080 JAVA_OPTS='-Xms32m -Xmx144m -XX:MaxMetaspaceSize=112m -XX:ReservedCodeCacheSize=32m -Xss256k -XX:ActiveProcessorCount=1 -XX:+ExitOnOutOfMemoryError' ./scripts/system_staged_acceptance.sh`
+  - result: `LIVE_STAGE_ASSERTION_PASS` and `LIVE_SYSTEM_ASSERTION_PASS`
 
 ## GAP-01 Spring AI 集成收敛
 
@@ -312,7 +344,7 @@
 验收：按文档命令能启动指定阶段服务，并通过最新验收脚本。
 
 - completedAt: 2026-06-20 11:18 UTC
-- acceptanceReport: `deliverables/acceptance/gap10_deployment_docs_acceptance_20260620111808.md`
+- acceptanceReport: `deliverables/acceptance/gap10_deployment_docs_acceptance_20260620132053.md`
 - verification: `scripts/gap10_deployment_docs_acceptance.sh`
 - notes: 文档已补齐固定端口、Docker config 隔离、低内存 JVM 参数、分阶段验收命令、最新通过总报告引用和 `Exited (137)` 状态说明。
 
