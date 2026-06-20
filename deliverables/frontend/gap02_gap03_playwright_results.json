@@ -98,12 +98,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 3617,
+                  "duration": 4051,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:15:14.006Z",
+                  "startTime": "2026-06-20T12:22:27.660Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -140,12 +140,12 @@
                   "workerIndex": 1,
                   "parallelIndex": 1,
                   "status": "passed",
-                  "duration": 3288,
+                  "duration": 3568,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:15:13.989Z",
+                  "startTime": "2026-06-20T12:22:27.635Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -156,6 +156,48 @@
           "id": "17d1c96d344ab20137bd-9112a399513c971cb71f",
           "file": "cashier-gap.spec.ts",
           "line": 13,
+          "column": 1
+        }
+      ]
+    },
+    {
+      "title": "full-journey-gap.spec.ts",
+      "file": "full-journey-gap.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "GAP-09 full browser E2E links outpatient journey, finance, pharmacy, admin, AI stream, and notifications",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 2,
+                  "parallelIndex": 2,
+                  "status": "passed",
+                  "duration": 9790,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-06-20T12:22:27.611Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "0cfe0f07521dbfb37a07-59971cbb68953512c8fc",
+          "file": "full-journey-gap.spec.ts",
+          "line": 17,
           "column": 1
         }
       ]
@@ -179,15 +221,15 @@
               "projectName": "chromium",
               "results": [
                 {
-                  "workerIndex": 2,
-                  "parallelIndex": 2,
+                  "workerIndex": 3,
+                  "parallelIndex": 3,
                   "status": "passed",
-                  "duration": 3331,
+                  "duration": 3391,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:15:13.989Z",
+                  "startTime": "2026-06-20T12:22:27.626Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -224,12 +266,12 @@
                   "workerIndex": 3,
                   "parallelIndex": 3,
                   "status": "passed",
-                  "duration": 4202,
+                  "duration": 3638,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:15:13.989Z",
+                  "startTime": "2026-06-20T12:22:31.202Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -266,12 +308,12 @@
                   "workerIndex": 1,
                   "parallelIndex": 1,
                   "status": "passed",
-                  "duration": 2030,
+                  "duration": 2728,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:15:17.428Z",
+                  "startTime": "2026-06-20T12:22:31.405Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -289,9 +331,9 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-06-20T12:15:12.951Z",
-    "duration": 6594.715,
-    "expected": 5,
+    "startTime": "2026-06-20T12:22:26.473Z",
+    "duration": 11156.802,
+    "expected": 6,
     "skipped": 0,
     "unexpected": 0,
     "flaky": 0

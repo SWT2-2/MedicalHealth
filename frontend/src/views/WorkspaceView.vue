@@ -191,15 +191,15 @@ async function logout() {
       </div>
 
       <nav class="module-nav" aria-label="工作台模块">
-        <button :class="{ active: activeModule === 'primary' }" type="button" @click="activeModule = 'primary'">
+        <button data-testid="workspace-module-primary" :class="{ active: activeModule === 'primary' }" type="button" @click="activeModule = 'primary'">
           <el-icon><DataLine /></el-icon>
           <span>业务队列</span>
         </button>
-        <button :class="{ active: activeModule === 'ai' }" type="button" @click="activeModule = 'ai'">
+        <button data-testid="workspace-module-ai" :class="{ active: activeModule === 'ai' }" type="button" @click="activeModule = 'ai'">
           <el-icon><MagicStick /></el-icon>
           <span>AI 辅助</span>
         </button>
-        <button :class="{ active: activeModule === 'notices' }" type="button" @click="activeModule = 'notices'">
+        <button data-testid="workspace-module-notices" :class="{ active: activeModule === 'notices' }" type="button" @click="activeModule = 'notices'">
           <el-icon><Bell /></el-icon>
           <span>通知中心</span>
         </button>

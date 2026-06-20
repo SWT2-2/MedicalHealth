@@ -16,23 +16,23 @@ onMounted(() => {
   <el-popover placement="bottom-end" trigger="click" width="420" popper-class="notification-popover">
     <template #reference>
       <el-badge :value="store.unreadCount" :hidden="store.unreadCount === 0">
-        <el-button :icon="Bell" circle aria-label="通知中心" class="ghost-icon-button" />
+        <el-button data-testid="notification-open" :icon="Bell" circle aria-label="通知中心" class="ghost-icon-button" />
       </el-badge>
     </template>
     <div class="popover-head">
       <div>
         <strong>通知中心</strong>
-        <span :class="['connection', store.connected ? 'online' : 'offline']">
+        <span data-testid="notification-connection" :class="['connection', store.connected ? 'online' : 'offline']">
           {{ store.connected ? 'WebSocket 已连接' : store.reconnecting ? '重连中' : '离线' }}
         </span>
       </div>
       <div class="icon-actions">
-        <el-button :icon="Refresh" circle size="small" aria-label="补拉通知" @click="store.pull()" />
-        <el-button :icon="Check" circle size="small" aria-label="全部已读" @click="store.markRead(unreadIds)" />
+        <el-button data-testid="notification-pull" :icon="Refresh" circle size="small" aria-label="补拉通知" @click="store.pull()" />
+        <el-button data-testid="notification-mark-read" :icon="Check" circle size="small" aria-label="全部已读" @click="store.markRead(unreadIds)" />
       </div>
     </div>
     <el-scrollbar height="320px">
-      <div v-for="item in store.items" :key="item.id" class="notice-row" :class="{ unread: !item.read }">
+      <div v-for="item in store.items" :key="item.id" data-testid="notification-row" class="notice-row" :class="{ unread: !item.read }">
         <span class="notice-dot"></span>
         <div>
           <div class="notice-title">{{ item.title }}</div>

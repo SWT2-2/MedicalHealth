@@ -21,7 +21,13 @@ const { streaming, content, error, start, stop } = useAiStream()
         <p>{{ props.scene }}</p>
       </div>
       <div class="button-row">
-        <el-button :icon="MagicStick" type="primary" :loading="streaming" @click="start(props.scene, prompt)">
+        <el-button
+          data-testid="ai-stream-generate"
+          :icon="MagicStick"
+          type="primary"
+          :loading="streaming"
+          @click="start(props.scene, prompt)"
+        >
           生成
         </el-button>
         <el-button :icon="VideoPause" :disabled="!streaming" @click="stop">停止</el-button>
@@ -31,14 +37,22 @@ const { streaming, content, error, start, stop } = useAiStream()
     <div class="ai-grid">
       <div class="prompt-panel">
         <label>上下文输入</label>
-        <el-input v-model="prompt" type="textarea" :rows="7" :placeholder="props.placeholder" />
+        <el-input
+          v-model="prompt"
+          data-testid="ai-stream-prompt"
+          type="textarea"
+          :rows="7"
+          :placeholder="props.placeholder"
+        />
       </div>
       <div class="stream-panel">
         <div class="stream-head">
           <span>生成结果</span>
-          <el-tag :type="streaming ? 'success' : 'info'" effect="light">{{ streaming ? 'STREAMING' : 'READY' }}</el-tag>
+          <el-tag data-testid="ai-stream-status" :type="streaming ? 'success' : 'info'" effect="light">
+            {{ streaming ? 'STREAMING' : 'READY' }}
+          </el-tag>
         </div>
-        <pre class="stream-output">{{ content || '等待生成 AI 分段结果，最终结果会按后端 finalResultUrl 写回业务草稿或建议记录。' }}</pre>
+        <pre data-testid="ai-stream-output" class="stream-output">{{ content || '等待生成 AI 分段结果，最终结果会按后端 finalResultUrl 写回业务草稿或建议记录。' }}</pre>
       </div>
     </div>
     <el-alert v-if="error" type="warning" :closable="false" :title="error" />

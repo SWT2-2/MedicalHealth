@@ -59,7 +59,7 @@
 | GAP-06 | 收费员端完整页面不足 | P0 | 已完成 | 收费/退款/发票/补打/日结页面可浏览器验收 |
 | GAP-07 | 管理端完整页面不足 | P0 | 已完成 | 医生/科室/药品/项目/模板/知识库/权限/AI 排班页面可浏览器验收 |
 | GAP-08 | 前端状态管理覆盖不足 | P1 | 已完成 | Pinia store 覆盖需求列出的用户、角色、挂号、候诊、就诊、处方、模板、处置、支付、发药、AI、通知状态 |
-| GAP-09 | 浏览器级完整业务 E2E 验收不足 | P0 | 未完成 | Playwright 串联完整诊疗案例并归档截图/报告 |
+| GAP-09 | 浏览器级完整业务 E2E 验收不足 | P0 | 已完成 | Playwright 串联完整诊疗案例并归档截图/报告 |
 | GAP-10 | 前后端部署文档需对齐固定验收端口 | P1 | 已完成 | 文档覆盖 `18080/15173/13306/16379` 和 Docker config 约束 |
 | GAP-11 | 最终交付材料不足 | P1 | 未完成 | 截图、录屏脚本/PPT 大纲、演示故事线、异常场景材料完整归档 |
 
@@ -265,14 +265,32 @@
 
 ## GAP-09 浏览器级 E2E 验收
 
-- [ ] 新增 Playwright 配置和测试脚本。
-- [ ] 编写完整诊疗案例 E2E：患者注册/登录 -> AI 问诊 -> 挂号 -> 支付 -> 医生接诊 -> 医嘱 -> 医技/处置 -> 处方 -> 药房 -> 病历归档。
-- [ ] 编写管理端 E2E：知识库/RAG、AI 排班、基础资料。
-- [ ] 编写收费员 E2E：收费、发票、日结。
-- [ ] 编写通知和 AI 流式 E2E：WebSocket 状态、通知补拉、SSE 流式输出。
-- [ ] 归档 Playwright HTML report、关键截图和最终总结。
+- [x] 新增 Playwright 配置和测试脚本。
+- [x] 编写完整诊疗案例 E2E：患者注册/登录 -> AI 问诊 -> 挂号 -> 支付 -> 医生接诊 -> 医嘱 -> 医技/处置 -> 处方 -> 药房 -> 病历归档。
+- [x] 编写管理端 E2E：知识库/RAG、AI 排班、基础资料。
+- [x] 编写收费员 E2E：收费、发票、日结。
+- [x] 编写通知和 AI 流式 E2E：WebSocket 状态、通知补拉、SSE 流式输出。
+- [x] 归档 Playwright HTML report、关键截图和最终总结。
 
 验收：`deliverables/frontend/` 中有最新通过报告，且截图覆盖各角色主流程。
+
+- completedAt: 2026-06-20 12:22 UTC
+- acceptanceReport: `deliverables/frontend/gap09_full_browser_e2e_acceptance_20260620122249.md`
+- evidence:
+  - `frontend/e2e/full-journey-gap.spec.ts`
+  - `deliverables/frontend/gap02_gap03_playwright_results.json`
+  - `deliverables/frontend/playwright-report/index.html`
+  - `deliverables/frontend/screenshots/gap09_clinical_journey.png`
+  - `deliverables/frontend/screenshots/gap09_medtech_result.png`
+  - `deliverables/frontend/screenshots/gap09_finance_pharmacy.png`
+  - `deliverables/frontend/screenshots/gap09_admin_ai_ops.png`
+  - `deliverables/frontend/screenshots/gap09_ai_stream.png`
+  - `deliverables/frontend/screenshots/gap09_notification_center.png`
+- verification:
+  - `cd /root/work/frontend && npm test -- --run`
+  - `cd /root/work/frontend && npm run build`
+  - `FRONTEND_PORT=15173 VITE_API_BASE_URL=http://localhost:18080 npm --prefix frontend run e2e`
+- notes: 新增浏览器综合用例，串联 `patientId`、`registrationId`、`chargeBillId`、`queueTicketId`、`visitCaseId`、`taskId`、`prescriptionId`、`medicalRecordId`、`dispenseOrderId`、AI record、RAG、通知补拉和已读动作；Playwright 共 6 条通过。
 
 ## GAP-10 部署与端口文档收敛
 
