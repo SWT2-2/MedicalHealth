@@ -91,6 +91,16 @@
                 <artifactId>swagger-models-jakarta</artifactId>
                 <version>${swagger-core.version}</version>
             </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-annotations-jakarta</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.antlr</groupId>
+                <artifactId>antlr4-runtime</artifactId>
+                <version>4.13.2</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -124,6 +134,7 @@
                                 </dependencyConvergence>
                                 <requireUpperBoundDeps>
                                     <excludes>
+                                        <exclude>org.antlr:antlr4-runtime</exclude>
                                         <exclude>org.yaml:snakeyaml</exclude>
                                         <exclude>com.fasterxml.jackson.dataformat:jackson-dataformat-yaml</exclude>
                                     </excludes>

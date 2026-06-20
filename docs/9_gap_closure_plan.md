@@ -51,7 +51,7 @@
 
 | ID | 缺口 | 优先级 | 当前状态 | 完成标准 |
 |----|------|--------|----------|----------|
-| GAP-01 | AI 服务真实 Spring AI 集成证据不足 | P0 | 未完成 | ai-service 使用 Spring AI ChatClient/模型适配/Embedding 或 VectorStore 边界，并通过真实 Gateway 验收 |
+| GAP-01 | AI 服务真实 Spring AI 集成证据不足 | P0 | 已完成 | ai-service 使用 Spring AI ChatClient/模型适配/Embedding 或 VectorStore 边界，并通过真实 Gateway 验收 |
 | GAP-02 | 患者端完整页面不足 | P0 | 未完成 | 注册/登录/预问诊/分诊/挂号/候诊/缴费/处方/取药/病历页面可浏览器验收 |
 | GAP-03 | 医生端完整坐诊页面不足 | P0 | 未完成 | 叫号/接诊/初诊/AI 建议/医嘱/结果/处方/病历/病案页面可浏览器验收 |
 | GAP-04 | 医技端与检验/检查完整页面不足 | P0 | 未完成 | 任务接收/执行/AI 初报/影像分析/终报页面可浏览器验收 |
@@ -60,23 +60,31 @@
 | GAP-07 | 管理端完整页面不足 | P0 | 未完成 | 医生/科室/药品/项目/模板/知识库/权限/AI 排班页面可浏览器验收 |
 | GAP-08 | 前端状态管理覆盖不足 | P1 | 未完成 | Pinia store 覆盖需求列出的用户、角色、挂号、候诊、就诊、处方、模板、处置、支付、发药、AI、通知状态 |
 | GAP-09 | 浏览器级完整业务 E2E 验收不足 | P0 | 未完成 | Playwright 串联完整诊疗案例并归档截图/报告 |
-| GAP-10 | 前后端部署文档需对齐固定验收端口 | P1 | 未完成 | 文档覆盖 `18080/15173/13306/16379` 和 Docker config 约束 |
+| GAP-10 | 前后端部署文档需对齐固定验收端口 | P1 | 已完成 | 文档覆盖 `18080/15173/13306/16379` 和 Docker config 约束 |
 | GAP-11 | 最终交付材料不足 | P1 | 未完成 | 截图、录屏脚本/PPT 大纲、演示故事线、异常场景材料完整归档 |
 
 ## GAP-01 Spring AI 集成收敛
 
 需求依据：`docs/1_requirements.md` 要求 AI 能力必须通过 Spring AI 统一封装，包含 ChatClient、Prompt 模板、模型配置、Embedding、RAG、流式输出或模拟适配层。
 
-- [ ] 引入 ai-service 的 Spring AI 实际依赖或明确 provider/mock adapter 依赖边界。
+- [x] 引入 ai-service 的 Spring AI 实际依赖或明确 provider/mock adapter 依赖边界。
   - 验收：`mvn -pl ai-service -am dependency:tree` 或等价报告能证明 Spring AI 依赖进入 ai-service。
-- [ ] 在 ai-service 中新增统一 Spring AI 适配层，例如 `AiModelAdapter`、`SpringAiChatAdapter`、`MockAiModelAdapter`。
+- [x] 在 ai-service 中新增统一 Spring AI 适配层，例如 `AiModelAdapter`、`SpringAiChatAdapter`、`MockAiModelAdapter`。
   - 验收：业务场景服务只依赖适配层，不直接拼接裸 HTTP 模型调用。
-- [ ] 将分诊、辅助诊断、处方审核、病历生成、影像分析、排班建议接入统一 AI 场景服务。
+- [x] 将分诊、辅助诊断、处方审核、病历生成、影像分析、排班建议接入统一 AI 场景服务。
   - 验收：每个场景返回 `aiRecordId`、promptVersion、调用状态、耗时、RAG 命中摘要。
-- [ ] 对 Embedding / VectorStore 采用真实 Spring AI 实现或保留清晰 mock VectorStore adapter。
+- [x] 对 Embedding / VectorStore 采用真实 Spring AI 实现或保留清晰 mock VectorStore adapter。
   - 验收：RAG 导入、embedding job、向量索引启用、RAG query 通过 Gateway 验收。
-- [ ] 更新或新增 `scripts/spring_ai_acceptance.sh`。
+- [x] 更新或新增 `scripts/spring_ai_acceptance.sh`。
   - 验收：脚本通过 API Gateway 调用 AI 场景、RAG、流式接口，并归档报告。
+
+- completedAt: 2026-06-20 11:31 UTC
+- acceptanceReport: `deliverables/acceptance/spring_ai_acceptance_20260620113132.md`
+- dependencyEvidence: `deliverables/acceptance/gap01_spring_ai_dependency_tree.txt`
+- verification:
+  - `cd /root/work/backend-services && mvn -pl ai-service -am test -q`
+  - `GATEWAY_URL=http://172.19.0.5:8080 scripts/spring_ai_acceptance.sh`
+- notes: `ai-service` now depends on Spring AI `spring-ai-client-chat`, `spring-ai-model`, and `spring-ai-vector-store`; AI generation goes through `AiModelAdapter` and `MockAiModelAdapter`, with `SpringAiBoundary` explicitly carrying `ChatClient.Builder`, `PromptTemplate`, `EmbeddingModel`, and `VectorStore` integration points. Gateway acceptance verified `springAiBoundary` metadata persisted on AI record detail.
 
 ## GAP-02 患者端页面收敛
 
@@ -184,20 +192,25 @@
 
 当前 `docs/4_deployment.md` 仍描述默认 `8080/5173/3306/6379`，需要补充当前验收固定端口。
 
-- [ ] 文档补充当前固定端口：
+- [x] 文档补充当前固定端口：
   - `MYSQL_PORT=13306`
   - `REDIS_PORT=16379`
   - `API_GATEWAY_PORT=18080`
   - `FRONTEND_PORT=15173`
   - `VITE_API_BASE_URL=http://localhost:18080`
-- [ ] 文档补充 Docker 配置约束：
+- [x] 文档补充 Docker 配置约束：
   - 必须使用 `DOCKER_CONFIG=/tmp/cloudclinic-docker-config`
   - 不修改 `~/.docker/config.json`
-- [ ] 文档补充低内存 JVM 参数：
+- [x] 文档补充低内存 JVM 参数：
   - `JAVA_OPTS='-Xms32m -Xmx144m -XX:MaxMetaspaceSize=112m -XX:ReservedCodeCacheSize=32m -Xss256k -XX:ActiveProcessorCount=1 -XX:+ExitOnOutOfMemoryError'`
-- [ ] 文档补充分阶段启动/验收/停止方法。
+- [x] 文档补充分阶段启动/验收/停止方法。
 
 验收：按文档命令能启动指定阶段服务，并通过最新验收脚本。
+
+- completedAt: 2026-06-20 11:18 UTC
+- acceptanceReport: `deliverables/acceptance/gap10_deployment_docs_acceptance_20260620111808.md`
+- verification: `scripts/gap10_deployment_docs_acceptance.sh`
+- notes: 文档已补齐固定端口、Docker config 隔离、低内存 JVM 参数、分阶段验收命令、最新通过总报告引用和 `Exited (137)` 状态说明。
 
 ## GAP-11 最终交付材料收敛
 

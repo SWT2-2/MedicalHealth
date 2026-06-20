@@ -31,6 +31,9 @@ import com.neusoft.cloudclinic.ai.dto.PromptTemplatePublishRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateResponse;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateRollbackRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateVersionResponse;
+import com.neusoft.cloudclinic.ai.model.AiModelAdapter;
+import com.neusoft.cloudclinic.ai.model.AiModelRequest;
+import com.neusoft.cloudclinic.ai.model.AiModelResult;
 import com.neusoft.cloudclinic.ai.repository.AiInteractionRecordRepository;
 import com.neusoft.cloudclinic.ai.repository.AiStreamFragmentRepository;
 import com.neusoft.cloudclinic.ai.repository.AiStreamSessionRepository;
@@ -66,6 +69,7 @@ public class AiApplicationService {
     private final AiStreamSessionRepository streamSessionRepository;
     private final AiStreamFragmentRepository streamFragmentRepository;
     private final KnowledgeApplicationService knowledgeApplicationService;
+    private final AiModelAdapter aiModelAdapter;
     private final AiOutboxEventPublisher outboxEventPublisher;
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
@@ -75,14 +79,15 @@ public class AiApplicationService {
             PromptTemplateVersionRepository templateVersionRepository,
             AiStreamSessionRepository streamSessionRepository,
             AiStreamFragmentRepository streamFragmentRepository, KnowledgeApplicationService knowledgeApplicationService,
-            AiOutboxEventPublisher outboxEventPublisher, IdempotencyService idempotencyService,
-            ObjectMapper objectMapper) {
+            AiModelAdapter aiModelAdapter, AiOutboxEventPublisher outboxEventPublisher,
+            IdempotencyService idempotencyService, ObjectMapper objectMapper) {
         this.recordRepository = recordRepository;
         this.templateRepository = templateRepository;
         this.templateVersionRepository = templateVersionRepository;
         this.streamSessionRepository = streamSessionRepository;
         this.streamFragmentRepository = streamFragmentRepository;
         this.knowledgeApplicationService = knowledgeApplicationService;
+        this.aiModelAdapter = aiModelAdapter;
         this.outboxEventPublisher = outboxEventPublisher;
         this.idempotencyService = idempotencyService;
         this.objectMapper = objectMapper;
@@ -97,7 +102,9 @@ public class AiApplicationService {
     private AiSceneResponse doInvoke(AiSceneRequest request) {
         PromptTemplateDefinition template = templateFor(request.scenario());
         boolean degraded = Boolean.TRUE.equals(request.forceDegraded());
-        MockResult mock = mockResult(request.scenario(), degraded);
+        AiModelResult modelResult = aiModelAdapter.generate(new AiModelRequest(request.scenario(),
+                template.getTemplateBody(), template.getTemplateVersion(),
+                request.input() == null ? Map.of() : request.input(), degraded));
         var rag = knowledgeApplicationService.query(request.scenario(), ragKeyword(request), 3);
 
         AiInteractionRecord record = new AiInteractionRecord();
@@ -111,10 +118,10 @@ public class AiApplicationService {
         record.setMode(degraded ? AiCallMode.DEGRADED : AiCallMode.MOCK);
         record.setStatus(degraded ? AiCallStatus.DEGRADED : AiCallStatus.SUCCEEDED);
         record.setInputSnapshot(write(request.input() == null ? Map.of() : request.input()));
-        record.setResultJson(write(mock.result()));
-        List<String> warnings = new ArrayList<>(mock.warnings());
+        record.setResultJson(write(modelResult.result()));
+        List<String> warnings = new ArrayList<>(modelResult.warnings());
         warnings.addAll(rag.warnings().stream().filter(warning -> !warnings.contains(warning)).toList());
-        Map<String, Object> metadata = new LinkedHashMap<>(mock.metadata());
+        Map<String, Object> metadata = new LinkedHashMap<>(modelResult.metadata());
         metadata.put("rag", rag.metadata());
         metadata.put("ragHits", rag.hits());
         record.setWarningJson(write(warnings));
@@ -503,80 +510,6 @@ public class AiApplicationService {
         return toStreamResponse(session);
     }
 
-    private MockResult mockResult(AiScenario scenario, boolean degraded) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        switch (scenario) {
-            case TRIAGE -> {
-                result.put("recommendedDepartmentName", "呼吸内科");
-                result.put("urgency", "MEDIUM");
-                result.put("summary", "根据主诉建议优先呼吸内科评估，医生确认后再进入挂号。");
-            }
-            case PRE_CONSULTATION_CHAT -> {
-                result.put("nextQuestion", "请补充症状持续时间、体温和既往过敏史。");
-                result.put("canProceedToTriage", true);
-            }
-            case DIAGNOSTIC_ASSIST -> {
-                result.put("diagnosticSuggestions", List.of("上呼吸道感染", "急性支气管炎待排"));
-                result.put("doctorReviewRequired", true);
-            }
-            case ORDER_SUGGESTION -> {
-                result.put("examSuggestions", List.of("血常规"));
-                result.put("treatmentSuggestions", List.of("雾化治疗按需评估"));
-            }
-            case PRESCRIPTION_REVIEW -> {
-                result.put("riskLevel", "LOW");
-                result.put("suggestions", List.of("确认过敏史后可由医生决定是否继续开具"));
-                result.put("reviewStatus", "READY_FOR_CONFIRM");
-            }
-            case MEDICAL_RECORD_DRAFT -> {
-                result.put("chiefComplaint", "咳嗽三天");
-                result.put("presentIllness", "咳嗽伴低热，需医生确认细节。");
-                result.put("diagnosis", "上呼吸道感染待确认");
-            }
-            case EXAMINATION_REPORT_ASSIST -> {
-                result.put("reportType", "EXAMINATION");
-                result.put("preliminaryFindings", List.of("胸部影像未见明确急性异常征象", "建议结合临床症状复核"));
-                result.put("impression", "AI 初步检查报告仅供检查医生复核");
-                result.put("doctorReviewRequired", true);
-            }
-            case LAB_REPORT_ASSIST -> {
-                result.put("reportType", "LAB_TEST");
-                result.put("abnormalIndicators", List.of("白细胞计数接近参考范围上限"));
-                result.put("interpretation", "AI 初步检验报告提示轻度炎症可能，需检验医生结合样本质量复核");
-                result.put("doctorReviewRequired", true);
-            }
-            case IMAGE_ANALYSIS -> {
-                result.put("analysisType", "IMAGE");
-                result.put("bodyPart", "胸部");
-                result.put("findings", List.of("未识别明显占位性病变", "图像质量满足教学演示分析"));
-                result.put("overlayHints", List.of("肺野区域", "纵隔区域"));
-                result.put("confidence", "MOCK_STABLE");
-                result.put("doctorReviewRequired", true);
-            }
-            case SCHEDULE_SUGGESTION -> {
-                result.put("suggestionType", "OUTPATIENT_SCHEDULE");
-                result.put("strategy", "平衡医生接诊能力、历史就诊量和号源冗余，生成待管理员确认的排班草案。");
-                result.put("recommendedSlots", List.of("MORNING", "AFTERNOON"));
-                result.put("conflictPolicy", "APPLY_AFTER_RECHECK");
-                result.put("adminReviewRequired", true);
-            }
-            default -> throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported ai scenario");
-        }
-
-        List<String> warnings = new ArrayList<>();
-        if (degraded) {
-            warnings.add("AI_DEGRADED_MOCK_FALLBACK");
-        }
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("provider", degraded ? "degraded-mock" : "stable-mock");
-        metadata.put("springAiBoundary", Map.of(
-                "adapter", degraded ? "MockChatModelAdapter" : "MockStreamingAdapter",
-                "chatClient", "Spring AI ChatClient boundary",
-                "embeddingModel", "Spring AI EmbeddingModel boundary",
-                "vectorStore", "mock-vector-store"));
-        return new MockResult(result, warnings, metadata);
-    }
-
     private PromptTemplateDefinition templateFor(AiScenario scenario) {
         return templateRepository.findFirstByScenarioAndActiveTrueOrderByIdDesc(scenario)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "prompt template not found"));
@@ -806,8 +739,5 @@ public class AiApplicationService {
         } catch (JsonProcessingException ex) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "json parse failed");
         }
-    }
-
-    private record MockResult(Map<String, Object> result, List<String> warnings, Map<String, Object> metadata) {
     }
 }

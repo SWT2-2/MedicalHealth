@@ -15,10 +15,17 @@ The Compose stack is intended for local acceptance and defense. It builds servic
 ## Prerequisites
 
 - Docker with Compose v2.
-- Ports `8080`, `3306`, `6379`, `8101-8114`, and `5173` available.
+- Default local ports `8080`, `3306`, `6379`, `8101-8114`, and `5173` are used when no override is set.
+- The current constrained acceptance profile uses fixed public ports:
+  - `MYSQL_PORT=13306`
+  - `REDIS_PORT=16379`
+  - `API_GATEWAY_PORT=18080`
+  - `FRONTEND_PORT=15173`
+  - `VITE_API_BASE_URL=http://localhost:18080`
 - At least 8 CPU cores and 12 GB free memory when starting the full stack.
 - Java 17 and Maven 3.9.x when running backend services outside Docker.
 - Node 22 and npm when running the frontend outside Docker.
+- Docker CLI commands for this project must use `DOCKER_CONFIG=/tmp/cloudclinic-docker-config`. Do not modify `~/.docker/config.json`.
 
 ## Build Model
 
@@ -40,6 +47,18 @@ It runs `npm ci`, `npm run build`, and serves `dist/` through `nginx:1.27-alpine
 
 ## Start Full Stack
 
+The full stack is resource-heavy and is not required for staged acceptance. When a full local stack is explicitly needed under the constrained profile, export the fixed ports and JVM limits first:
+
+```bash
+export DOCKER_CONFIG=/tmp/cloudclinic-docker-config
+export MYSQL_PORT=13306
+export REDIS_PORT=16379
+export API_GATEWAY_PORT=18080
+export FRONTEND_PORT=15173
+export VITE_API_BASE_URL=http://localhost:18080
+export JAVA_OPTS='-Xms32m -Xmx144m -XX:MaxMetaspaceSize=112m -XX:ReservedCodeCacheSize=32m -Xss256k -XX:ActiveProcessorCount=1 -XX:+ExitOnOutOfMemoryError'
+```
+
 ```bash
 docker compose up -d mysql redis
 docker compose up -d auth-service catalog-service patient-service registration-service billing-service
@@ -59,6 +78,18 @@ Useful URLs:
 | Aggregated OpenAPI JSON | http://localhost:8080/v3/api-docs |
 | MySQL | `localhost:3306`, user `root`, password `root` |
 | Redis | `localhost:6379` |
+
+Constrained acceptance URLs:
+
+| Component | URL |
+|-----------|-----|
+| Frontend | http://localhost:15173 |
+| Gateway | http://localhost:18080 |
+| Gateway health | http://localhost:18080/actuator/health |
+| Aggregated OpenAPI UI | http://localhost:18080/doc.html |
+| Aggregated OpenAPI JSON | http://localhost:18080/v3/api-docs |
+| MySQL | `localhost:13306`, user `root`, password `root` |
+| Redis | `localhost:16379` |
 
 Every backend service also exposes `/actuator/health` on its service port.
 
@@ -93,6 +124,49 @@ Every backend service also exposes `/actuator/health` on its service port.
 - AI RAG metadata is persisted in MySQL. Redis is present as an extension/cache boundary.
 
 ## Acceptance Commands
+
+### Staged Live Acceptance
+
+Live acceptance must start only the services required by each stage, execute the stage script through API Gateway, and stop application services before the next stage. MySQL and Redis may remain running between stages.
+
+Use the constrained profile:
+
+```bash
+export DOCKER_CONFIG=/tmp/cloudclinic-docker-config
+export MYSQL_PORT=13306
+export REDIS_PORT=16379
+export API_GATEWAY_PORT=18080
+export FRONTEND_PORT=15173
+export VITE_API_BASE_URL=http://localhost:18080
+export JAVA_OPTS='-Xms32m -Xmx144m -XX:MaxMetaspaceSize=112m -XX:ReservedCodeCacheSize=32m -Xss256k -XX:ActiveProcessorCount=1 -XX:+ExitOnOutOfMemoryError'
+```
+
+Run the staged orchestrator:
+
+```bash
+STRICT_LIVE=1 ./scripts/system_staged_acceptance.sh
+```
+
+The latest passing constrained-profile report is:
+
+```text
+deliverables/acceptance/system_staged_acceptance_20260620102735.md
+```
+
+That report records:
+
+```text
+dockerConfig: /tmp/cloudclinic-docker-config
+gatewayPublicUrl: http://localhost:18080
+frontendPublicUrl: http://localhost:15173
+LIVE_SYSTEM_ASSERTION_PASS
+```
+
+Application containers may show `Exited (137)` after a stage. In this workflow that means the stage stopped services to release memory; it is not a failure by itself. Confirm MySQL and Redis remain healthy with:
+
+```bash
+DOCKER_CONFIG=/tmp/cloudclinic-docker-config docker compose ps -a
+```
 
 Offline material generation:
 

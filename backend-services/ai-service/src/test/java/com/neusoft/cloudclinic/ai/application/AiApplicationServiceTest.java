@@ -33,6 +33,8 @@ import com.neusoft.cloudclinic.ai.repository.AiStreamSessionRepository;
 import com.neusoft.cloudclinic.ai.repository.PromptTemplateDefinitionRepository;
 import com.neusoft.cloudclinic.ai.repository.PromptTemplateVersionRepository;
 import com.neusoft.cloudclinic.ai.dto.RagQueryResponse;
+import com.neusoft.cloudclinic.ai.model.MockAiModelAdapter;
+import com.neusoft.cloudclinic.ai.model.SpringAiBoundary;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import java.util.ArrayList;
@@ -43,6 +45,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class AiApplicationServiceTest {
@@ -53,6 +56,8 @@ class AiApplicationServiceTest {
     private final AiStreamSessionRepository streamSessionRepository = mock(AiStreamSessionRepository.class);
     private final AiStreamFragmentRepository streamFragmentRepository = mock(AiStreamFragmentRepository.class);
     private final KnowledgeApplicationService knowledgeApplicationService = mock(KnowledgeApplicationService.class);
+    private final MockAiModelAdapter aiModelAdapter = new MockAiModelAdapter(new SpringAiBoundary(
+            emptyProvider(), emptyProvider(), emptyProvider()));
     private final AiOutboxEventPublisher outboxEventPublisher = mock(AiOutboxEventPublisher.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final Map<Long, AiInteractionRecord> records = new HashMap<>();
@@ -62,7 +67,7 @@ class AiApplicationServiceTest {
     private final Map<Long, List<AiStreamFragment>> fragments = new HashMap<>();
     private final AiApplicationService service = new AiApplicationService(recordRepository, templateRepository,
             templateVersionRepository, streamSessionRepository, streamFragmentRepository, knowledgeApplicationService,
-            outboxEventPublisher, idempotencyService, new ObjectMapper());
+            aiModelAdapter, outboxEventPublisher, idempotencyService, new ObjectMapper());
 
     @Test
     void allRequiredScenesCreateRecordAndReturnStableMockContract() {
@@ -77,6 +82,7 @@ class AiApplicationServiceTest {
             assertThat(response.mode()).isEqualTo(AiCallMode.MOCK);
             assertThat(response.promptVersion()).endsWith("-v1");
             assertThat(response.result()).isNotEmpty();
+            assertThat(response.metadata()).containsKey("springAiBoundary");
         }
     }
 
@@ -329,5 +335,29 @@ class AiApplicationServiceTest {
         template.setActive(true);
         template.setTemplateBody("mock prompt");
         return template;
+    }
+
+    private static <T> ObjectProvider<T> emptyProvider() {
+        return new ObjectProvider<>() {
+            @Override
+            public T getObject(Object... args) {
+                return null;
+            }
+
+            @Override
+            public T getIfAvailable() {
+                return null;
+            }
+
+            @Override
+            public T getIfUnique() {
+                return null;
+            }
+
+            @Override
+            public T getObject() {
+                return null;
+            }
+        };
     }
 }
