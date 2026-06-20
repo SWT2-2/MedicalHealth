@@ -13,10 +13,10 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-popover placement="bottom-end" trigger="click" width="380">
+  <el-popover placement="bottom-end" trigger="click" width="420" popper-class="notification-popover">
     <template #reference>
       <el-badge :value="store.unreadCount" :hidden="store.unreadCount === 0">
-        <el-button :icon="Bell" circle aria-label="通知中心" />
+        <el-button :icon="Bell" circle aria-label="通知中心" class="ghost-icon-button" />
       </el-badge>
     </template>
     <div class="popover-head">
@@ -33,10 +33,14 @@ onMounted(() => {
     </div>
     <el-scrollbar height="320px">
       <div v-for="item in store.items" :key="item.id" class="notice-row" :class="{ unread: !item.read }">
-        <div class="notice-title">{{ item.title }}</div>
-        <div class="notice-content">{{ item.content }}</div>
-        <div class="notice-meta">{{ item.topic }} · {{ item.createdAt }}</div>
+        <span class="notice-dot"></span>
+        <div>
+          <div class="notice-title">{{ item.title }}</div>
+          <div class="notice-content">{{ item.content }}</div>
+          <div class="notice-meta">{{ item.topic }} · {{ item.createdAt }}</div>
+        </div>
       </div>
+      <el-empty v-if="store.items.length === 0" description="暂无通知" :image-size="92" />
     </el-scrollbar>
   </el-popover>
 </template>

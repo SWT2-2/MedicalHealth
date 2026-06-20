@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Lock, User, Switch } from '@element-plus/icons-vue'
+import { ArrowRight, Lock, Monitor, OfficeBuilding, User } from '@element-plus/icons-vue'
 import { roleOptions } from '@/api/mock'
 import { useAuthStore } from '@/stores/auth'
 import type { RoleCode } from '@/api/types'
@@ -31,21 +31,75 @@ async function submit() {
 
 <template>
   <main class="login-shell">
-    <section class="login-panel">
-      <div class="brand-block">
-        <h1>东软智慧云脑诊疗平台</h1>
-        <p>统一角色入口</p>
+    <section class="login-stage">
+      <div class="login-visual" aria-hidden="true">
+        <div class="brand-lockup">
+          <span class="brand-symbol">
+            <el-icon><OfficeBuilding /></el-icon>
+          </span>
+          <div>
+            <strong>Cloud Clinic</strong>
+            <span>Outpatient Command Center</span>
+          </div>
+        </div>
+        <div class="hospital-board">
+          <div class="board-header">
+            <span>今日门诊</span>
+            <strong>128</strong>
+          </div>
+          <div class="board-grid">
+            <span class="board-cell is-active"></span>
+            <span class="board-cell"></span>
+            <span class="board-cell is-warning"></span>
+            <span class="board-cell"></span>
+            <span class="board-cell is-active"></span>
+            <span class="board-cell is-muted"></span>
+            <span class="board-cell"></span>
+            <span class="board-cell is-active"></span>
+          </div>
+        </div>
+        <div class="flow-strip">
+          <span>预问诊</span>
+          <i></i>
+          <span>挂号</span>
+          <i></i>
+          <span>接诊</span>
+          <i></i>
+          <span>结算</span>
+        </div>
       </div>
-      <el-segmented :model-value="role" :options="roleOptions.map((item) => ({ label: item.label, value: item.code }))" @change="(value: string | number | boolean) => applyRole(value as RoleCode)" />
-      <el-form label-position="top" class="login-form" @submit.prevent="submit">
-        <el-form-item label="账号">
-          <el-input v-model="username" :prefix-icon="User" autocomplete="username" />
-        </el-form-item>
-        <el-form-item label="密码">
-          <el-input v-model="password" :prefix-icon="Lock" type="password" autocomplete="current-password" show-password />
-        </el-form-item>
-        <el-button :icon="Switch" type="primary" native-type="submit" :loading="loading">进入工作台</el-button>
-      </el-form>
+
+      <section class="login-panel">
+        <div class="brand-block">
+          <el-icon><Monitor /></el-icon>
+          <div>
+            <h1>东软智慧云脑诊疗平台</h1>
+            <p>多角色诊疗协同入口</p>
+          </div>
+        </div>
+        <div class="role-grid" role="listbox" aria-label="选择角色">
+          <button
+            v-for="item in roleOptions"
+            :key="item.code"
+            class="role-tile"
+            :class="{ selected: role === item.code }"
+            type="button"
+            @click="applyRole(item.code)"
+          >
+            <span>{{ item.label }}</span>
+            <small>{{ item.account }}</small>
+          </button>
+        </div>
+        <el-form label-position="top" class="login-form" @submit.prevent="submit">
+          <el-form-item label="账号">
+            <el-input v-model="username" :prefix-icon="User" autocomplete="username" />
+          </el-form-item>
+          <el-form-item label="密码">
+            <el-input v-model="password" :prefix-icon="Lock" type="password" autocomplete="current-password" show-password />
+          </el-form-item>
+          <el-button :icon="ArrowRight" type="primary" native-type="submit" :loading="loading">进入工作台</el-button>
+        </el-form>
+      </section>
     </section>
   </main>
 </template>

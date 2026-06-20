@@ -191,6 +191,25 @@ wait_for_success() {
   return 1
 }
 
+wait_for_endpoint() {
+  local step="$1"
+  local endpoint="$2"
+  local attempts="${3:-20}"
+  local token="${4:-}"
+  local i
+  for ((i = 1; i <= attempts; i++)); do
+    request GET "$endpoint" "" "$token"
+    if [[ "$LAST_STATUS" =~ ^2 ]]; then
+      record "$step" "$endpoint" "LIVE_PROBE HTTP_$LAST_STATUS attempt=$i"
+      return 0
+    fi
+    sleep 2
+  done
+  record "$step" "$endpoint" "LIVE_ASSERT_FAIL HTTP_$LAST_STATUS service not ready"
+  STEP_FAILURES=$((STEP_FAILURES + 1))
+  return 1
+}
+
 init_log() {
   {
     echo "# Staged Acceptance Transcript"
@@ -250,17 +269,38 @@ create_visit_context() {
   request POST "/api/patient/pre-consultations/$session_id/triage" "{}" "$patient_token"
   assert_success "pre consultation triage" "/api/patient/pre-consultations/{id}/triage" || true
 
-  request GET "/api/catalog/schedules/available" "" "$patient_token"
-  assert_success "schedule lookup" "/api/catalog/schedules/available" || true
-  schedule_id="$(json_value "$LAST_BODY_FILE" data.0.scheduleId)"
-  department_id="$(json_value "$LAST_BODY_FILE" data.0.departmentId)"
-  department_name="$(json_value "$LAST_BODY_FILE" data.0.departmentName)"
-  doctor_profile_id="$(json_value "$LAST_BODY_FILE" data.0.doctorProfileId)"
-  doctor_staff_id="$(json_value "$LAST_BODY_FILE" data.0.staffId)"
-  doctor_name="$(json_value "$LAST_BODY_FILE" data.0.doctorName)"
-  appointment_date="$(json_value "$LAST_BODY_FILE" data.0.scheduleDate)"
-  time_slot="$(json_value "$LAST_BODY_FILE" data.0.timeSlot)"
-  registration_fee="$(json_value "$LAST_BODY_FILE" data.0.registrationFee)"
+  local demo_schedule_date
+  demo_schedule_date="$(date -u -d "+$((10#${TS:12:2} + 20)) day" +%F)"
+  request POST /api/catalog/schedules "{\"doctorProfileId\":1,\"departmentId\":1,\"scheduleDate\":\"$demo_schedule_date\",\"timeSlot\":\"MORNING\",\"totalQuota\":20,\"remainingQuota\":20,\"registrationFee\":25.00,\"status\":\"OPEN\"}" "$admin_token"
+  if [[ "$(json_value "$LAST_BODY_FILE" code)" == "SUCCESS" ]]; then
+    record "schedule create for doctor" "/api/catalog/schedules" "LIVE_ASSERT_PASS HTTP_$LAST_STATUS code=SUCCESS"
+  else
+    record "schedule create for doctor" "/api/catalog/schedules" "LIVE_SKIP create unavailable; fallback to filtered available schedule"
+  fi
+
+  if [[ "$(json_value "$LAST_BODY_FILE" code)" == "SUCCESS" ]]; then
+    schedule_id="$(json_value "$LAST_BODY_FILE" data.scheduleId)"
+    department_id="$(json_value "$LAST_BODY_FILE" data.departmentId)"
+    department_name="$(json_value "$LAST_BODY_FILE" data.departmentName)"
+    doctor_profile_id="$(json_value "$LAST_BODY_FILE" data.doctorProfileId)"
+    doctor_staff_id="$(json_value "$LAST_BODY_FILE" data.staffId)"
+    doctor_name="$(json_value "$LAST_BODY_FILE" data.doctorName)"
+    appointment_date="$(json_value "$LAST_BODY_FILE" data.scheduleDate)"
+    time_slot="$(json_value "$LAST_BODY_FILE" data.timeSlot)"
+    registration_fee="$(json_value "$LAST_BODY_FILE" data.registrationFee)"
+  else
+    request GET "/api/catalog/schedules/available?doctorProfileId=1" "" "$patient_token"
+    assert_success "schedule lookup" "/api/catalog/schedules/available?doctorProfileId=1" || true
+    schedule_id="$(json_value "$LAST_BODY_FILE" data.0.scheduleId)"
+    department_id="$(json_value "$LAST_BODY_FILE" data.0.departmentId)"
+    department_name="$(json_value "$LAST_BODY_FILE" data.0.departmentName)"
+    doctor_profile_id="$(json_value "$LAST_BODY_FILE" data.0.doctorProfileId)"
+    doctor_staff_id="$(json_value "$LAST_BODY_FILE" data.0.staffId)"
+    doctor_name="$(json_value "$LAST_BODY_FILE" data.0.doctorName)"
+    appointment_date="$(json_value "$LAST_BODY_FILE" data.0.scheduleDate)"
+    time_slot="$(json_value "$LAST_BODY_FILE" data.0.timeSlot)"
+    registration_fee="$(json_value "$LAST_BODY_FILE" data.0.registrationFee)"
+  fi
   require_value "schedule lookup" "scheduleId" "$schedule_id" || true
 
   request POST /api/registration/create "{\"preConsultationSessionId\":$session_id,\"scheduleId\":$schedule_id,\"departmentId\":$department_id,\"departmentName\":\"$department_name\",\"doctorProfileId\":$doctor_profile_id,\"doctorStaffId\":${doctor_staff_id:-null},\"doctorName\":\"$doctor_name\",\"doctorTitle\":\"Acceptance Doctor\",\"appointmentDate\":\"$appointment_date\",\"timeSlot\":\"$time_slot\",\"registrationFee\":${registration_fee:-0}}" "$patient_token"
@@ -461,6 +501,9 @@ run_record_ai_clinical_finish() {
 }
 
 run_record_ai_rx_prereq() {
+  wait_for_endpoint "prescription service readiness" "/api/prescriptions/mine" 20 "$patient_token" || true
+  wait_for_endpoint "pharmacy service readiness" "/api/pharmacy/dispense-orders" 20 "$doctor_token" || true
+
   request POST /api/prescriptions "{\"visitCaseId\":$visit_case_id,\"registrationId\":$registration_id,\"patientId\":$patient_id,\"departmentId\":$department_id,\"diagnosisSummary\":\"acute upper respiratory infection\",\"items\":[{\"drugId\":2,\"drugName\":\"Ibuprofen Tablet\",\"dosage\":\"0.2g\",\"usageMethod\":\"oral\",\"frequency\":\"three times daily\",\"durationDays\":3,\"quantity\":1,\"unitPrice\":12.00,\"remarks\":\"archive prerequisite dispensing\"}]}" "$doctor_token"
   assert_success "archive prerequisite prescription create" "/api/prescriptions" || true
   archive_prescription_id="$(json_value "$LAST_BODY_FILE" data.id)"
@@ -523,6 +566,21 @@ run_record_ai_final() {
   record_id="$(json_value "$LAST_BODY_FILE" data.id)"
   require_value "medical record save" "recordId" "$record_id" || true
 
+  request POST "/api/case-archives/check?visitCaseId=$visit_case_id" "{\"paymentCompleted\":true,\"refundInProgress\":false,\"medicalTechResultCompleted\":true,\"treatmentCompleted\":true,\"dispenseCompleted\":true,\"notificationFailed\":false,\"aiDegraded\":true,\"ragMissed\":false}" "$doctor_token"
+  assert_success "case archive readiness check" "/api/case-archives/check" || true
+  blocking_code="$(json_value "$LAST_BODY_FILE" data.blocking.0.code)"
+  if [[ -z "$blocking_code" ]]; then
+    append "- case archive readiness check: blocking[0].code is empty"
+  else
+    record "case archive readiness check" "/api/case-archives/check" "LIVE_ASSERT_FAIL blocking_code=$blocking_code"
+    STEP_FAILURES=$((STEP_FAILURES + 1))
+  fi
+
+  request POST /api/case-archives/archive "{\"visitCaseId\":$visit_case_id,\"checklist\":{\"paymentCompleted\":true,\"refundInProgress\":false,\"medicalTechResultCompleted\":true,\"treatmentCompleted\":true,\"dispenseCompleted\":true,\"notificationFailed\":false,\"aiDegraded\":true,\"ragMissed\":false}}" "$doctor_token"
+  assert_success "case archive" "/api/case-archives/archive" || true
+}
+
+run_record_ai_archive_only() {
   request POST "/api/case-archives/check?visitCaseId=$visit_case_id" "{\"paymentCompleted\":true,\"refundInProgress\":false,\"medicalTechResultCompleted\":true,\"treatmentCompleted\":true,\"dispenseCompleted\":true,\"notificationFailed\":false,\"aiDegraded\":true,\"ragMissed\":false}" "$doctor_token"
   assert_success "case archive readiness check" "/api/case-archives/check" || true
   blocking_code="$(json_value "$LAST_BODY_FILE" data.blocking.0.code)"
@@ -607,6 +665,10 @@ case "$STAGE" in
   record-ai-final)
     load_record_ai_state || true
     run_record_ai_final
+    ;;
+  record-ai-archive-only)
+    load_record_ai_state || true
+    run_record_ai_archive_only
     ;;
   notification-ops)
     run_notification_ops

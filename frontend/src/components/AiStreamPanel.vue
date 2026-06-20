@@ -16,7 +16,8 @@ const { streaming, content, error, start, stop } = useAiStream()
   <section class="ai-panel">
     <div class="panel-head">
       <div>
-        <h3>AI 流式辅助</h3>
+        <span class="section-kicker">AI Copilot</span>
+        <h3>流式辅助生成</h3>
         <p>{{ props.scene }}</p>
       </div>
       <div class="button-row">
@@ -27,8 +28,19 @@ const { streaming, content, error, start, stop } = useAiStream()
         <el-button :icon="Refresh" @click="prompt = ''">清空</el-button>
       </div>
     </div>
-    <el-input v-model="prompt" type="textarea" :rows="4" :placeholder="props.placeholder" />
-    <pre class="stream-output">{{ content || '等待生成 AI 分段结果，最终结果会按后端 finalResultUrl 写回业务草稿或建议记录。' }}</pre>
+    <div class="ai-grid">
+      <div class="prompt-panel">
+        <label>上下文输入</label>
+        <el-input v-model="prompt" type="textarea" :rows="7" :placeholder="props.placeholder" />
+      </div>
+      <div class="stream-panel">
+        <div class="stream-head">
+          <span>生成结果</span>
+          <el-tag :type="streaming ? 'success' : 'info'" effect="light">{{ streaming ? 'STREAMING' : 'READY' }}</el-tag>
+        </div>
+        <pre class="stream-output">{{ content || '等待生成 AI 分段结果，最终结果会按后端 finalResultUrl 写回业务草稿或建议记录。' }}</pre>
+      </div>
+    </div>
     <el-alert v-if="error" type="warning" :closable="false" :title="error" />
   </section>
 </template>
