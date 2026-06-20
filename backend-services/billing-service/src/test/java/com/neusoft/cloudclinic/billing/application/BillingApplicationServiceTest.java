@@ -162,6 +162,20 @@ class BillingApplicationServiceTest {
     }
 
     @Test
+    void listForCurrentPatientLetsCashierQueryAllBills() {
+        ChargeBill bill = unpaidBill();
+        ReflectionTestUtils.setField(bill, "id", 99L);
+        when(chargeBillRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(bill));
+
+        var result = service.listForCurrentPatient(billingOperator("CASHIER", 1001L));
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).id()).isEqualTo(99L);
+        verify(chargeBillRepository).findAllByOrderByCreatedAtDesc();
+        verify(chargeBillRepository, never()).findByPatientIdOrderByCreatedAtDesc(any());
+    }
+
+    @Test
     void listForCurrentPatientRejectsNonPatientRole() {
         assertThatThrownBy(() -> service.listForCurrentPatient(staffUserWithPatientId("DOCTOR", 7L)))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -198,6 +212,19 @@ class BillingApplicationServiceTest {
 
         assertThat(result.id()).isEqualTo(99L);
         assertThat(result.patientId()).isEqualTo(7L);
+    }
+
+    @Test
+    void getForCurrentPatientLetsCashierReadAnyBill() {
+        ChargeBill bill = unpaidBill();
+        bill.setPatientId(8L);
+        ReflectionTestUtils.setField(bill, "id", 99L);
+        when(chargeBillRepository.findById(99L)).thenReturn(Optional.of(bill));
+
+        var result = service.getForCurrentPatient(billingOperator("CASHIER", 1001L), 99L);
+
+        assertThat(result.id()).isEqualTo(99L);
+        assertThat(result.patientId()).isEqualTo(8L);
     }
 
     @Test
@@ -257,6 +284,27 @@ class BillingApplicationServiceTest {
         assertThat(bill.getStatus()).isEqualTo(ChargeBillStatus.PAID);
         verify(outboxEventPublisher).publish(eq("PaymentSucceededEvent"), eq("PaymentRecord"), eq(100L),
                 any(), eq("billing.payment.succeeded.v1"), eq("REGISTRATION"), any());
+        verify(outboxDispatcher).dispatchNewEvents();
+    }
+
+    @Test
+    void payForCurrentPatientLetsCashierCollectAnyBill() {
+        ChargeBill bill = unpaidBill();
+        bill.setPatientId(8L);
+        ReflectionTestUtils.setField(bill, "id", 99L);
+        when(chargeBillRepository.findById(99L)).thenReturn(Optional.of(bill));
+        when(paymentRecordRepository.save(any(PaymentRecord.class))).thenAnswer(invocation -> {
+            PaymentRecord payment = invocation.getArgument(0);
+            ReflectionTestUtils.setField(payment, "id", 100L);
+            return payment;
+        });
+
+        var response = service.payForCurrentPatient(billingOperator("CASHIER", 1001L), 99L,
+                new PayChargeBillRequest("MOCK_PAY", "cashier", "trace"), "idem-pay-cashier");
+
+        assertThat(response.paymentRecordId()).isEqualTo(100L);
+        assertThat(bill.getStatus()).isEqualTo(ChargeBillStatus.PAID);
+        verify(paymentRecordRepository).save(any(PaymentRecord.class));
         verify(outboxDispatcher).dispatchNewEvents();
     }
 
@@ -614,6 +662,31 @@ class BillingApplicationServiceTest {
     }
 
     @Test
+    void applyRefundForCurrentPatientLetsCashierRefundAnyBill() {
+        ChargeBill bill = paidBill();
+        bill.setPatientId(8L);
+        ReflectionTestUtils.setField(bill, "id", 99L);
+        PaymentRecord payment = payment(100L, 99L, "20.00");
+        when(chargeBillRepository.findById(99L)).thenReturn(Optional.of(bill));
+        when(paymentRecordRepository.findFirstByChargeBillIdOrderByPaidAtDesc(99L)).thenReturn(Optional.of(payment));
+        when(refundRecordRepository.findFirstByChargeBillIdAndStatusIn(eq(99L), any())).thenReturn(Optional.empty());
+        when(refundRecordRepository.save(any(RefundRecord.class))).thenAnswer(invocation -> {
+            RefundRecord refund = invocation.getArgument(0);
+            ReflectionTestUtils.setField(refund, "id", 201L);
+            ReflectionTestUtils.setField(refund, "version", 0L);
+            return refund;
+        });
+
+        var response = service.applyRefundForCurrentPatient(billingOperator("CASHIER", 1001L), 99L,
+                new ApplyRefundRequest(new BigDecimal("5.00"), "退费", "cashier", null, null));
+
+        assertThat(response.status()).isEqualTo(RefundStatus.APPLIED);
+        assertThat(response.patientId()).isEqualTo(8L);
+        assertThat(bill.getStatus()).isEqualTo(ChargeBillStatus.REFUNDING);
+        verify(refundRecordRepository).save(any(RefundRecord.class));
+    }
+
+    @Test
     void applyRefundForCurrentPatientRejectsNullCurrentUserBeforeRepositoryLookup() {
         assertThatThrownBy(() -> service.applyRefundForCurrentPatient(null, 99L,
                 new ApplyRefundRequest(new BigDecimal("5.00"), "退费", "patient", null, null)))
@@ -704,6 +777,18 @@ class BillingApplicationServiceTest {
         var inOrder = inOrder(chargeBillRepository, refundRecordRepository);
         inOrder.verify(chargeBillRepository).findById(99L);
         inOrder.verify(refundRecordRepository).findByChargeBillIdOrderByCreatedAtDesc(99L);
+    }
+
+    @Test
+    void listRefundsForCurrentPatientLetsCashierReadAnyBillRefunds() {
+        RefundRecord refund = refund(201L, 99L, RefundStatus.APPLIED, "5.00");
+        when(refundRecordRepository.findByChargeBillIdOrderByCreatedAtDesc(99L)).thenReturn(List.of(refund));
+
+        var result = service.listRefundsForCurrentPatient(billingOperator("CASHIER", 1001L), 99L);
+
+        assertThat(result).hasSize(1);
+        verify(refundRecordRepository).findByChargeBillIdOrderByCreatedAtDesc(99L);
+        verify(chargeBillRepository, never()).findById(any());
     }
 
     @Test

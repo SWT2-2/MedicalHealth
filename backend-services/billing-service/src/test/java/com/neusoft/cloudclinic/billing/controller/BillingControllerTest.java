@@ -98,6 +98,19 @@ class BillingControllerTest {
     }
 
     @Test
+    void listSupportsCashierWorkbenchTokenOnSameEndpoint() throws Exception {
+        when(billingApplicationService.listForCurrentPatient(CurrentUserResolverConfig.CASHIER_USER))
+                .thenReturn(List.of(chargeBill()));
+
+        mockMvc.perform(get("/api/billing/charge-bills")
+                        .header("Authorization", CurrentUserResolverConfig.CASHIER_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(99));
+
+        verify(billingApplicationService).listForCurrentPatient(CurrentUserResolverConfig.CASHIER_USER);
+    }
+
+    @Test
     void getBindsCurrentUserAndBillId() throws Exception {
         when(billingApplicationService.getForCurrentPatient(CurrentUserResolverConfig.TEST_USER, 99L))
                 .thenReturn(chargeBill());
@@ -108,6 +121,19 @@ class BillingControllerTest {
                 .andExpect(jsonPath("$.data.id").value(99));
 
         verify(billingApplicationService).getForCurrentPatient(CurrentUserResolverConfig.TEST_USER, 99L);
+    }
+
+    @Test
+    void getSupportsCashierWorkbenchTokenOnSameEndpoint() throws Exception {
+        when(billingApplicationService.getForCurrentPatient(CurrentUserResolverConfig.CASHIER_USER, 99L))
+                .thenReturn(chargeBill());
+
+        mockMvc.perform(get("/api/billing/charge-bills/99")
+                        .header("Authorization", CurrentUserResolverConfig.CASHIER_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(99));
+
+        verify(billingApplicationService).getForCurrentPatient(CurrentUserResolverConfig.CASHIER_USER, 99L);
     }
 
     @Test
@@ -134,6 +160,28 @@ class BillingControllerTest {
     }
 
     @Test
+    void paySupportsCashierWorkbenchTokenOnSameEndpoint() throws Exception {
+        when(billingApplicationService.payForCurrentPatient(eq(CurrentUserResolverConfig.CASHIER_USER), eq(99L), any(),
+                eq("idem-pay")))
+                .thenReturn(new PaymentResponse(100L, "PAY100", 99L, new BigDecimal("20.00"),
+                        "SUCCEEDED", LocalDateTime.now()));
+
+        mockMvc.perform(post("/api/billing/charge-bills/99/pay")
+                        .header("Authorization", CurrentUserResolverConfig.CASHIER_TOKEN)
+                        .header("Idempotency-Key", "idem-pay")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentMethod\":\"MOCK_PAY\",\"operatorSource\":\"cashier\",\"traceId\":\"trace\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.paymentRecordId").value(100));
+
+        verify(billingApplicationService).payForCurrentPatient(eq(CurrentUserResolverConfig.CASHIER_USER), eq(99L),
+                org.mockito.ArgumentMatchers.argThat((PayChargeBillRequest request) ->
+                        "MOCK_PAY".equals(request.paymentMethod())
+                                && "cashier".equals(request.operatorSource())),
+                eq("idem-pay"));
+    }
+
+    @Test
     void applyRefundBindsCurrentUserBillIdAndBody() throws Exception {
         when(billingApplicationService.applyRefundForCurrentPatient(eq(CurrentUserResolverConfig.TEST_USER), eq(99L),
                 any())).thenReturn(refund());
@@ -154,6 +202,24 @@ class BillingControllerTest {
     }
 
     @Test
+    void applyRefundSupportsCashierWorkbenchTokenOnSameEndpoint() throws Exception {
+        when(billingApplicationService.applyRefundForCurrentPatient(eq(CurrentUserResolverConfig.CASHIER_USER), eq(99L),
+                any())).thenReturn(refund());
+
+        mockMvc.perform(post("/api/billing/charge-bills/99/refunds")
+                        .header("Authorization", CurrentUserResolverConfig.CASHIER_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":5.00,\"reason\":\"退费\",\"operatorId\":\"cashier\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(201));
+
+        verify(billingApplicationService).applyRefundForCurrentPatient(eq(CurrentUserResolverConfig.CASHIER_USER),
+                eq(99L), argThat((ApplyRefundRequest request) ->
+                        request.amount().compareTo(new BigDecimal("5.00")) == 0
+                                && "cashier".equals(request.operatorId())));
+    }
+
+    @Test
     void listRefundsBindsCurrentUserAndBillId() throws Exception {
         when(billingApplicationService.listRefundsForCurrentPatient(CurrentUserResolverConfig.TEST_USER, 99L))
                 .thenReturn(List.of(refund()));
@@ -165,6 +231,19 @@ class BillingControllerTest {
 
         verify(billingApplicationService).listRefundsForCurrentPatient(CurrentUserResolverConfig.TEST_USER, 99L);
         verify(billingApplicationService, never()).listRefunds(99L);
+    }
+
+    @Test
+    void listRefundsSupportsCashierWorkbenchTokenOnSameEndpoint() throws Exception {
+        when(billingApplicationService.listRefundsForCurrentPatient(CurrentUserResolverConfig.CASHIER_USER, 99L))
+                .thenReturn(List.of(refund()));
+
+        mockMvc.perform(get("/api/billing/charge-bills/99/refunds")
+                        .header("Authorization", CurrentUserResolverConfig.CASHIER_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(201));
+
+        verify(billingApplicationService).listRefundsForCurrentPatient(CurrentUserResolverConfig.CASHIER_USER, 99L);
     }
 
     @Test

@@ -12,4 +12,6 @@ public interface ChargeBillRepository extends JpaRepository<ChargeBill, Long> {
     Optional<ChargeBill> findByBusinessTypeAndBusinessId(BillingBusinessType businessType, Long businessId);
 
     List<ChargeBill> findByPatientIdOrderByCreatedAtDesc(Long patientId);
+
+    List<ChargeBill> findAllByOrderByCreatedAtDesc();
 }

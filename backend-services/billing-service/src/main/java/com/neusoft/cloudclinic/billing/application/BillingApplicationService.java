@@ -104,6 +104,10 @@ public class BillingApplicationService {
 
     @Transactional(readOnly = true)
     public List<ChargeBillResponse> listForCurrentPatient(CurrentUserInfo currentUser) {
+        if (isBillingOperator(currentUser)) {
+            return chargeBillRepository.findAllByOrderByCreatedAtDesc().stream()
+                    .map(this::toChargeBillResponse).toList();
+        }
         Long patientId = requirePatientId(currentUser);
         return chargeBillRepository.findByPatientIdOrderByCreatedAtDesc(patientId).stream()
                 .map(this::toChargeBillResponse).toList();
@@ -111,6 +115,9 @@ public class BillingApplicationService {
 
     @Transactional(readOnly = true)
     public ChargeBillResponse getForCurrentPatient(CurrentUserInfo currentUser, Long chargeBillId) {
+        if (isBillingOperator(currentUser)) {
+            return get(chargeBillId);
+        }
         Long patientId = requirePatientId(currentUser);
         ChargeBill bill = chargeBillRepository.findById(chargeBillId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
@@ -121,6 +128,14 @@ public class BillingApplicationService {
     @Transactional
     public PaymentResponse payForCurrentPatient(CurrentUserInfo currentUser, Long chargeBillId,
             PayChargeBillRequest request, String idempotencyKey) {
+        if (isBillingOperator(currentUser)) {
+            return idempotencyService.execute(idempotencyKey, "BILLING_PAY", "chargeBill:" + chargeBillId
+                    + ":operator:" + currentUser.getAccountId(), request, PaymentResponse.class, () -> {
+                        ChargeBill bill = chargeBillRepository.findById(chargeBillId)
+                                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+                        return payBill(bill, request);
+                    });
+        }
         Long patientId = requirePatientId(currentUser);
         return idempotencyService.execute(idempotencyKey, "BILLING_PAY", "chargeBill:" + chargeBillId
                 + ":patient:" + patientId, request, PaymentResponse.class, () -> {
@@ -181,12 +196,16 @@ public class BillingApplicationService {
     }
 
     private String requireBillingOperator(CurrentUserInfo currentUser) {
-        if (currentUser == null || currentUser.getAccountId() == null
-                || (!"CASHIER".equals(currentUser.getActiveRole())
-                && !"ADMIN".equals(currentUser.getActiveRole()))) {
+        if (!isBillingOperator(currentUser)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
         return String.valueOf(currentUser.getAccountId());
+    }
+
+    private boolean isBillingOperator(CurrentUserInfo currentUser) {
+        return currentUser != null && currentUser.getAccountId() != null
+                && ("CASHIER".equals(currentUser.getActiveRole())
+                || "ADMIN".equals(currentUser.getActiveRole()));
     }
 
     private void requirePatientOwnership(ChargeBill bill, Long currentPatientId) {
@@ -216,6 +235,10 @@ public class BillingApplicationService {
     @Transactional
     public RefundResponse applyRefundForCurrentPatient(CurrentUserInfo currentUser, Long chargeBillId,
             ApplyRefundRequest request) {
+        if (isBillingOperator(currentUser)) {
+            ChargeBill bill = requireBill(chargeBillId);
+            return applyRefundToBill(bill, request);
+        }
         Long patientId = requirePatientId(currentUser);
         ChargeBill bill = requireBill(chargeBillId);
         requirePatientOwnership(bill, patientId);
@@ -326,6 +349,9 @@ public class BillingApplicationService {
 
     @Transactional(readOnly = true)
     public List<RefundResponse> listRefundsForCurrentPatient(CurrentUserInfo currentUser, Long chargeBillId) {
+        if (isBillingOperator(currentUser)) {
+            return listRefunds(chargeBillId);
+        }
         Long patientId = requirePatientId(currentUser);
         ChargeBill bill = requireBill(chargeBillId);
         requirePatientOwnership(bill, patientId);
