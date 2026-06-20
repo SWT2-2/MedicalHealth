@@ -180,7 +180,8 @@ class MedicalRecordApplicationServiceTest {
         when(recordRepository.findById(201L)).thenReturn(Optional.of(record));
 
         assertThat(service.list(staffUser(), 80001L)).extracting("id").containsExactly(201L);
-        assertThat(service.detail(201L).visitCaseId()).isEqualTo(80001L);
+        assertThat(service.detail(staffUser(), 201L).visitCaseId()).isEqualTo(80001L);
+        assertThat(service.detail(patientUser(), 201L).visitCaseId()).isEqualTo(80001L);
     }
 
     @Test
@@ -206,6 +207,16 @@ class MedicalRecordApplicationServiceTest {
         assertThatThrownBy(() -> service.list(patientUser(), null, 1002L, null))
                 .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service.list(patientUser(), null, null, "1002"))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void patientCannotReadOtherPatientRecordDetail() {
+        MedicalRecord record = record(201L, MedicalRecordStatus.CONFIRMED);
+        record.setPatientId(1002L);
+        when(recordRepository.findById(201L)).thenReturn(Optional.of(record));
+
+        assertThatThrownBy(() -> service.detail(patientUser(), 201L))
                 .isInstanceOf(BusinessException.class);
     }
 

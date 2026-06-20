@@ -52,13 +52,15 @@ public class MedicalRecordController {
     }
 
     @GetMapping("/api/medical-records/{recordId}")
-    public Result<MedicalRecordResponse> detail(@PathVariable Long recordId) {
-        return Result.success(medicalRecordApplicationService.detail(recordId));
+    public Result<MedicalRecordResponse> detail(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long recordId) {
+        return Result.success(medicalRecordApplicationService.detail(currentUser, recordId));
     }
 
     @GetMapping("/api/medical-record/detail")
-    public Result<MedicalRecordResponse> detailCompat(@RequestParam("recordId") Long recordId) {
-        return Result.success(medicalRecordApplicationService.detail(recordId));
+    public Result<MedicalRecordResponse> detailCompat(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam("recordId") Long recordId) {
+        return Result.success(medicalRecordApplicationService.detail(currentUser, recordId));
     }
 
     @PostMapping("/api/case-archives/check")

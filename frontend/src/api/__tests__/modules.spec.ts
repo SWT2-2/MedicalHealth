@@ -23,4 +23,16 @@ describe('patient journey api routes', () => {
       expect.any(Function),
     )
   })
+
+  it('loads patient medical record detail through the compatible detail endpoint', async () => {
+    requestMock.mockResolvedValueOnce({ id: 'mr1' })
+    const { patientJourneyApi } = await import('../modules')
+
+    await patientJourneyApi.getMedicalRecord('mr1')
+
+    expect(requestMock).toHaveBeenCalledWith(
+      { url: '/api/medical-record/detail', method: 'get', params: { recordId: 'mr1' } },
+      expect.any(Function),
+    )
+  })
 })

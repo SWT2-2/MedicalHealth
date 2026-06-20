@@ -51,6 +51,7 @@ interface ClinicalState {
   medicalRecordDraft?: MedicalRecordItem
   medicalRecord?: MedicalRecordItem
   archive?: ArchiveResult
+  selectedPatientMedicalRecord?: MedicalRecordItem
   patientPrescriptions: Prescription[]
   patientMedicalRecords: MedicalRecordItem[]
   patientTreatmentRecords: Array<Record<string, unknown>>
@@ -354,12 +355,20 @@ export const useClinicalStore = defineStore('clinical', {
           ?? this.registration
         this.patientPrescriptions = prescriptions
         this.patientMedicalRecords = records
+        this.selectedPatientMedicalRecord = records[0] ?? this.selectedPatientMedicalRecord
         this.patientTreatmentRecords = treatments
         this.patientDispenseRecords = dispenses
         this.lastAction = 'patient-follow-up'
       } finally {
         this.loading = false
       }
+    },
+    async viewPatientMedicalRecord(record: MedicalRecordItem) {
+      const recordId = record.recordId ?? record.id
+      if (!recordId) throw new Error('missing medical record id')
+      this.selectedPatientMedicalRecord = await patientJourneyApi.getMedicalRecord(recordId)
+      this.lastAction = 'patient-medical-record-detail'
+      return this.selectedPatientMedicalRecord
     },
     async cancelCurrentRegistration() {
       const registrationId = this.registrationId

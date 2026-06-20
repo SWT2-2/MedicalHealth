@@ -270,8 +270,22 @@ public class MedicalRecordApplicationService {
 
     @Transactional(readOnly = true)
     public MedicalRecordResponse detail(Long recordId) {
-        return toRecordResponse(recordRepository.findById(recordId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND)));
+        return detail(null, recordId);
+    }
+
+    @Transactional(readOnly = true)
+    public MedicalRecordResponse detail(CurrentUserInfo currentUser, Long recordId) {
+        MedicalRecord record = recordRepository.findById(recordId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        requireRecordAccess(currentUser, record);
+        return toRecordResponse(record);
+    }
+
+    private void requireRecordAccess(CurrentUserInfo currentUser, MedicalRecord record) {
+        Long tokenPatientId = currentUser == null ? null : currentUser.getPatientId();
+        if (tokenPatientId != null && !tokenPatientId.equals(record.getPatientId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "patient can only query own medical records");
+        }
     }
 
     @Transactional

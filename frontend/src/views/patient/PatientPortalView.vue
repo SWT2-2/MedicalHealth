@@ -286,7 +286,44 @@ async function logout() {
                 <el-table-column prop="recordId" label="recordId" width="118" />
                 <el-table-column prop="diagnosis" label="诊断" min-width="130" />
                 <el-table-column prop="archiveStatus" label="归档" width="100" />
+                <el-table-column label="操作" width="96">
+                  <template #default="{ row }">
+                    <el-button text type="primary" @click="clinical.viewPatientMedicalRecord(row)">查看</el-button>
+                  </template>
+                </el-table-column>
               </el-table>
+              <el-descriptions
+                v-if="clinical.selectedPatientMedicalRecord"
+                class="mt-8"
+                :column="1"
+                border
+                size="small"
+              >
+                <el-descriptions-item label="主诉">
+                  {{ clinical.selectedPatientMedicalRecord.chiefComplaint || '-' }}
+                </el-descriptions-item>
+                <el-descriptions-item label="现病史">
+                  {{ clinical.selectedPatientMedicalRecord.presentIllness || '-' }}
+                </el-descriptions-item>
+                <el-descriptions-item label="既往史">
+                  {{ clinical.selectedPatientMedicalRecord.pastHistory || '-' }}
+                </el-descriptions-item>
+                <el-descriptions-item label="体格检查">
+                  {{ clinical.selectedPatientMedicalRecord.physicalExam || '-' }}
+                </el-descriptions-item>
+                <el-descriptions-item label="辅助检查">
+                  {{ clinical.selectedPatientMedicalRecord.auxiliaryExamSummary || '-' }}
+                </el-descriptions-item>
+                <el-descriptions-item label="处置摘要">
+                  {{ clinical.selectedPatientMedicalRecord.treatmentSummary || '-' }}
+                </el-descriptions-item>
+                <el-descriptions-item label="诊断">
+                  {{ clinical.selectedPatientMedicalRecord.diagnosis || '-' }}
+                </el-descriptions-item>
+                <el-descriptions-item label="治疗意见">
+                  {{ clinical.selectedPatientMedicalRecord.treatmentAdvice || '-' }}
+                </el-descriptions-item>
+              </el-descriptions>
             </el-tab-pane>
           </el-tabs>
         </section>
