@@ -52,8 +52,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class AiApplicationService {
@@ -73,6 +76,8 @@ public class AiApplicationService {
     private final AiOutboxEventPublisher outboxEventPublisher;
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate transactionTemplate;
+    private final Executor streamExecutor;
 
     public AiApplicationService(AiInteractionRecordRepository recordRepository,
             PromptTemplateDefinitionRepository templateRepository,
@@ -80,7 +85,7 @@ public class AiApplicationService {
             AiStreamSessionRepository streamSessionRepository,
             AiStreamFragmentRepository streamFragmentRepository, KnowledgeApplicationService knowledgeApplicationService,
             AiModelAdapter aiModelAdapter, AiOutboxEventPublisher outboxEventPublisher,
-            IdempotencyService idempotencyService, ObjectMapper objectMapper) {
+            IdempotencyService idempotencyService, ObjectMapper objectMapper, TransactionTemplate transactionTemplate) {
         this.recordRepository = recordRepository;
         this.templateRepository = templateRepository;
         this.templateVersionRepository = templateVersionRepository;
@@ -91,6 +96,12 @@ public class AiApplicationService {
         this.outboxEventPublisher = outboxEventPublisher;
         this.idempotencyService = idempotencyService;
         this.objectMapper = objectMapper;
+        this.transactionTemplate = transactionTemplate;
+        this.streamExecutor = Executors.newCachedThreadPool(runnable -> {
+            Thread thread = new Thread(runnable, "ai-stream-worker");
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     @Transactional
@@ -342,10 +353,30 @@ public class AiApplicationService {
     }
 
     private AiStreamSessionResponse doCreateStreamSession(AiStreamCreateRequest request) {
-        AiSceneResponse scene = doInvoke(new AiSceneRequest(request.scenario(), request.businessType(),
-                request.businessId(), request.patientId(), request.operatorStaffId(), request.input(), false));
-        AiInteractionRecord record = requireRecord(scene.aiRecordId());
+        PromptTemplateDefinition template = templateFor(request.scenario());
+        var rag = knowledgeApplicationService.query(request.scenario(), ragKeyword(new AiSceneRequest(
+                request.scenario(), request.businessType(), request.businessId(), request.patientId(),
+                request.operatorStaffId(), request.input(), false)), 3);
+
+        AiInteractionRecord record = new AiInteractionRecord();
+        record.setRecordNo(nextNo("AIR"));
+        record.setScenario(request.scenario());
+        record.setBusinessType(request.businessType());
+        record.setBusinessId(request.businessId());
+        record.setPatientId(request.patientId());
+        record.setOperatorStaffId(request.operatorStaffId());
+        record.setPromptVersion(template.getTemplateVersion());
+        record.setMode(AiCallMode.SPRING_AI);
         record.setStatus(AiCallStatus.STREAMING);
+        record.setInputSnapshot(write(request.input() == null ? Map.of() : request.input()));
+        record.setResultJson(write(Map.of()));
+        record.setWarningJson(write(rag.warnings()));
+        record.setMetadataJson(write(Map.of("rag", rag.metadata(), "ragHits", rag.hits())));
+        record.setRagHit(rag.hit());
+        record.setRagSummary(rag.hit()
+                ? "RAG_HIT: " + rag.hits().size() + " knowledge chunks matched active vector index"
+                : "RAG_MISSED: active vector index returned no knowledge chunks");
+        recordRepository.save(record);
 
         AiStreamSession session = new AiStreamSession();
         session.setSessionNo(nextNo("AIS"));
@@ -359,7 +390,28 @@ public class AiApplicationService {
         session.setOperatorStaffId(request.operatorStaffId());
         streamSessionRepository.save(session);
 
+        if (!"MANUAL".equalsIgnoreCase(request.streamMode())) {
+            startModelStream(session.getSessionNo(), new AiModelRequest(request.scenario(), template.getTemplateBody(),
+                    template.getTemplateVersion(), request.input() == null ? Map.of() : request.input(), false),
+                    rag.warnings(), rag.metadata(), rag.hits());
+        }
+
         return toStreamResponse(session);
+    }
+
+    private void startModelStream(String sessionNo, AiModelRequest modelRequest, List<String> ragWarnings,
+            Map<String, Object> ragMetadata, Object ragHits) {
+        streamExecutor.execute(() -> {
+            try {
+                AiModelResult modelResult = aiModelAdapter.stream(modelRequest,
+                        chunk -> transactionTemplate.executeWithoutResult(status ->
+                                appendChunkInTransaction(sessionNo, chunk, false, null, false)));
+                transactionTemplate.executeWithoutResult(status ->
+                        completeStreamFromModel(sessionNo, modelResult, ragWarnings, ragMetadata, ragHits));
+            } catch (RuntimeException ex) {
+                transactionTemplate.executeWithoutResult(status -> failStream(sessionNo, ex));
+            }
+        });
     }
 
     @Transactional
@@ -376,6 +428,12 @@ public class AiApplicationService {
     }
 
     private AiStreamSessionResponse doAppendChunk(String sessionNo, AiStreamChunkRequest request, String traceId) {
+        appendChunkInTransaction(sessionNo, request.content(), Boolean.TRUE.equals(request.finalChunk()), traceId, true);
+        return toStreamResponse(requireSession(sessionNo));
+    }
+
+    private void appendChunkInTransaction(String sessionNo, String content, boolean finalChunk, String traceId,
+            boolean publishOnFinal) {
         AiStreamSession session = requireSession(sessionNo);
         if (session.getStatus() != AiStreamStatus.OPEN) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "stream session is not open");
@@ -384,13 +442,13 @@ public class AiApplicationService {
         AiStreamFragment fragment = new AiStreamFragment();
         fragment.setStreamSessionId(session.getId());
         fragment.setSequenceNo(existing.size() + 1);
-        fragment.setContent(request.content());
-        fragment.setFinalChunk(Boolean.TRUE.equals(request.finalChunk()));
+        fragment.setContent(content);
+        fragment.setFinalChunk(finalChunk);
         fragment.setEventType(fragment.isFinalChunk() ? "final" : "chunk");
         fragment.setChecksum(sha256(fragment.getSequenceNo() + ":" + fragment.getContent()));
         streamFragmentRepository.save(fragment);
 
-        if (fragment.isFinalChunk()) {
+        if (fragment.isFinalChunk() && publishOnFinal) {
             List<AiStreamFragment> all = new ArrayList<>(existing);
             all.add(fragment);
             String finalText = all.stream().map(AiStreamFragment::getContent).reduce("", String::concat);
@@ -407,7 +465,59 @@ public class AiApplicationService {
             record.setResultJson(write(finalResult));
             publishAiStreamCompleted(record, session, finalText, finalResult, traceId);
         }
-        return toStreamResponse(session);
+    }
+
+    private void completeStreamFromModel(String sessionNo, AiModelResult modelResult, List<String> ragWarnings,
+            Map<String, Object> ragMetadata, Object ragHits) {
+        AiStreamSession session = requireSession(sessionNo);
+        if (session.getStatus() != AiStreamStatus.OPEN) {
+            return;
+        }
+        List<AiStreamFragment> existing = streamFragmentRepository.findByStreamSessionIdOrderBySequenceNoAsc(session.getId());
+        String finalText = existing.stream().map(AiStreamFragment::getContent).reduce("", String::concat);
+        if (existing.isEmpty() && modelResult.result().get("streamFinal") != null) {
+            finalText = modelResult.result().get("streamFinal").toString();
+            appendChunkInTransaction(sessionNo, finalText, false, null, false);
+            existing = streamFragmentRepository.findByStreamSessionIdOrderBySequenceNoAsc(session.getId());
+        }
+        if (existing.stream().noneMatch(AiStreamFragment::isFinalChunk)) {
+            appendChunkInTransaction(sessionNo, "", true, null, false);
+        }
+
+        session.setStatus(AiStreamStatus.COMPLETED);
+        session.setFinalResult(finalText);
+        session.setCompletedAt(LocalDateTime.now());
+        AiInteractionRecord record = requireRecord(session.getAiRecordId());
+        record.setMode(modelResult.mode());
+        record.setStatus(modelResult.status() == AiCallStatus.DEGRADED ? AiCallStatus.DEGRADED : AiCallStatus.COMPLETED);
+        record.setCompletedAt(LocalDateTime.now());
+        Map<String, Object> finalResult = new LinkedHashMap<>(modelResult.result());
+        finalResult.put("streamFinal", finalText);
+        finalResult.put("finalVersion", 1);
+        finalResult.put("streamChecksum", sha256(finalText));
+        record.setResultJson(write(finalResult));
+        List<String> warnings = new ArrayList<>(modelResult.warnings());
+        warnings.addAll(ragWarnings.stream().filter(warning -> !warnings.contains(warning)).toList());
+        record.setWarningJson(write(warnings));
+        Map<String, Object> metadata = new LinkedHashMap<>(modelResult.metadata());
+        metadata.put("rag", ragMetadata);
+        metadata.put("ragHits", ragHits);
+        record.setMetadataJson(write(metadata));
+        publishAiStreamCompleted(record, session, finalText, finalResult, null);
+    }
+
+    private void failStream(String sessionNo, RuntimeException ex) {
+        AiStreamSession session = requireSession(sessionNo);
+        if (session.getStatus() != AiStreamStatus.OPEN) {
+            return;
+        }
+        session.setStatus(AiStreamStatus.FAILED);
+        session.setFailureReason(ex.getMessage());
+        AiInteractionRecord record = requireRecord(session.getAiRecordId());
+        record.setStatus(AiCallStatus.FAILED);
+        Map<String, Object> result = new LinkedHashMap<>(readMap(record.getResultJson()));
+        result.put("failureReason", ex.getMessage());
+        record.setResultJson(write(result));
     }
 
     @Transactional(readOnly = true)

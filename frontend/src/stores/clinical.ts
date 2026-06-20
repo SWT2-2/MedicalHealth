@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { authApi, doctorJourneyApi, patientJourneyApi } from '@/api/modules'
+import { authApi, catalogJourneyApi, doctorJourneyApi, patientJourneyApi } from '@/api/modules'
 import type {
   AiReviewResult,
   AiSuggestionDraft,
@@ -8,6 +8,9 @@ import type {
   MedicalRecordItem,
   PatientInfoResponse,
   PatientRegisterResponse,
+  PrescriptionItem,
+  PrescriptionTemplateDetail,
+  PrescriptionTemplateSummary,
   PreConsultationSession,
   Prescription,
   QueueTicket,
@@ -20,6 +23,9 @@ import type {
 
 interface ClinicalState {
   loading: boolean
+  patientForm: typeof defaultPatient
+  complaintForm: typeof defaultComplaint
+  followUpMessage: string
   patientProfile?: PatientInfoResponse
   patientRegistration?: PatientRegisterResponse
   preConsultation?: PreConsultationSession
@@ -40,6 +46,11 @@ interface ClinicalState {
   archive?: ArchiveResult
   patientPrescriptions: Prescription[]
   patientMedicalRecords: MedicalRecordItem[]
+  prescriptionTemplates: PrescriptionTemplateSummary[]
+  selectedPrescriptionTemplate?: PrescriptionTemplateDetail
+  prescriptionDraftItems: PrescriptionItem[]
+  prescriptionDiagnosisSummary: string
+  medicalRecordContent: ReturnType<typeof contentFromDraft>
   lastAction?: string
 }
 
@@ -116,6 +127,9 @@ function contentFromDraft(draft?: MedicalRecordItem) {
 export const useClinicalStore = defineStore('clinical', {
   state: (): ClinicalState => ({
     loading: false,
+    patientForm: { ...defaultPatient },
+    complaintForm: { ...defaultComplaint },
+    followUpMessage: '体温 37.8C，咽痛，无胸痛，想尽快确认是否需要检查。',
     schedules: [],
     registrations: [],
     queue: [],
@@ -123,6 +137,10 @@ export const useClinicalStore = defineStore('clinical', {
     medicalOrders: [],
     patientPrescriptions: [],
     patientMedicalRecords: [],
+    prescriptionTemplates: [],
+    prescriptionDraftItems: [],
+    prescriptionDiagnosisSummary: '急性上呼吸道感染',
+    medicalRecordContent: contentFromDraft(),
   }),
   getters: {
     patientId: (state) => state.patientProfile?.patientId
@@ -146,22 +164,25 @@ export const useClinicalStore = defineStore('clinical', {
       this.loading = true
       try {
         this.patientRegistration = await patientJourneyApi.register({
-          ...defaultPatient,
+          ...this.patientForm,
           idDocumentNo: `ID${Date.now()}`,
         })
         await authApi.login({
-          username: defaultPatient.phone,
+          username: this.patientForm.phone,
           password: 'password',
           loginType: 'PATIENT',
           activeRole: 'PATIENT',
         })
         this.patientProfile = await patientJourneyApi.info()
-        this.preConsultation = await patientJourneyApi.createPreConsultation(defaultComplaint)
+        this.preConsultation = await patientJourneyApi.createPreConsultation(this.complaintForm)
         await patientJourneyApi.appendPreConsultationMessage(
           this.preConsultation.sessionId,
-          '体温 37.8C，咽痛，无胸痛，想尽快确认是否需要检查。',
+          this.followUpMessage,
         )
         this.triage = await patientJourneyApi.triage(this.preConsultation.sessionId)
+        this.medicalRecordContent.chiefComplaint = this.complaintForm.chiefComplaint
+        this.medicalRecordContent.presentIllness = this.complaintForm.symptomDescription
+        this.medicalRecordContent.pastHistory = this.complaintForm.medicalHistory
         this.lastAction = 'patient-intake'
       } finally {
         this.loading = false
@@ -240,8 +261,8 @@ export const useClinicalStore = defineStore('clinical', {
       this.loading = true
       try {
         await doctorJourneyApi.saveInitial(visitCaseId, {
-          chiefComplaint: defaultComplaint.chiefComplaint,
-          presentIllness: defaultComplaint.symptomDescription,
+          chiefComplaint: this.complaintForm.chiefComplaint,
+          presentIllness: this.complaintForm.symptomDescription,
           physicalExam: '咽部充血，肺部听诊未闻及明显湿啰音',
         })
         await doctorJourneyApi.saveDiagnosis(visitCaseId, {
@@ -251,9 +272,9 @@ export const useClinicalStore = defineStore('clinical', {
         })
         this.aiSuggestion = await doctorJourneyApi.createAiSuggestion(visitCaseId, {
           suggestionType: 'MEDICAL_ORDER',
-          chiefComplaint: defaultComplaint.chiefComplaint,
+          chiefComplaint: this.complaintForm.chiefComplaint,
           triageSummary: this.triage?.summary,
-          diagnosis: '急性上呼吸道感染',
+          diagnosis: this.prescriptionDiagnosisSummary,
         })
         const examination = await doctorJourneyApi.confirmMedicalOrder(visitCaseId, aiSuggestedMedicalOrder(this.aiSuggestion))
         this.medicalOrders = [examination]
@@ -264,6 +285,38 @@ export const useClinicalStore = defineStore('clinical', {
       } finally {
         this.loading = false
       }
+    },
+    async loadPrescriptionTemplates() {
+      this.prescriptionTemplates = await catalogJourneyApi.listPrescriptionTemplates()
+      return this.prescriptionTemplates
+    },
+    async applyPrescriptionTemplate(templateId: string | number) {
+      this.selectedPrescriptionTemplate = await catalogJourneyApi.getPrescriptionTemplate(templateId)
+      this.prescriptionDraftItems = this.selectedPrescriptionTemplate.items?.map((item) => ({
+        drugId: item.medicineId,
+        drugName: item.medicineName ?? '未命名药品',
+        dosage: item.dosage,
+        usageMethod: item.usageMethod,
+        frequency: item.frequency,
+        durationDays: item.days,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        remarks: [item.specification, item.dosageForm].filter(Boolean).join(' ') || undefined,
+      })) ?? []
+    },
+    addPrescriptionItem() {
+      this.prescriptionDraftItems.push({
+        drugName: '',
+        dosage: '',
+        usageMethod: '',
+        frequency: '',
+        durationDays: 1,
+        quantity: 1,
+        unitPrice: 0,
+      })
+    },
+    removePrescriptionItem(index: number) {
+      this.prescriptionDraftItems.splice(index, 1)
     },
     async runDoctorPrescriptionRecord() {
       const visitCaseId = this.visitCaseId
@@ -276,8 +329,9 @@ export const useClinicalStore = defineStore('clinical', {
           registrationId: this.registrationId,
           patientId,
           departmentId: this.registration?.departmentId ?? this.triage?.departmentId,
-          diagnosisSummary: '急性上呼吸道感染',
-          items: [{
+          diagnosisSummary: this.prescriptionDiagnosisSummary,
+          templateId: this.selectedPrescriptionTemplate?.id,
+          items: this.prescriptionDraftItems.length > 0 ? this.prescriptionDraftItems : [{
             drugId: 2,
             drugName: 'Ibuprofen Tablet',
             dosage: '0.2g',
@@ -290,8 +344,8 @@ export const useClinicalStore = defineStore('clinical', {
           }],
         })
         this.aiReview = await doctorJourneyApi.aiReviewPrescription(this.prescription.id, {
-          diagnosisSummary: '急性上呼吸道感染',
-          patientContext: defaultComplaint,
+          diagnosisSummary: this.prescriptionDiagnosisSummary,
+          patientContext: this.complaintForm,
         })
         this.prescription = await doctorJourneyApi.confirmPrescription(
           this.prescription.id,
@@ -300,12 +354,7 @@ export const useClinicalStore = defineStore('clinical', {
         if (this.prescription.chargeBillId) {
           await patientJourneyApi.payChargeBill(this.prescription.chargeBillId)
         }
-        const content = {
-          chiefComplaint: defaultComplaint.chiefComplaint,
-          presentIllness: defaultComplaint.symptomDescription,
-          diagnosis: '急性上呼吸道感染',
-          treatmentAdvice: '对症治疗，必要时复诊',
-        }
+        const content = { ...this.medicalRecordContent }
         this.medicalRecordDraft = await doctorJourneyApi.generateMedicalRecordDraft({
           visitCaseId,
           patientId,
@@ -318,7 +367,11 @@ export const useClinicalStore = defineStore('clinical', {
           }),
           content,
         })
-        const confirmedContent = contentFromDraft(this.medicalRecordDraft)
+        this.medicalRecordContent = {
+          ...this.medicalRecordContent,
+          ...contentFromDraft(this.medicalRecordDraft),
+        }
+        const confirmedContent = this.medicalRecordContent
         this.medicalRecord = await doctorJourneyApi.saveMedicalRecord({
           draftId: this.medicalRecordDraft.draftId,
           visitCaseId,

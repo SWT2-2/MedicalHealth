@@ -46,6 +46,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class AiApplicationServiceTest {
@@ -60,6 +61,7 @@ class AiApplicationServiceTest {
             emptyProvider(), emptyProvider(), emptyProvider()));
     private final AiOutboxEventPublisher outboxEventPublisher = mock(AiOutboxEventPublisher.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
+    private final TransactionTemplate transactionTemplate = mock(TransactionTemplate.class);
     private final Map<Long, AiInteractionRecord> records = new HashMap<>();
     private final Map<Long, PromptTemplateDefinition> templates = new HashMap<>();
     private final Map<Long, List<PromptTemplateVersion>> templateVersions = new HashMap<>();
@@ -67,7 +69,7 @@ class AiApplicationServiceTest {
     private final Map<Long, List<AiStreamFragment>> fragments = new HashMap<>();
     private final AiApplicationService service = new AiApplicationService(recordRepository, templateRepository,
             templateVersionRepository, streamSessionRepository, streamFragmentRepository, knowledgeApplicationService,
-            aiModelAdapter, outboxEventPublisher, idempotencyService, new ObjectMapper());
+            aiModelAdapter, outboxEventPublisher, idempotencyService, new ObjectMapper(), transactionTemplate);
 
     @Test
     void allRequiredScenesCreateRecordAndReturnStableMockContract() {
@@ -156,7 +158,7 @@ class AiApplicationServiceTest {
         stubRepositories();
         var created = service.createStreamSession(new AiStreamCreateRequest(AiScenario.MEDICAL_RECORD_DRAFT,
                 "VISIT", "9001", 1001L, 301L, Map.of("source", "visit snapshot"),
-                null, null, null, null), "ai-stream-create-1");
+                "MANUAL", null, null, null), "ai-stream-create-1");
 
         assertThat(created.status()).isEqualTo(AiStreamStatus.OPEN);
 
@@ -201,7 +203,7 @@ class AiApplicationServiceTest {
         stubRepositories();
         var created = service.createStreamSession(new AiStreamCreateRequest(AiScenario.TRIAGE,
                 "VISIT", "cancel-1", 1001L, 301L, Map.of("source", "cancel"),
-                null, null, null, null), "ai-stream-cancel-create");
+                "MANUAL", null, null, null), "ai-stream-cancel-create");
 
         var cancelled = service.cancelStreamSession(created.streamSessionNo(),
                 new AiStreamCancelRequest("user closed panel", 0), "ai-stream-cancel-1");
@@ -213,6 +215,13 @@ class AiApplicationServiceTest {
 
     private void stubRepositories() {
         stubIdempotency();
+        when(transactionTemplate.execute(any())).thenAnswer(invocation ->
+                ((org.springframework.transaction.support.TransactionCallback<?>) invocation.getArgument(0))
+                        .doInTransaction(null));
+        org.mockito.Mockito.doAnswer(invocation -> {
+            ((java.util.function.Consumer<?>) invocation.getArgument(0)).accept(null);
+            return null;
+        }).when(transactionTemplate).executeWithoutResult(any());
         for (AiScenario scenario : AiScenario.values()) {
             PromptTemplateDefinition template = template(scenario);
             templates.put((long) scenario.ordinal() + 1, template);

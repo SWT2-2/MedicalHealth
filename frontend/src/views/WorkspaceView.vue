@@ -24,6 +24,7 @@ import {
 import AiStreamPanel from '@/components/AiStreamPanel.vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
 import { roleOptions } from '@/api/mock'
+import { roleAiScenario } from '@/api/modules'
 import type { RoleCode, WorkItem } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -116,6 +117,7 @@ const roleMeta: Record<RoleCode, RoleMeta> = {
 }
 
 const meta = computed(() => roleMeta[auth.activeRole])
+const streamScenario = computed(() => roleAiScenario[auth.activeRole])
 const selectedRoleLabel = computed(() => roleOptions.find((item) => item.code === auth.activeRole)?.label ?? auth.activeRole)
 const filters = computed(() => meta.value.modules)
 const money = computed(() => workspace.items.reduce((sum, item) => sum + (item.amount ?? 0), 0))
@@ -331,7 +333,13 @@ async function logout() {
       </section>
 
       <section v-show="activeModule === 'ai'" class="work-surface">
-        <AiStreamPanel :scene="meta.title" :placeholder="`输入${meta.subtitle}相关上下文`" />
+        <AiStreamPanel
+          :scenario="streamScenario"
+          :title="meta.title"
+          :business-type="auth.activeRole"
+          :business-id="selectedItem?.id"
+          :placeholder="`输入${meta.subtitle}相关上下文`"
+        />
       </section>
 
       <section v-show="activeModule === 'notices'" class="work-surface notice-surface">

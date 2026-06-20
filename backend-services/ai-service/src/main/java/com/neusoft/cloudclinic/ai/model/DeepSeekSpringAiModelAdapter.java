@@ -12,7 +12,9 @@ import io.micrometer.observation.ObservationRegistry;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.DefaultToolCallingManager;
 import org.springframework.ai.openai.OpenAiChatModel;
@@ -64,13 +66,36 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
 
     @Override
     public AiModelResult generate(AiModelRequest request) {
+        String content = chatModel.call(new Prompt(new UserMessage(promptText(request))))
+                .getResult().getOutput().getText();
+        return resultFromContent(request, content);
+    }
+
+    @Override
+    public AiModelResult stream(AiModelRequest request, Consumer<String> chunkConsumer) {
+        StringBuilder finalText = new StringBuilder();
+        chatModel.stream(new Prompt(new UserMessage(promptText(request))))
+                .map(this::contentOf)
+                .filter(chunk -> chunk != null && !chunk.isBlank())
+                .doOnNext(chunk -> {
+                    finalText.append(chunk);
+                    chunkConsumer.accept(chunk);
+                })
+                .blockLast();
+        return resultFromContent(request, finalText.toString());
+    }
+
+    private String promptText(AiModelRequest request) {
         String renderedPrompt = springAiBoundary.renderPrompt(request.promptTemplate(), request.input());
-        String prompt = renderedPrompt + "\n\n"
+        return renderedPrompt + "\n\n"
                 + "请只返回一个 JSON object，不要 Markdown，不要代码块。"
                 + "JSON 字段必须贴合场景 " + request.scenario().name() + "。"
                 + "输入快照如下：" + safeJson(request.input());
-        String content = chatModel.call(new Prompt(new UserMessage(prompt))).getResult().getOutput().getText();
+    }
+
+    private AiModelResult resultFromContent(AiModelRequest request, String content) {
         Map<String, Object> result = parseJsonObject(content);
+        result.putIfAbsent("streamFinal", content);
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("provider", "deepseek");
         metadata.put("springAiBoundary", springAiBoundary.metadata(getClass().getSimpleName()));
@@ -79,6 +104,13 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
         metadata.put("promptVersion", request.promptVersion());
         metadata.put("scenario", request.scenario().name());
         return new AiModelResult(result, List.of(), metadata, AiCallMode.SPRING_AI, AiCallStatus.SUCCEEDED);
+    }
+
+    private String contentOf(ChatResponse response) {
+        if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
+            return "";
+        }
+        return response.getResult().getOutput().getText();
     }
 
     private String safeJson(Map<String, Object> input) {

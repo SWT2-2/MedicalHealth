@@ -7,13 +7,48 @@ interface AdminState {
   department?: Record<string, unknown>
   staff?: Record<string, unknown>
   doctor?: Record<string, unknown>
+  departments: Record<string, unknown>[]
+  staffList: Record<string, unknown>[]
+  medicines: Record<string, unknown>[]
+  medicalItems: Record<string, unknown>[]
+  prescriptionTemplates: Record<string, unknown>[]
   catalogCounts: { medicines: number; medicalItems: number; templates: number }
+  knowledgeDocuments: Record<string, unknown>[]
   knowledgeDocument?: Record<string, unknown>
   embeddingJob?: Record<string, unknown>
   vectorIndex?: Record<string, unknown>
   ragResult?: Record<string, unknown>
+  promptTemplates: Record<string, unknown>[]
+  promptTemplate?: Record<string, unknown>
   scheduleSuggestion?: Record<string, unknown>
   scheduleConflict?: Record<string, unknown>
+  catalogForm: {
+    departmentName: string
+    triageKeywords: string
+    staffName: string
+    doctorName: string
+    doctorSpecialty: string
+  }
+  knowledgeForm: {
+    title: string
+    scenario: string
+    keywords: string
+    content: string
+  }
+  promptForm: {
+    scene: string
+    name: string
+    variables: string
+    safetyRules: string
+    content: string
+  }
+  scheduleForm: {
+    totalQuota: number
+    registrationFee: number
+    timeSlot: string
+    aiReason: string
+    excluded: boolean
+  }
   opsTargets: string[]
   opsOutbox?: Record<string, unknown>
   opsInbox?: Record<string, unknown>
@@ -34,7 +69,41 @@ export const useAdminStore = defineStore('admin', {
   state: (): AdminState => ({
     loading: false,
     permissions: [],
+    departments: [],
+    staffList: [],
+    medicines: [],
+    medicalItems: [],
+    prescriptionTemplates: [],
     catalogCounts: { medicines: 0, medicalItems: 0, templates: 0 },
+    knowledgeDocuments: [],
+    promptTemplates: [],
+    catalogForm: {
+      departmentName: '智慧呼吸门诊',
+      triageKeywords: '咳嗽,发热,胸闷',
+      staffName: '管理端护士',
+      doctorName: '管理端医生',
+      doctorSpecialty: '呼吸系统常见病',
+    },
+    knowledgeForm: {
+      title: '呼吸道症状分诊知识',
+      scenario: 'TRIAGE',
+      keywords: 'cough,fever,respiratory',
+      content: 'cough fever chest tightness should prefer respiratory medicine and require doctor review',
+    },
+    promptForm: {
+      scene: 'TRIAGE',
+      name: '管理端分诊 Prompt',
+      variables: 'chiefComplaint,symptomDescription,pastHistory',
+      safetyRules: 'AI 只提供辅助建议,关键医疗决策必须人工确认',
+      content: '请基于患者主诉、症状和病史给出推荐科室、紧急程度和人工复核提示。',
+    },
+    scheduleForm: {
+      totalQuota: 8,
+      registrationFee: 25,
+      timeSlot: 'MORNING',
+      aiReason: '根据历史号源和医生可用时间生成',
+      excluded: false,
+    },
     opsTargets: [],
   }),
   getters: {
@@ -45,6 +114,11 @@ export const useAdminStore = defineStore('admin', {
     embeddingJobNo: (state) => state.embeddingJob?.jobNo as string | undefined,
     indexVersion: (state) => state.vectorIndex?.indexVersion as string | undefined,
     scheduleDraftId: (state) => state.scheduleSuggestion?.id as string | number | undefined,
+    scheduleItemId: (state) => {
+      const items = state.scheduleSuggestion?.items as Array<Record<string, unknown>> | undefined
+      return items?.[0]?.id as string | number | undefined
+    },
+    promptTemplateId: (state) => state.promptTemplate?.id as string | number | undefined,
     ragHit: (state) => state.ragResult?.hit,
   },
   actions: {
@@ -53,18 +127,35 @@ export const useAdminStore = defineStore('admin', {
       try {
         const permissionResponse = await adminJourneyApi.permissions()
         this.permissions = permissionResponse.permissions
-        await adminJourneyApi.listDepartments()
-        this.department = await adminJourneyApi.createDepartment()
-        this.department = await adminJourneyApi.updateDepartment(this.department.id as string | number)
-        this.staff = await adminJourneyApi.createStaff(this.department.id as string | number)
+        this.departments = await adminJourneyApi.listDepartments()
+        this.department = await adminJourneyApi.createDepartment({
+          name: this.catalogForm.departmentName,
+          triageKeywords: this.catalogForm.triageKeywords,
+        })
+        this.department = await adminJourneyApi.updateDepartment(this.department.id as string | number, {
+          name: this.catalogForm.departmentName,
+          triageKeywords: this.catalogForm.triageKeywords,
+        })
+        this.departments = [this.department, ...this.departments]
+        this.staffList = records(await adminJourneyApi.listStaff()) as Record<string, unknown>[]
+        this.staff = await adminJourneyApi.createStaff(this.department.id as string | number, {
+          name: this.catalogForm.staffName,
+        })
         this.staff = await adminJourneyApi.disableStaff(this.staff.id as string | number)
-        this.doctor = await adminJourneyApi.createDoctor(this.department.id as string | number)
+        this.staffList = [this.staff, ...this.staffList]
+        this.doctor = await adminJourneyApi.createDoctor(this.department.id as string | number, {
+          name: this.catalogForm.doctorName,
+          specialty: this.catalogForm.doctorSpecialty,
+        })
         this.doctor = await adminJourneyApi.updateDoctor((this.doctor.doctorProfileId ?? this.doctor.id) as string | number, this.department.id as string | number)
         const [medicines, medicalItems, templates] = await adminJourneyApi.listCatalogItems()
+        this.medicines = records(medicines) as Record<string, unknown>[]
+        this.medicalItems = records(medicalItems) as Record<string, unknown>[]
+        this.prescriptionTemplates = records(templates) as Record<string, unknown>[]
         this.catalogCounts = {
-          medicines: records(medicines).length,
-          medicalItems: records(medicalItems).length,
-          templates: records(templates).length,
+          medicines: this.medicines.length,
+          medicalItems: this.medicalItems.length,
+          templates: this.prescriptionTemplates.length,
         }
         this.lastAction = 'catalog'
       } finally {
@@ -74,7 +165,10 @@ export const useAdminStore = defineStore('admin', {
     async runKnowledgeRag() {
       this.loading = true
       try {
-        this.knowledgeDocument = await adminJourneyApi.importKnowledge()
+        this.knowledgeDocuments = await adminJourneyApi.listKnowledgeDocuments()
+        this.knowledgeDocument = await adminJourneyApi.importKnowledge(this.knowledgeForm)
+        this.knowledgeDocument = await adminJourneyApi.setKnowledgeEnabled(this.knowledgeDocument.id as string | number, true)
+        this.knowledgeDocuments = [this.knowledgeDocument, ...this.knowledgeDocuments]
         this.embeddingJob = await adminJourneyApi.createEmbeddingJob(this.knowledgeDocument.id as string | number)
         this.embeddingJob = await adminJourneyApi.executeEmbeddingJob(this.embeddingJob.jobNo as string)
         const indexes = await adminJourneyApi.vectorIndexes()
@@ -82,6 +176,52 @@ export const useAdminStore = defineStore('admin', {
         this.vectorIndex = await adminJourneyApi.activateVectorIndex(this.vectorIndex.indexVersion as string)
         this.ragResult = await adminJourneyApi.ragQuery()
         this.lastAction = 'knowledge-rag'
+      } finally {
+        this.loading = false
+      }
+    },
+    async toggleKnowledgeDocument(documentId: string | number, enabled: boolean) {
+      this.loading = true
+      try {
+        const updated = await adminJourneyApi.setKnowledgeEnabled(documentId, enabled)
+        this.knowledgeDocuments = this.knowledgeDocuments.map((item) => item.id === documentId ? { ...item, ...updated } : item)
+        if (this.knowledgeDocument?.id === documentId) {
+          this.knowledgeDocument = { ...this.knowledgeDocument, ...updated }
+        }
+        this.lastAction = 'knowledge-enabled'
+      } finally {
+        this.loading = false
+      }
+    },
+    async runPromptTemplateManagement() {
+      this.loading = true
+      try {
+        this.promptTemplates = await adminJourneyApi.listPromptTemplates()
+        this.promptTemplate = await adminJourneyApi.createPromptTemplate({
+          scene: this.promptForm.scene,
+          name: this.promptForm.name,
+          variables: this.promptForm.variables.split(',').map((item) => item.trim()).filter(Boolean),
+          outputSchema: { type: 'object', required: ['summary', 'reviewRequired'] },
+          safetyRules: this.promptForm.safetyRules.split(',').map((item) => item.trim()).filter(Boolean),
+          content: this.promptForm.content,
+          versionNote: 'frontend admin prompt template',
+        })
+        this.promptTemplate = await adminJourneyApi.publishPromptTemplate(this.promptTemplate.id as string | number, 'v1')
+        this.promptTemplates = [this.promptTemplate, ...this.promptTemplates]
+        this.lastAction = 'prompt-template'
+      } finally {
+        this.loading = false
+      }
+    },
+    async disablePromptTemplate(templateId: string | number) {
+      this.loading = true
+      try {
+        const updated = await adminJourneyApi.disablePromptTemplate(templateId)
+        this.promptTemplates = this.promptTemplates.map((item) => item.id === templateId ? { ...item, ...updated } : item)
+        if (this.promptTemplate?.id === templateId) {
+          this.promptTemplate = { ...this.promptTemplate, ...updated }
+        }
+        this.lastAction = 'prompt-disable'
       } finally {
         this.loading = false
       }
@@ -95,6 +235,17 @@ export const useAdminStore = defineStore('admin', {
       try {
         this.scheduleSuggestion = await adminJourneyApi.createScheduleSuggestion(this.departmentId, this.doctorProfileId)
         this.scheduleConflict = await adminJourneyApi.checkScheduleConflicts(this.scheduleSuggestion.id as string | number)
+        const items = this.scheduleSuggestion.items as Array<Record<string, unknown>> | undefined
+        const itemId = items?.[0]?.id as string | number | undefined
+        if (itemId) {
+          this.scheduleSuggestion = await adminJourneyApi.updateScheduleSuggestionItem(this.scheduleSuggestion.id as string | number, itemId, {
+            totalQuota: this.scheduleForm.totalQuota,
+            registrationFee: this.scheduleForm.registrationFee,
+            timeSlot: this.scheduleForm.timeSlot,
+            excluded: this.scheduleForm.excluded,
+            aiReason: this.scheduleForm.aiReason,
+          })
+        }
         this.scheduleSuggestion = await adminJourneyApi.applyScheduleSuggestion(this.scheduleSuggestion.id as string | number)
         this.lastAction = 'schedule-ai'
       } finally {

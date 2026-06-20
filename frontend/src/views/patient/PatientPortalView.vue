@@ -13,6 +13,7 @@ import {
   User,
 } from '@element-plus/icons-vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
+import AiStreamPanel from '@/components/AiStreamPanel.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useClinicalStore } from '@/stores/clinical'
 
@@ -82,6 +83,47 @@ async function logout() {
             </el-button>
           </div>
 
+          <el-form label-position="top" class="inline-form">
+            <el-row :gutter="12">
+              <el-col :span="12">
+                <el-form-item label="姓名">
+                  <el-input v-model="clinical.patientForm.realName" data-testid="patient-real-name" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="手机号">
+                  <el-input v-model="clinical.patientForm.phone" data-testid="patient-phone" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="主诉">
+              <el-input v-model="clinical.complaintForm.chiefComplaint" data-testid="patient-chief-complaint" />
+            </el-form-item>
+            <el-form-item label="症状描述">
+              <el-input
+                v-model="clinical.complaintForm.symptomDescription"
+                data-testid="patient-symptom-description"
+                type="textarea"
+                :rows="3"
+              />
+            </el-form-item>
+            <el-row :gutter="12">
+              <el-col :span="12">
+                <el-form-item label="既往史">
+                  <el-input v-model="clinical.complaintForm.medicalHistory" data-testid="patient-medical-history" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="就诊诉求">
+                  <el-input v-model="clinical.complaintForm.visitPurpose" data-testid="patient-visit-purpose" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="补充对话">
+              <el-input v-model="clinical.followUpMessage" data-testid="patient-follow-up-message" />
+            </el-form-item>
+          </el-form>
+
           <el-descriptions :column="2" border>
             <el-descriptions-item label="patientId"><span data-testid="patient-id">{{ clinical.patientId || '-' }}</span></el-descriptions-item>
             <el-descriptions-item label="姓名">{{ clinical.patientName }}</el-descriptions-item>
@@ -96,6 +138,14 @@ async function logout() {
             <span>{{ clinical.triage?.reason || '提交症状后展示分诊建议、RAG 命中摘要和医生推荐。' }}</span>
           </div>
         </section>
+
+        <AiStreamPanel
+          scenario="PRE_CONSULTATION_CHAT"
+          title="预问诊流式对话"
+          business-type="PRE_CONSULTATION"
+          :business-id="clinical.preConsultationSessionId || 'draft'"
+          :placeholder="`${clinical.complaintForm.chiefComplaint}\n${clinical.complaintForm.symptomDescription}`"
+        />
 
         <section class="workflow-panel">
           <div class="panel-head">

@@ -37,6 +37,10 @@ describe('AI stream state machine contract', () => {
     TestEventSource.instances[0].emit('chunk', 'part-1')
     TestEventSource.instances[0].emit('complete', 'final result')
 
+    expect(aiApi.createStream).toHaveBeenCalledWith(expect.objectContaining({
+      scenario: 'MEDICAL_RECORD_DRAFT',
+      input: { prompt: 'prompt' },
+    }))
     expect(TestEventSource.instances[0].url).toBe('http://gateway.test/api/ai/stream-sessions/s-1/events')
     expect(stream.content.value).toBe('final result')
     expect(stream.status.value).toBe('completed')

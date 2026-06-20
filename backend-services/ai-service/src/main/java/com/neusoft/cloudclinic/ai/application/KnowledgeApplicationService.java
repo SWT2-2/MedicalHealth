@@ -33,6 +33,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,15 +49,20 @@ public class KnowledgeApplicationService {
     private final EmbeddingJobRepository embeddingJobRepository;
     private final VectorIndexMetadataRepository vectorIndexRepository;
     private final ObjectMapper objectMapper;
+    private final EmbeddingModel embeddingModel;
+    private final VectorStore vectorStore;
 
     public KnowledgeApplicationService(KnowledgeDocumentRepository documentRepository,
             KnowledgeChunkRepository chunkRepository, EmbeddingJobRepository embeddingJobRepository,
-            VectorIndexMetadataRepository vectorIndexRepository, ObjectMapper objectMapper) {
+            VectorIndexMetadataRepository vectorIndexRepository, ObjectMapper objectMapper,
+            ObjectProvider<EmbeddingModel> embeddingModel, ObjectProvider<VectorStore> vectorStore) {
         this.documentRepository = documentRepository;
         this.chunkRepository = chunkRepository;
         this.embeddingJobRepository = embeddingJobRepository;
         this.vectorIndexRepository = vectorIndexRepository;
         this.objectMapper = objectMapper;
+        this.embeddingModel = embeddingModel.getIfAvailable();
+        this.vectorStore = vectorStore.getIfAvailable();
     }
 
     @Transactional
@@ -146,10 +156,22 @@ public class KnowledgeApplicationService {
         try {
             String indexVersion = "local-" + job.getJobNo().toLowerCase(Locale.ROOT);
             List<KnowledgeChunk> chunks = chunkRepository.findByDocumentIdOrderBySequenceNoAsc(document.getId());
+            List<Document> vectorDocuments = new ArrayList<>();
             for (KnowledgeChunk chunk : chunks) {
-                chunk.setEmbeddingJson(localEmbedding(chunk.getContent()));
+                chunk.setEmbeddingJson(embeddingJson(chunk.getContent()));
                 chunk.setIndexVersion(indexVersion);
                 chunk.setEnabled(document.isEnabled());
+                vectorDocuments.add(new Document(chunk.getChunkNo(), chunk.getContent(), Map.of(
+                        "chunkId", chunk.getId(),
+                        "chunkNo", chunk.getChunkNo(),
+                        "documentId", document.getId(),
+                        "documentNo", document.getDocumentNo(),
+                        "title", document.getTitle(),
+                        "scenario", chunk.getScenario().name(),
+                        "indexVersion", indexVersion)));
+            }
+            if (vectorStore != null && !vectorDocuments.isEmpty()) {
+                vectorStore.add(vectorDocuments);
             }
             job.setChunkCount(chunks.size());
             job.setIndexVersion(indexVersion);
@@ -159,12 +181,14 @@ public class KnowledgeApplicationService {
             VectorIndexMetadata index = new VectorIndexMetadata();
             index.setIndexNo(nextNo("VIDX"));
             index.setIndexVersion(indexVersion);
-            index.setProvider("LOCAL_DETERMINISTIC");
+            index.setProvider(embeddingModel == null ? "LOCAL_DETERMINISTIC" : "SPRING_AI_EMBEDDING");
             index.setStatus("READY");
             index.setChunkCount(chunks.size());
             index.setEnabled(true);
             index.setActive(vectorIndexRepository.findFirstByActiveTrueAndEnabledTrueOrderByIdDesc().isEmpty());
-            index.setDescription("Local deterministic vector index; Redis VectorStore boundary reserved by provider field.");
+            index.setDescription(vectorStore == null
+                    ? "Spring AI EmbeddingModel backed database vector index; VectorStore bean not configured."
+                    : "Spring AI EmbeddingModel and VectorStore backed vector index.");
             vectorIndexRepository.save(index);
         } catch (RuntimeException ex) {
             job.setStatus(EmbeddingJobStatus.FAILED);
@@ -237,12 +261,17 @@ public class KnowledgeApplicationService {
                 : chunkRepository.findByEnabledTrueAndIndexVersionAndScenarioOrderByIdDesc(
                         activeIndex.get().getIndexVersion(), scenario);
 
-        List<RagChunkHitResponse> hits = chunks.stream()
-                .map(chunk -> scoredHit(chunk, keyword))
+        List<RagChunkHitResponse> hits = vectorStoreHits(scenario, keyword, limit,
+                activeIndex.get().getIndexVersion());
+        if (hits.isEmpty()) {
+            double[] queryEmbedding = embeddingVector(keyword);
+            hits = chunks.stream()
+                .map(chunk -> scoredHit(chunk, keyword, queryEmbedding))
                 .filter(hit -> hit.score() > 0)
                 .sorted(Comparator.comparingInt(RagChunkHitResponse::score).reversed())
                 .limit(limit)
                 .toList();
+        }
         if (hits.isEmpty()) {
             warnings.add("RAG_MISSED");
         }
@@ -255,7 +284,7 @@ public class KnowledgeApplicationService {
         return documentRepository.findById(documentId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
     }
 
-    private RagChunkHitResponse scoredHit(KnowledgeChunk chunk, String keyword) {
+    private RagChunkHitResponse scoredHit(KnowledgeChunk chunk, String keyword, double[] queryEmbedding) {
         KnowledgeDocument document = documentRepository.findById(chunk.getDocumentId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (!document.isEnabled()) {
@@ -264,14 +293,71 @@ public class KnowledgeApplicationService {
         }
         String haystack = (chunk.getContent() + " " + chunk.getKeywordText() + " " + document.getTitle())
                 .toLowerCase(Locale.ROOT);
-        int score = 0;
-        for (String token : tokenize(keyword)) {
+        int keywordScore = 0;
+        List<String> tokens = tokenize(keyword);
+        for (String token : tokens) {
             if (haystack.contains(token)) {
-                score += token.length();
+                keywordScore += token.length();
             }
         }
+        double cosine = cosine(queryEmbedding, parseEmbedding(chunk.getEmbeddingJson()));
+        int vectorScore = embeddingModel == null && keywordScore == 0 && !tokens.isEmpty()
+                ? 0
+                : (int) Math.round(cosine * 1000);
+        int score = Math.max(keywordScore, vectorScore);
         return new RagChunkHitResponse(chunk.getId(), chunk.getChunkNo(), document.getId(), document.getDocumentNo(),
                 document.getTitle(), chunk.getContent(), score, chunk.getIndexVersion());
+    }
+
+    private List<RagChunkHitResponse> vectorStoreHits(AiScenario scenario, String keyword, int limit,
+            String activeIndexVersion) {
+        if (vectorStore == null || keyword == null || keyword.isBlank()) {
+            return List.of();
+        }
+        try {
+            return vectorStore.similaritySearch(SearchRequest.builder()
+                            .query(keyword)
+                            .topK(limit)
+                            .build())
+                    .stream()
+                    .filter(document -> activeIndexVersion.equals(String.valueOf(document.getMetadata().get("indexVersion"))))
+                    .filter(document -> scenario == null
+                            || scenario.name().equals(String.valueOf(document.getMetadata().get("scenario"))))
+                    .map(this::toHit)
+                    .filter(hit -> hit.score() > 0)
+                    .limit(limit)
+                    .toList();
+        } catch (RuntimeException ex) {
+            return List.of();
+        }
+    }
+
+    private RagChunkHitResponse toHit(Document vectorDocument) {
+        Long chunkId = longMetadata(vectorDocument, "chunkId");
+        Long documentId = longMetadata(vectorDocument, "documentId");
+        KnowledgeDocument knowledgeDocument = documentId == null ? null : documentRepository.findById(documentId).orElse(null);
+        String title = knowledgeDocument == null ? String.valueOf(vectorDocument.getMetadata().getOrDefault("title", "知识片段"))
+                : knowledgeDocument.getTitle();
+        double score = vectorDocument.getScore() == null ? 0.1 : vectorDocument.getScore();
+        return new RagChunkHitResponse(chunkId, String.valueOf(vectorDocument.getMetadata().get("chunkNo")),
+                documentId, String.valueOf(vectorDocument.getMetadata().get("documentNo")), title,
+                vectorDocument.getText(), (int) Math.round(score * 1000),
+                String.valueOf(vectorDocument.getMetadata().get("indexVersion")));
+    }
+
+    private Long longMetadata(Document document, String key) {
+        Object value = document.getMetadata().get(key);
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(value.toString());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private KnowledgeDocumentResponse toDocumentResponse(KnowledgeDocument document) {
@@ -337,15 +423,62 @@ public class KnowledgeApplicationService {
                 .toList();
     }
 
-    private String localEmbedding(String content) {
+    private String embeddingJson(String content) {
         try {
-            return objectMapper.writeValueAsString(List.of(
-                    Math.abs(content.hashCode() % 1000) / 1000.0,
-                    Math.min(content.length(), 1000) / 1000.0,
-                    tokenize(content).size() / 100.0));
+            double[] embedding = embeddingVector(content);
+            return objectMapper.writeValueAsString(Arrays.stream(embedding).boxed().toList());
         } catch (JsonProcessingException ex) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "json serialization failed");
         }
+    }
+
+    private double[] embeddingVector(String content) {
+        if (embeddingModel != null) {
+            float[] vector = embeddingModel.embed(content == null ? "" : content);
+            double[] converted = new double[vector.length];
+            for (int i = 0; i < vector.length; i++) {
+                converted[i] = vector[i];
+            }
+            return converted;
+        }
+        String safe = content == null ? "" : content;
+        return new double[] {
+                Math.abs(safe.hashCode() % 1000) / 1000.0,
+                Math.min(safe.length(), 1000) / 1000.0,
+                tokenize(safe).size() / 100.0
+        };
+    }
+
+    private double[] parseEmbedding(String json) {
+        if (json == null || json.isBlank()) {
+            return new double[0];
+        }
+        try {
+            List<Double> values = objectMapper.readValue(json,
+                    objectMapper.getTypeFactory().constructCollectionType(List.class, Double.class));
+            return values.stream().mapToDouble(Double::doubleValue).toArray();
+        } catch (JsonProcessingException ex) {
+            return new double[0];
+        }
+    }
+
+    private double cosine(double[] left, double[] right) {
+        if (left.length == 0 || right.length == 0) {
+            return 0.0;
+        }
+        int length = Math.min(left.length, right.length);
+        double dot = 0.0;
+        double leftNorm = 0.0;
+        double rightNorm = 0.0;
+        for (int i = 0; i < length; i++) {
+            dot += left[i] * right[i];
+            leftNorm += left[i] * left[i];
+            rightNorm += right[i] * right[i];
+        }
+        if (leftNorm == 0.0 || rightNorm == 0.0) {
+            return 0.0;
+        }
+        return dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm));
     }
 
     private String textOrDefault(String value, String defaultValue) {

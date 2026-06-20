@@ -2,9 +2,13 @@
 import { ref } from 'vue'
 import { MagicStick, VideoPause, Refresh } from '@element-plus/icons-vue'
 import { useAiStream } from '@/composables/useAiStream'
+import type { AiScenario } from '@/api/types'
 
 const props = defineProps<{
-  scene: string
+  scenario: AiScenario
+  title?: string
+  businessType?: string
+  businessId?: string | number
   placeholder: string
 }>()
 
@@ -18,7 +22,7 @@ const { streaming, content, error, start, stop } = useAiStream()
       <div>
         <span class="section-kicker">AI Copilot</span>
         <h3>流式辅助生成</h3>
-        <p>{{ props.scene }}</p>
+        <p>{{ props.title || props.scenario }}</p>
       </div>
       <div class="button-row">
         <el-button
@@ -26,7 +30,17 @@ const { streaming, content, error, start, stop } = useAiStream()
           :icon="MagicStick"
           type="primary"
           :loading="streaming"
-          @click="start(props.scene, prompt)"
+          @click="start({
+            scenario: props.scenario,
+            businessType: props.businessType || 'FRONTEND_AI_STREAM',
+            businessId: props.businessId || `${props.scenario}-${Date.now()}`,
+            input: {
+              prompt,
+              chiefComplaint: prompt,
+              summary: prompt,
+              source: 'frontend-stream-panel',
+            },
+          })"
         >
           生成
         </el-button>

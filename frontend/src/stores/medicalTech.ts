@@ -11,6 +11,13 @@ interface MedicalTechState {
   aiReport?: AiPreliminaryReport
   imageAnalysis?: ImageAiAnalysis
   finalResult?: FinalResult
+  aiReportDraft: string
+  aiReportReviewComment: string
+  imageFindingDraft: string
+  imageOverlayDraft: string
+  imageReviewComment: string
+  finalResultDraft: string
+  finalConclusionDraft: string
   lastAction?: string
 }
 
@@ -20,6 +27,13 @@ export const useMedicalTechStore = defineStore('medicalTech', {
     taskType: 'EXAMINATION',
     tasks: [],
     mine: [],
+    aiReportDraft: 'AI 初报内容与任务表现基本一致，建议采纳并进入终报。',
+    aiReportReviewComment: '已复核 AI 初报，未发现明显不一致。',
+    imageFindingDraft: '影像复核：未见明显急性异常征象。',
+    imageOverlayDraft: '{"checksum":"reviewed-by-tech","boxes":[{"x":120,"y":96,"w":240,"h":180}]}',
+    imageReviewComment: '已核对影像叠加框和结论。',
+    finalResultDraft: '检查/检验执行完成，AI 初报与人工复核一致，未见明显急性异常。',
+    finalConclusionDraft: '未见明显急性异常',
   }),
   getters: {
     taskId: (state) => state.selectedTask?.id,
@@ -66,9 +80,20 @@ export const useMedicalTechStore = defineStore('medicalTech', {
       this.loading = true
       try {
         this.aiReport = await medicalTechJourneyApi.generateAiReport(this.selectedTask.id)
-        this.aiReport = await medicalTechJourneyApi.reviewAiReport(this.aiReport.id)
+        this.aiReport = await medicalTechJourneyApi.reviewAiReport(this.aiReport.id, {
+          action: this.aiReportDraft.trim() ? 'MODIFY' : 'ADOPT',
+          approved: true,
+          modifiedReportContent: this.aiReportDraft.trim() || undefined,
+          reviewComment: this.aiReportReviewComment.trim() || '已完成人工复核',
+        })
         this.imageAnalysis = await medicalTechJourneyApi.requestImageAnalysis(this.selectedTask.id)
-        this.imageAnalysis = await medicalTechJourneyApi.reviewImageAnalysis(this.imageAnalysis.id)
+        this.imageAnalysis = await medicalTechJourneyApi.reviewImageAnalysis(this.imageAnalysis.id, {
+          action: this.imageFindingDraft.trim() || this.imageOverlayDraft.trim() ? 'MODIFY' : 'ADOPT',
+          modifiedFindingText: this.imageFindingDraft.trim() || undefined,
+          modifiedOverlayJson: this.imageOverlayDraft.trim() || undefined,
+          reviewComment: this.imageReviewComment.trim() || '已完成影像 AI 复核',
+          version: 0,
+        })
         this.lastAction = 'ai-review'
       } finally {
         this.loading = false
@@ -78,8 +103,12 @@ export const useMedicalTechStore = defineStore('medicalTech', {
       if (!this.selectedTask) throw new Error('missing medical tech task')
       this.loading = true
       try {
-        this.selectedTask = await medicalTechJourneyApi.complete(this.selectedTask.id, 'Image captured and AI review completed')
-        this.finalResult = await medicalTechJourneyApi.confirmFinalResult(this.selectedTask.id)
+        const resultContent = this.finalResultDraft.trim() || '检查/检验执行完成，结果已人工确认。'
+        this.selectedTask = await medicalTechJourneyApi.complete(this.selectedTask.id, resultContent)
+        this.finalResult = await medicalTechJourneyApi.confirmFinalResult(this.selectedTask.id, {
+          resultContent,
+          conclusion: this.finalConclusionDraft.trim() || undefined,
+        })
         this.selectedTask = {
           ...this.selectedTask,
           status: 'FINAL_RESULT_CONFIRMED',

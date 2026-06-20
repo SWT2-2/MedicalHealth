@@ -4,6 +4,7 @@ import WorkspaceView from '@/views/WorkspaceView.vue'
 import PatientPortalView from '@/views/patient/PatientPortalView.vue'
 import DoctorClinicView from '@/views/doctor/DoctorClinicView.vue'
 import MedicalTechView from '@/views/medical-tech/MedicalTechView.vue'
+import TreatmentView from '@/views/treatment/TreatmentView.vue'
 import PharmacyView from '@/views/pharmacy/PharmacyView.vue'
 import CashierView from '@/views/cashier/CashierView.vue'
 import AdminConsoleView from '@/views/admin/AdminConsoleView.vue'
@@ -18,6 +19,7 @@ const router = createRouter({
     { path: '/patient', component: PatientPortalView, meta: { requiresAuth: true, roles: ['PATIENT'] } },
     { path: '/doctor', component: DoctorClinicView, meta: { requiresAuth: true, roles: ['DOCTOR'] } },
     { path: '/medical-tech', component: MedicalTechView, meta: { requiresAuth: true, roles: ['MEDICAL_TECH'] } },
+    { path: '/treatment', component: TreatmentView, meta: { requiresAuth: true, roles: ['TREATMENT'] } },
     { path: '/pharmacy', component: PharmacyView, meta: { requiresAuth: true, roles: ['PHARMACY'] } },
     { path: '/cashier', component: CashierView, meta: { requiresAuth: true, roles: ['CASHIER'] } },
     { path: '/admin', component: AdminConsoleView, meta: { requiresAuth: true, roles: ['ADMIN'] } },

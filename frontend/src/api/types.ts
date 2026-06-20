@@ -103,11 +103,36 @@ export interface AiStreamSession {
   aiRecordNo?: string
   streamSessionId?: string | number
   streamSessionNo: string
-  status: 'OPEN' | 'COMPLETED' | 'FAILED'
+  status: 'OPEN' | 'COMPLETED' | 'FAILED' | 'CANCELLED'
   sseUrl: string
   streamAccessToken: string
   finalResult?: string
   chunks?: Array<{ sequenceNo: number; content: string; finalChunk: boolean }>
+}
+
+export type AiScenario =
+  | 'TRIAGE'
+  | 'PRE_CONSULTATION_CHAT'
+  | 'DIAGNOSTIC_ASSIST'
+  | 'ORDER_SUGGESTION'
+  | 'PRESCRIPTION_REVIEW'
+  | 'MEDICAL_RECORD_DRAFT'
+  | 'EXAMINATION_REPORT_ASSIST'
+  | 'LAB_REPORT_ASSIST'
+  | 'IMAGE_ANALYSIS'
+  | 'SCHEDULE_SUGGESTION'
+
+export interface AiStreamCreatePayload {
+  scenario: AiScenario
+  businessType?: string
+  businessId?: string | number
+  patientId?: string | number
+  operatorStaffId?: string | number
+  input: Record<string, unknown>
+  streamMode?: 'MODEL' | 'MANUAL'
+  ragEnabled?: boolean
+  promptVersion?: string
+  clientRequestId?: string
 }
 
 export interface NotificationPullResponse {
@@ -271,6 +296,23 @@ export interface Prescription {
   status?: string
   aiReviewId?: string | number
   chargeBillId?: string | number
+  templateId?: string | number
+  templateName?: string
+  diagnosisSummary?: string
+  items?: PrescriptionItem[]
+}
+
+export interface PrescriptionItem {
+  id?: string | number
+  drugId?: string | number
+  drugName: string
+  dosage?: string
+  usageMethod?: string
+  frequency?: string
+  durationDays?: number
+  quantity?: number
+  unitPrice?: number
+  remarks?: string
 }
 
 export interface AiReviewResult {
@@ -301,6 +343,39 @@ export interface MedicalRecordItem {
   treatmentSummary?: string
   diagnosis?: string
   treatmentAdvice?: string
+  sourceSnapshot?: string
+  content?: Record<string, unknown>
+}
+
+export interface PrescriptionTemplateSummary {
+  id: string | number
+  templateCode?: string
+  name?: string
+  scope?: string
+  departmentId?: string | number
+  doctorProfileId?: string | number
+  status?: string
+  version?: number
+}
+
+export interface PrescriptionTemplateDetail extends PrescriptionTemplateSummary {
+  description?: string
+  items?: Array<{
+    id?: string | number
+    medicineId?: string | number
+    medicineCode?: string
+    medicineName?: string
+    specification?: string
+    dosageForm?: string
+    unitPrice?: number
+    quantity?: number
+    unit?: string
+    dosage?: string
+    frequency?: string
+    usageMethod?: string
+    days?: number
+    sortOrder?: number
+  }>
 }
 
 export interface ArchiveResult {
@@ -366,6 +441,51 @@ export interface FinalResult {
   conclusion?: string
   confirmedByStaffId?: string | number
   confirmedAt?: string
+}
+
+export interface TreatmentTask {
+  id: string | number
+  taskNo?: string
+  taskType?: 'TREATMENT' | string
+  status?: string
+  medicalOrderId?: string | number
+  visitCaseId?: string | number
+  registrationId?: string | number
+  patientId?: string | number
+  chargeBillId?: string | number
+  paymentRecordId?: string | number
+  itemId?: string | number
+  itemName?: string
+  acceptedAt?: string
+  startedAt?: string
+  completedAt?: string
+  executionSummary?: string
+  version?: number
+}
+
+export interface TreatmentExecutionRecord {
+  id: string | number
+  taskId?: string | number
+  executionContent?: string
+  materialsUsed?: string
+  operatorStaffId?: string | number
+  recordStatus?: string
+  correctedByRecordId?: string | number
+  correctionReason?: string
+  recordedAt?: string
+  version?: number
+}
+
+export interface TreatmentManualReview {
+  id: string | number
+  taskId?: string | number
+  resolution?: string
+  reason?: string
+  financialReference?: string
+  allowArchive?: boolean
+  resolvedByStaffId?: string | number
+  resolvedAt?: string
+  version?: number
 }
 
 export interface DispenseItem {

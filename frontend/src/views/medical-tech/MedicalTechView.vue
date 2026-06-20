@@ -141,6 +141,19 @@ async function logout() {
             <div><dt>reportStatus</dt><dd>{{ medicalTech.aiReportStatus }}</dd></div>
             <div><dt>reviewComment</dt><dd>{{ medicalTech.aiReport?.reviewComment || '-' }}</dd></div>
           </dl>
+          <el-form label-position="top" class="review-form">
+            <el-form-item label="复核后初报内容">
+              <el-input
+                v-model="medicalTech.aiReportDraft"
+                type="textarea"
+                :autosize="{ minRows: 3, maxRows: 6 }"
+                placeholder="录入或修改 AI 初步报告内容"
+              />
+            </el-form-item>
+            <el-form-item label="复核意见">
+              <el-input v-model="medicalTech.aiReportReviewComment" placeholder="录入检查/检验医生复核意见" />
+            </el-form-item>
+          </el-form>
         </section>
 
         <section class="workflow-panel compact-panel">
@@ -161,6 +174,27 @@ async function logout() {
             <strong>{{ medicalTech.imageAnalysis?.findingText || '等待影像 AI 分析' }}</strong>
             <span>{{ medicalTech.imageAnalysis?.overlayJson || '影像叠加框、checksum 和复核状态会在这里展示。' }}</span>
           </div>
+          <el-form label-position="top" class="review-form">
+            <el-form-item label="影像复核结论">
+              <el-input
+                v-model="medicalTech.imageFindingDraft"
+                type="textarea"
+                :autosize="{ minRows: 3, maxRows: 5 }"
+                placeholder="录入影像 AI 复核后的结论"
+              />
+            </el-form-item>
+            <el-form-item label="影像叠加框 JSON">
+              <el-input
+                v-model="medicalTech.imageOverlayDraft"
+                type="textarea"
+                :autosize="{ minRows: 2, maxRows: 4 }"
+                placeholder="录入复核后的 overlay JSON"
+              />
+            </el-form-item>
+            <el-form-item label="影像复核意见">
+              <el-input v-model="medicalTech.imageReviewComment" placeholder="录入影像 AI 复核意见" />
+            </el-form-item>
+          </el-form>
         </section>
 
         <section class="workflow-panel compact-panel">
@@ -185,6 +219,19 @@ async function logout() {
             <div><span>taskStatus</span><strong data-testid="medical-tech-final-status">{{ medicalTech.taskStatus }}</strong></div>
             <div><span>confirmedAt</span><strong>{{ medicalTech.finalResult?.confirmedAt || '-' }}</strong></div>
           </div>
+          <el-form label-position="top" class="review-form">
+            <el-form-item label="终报内容">
+              <el-input
+                v-model="medicalTech.finalResultDraft"
+                type="textarea"
+                :autosize="{ minRows: 4, maxRows: 7 }"
+                placeholder="录入最终检查/检验结果"
+              />
+            </el-form-item>
+            <el-form-item label="终报结论">
+              <el-input v-model="medicalTech.finalConclusionDraft" placeholder="录入终报结论" />
+            </el-form-item>
+          </el-form>
         </section>
       </aside>
     </section>

@@ -2,6 +2,8 @@ import { gatewayUrl, request } from './client'
 import { mockLogin, notifications, workItems } from './mock'
 import type {
   AuthMeResponse,
+  AiScenario,
+  AiStreamCreatePayload,
   AiStreamSession,
   LoginResponse,
   NotificationItem,
@@ -24,6 +26,8 @@ import type {
   PatientInfoResponse,
   PreConsultationSession,
   Prescription,
+  PrescriptionTemplateDetail,
+  PrescriptionTemplateSummary,
   PharmacyReturn,
   RefundRecord,
   QueueTicket,
@@ -31,6 +35,9 @@ import type {
   RoleCode,
   ScheduleSnapshot,
   SettlementRecord,
+  TreatmentExecutionRecord,
+  TreatmentManualReview,
+  TreatmentTask,
   TriageResult,
   VisitCase,
   VisitOverview,
@@ -133,6 +140,46 @@ export const authApi = {
   },
 }
 
+export const catalogJourneyApi = {
+  listMedicines() {
+    return request<Record<string, unknown>>(
+      { url: '/api/catalog/medicines', method: 'get' },
+      () => pageRecords([{ id: 2, drugName: 'Ibuprofen Tablet', status: 'ENABLED' }]),
+    ).then(normalizeList)
+  },
+  listMedicalItems() {
+    return request<Record<string, unknown>>(
+      { url: '/api/catalog/medical-items', method: 'get' },
+      () => pageRecords([{ id: 1, itemName: 'Chest CT', itemType: 'EXAMINATION', status: 'ENABLED' }]),
+    ).then(normalizeList)
+  },
+  listPrescriptionTemplates() {
+    return request<PrescriptionTemplateSummary[]>(
+      { url: '/api/catalog/prescription-templates', method: 'get' },
+      () => [{ id: 1, name: 'URI Template', status: 'ENABLED' }],
+    ).then(normalizeList)
+  },
+  getPrescriptionTemplate(templateId: string | number) {
+    return request<PrescriptionTemplateDetail>(
+      { url: `/api/catalog/prescription-templates/${templateId}`, method: 'get' },
+      () => ({
+        id: templateId,
+        name: 'URI Template',
+        status: 'ENABLED',
+        items: [{
+          medicineId: 2,
+          medicineName: 'Ibuprofen Tablet',
+          dosage: '0.2g',
+          frequency: 'tid',
+          usageMethod: 'oral',
+          days: 3,
+          quantity: 1,
+        }],
+      }),
+    )
+  },
+}
+
 export const patientCompatApi = {
   login(username: string, password: string) {
     return request<PatientLoginResponse>(
@@ -173,8 +220,57 @@ export const workspaceApi = {
       CASHIER: action === 'invoice' ? `/api/billing/charge-bills/${itemId}/invoices` : `/api/billing/charge-bills/${itemId}/pay`,
       ADMIN: action === 'schedule' ? '/api/catalog/schedule-suggestions' : '/api/ai/knowledge/rag/query',
     }
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    const payloadByRole: Record<RoleCode, Record<string, unknown>> = {
+      PATIENT: action === 'pay'
+        ? { paymentMethod: 'SIMULATED', operatorSource: 'PATIENT_PORTAL' }
+        : {
+            chiefComplaint: '发热咳嗽三天',
+            symptomDescription: '伴咽痛和乏力',
+            medicalHistory: '无特殊既往史',
+            visitPurpose: '希望推荐科室和医生',
+          },
+      DOCTOR: action === 'ai'
+        ? {
+            suggestionType: 'DIAGNOSIS',
+            contentJson: '{"chiefComplaint":"发热咳嗽","reviewRequired":true}',
+            source: 'WORKSPACE',
+          }
+        : {
+            orderType: 'EXAMINATION',
+            itemId: 1,
+            itemName: 'Chest CT',
+            quantity: 1,
+            instructions: '医生工作台快速确认',
+          },
+      MEDICAL_TECH: action === 'ai'
+        ? { forceDegraded: true, extraInput: { source: 'workspace', taskId: itemId } }
+        : {
+            resultContent: '工作台快速录入最终检查/检验结果，已由医技人员确认。',
+            conclusion: '未见明显急性异常',
+          },
+      TREATMENT: action === 'complete'
+        ? { executionSummary: '处置已在通用工作台确认完成', materialsUsed: '工作台快速闭合' }
+        : { executionContent: '处置执行记录由通用工作台快速录入', materialsUsed: '工作台快速记录' },
+      PHARMACY: action === 'return'
+        ? { reason: '患者申请退药，药房工作台快速受理' }
+        : { remarks: '药房工作台快速确认发药' },
+      CASHIER: action === 'invoice'
+        ? { operatorId: 'cashier' }
+        : { paymentMethod: 'SIMULATED', operatorSource: 'CASHIER_DESK' },
+      ADMIN: action === 'schedule'
+        ? {
+            departmentId: 1,
+            startDate: tomorrow,
+            endDate: tomorrow,
+            doctorProfileIds: [1],
+            constraints: { source: 'workspace' },
+            stream: false,
+          }
+        : { scenario: 'TRIAGE', keyword: 'cough fever respiratory', topK: 3 },
+    }
     return request<{ ok: boolean; action: string; itemId: string }>(
-      { url: endpoints[role], method: 'post', data: { action, itemId, remark: 'frontend workspace action' } },
+      { url: endpoints[role], method: 'post', data: payloadByRole[role] },
       () => ({ ok: true, action, itemId }),
     )
   },
@@ -210,9 +306,9 @@ export const notificationApi = {
 }
 
 export const aiApi = {
-  createStream(scene: string, prompt: string) {
+  createStream(payload: AiStreamCreatePayload) {
     return request<AiStreamSession>(
-      { url: '/api/ai/stream-sessions', method: 'post', data: { scene, prompt } },
+      { url: '/api/ai/stream-sessions', method: 'post', data: payload },
       () => ({
         streamSessionNo: `mock-${Date.now()}`,
         status: 'OPEN',
@@ -224,6 +320,16 @@ export const aiApi = {
   streamStatus(sessionNo: string) {
     return request<AiStreamSession>({ url: `/api/ai/stream-sessions/${sessionNo}`, method: 'get' })
   },
+}
+
+export const roleAiScenario: Record<RoleCode, AiScenario> = {
+  PATIENT: 'TRIAGE',
+  DOCTOR: 'DIAGNOSTIC_ASSIST',
+  MEDICAL_TECH: 'EXAMINATION_REPORT_ASSIST',
+  TREATMENT: 'ORDER_SUGGESTION',
+  PHARMACY: 'PRESCRIPTION_REVIEW',
+  CASHIER: 'MEDICAL_RECORD_DRAFT',
+  ADMIN: 'SCHEDULE_SUGGESTION',
 }
 
 const clinicalFallback = {
@@ -740,20 +846,29 @@ export const medicalTechJourneyApi = {
       }),
     )
   },
-  reviewAiReport(reportId: string | number) {
+  reviewAiReport(
+    reportId: string | number,
+    payload: {
+      action?: 'ADOPT' | 'MODIFY' | 'REJECT'
+      approved?: boolean
+      modifiedReportContent?: string
+      reviewComment: string
+      version?: number
+    },
+  ) {
     return request<AiPreliminaryReport>(
       {
         url: `/api/medical-tech/ai-preliminary-reports/${reportId}/review`,
         method: 'post',
-        data: { action: 'ADOPT', approved: true, reviewComment: 'AI report adopted after medical tech review' },
+        data: payload,
       },
       () => ({
         id: reportId,
         taskId: medicalTechFallback.examinationTaskId,
-        reportContent: 'AI preliminary report adopted.',
-        status: 'ADOPTED',
+        reportContent: payload.modifiedReportContent || 'AI preliminary report adopted.',
+        status: payload.action === 'REJECT' ? 'REJECTED' : payload.action === 'MODIFY' ? 'MODIFIED_ADOPTED' : 'ADOPTED',
         aiRecordId: 'AI-MT-REPORT-001',
-        reviewComment: 'AI report adopted after medical tech review',
+        reviewComment: payload.reviewComment,
       }),
     )
   },
@@ -779,52 +894,183 @@ export const medicalTechJourneyApi = {
       }),
     )
   },
-  reviewImageAnalysis(analysisId: string | number) {
+  reviewImageAnalysis(
+    analysisId: string | number,
+    payload: {
+      action: 'ADOPT' | 'MODIFY' | 'REJECT'
+      modifiedFindingText?: string
+      modifiedOverlayJson?: string
+      reviewComment: string
+      version?: number
+    },
+  ) {
     return request<ImageAiAnalysis>(
       {
         url: `/api/medical-tech/image-analysis/${analysisId}/review`,
         method: 'post',
-        data: {
-          action: 'MODIFY',
-          modifiedFindingText: 'Medical tech reviewed finding: no obvious acute lesion',
-          modifiedOverlayJson: '{"checksum":"frontend-reviewed","boxes":[{"x":120,"y":96,"w":240,"h":180}]}',
-          reviewComment: 'Overlay checked and accepted',
-          version: 0,
-        },
+        data: payload,
       },
       () => ({
         id: analysisId,
         taskId: medicalTechFallback.examinationTaskId,
         imageId: `img-${medicalTechFallback.examinationTaskId}`,
-        findingText: 'Medical tech reviewed finding: no obvious acute lesion',
+        findingText: payload.modifiedFindingText || 'Medical tech reviewed finding: no obvious acute lesion',
         riskLevel: 'LOW',
         confidence: '0.92',
-        overlayJson: '{"checksum":"frontend-reviewed","boxes":[{"x":120,"y":96,"w":240,"h":180}]}',
-        reviewStatus: 'MODIFIED_ADOPTED',
+        overlayJson: payload.modifiedOverlayJson || '{"checksum":"frontend-reviewed","boxes":[{"x":120,"y":96,"w":240,"h":180}]}',
+        reviewStatus: payload.action === 'REJECT' ? 'REJECTED' : payload.action === 'MODIFY' ? 'MODIFIED_ADOPTED' : 'ADOPTED',
         aiRecordId: 'AI-IMAGE-001',
-        reviewComment: 'Overlay checked and accepted',
+        reviewComment: payload.reviewComment,
       }),
     )
   },
-  confirmFinalResult(taskId: string | number) {
+  confirmFinalResult(taskId: string | number, payload: { resultContent: string; conclusion?: string }) {
     return request<FinalResult>(
       {
         url: `/api/medical-tech/tasks/${taskId}/final-result`,
         method: 'post',
-        data: {
-          resultContent: 'Chest CT: no obvious acute lesion. AI preliminary report and image overlay reviewed.',
-          conclusion: 'No obvious acute abnormality',
-        },
+        data: payload,
       },
       () => ({
         id: medicalTechFallback.finalResultId,
         taskId,
-        resultContent: 'Chest CT: no obvious acute lesion. AI preliminary report and image overlay reviewed.',
-        conclusion: 'No obvious acute abnormality',
+        resultContent: payload.resultContent,
+        conclusion: payload.conclusion,
         confirmedByStaffId: '301',
         confirmedAt: new Date().toISOString(),
       }),
     )
+  },
+}
+
+const treatmentFallback = {
+  taskId: '41001',
+  recordId: '42001',
+  correctionRecordId: '42002',
+  manualReviewId: '43001',
+}
+
+function mockTreatmentTask(status = 'CREATED'): TreatmentTask {
+  return {
+    id: treatmentFallback.taskId,
+    taskNo: 'TRT-20260620001',
+    taskType: 'TREATMENT',
+    status,
+    medicalOrderId: '14003',
+    visitCaseId: clinicalFallback.visitCaseId,
+    registrationId: clinicalFallback.registrationId,
+    patientId: clinicalFallback.patientId,
+    chargeBillId: '15103',
+    paymentRecordId: 'PAY-15103',
+    itemId: '3',
+    itemName: 'Nebulization Treatment',
+    executionSummary: status === 'COMPLETED' ? 'Nebulization completed and materials recorded' : undefined,
+  }
+}
+
+export const treatmentJourneyApi = {
+  listByType(taskType: 'TREATMENT' = 'TREATMENT') {
+    return request<TreatmentTask[]>(
+      { url: '/api/treatment/tasks', method: 'get', params: { taskType } },
+      () => [mockTreatmentTask()],
+    ).then(normalizeList)
+  },
+  listMine() {
+    return request<TreatmentTask[]>(
+      { url: '/api/treatment/tasks/mine', method: 'get' },
+      () => [mockTreatmentTask('ACCEPTED')],
+    ).then(normalizeList)
+  },
+  getTask(taskId: string | number) {
+    return request<TreatmentTask>(
+      { url: `/api/treatment/tasks/${taskId}`, method: 'get' },
+      () => ({ ...mockTreatmentTask(), id: taskId }),
+    )
+  },
+  accept(taskId: string | number) {
+    return request<TreatmentTask>(
+      { url: `/api/treatment/tasks/${taskId}/accept`, method: 'post' },
+      () => ({ ...mockTreatmentTask('ACCEPTED'), id: taskId, acceptedAt: new Date().toISOString() }),
+    )
+  },
+  start(taskId: string | number) {
+    return request<TreatmentTask>(
+      { url: `/api/treatment/tasks/${taskId}/start`, method: 'post' },
+      () => ({ ...mockTreatmentTask('IN_PROGRESS'), id: taskId, startedAt: new Date().toISOString() }),
+    )
+  },
+  createExecutionRecord(taskId: string | number, payload: { executionContent: string; materialsUsed?: string }) {
+    return request<TreatmentExecutionRecord>(
+      { url: `/api/treatment/tasks/${taskId}/execution-records`, method: 'post', data: payload },
+      () => ({
+        id: treatmentFallback.recordId,
+        taskId,
+        executionContent: payload.executionContent,
+        materialsUsed: payload.materialsUsed,
+        operatorStaffId: '302',
+        recordStatus: 'CONFIRMED',
+        recordedAt: new Date().toISOString(),
+      }),
+    )
+  },
+  listExecutionRecords(taskId: string | number) {
+    return request<TreatmentExecutionRecord[]>(
+      { url: `/api/treatment/tasks/${taskId}/execution-records`, method: 'get' },
+      () => [],
+    ).then(normalizeList)
+  },
+  complete(taskId: string | number, payload: { executionSummary: string; materialsUsed?: string }) {
+    return request<TreatmentTask>(
+      { url: `/api/treatment/tasks/${taskId}/complete`, method: 'post', data: payload },
+      () => ({
+        ...mockTreatmentTask('COMPLETED'),
+        id: taskId,
+        completedAt: new Date().toISOString(),
+        executionSummary: payload.executionSummary,
+      }),
+    )
+  },
+  correctExecutionRecord(recordId: string | number, payload: {
+    executionContent: string
+    materialsUsed?: string
+    reason: string
+  }) {
+    return request<TreatmentExecutionRecord>(
+      { url: `/api/treatment/execution-records/${recordId}/correct`, method: 'post', data: payload },
+      () => ({
+        id: treatmentFallback.correctionRecordId,
+        taskId: treatmentFallback.taskId,
+        executionContent: payload.executionContent,
+        materialsUsed: payload.materialsUsed,
+        recordStatus: 'CONFIRMED',
+        correctedByRecordId: recordId,
+        correctionReason: payload.reason,
+        recordedAt: new Date().toISOString(),
+      }),
+    )
+  },
+  resolveManualReview(taskId: string | number, payload: {
+    resolution: string
+    reason: string
+    financialReference?: string
+    allowArchive: boolean
+  }) {
+    return request<TreatmentManualReview>(
+      { url: `/api/treatment/tasks/${taskId}/manual-reviews/resolve`, method: 'post', data: payload },
+      () => ({
+        id: treatmentFallback.manualReviewId,
+        taskId,
+        ...payload,
+        resolvedByStaffId: '302',
+        resolvedAt: new Date().toISOString(),
+      }),
+    )
+  },
+  listManualReviews(taskId: string | number) {
+    return request<TreatmentManualReview[]>(
+      { url: `/api/treatment/tasks/${taskId}/manual-reviews`, method: 'get' },
+      () => [],
+    ).then(normalizeList)
   },
 }
 
@@ -1153,6 +1399,7 @@ const adminFallback = {
   indexVersion: 'idx-20260620001',
   scheduleDraftId: '65001',
   scheduleItemId: '65011',
+  promptTemplateId: '66001',
 }
 
 function pageRecords<T>(records: T[]) {
@@ -1174,45 +1421,46 @@ export const adminJourneyApi = {
       () => [{ id: '1', code: 'RESP', name: '呼吸内科', status: 'ENABLED' }],
     ).then(normalizeList)
   },
-  createDepartment() {
+  createDepartment(payload?: { name?: string; triageKeywords?: string }) {
     const code = `ADM${Date.now()}`
+    const name = payload?.name?.trim() || `Admin Dept ${code}`
     return request<Record<string, unknown>>(
       {
         url: '/api/catalog/departments',
         method: 'post',
         data: {
           code,
-          name: `Admin Dept ${code}`,
+          name,
           departmentType: 'CLINICAL',
           location: 'A1',
           triageEnabled: true,
-          triageKeywords: 'cough',
+          triageKeywords: payload?.triageKeywords?.trim() || 'cough',
           description: 'frontend admin',
           sortOrder: 9,
           status: 'ENABLED',
         },
       },
-      () => ({ id: adminFallback.departmentId, code, name: `Admin Dept ${code}`, status: 'ENABLED' }),
+      () => ({ id: adminFallback.departmentId, code, name, status: 'ENABLED' }),
     )
   },
-  updateDepartment(departmentId: string | number) {
+  updateDepartment(departmentId: string | number, payload?: { name?: string; triageKeywords?: string }) {
     return request<Record<string, unknown>>(
       {
         url: `/api/catalog/departments/${departmentId}`,
         method: 'put',
         data: {
           code: `ADM${departmentId}`,
-          name: `Admin Dept Updated ${departmentId}`,
+          name: payload?.name?.trim() || `Admin Dept Updated ${departmentId}`,
           departmentType: 'CLINICAL',
           location: 'A2',
           triageEnabled: true,
-          triageKeywords: 'fever',
+          triageKeywords: payload?.triageKeywords?.trim() || 'fever',
           description: 'frontend admin updated',
           sortOrder: 10,
           status: 'ENABLED',
         },
       },
-      () => ({ id: departmentId, code: `ADM${departmentId}`, name: `Admin Dept Updated ${departmentId}`, status: 'ENABLED' }),
+      () => ({ id: departmentId, code: `ADM${departmentId}`, name: payload?.name?.trim() || `Admin Dept Updated ${departmentId}`, status: 'ENABLED' }),
     )
   },
   listStaff() {
@@ -1221,15 +1469,16 @@ export const adminJourneyApi = {
       () => pageRecords([{ id: adminFallback.staffId, staffNo: 'ADMSTAFF', name: 'Admin Staff', staffRole: 'NURSE', status: 'ACTIVE' }]),
     )
   },
-  createStaff(departmentId: string | number) {
+  createStaff(departmentId: string | number, payload?: { name?: string }) {
     const staffNo = `AST${Date.now()}`
+    const name = payload?.name?.trim() || `Admin Staff ${staffNo}`
     return request<Record<string, unknown>>(
       {
         url: '/api/catalog/staff',
         method: 'post',
         data: {
           staffNo,
-          name: `Admin Staff ${staffNo}`,
+          name,
           staffRole: 'NURSE',
           departmentId,
           title: 'Nurse',
@@ -1238,7 +1487,7 @@ export const adminJourneyApi = {
           tenant: 'default',
         },
       },
-      () => ({ id: adminFallback.staffId, staffNo, name: `Admin Staff ${staffNo}`, staffRole: 'NURSE', status: 'ACTIVE' }),
+      () => ({ id: adminFallback.staffId, staffNo, name, staffRole: 'NURSE', status: 'ACTIVE' }),
     )
   },
   disableStaff(staffId: string | number) {
@@ -1247,29 +1496,30 @@ export const adminJourneyApi = {
       () => ({ id: staffId, status: 'DISABLED' }),
     )
   },
-  createDoctor(departmentId: string | number) {
+  createDoctor(departmentId: string | number, payload?: { name?: string; specialty?: string }) {
     const staffNo = `ADOC${Date.now()}`
+    const name = payload?.name?.trim() || `Admin Doctor ${staffNo}`
     return request<Record<string, unknown>>(
       {
         url: '/api/catalog/staff/doctors',
         method: 'post',
         data: {
           staffNo,
-          name: `Admin Doctor ${staffNo}`,
+          name,
           staffRole: 'DOCTOR',
           departmentId,
           title: 'Attending',
           phone: `137${String(Date.now()).slice(-8)}`,
           status: 'ACTIVE',
           tenant: 'default',
-          specialty: 'general',
+          specialty: payload?.specialty?.trim() || 'general',
           introduction: 'frontend admin',
           registrationFee: 18,
           consultationCapacity: 8,
           canRegister: true,
         },
       },
-      () => ({ id: adminFallback.doctorProfileId, doctorProfileId: adminFallback.doctorProfileId, staffId: '63002', name: `Admin Doctor ${staffNo}`, canRegister: true }),
+      () => ({ id: adminFallback.doctorProfileId, doctorProfileId: adminFallback.doctorProfileId, staffId: '63002', name, canRegister: true }),
     )
   },
   updateDoctor(doctorProfileId: string | number, departmentId: string | number) {
@@ -1303,23 +1553,44 @@ export const adminJourneyApi = {
       request<Record<string, unknown>>({ url: '/api/catalog/prescription-templates', method: 'get' }, () => pageRecords([{ id: 1, templateName: 'URI Template', status: 'ENABLED' }])),
     ])
   },
-  importKnowledge() {
+  listKnowledgeDocuments() {
+    return request<Record<string, unknown>[]>(
+      { url: '/api/ai/knowledge/documents', method: 'get' },
+      () => [{
+        id: adminFallback.knowledgeDocumentId,
+        documentNo: 'KB-20260620001',
+        title: 'Respiratory triage knowledge',
+        scenario: 'TRIAGE',
+        enabled: true,
+        chunkCount: 2,
+      }],
+    ).then(normalizeList)
+  },
+  importKnowledge(payload?: { title?: string; scenario?: string; keywords?: string; content?: string }) {
     const sourceKey = `admin-rag-${Date.now()}`
+    const title = payload?.title?.trim() || `Admin Knowledge ${sourceKey}`
+    const keywords = payload?.keywords?.split(',').map((item) => item.trim()).filter(Boolean)
     return request<Record<string, unknown>>(
       {
         url: '/api/ai/knowledge/documents',
         method: 'post',
         data: {
-          title: `Admin Knowledge ${sourceKey}`,
-          scenario: 'TRIAGE',
+          title,
+          scenario: payload?.scenario || 'TRIAGE',
           sourceType: 'FRONTEND',
           sourceKey,
           versionLabel: 'v1',
-          keywords: ['cough', 'admin'],
-          content: 'cough fever should prefer respiratory medicine and doctor review',
+          keywords: keywords?.length ? keywords : ['cough', 'admin'],
+          content: payload?.content?.trim() || 'cough fever should prefer respiratory medicine and doctor review',
         },
       },
-      () => ({ id: adminFallback.knowledgeDocumentId, documentNo: 'KB-20260620001', title: `Admin Knowledge ${sourceKey}`, scenario: 'TRIAGE', enabled: true, chunkCount: 2 }),
+      () => ({ id: adminFallback.knowledgeDocumentId, documentNo: 'KB-20260620001', title, scenario: payload?.scenario || 'TRIAGE', enabled: true, chunkCount: 2 }),
+    )
+  },
+  setKnowledgeEnabled(documentId: string | number, enabled: boolean) {
+    return request<Record<string, unknown>>(
+      { url: `/api/ai/knowledge/documents/${documentId}/enabled`, method: 'put', params: { enabled } },
+      () => ({ id: documentId, enabled }),
     )
   },
   createEmbeddingJob(documentId: string | number) {
@@ -1350,6 +1621,62 @@ export const adminJourneyApi = {
     return request<Record<string, unknown>>(
       { url: '/api/ai/knowledge/rag/query', method: 'post', data: { scenario: 'TRIAGE', keyword: 'cough admin', topK: 3 } },
       () => ({ scenario: 'TRIAGE', keyword: 'cough admin', hit: true, hits: [{ chunkId: 'c1', score: 0.91 }] }),
+    )
+  },
+  listPromptTemplates() {
+    return request<Record<string, unknown>[]>(
+      { url: '/api/ai/prompt-templates', method: 'get' },
+      () => [{
+        id: adminFallback.promptTemplateId,
+        scenario: 'TRIAGE',
+        title: 'Triage prompt',
+        active: true,
+        status: 'PUBLISHED',
+        activeVersion: 'v1',
+        latestVersion: 'v1',
+      }],
+    ).then(normalizeList)
+  },
+  createPromptTemplate(payload: {
+    scene: string
+    name: string
+    variables: string[]
+    outputSchema: Record<string, unknown>
+    safetyRules: string[]
+    content: string
+    versionNote?: string
+  }) {
+    return request<Record<string, unknown>>(
+      { url: '/api/ai/prompt-templates', method: 'post', data: payload },
+      () => ({
+        id: adminFallback.promptTemplateId,
+        scenario: payload.scene,
+        title: payload.name,
+        active: false,
+        status: 'DRAFT',
+        latestVersion: 'v1',
+        versionNote: payload.versionNote,
+      }),
+    )
+  },
+  publishPromptTemplate(templateId: string | number, version = 'v1') {
+    return request<Record<string, unknown>>(
+      {
+        url: `/api/ai/prompt-templates/${templateId}/publish`,
+        method: 'post',
+        data: { version, publishNote: 'frontend admin publish', publishedBy: 'admin' },
+      },
+      () => ({ id: templateId, active: true, status: 'PUBLISHED', activeVersion: version, latestVersion: version }),
+    )
+  },
+  disablePromptTemplate(templateId: string | number) {
+    return request<Record<string, unknown>>(
+      {
+        url: `/api/ai/prompt-templates/${templateId}/disable`,
+        method: 'post',
+        data: { reason: 'frontend admin disable' },
+      },
+      () => ({ id: templateId, active: false, status: 'DISABLED' }),
     )
   },
   createScheduleSuggestion(departmentId: string | number, doctorProfileId: string | number) {
@@ -1383,6 +1710,24 @@ export const adminJourneyApi = {
     return request<Record<string, unknown>>(
       { url: `/api/catalog/schedule-suggestions/${draftId}/conflicts/check`, method: 'post' },
       () => ({ draftId, totalItemCount: 1, conflictCount: 0, applicableItemCount: 1, conflicts: [] }),
+    )
+  },
+  updateScheduleSuggestionItem(draftId: string | number, itemId: string | number, payload: {
+    doctorProfileId?: string | number
+    scheduleDate?: string
+    timeSlot?: string
+    totalQuota?: number
+    registrationFee?: number
+    excluded?: boolean
+    aiReason?: string
+  }) {
+    return request<Record<string, unknown>>(
+      { url: `/api/catalog/schedule-suggestions/${draftId}/items/${itemId}`, method: 'patch', data: payload },
+      () => ({
+        id: draftId,
+        status: 'DRAFT',
+        items: [{ id: itemId, ...payload, itemStatus: payload.excluded ? 'EXCLUDED' : 'PENDING' }],
+      }),
     )
   },
   applyScheduleSuggestion(draftId: string | number) {

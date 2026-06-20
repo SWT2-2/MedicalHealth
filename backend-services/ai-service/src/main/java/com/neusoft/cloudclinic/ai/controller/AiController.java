@@ -25,6 +25,8 @@ import com.neusoft.cloudclinic.common.api.Result;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -42,6 +44,11 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class AiController {
 
     private final AiApplicationService aiApplicationService;
+    private final ExecutorService sseExecutor = Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "ai-sse-emitter");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     public AiController(AiApplicationService aiApplicationService) {
         this.aiApplicationService = aiApplicationService;
@@ -166,17 +173,38 @@ public class AiController {
     }
 
     @GetMapping(path = "/stream-sessions/{sessionNo}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter events(@PathVariable String sessionNo) throws java.io.IOException {
-        AiStreamSessionResponse status = aiApplicationService.streamStatus(sessionNo);
-        SseEmitter emitter = new SseEmitter(30_000L);
-        for (var chunk : status.chunks()) {
-            emitter.send(SseEmitter.event().id(String.valueOf(chunk.sequenceNo()))
-                    .name(chunk.finalChunk() ? "final" : chunk.eventType()).data(chunk.content()));
-        }
-        if (status.finalResult() != null) {
-            emitter.send(SseEmitter.event().name("complete").data(status.finalResult()));
-        }
-        emitter.complete();
+    public SseEmitter events(@PathVariable String sessionNo) {
+        SseEmitter emitter = new SseEmitter(120_000L);
+        sseExecutor.execute(() -> streamEvents(sessionNo, emitter));
         return emitter;
+    }
+
+    private void streamEvents(String sessionNo, SseEmitter emitter) {
+        int cursor = 0;
+        long deadline = System.currentTimeMillis() + 120_000L;
+        try {
+            while (System.currentTimeMillis() < deadline) {
+                AiStreamSessionResponse status = aiApplicationService.streamStatus(sessionNo);
+                for (var chunk : aiApplicationService.streamChunks(sessionNo, cursor)) {
+                    emitter.send(SseEmitter.event().id(String.valueOf(chunk.sequenceNo()))
+                            .name(chunk.finalChunk() ? "final" : chunk.eventType()).data(chunk.content()));
+                    cursor = Math.max(cursor, chunk.sequenceNo());
+                }
+                if (status.finalResult() != null) {
+                    emitter.send(SseEmitter.event().name("complete").data(status.finalResult()));
+                    emitter.complete();
+                    return;
+                }
+                if (status.status().name().equals("FAILED") || status.status().name().equals("CANCELLED")) {
+                    emitter.send(SseEmitter.event().name("error").data(status.failureReason()));
+                    emitter.complete();
+                    return;
+                }
+                Thread.sleep(250L);
+            }
+            emitter.complete();
+        } catch (Exception ex) {
+            emitter.completeWithError(ex);
+        }
     }
 }

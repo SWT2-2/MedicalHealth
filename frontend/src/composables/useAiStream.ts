@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { aiApi } from '@/api/modules'
 import { gatewayUrl } from '@/api/client'
+import type { AiScenario, AiStreamCreatePayload } from '@/api/types'
 
 export function useAiStream() {
   const streaming = ref(false)
@@ -9,13 +10,21 @@ export function useAiStream() {
   const status = ref<'idle' | 'running' | 'completed' | 'error' | 'cancelled'>('idle')
   let eventSource: EventSource | undefined
 
-  async function start(scene: string, prompt: string) {
+  async function start(scenarioOrPayload: AiScenario | AiStreamCreatePayload, prompt?: string) {
     streaming.value = true
     content.value = ''
     error.value = ''
     status.value = 'running'
     try {
-      const session = await aiApi.createStream(scene, prompt)
+      const payload: AiStreamCreatePayload = typeof scenarioOrPayload === 'string'
+        ? {
+            scenario: scenarioOrPayload,
+            businessType: 'FRONTEND_AI_STREAM',
+            businessId: `${scenarioOrPayload}-${Date.now()}`,
+            input: { prompt: prompt ?? '' },
+          }
+        : scenarioOrPayload
+      const session = await aiApi.createStream(payload)
       const url = gatewayUrl(session.sseUrl)
       eventSource = new EventSource(url)
       eventSource.onmessage = (event) => {

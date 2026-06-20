@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Checked,
@@ -28,6 +28,10 @@ const flowSteps = computed(() => [
 ])
 
 const currentVisit = computed(() => clinical.visitCase ?? clinical.visitOverviews[0])
+
+onMounted(() => {
+  void clinical.loadPrescriptionTemplates()
+})
 
 async function logout() {
   await auth.logout()
@@ -139,6 +143,60 @@ async function logout() {
               处方病历归档
             </el-button>
           </div>
+          <el-form label-position="top" class="inline-form">
+            <el-form-item label="处方模板">
+              <el-select
+                data-testid="doctor-prescription-template"
+                :model-value="clinical.selectedPrescriptionTemplate?.id"
+                placeholder="选择常用模板"
+                filterable
+                @change="clinical.applyPrescriptionTemplate"
+              >
+                <el-option
+                  v-for="template in clinical.prescriptionTemplates"
+                  :key="String(template.id)"
+                  :label="template.name || template.templateCode || String(template.id)"
+                  :value="template.id"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="诊断结论">
+              <el-input v-model="clinical.prescriptionDiagnosisSummary" data-testid="doctor-diagnosis-summary" />
+            </el-form-item>
+          </el-form>
+          <el-table :data="clinical.prescriptionDraftItems" empty-text="选择模板或新增药品">
+            <el-table-column label="药品" min-width="150">
+              <template #default="{ row }">
+                <el-input v-model="row.drugName" data-testid="doctor-rx-drug-name" />
+              </template>
+            </el-table-column>
+            <el-table-column label="剂量" width="110">
+              <template #default="{ row }">
+                <el-input v-model="row.dosage" />
+              </template>
+            </el-table-column>
+            <el-table-column label="用法" width="110">
+              <template #default="{ row }">
+                <el-input v-model="row.usageMethod" />
+              </template>
+            </el-table-column>
+            <el-table-column label="频次" width="110">
+              <template #default="{ row }">
+                <el-input v-model="row.frequency" />
+              </template>
+            </el-table-column>
+            <el-table-column label="数量" width="96">
+              <template #default="{ row }">
+                <el-input-number v-model="row.quantity" :min="1" controls-position="right" />
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="88">
+              <template #default="{ $index }">
+                <el-button text type="danger" @click="clinical.removePrescriptionItem($index)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-button class="wide-action" text type="primary" @click="clinical.addPrescriptionItem()">新增药品</el-button>
           <dl class="id-list">
             <div><dt>prescriptionId</dt><dd data-testid="doctor-prescription-id">{{ clinical.prescriptionId || '-' }}</dd></div>
             <div><dt>aiReviewId</dt><dd>{{ clinical.aiReview?.aiReviewId || '-' }}</dd></div>
@@ -155,6 +213,27 @@ async function logout() {
             </div>
             <el-icon><Checked /></el-icon>
           </div>
+          <el-form label-position="top" class="inline-form">
+            <el-form-item label="主诉">
+              <el-input v-model="clinical.medicalRecordContent.chiefComplaint" />
+            </el-form-item>
+            <el-form-item label="现病史">
+              <el-input v-model="clinical.medicalRecordContent.presentIllness" type="textarea" :rows="2" />
+            </el-form-item>
+            <el-form-item label="既往史">
+              <el-input v-model="clinical.medicalRecordContent.pastHistory" />
+            </el-form-item>
+            <el-form-item label="体格检查">
+              <el-input v-model="clinical.medicalRecordContent.physicalExam" />
+            </el-form-item>
+            <el-form-item label="检查检验摘要">
+              <el-input v-model="clinical.medicalRecordContent.auxiliaryExamSummary" type="textarea" :rows="2" />
+            </el-form-item>
+            <el-form-item label="诊断与治疗意见">
+              <el-input v-model="clinical.medicalRecordContent.diagnosis" />
+              <el-input v-model="clinical.medicalRecordContent.treatmentAdvice" class="mt-8" />
+            </el-form-item>
+          </el-form>
           <div class="status-list">
             <div>
               <span>draftId</span>

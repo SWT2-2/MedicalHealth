@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { Connection, Files, Key, OfficeBuilding, Operation, Refresh, Tickets } from '@element-plus/icons-vue'
+import { Connection, Document, Files, Key, OfficeBuilding, Operation, Refresh, Tickets } from '@element-plus/icons-vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useAdminStore } from '@/stores/admin'
@@ -14,6 +14,7 @@ const flowSteps = computed(() => [
   { label: '主数据', value: admin.departmentId ? `departmentId ${admin.departmentId}` : '待维护', icon: OfficeBuilding },
   { label: '权限', value: `${admin.permissions.length} scopes`, icon: Key },
   { label: '知识库', value: admin.knowledgeDocumentId ? `documentId ${admin.knowledgeDocumentId}` : '待导入', icon: Files },
+  { label: 'Prompt', value: admin.promptTemplateId ? `templateId ${admin.promptTemplateId}` : '待维护', icon: Document },
   { label: 'AI 排班', value: admin.scheduleDraftId ? `draftId ${admin.scheduleDraftId}` : '待生成', icon: Tickets },
   { label: '运维事件', value: `${admin.opsTargets.length} targets`, icon: Connection },
 ])
@@ -73,8 +74,63 @@ async function logout() {
             <el-descriptions-item label="doctorProfileId"><span data-testid="admin-doctor-profile-id">{{ admin.doctorProfileId || '-' }}</span></el-descriptions-item>
             <el-descriptions-item label="staffStatus">{{ admin.staff?.status || '-' }}</el-descriptions-item>
             <el-descriptions-item label="medicines">{{ admin.catalogCounts.medicines }}</el-descriptions-item>
-            <el-descriptions-item label="templates">{{ admin.catalogCounts.templates }}</el-descriptions-item>
+            <el-descriptions-item label="medicalItems">{{ admin.catalogCounts.medicalItems }}</el-descriptions-item>
           </el-descriptions>
+          <el-form label-position="top" class="review-form">
+            <el-row :gutter="12">
+              <el-col :span="12">
+                <el-form-item label="科室名称">
+                  <el-input v-model="admin.catalogForm.departmentName" placeholder="录入科室名称" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="分诊关键词">
+                  <el-input v-model="admin.catalogForm.triageKeywords" placeholder="录入 AI 分诊关键词" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="员工姓名">
+                  <el-input v-model="admin.catalogForm.staffName" placeholder="录入员工姓名" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="医生专长">
+                  <el-input v-model="admin.catalogForm.doctorSpecialty" placeholder="录入医生专长" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-form>
+          <el-tabs class="admin-tabs">
+            <el-tab-pane label="科室">
+              <el-table :data="admin.departments" empty-text="暂无科室数据">
+                <el-table-column prop="id" label="id" width="90" />
+                <el-table-column prop="name" label="名称" min-width="150" />
+                <el-table-column prop="status" label="状态" width="110" />
+              </el-table>
+            </el-tab-pane>
+            <el-tab-pane label="药品">
+              <el-table :data="admin.medicines" empty-text="暂无药品数据">
+                <el-table-column prop="id" label="id" width="90" />
+                <el-table-column prop="drugName" label="药品" min-width="160" />
+                <el-table-column prop="status" label="状态" width="110" />
+              </el-table>
+            </el-tab-pane>
+            <el-tab-pane label="检查/检验/处置">
+              <el-table :data="admin.medicalItems" empty-text="暂无项目数据">
+                <el-table-column prop="id" label="id" width="90" />
+                <el-table-column prop="itemName" label="项目" min-width="160" />
+                <el-table-column prop="itemType" label="类型" width="130" />
+                <el-table-column prop="status" label="状态" width="110" />
+              </el-table>
+            </el-tab-pane>
+            <el-tab-pane label="处方模板">
+              <el-table :data="admin.prescriptionTemplates" empty-text="暂无模板数据">
+                <el-table-column prop="id" label="id" width="90" />
+                <el-table-column prop="templateName" label="模板" min-width="160" />
+                <el-table-column prop="status" label="状态" width="110" />
+              </el-table>
+            </el-tab-pane>
+          </el-tabs>
         </section>
 
         <section class="workflow-panel">
@@ -98,10 +154,85 @@ async function logout() {
             <el-descriptions-item label="indexVersion"><span data-testid="admin-index-version">{{ admin.indexVersion || '-' }}</span></el-descriptions-item>
             <el-descriptions-item label="ragHit"><span data-testid="admin-rag-hit">{{ admin.ragHit ?? '-' }}</span></el-descriptions-item>
           </el-descriptions>
+          <el-form label-position="top" class="review-form">
+            <el-form-item label="知识标题">
+              <el-input v-model="admin.knowledgeForm.title" placeholder="录入知识库标题" />
+            </el-form-item>
+            <el-form-item label="关键词">
+              <el-input v-model="admin.knowledgeForm.keywords" placeholder="录入关键词，逗号分隔" />
+            </el-form-item>
+            <el-form-item label="知识内容">
+              <el-input
+                v-model="admin.knowledgeForm.content"
+                type="textarea"
+                :autosize="{ minRows: 3, maxRows: 6 }"
+                placeholder="录入用于 RAG 的知识内容"
+              />
+            </el-form-item>
+          </el-form>
+          <el-table :data="admin.knowledgeDocuments" empty-text="暂无知识库文档">
+            <el-table-column prop="id" label="id" width="90" />
+            <el-table-column prop="title" label="标题" min-width="180" />
+            <el-table-column prop="scenario" label="场景" width="130" />
+            <el-table-column label="启用" width="112">
+              <template #default="{ row }">
+                <el-switch
+                  :model-value="Boolean(row.enabled)"
+                  @change="(value: string | number | boolean) => admin.toggleKnowledgeDocument(row.id, Boolean(value))"
+                />
+              </template>
+            </el-table-column>
+          </el-table>
         </section>
       </div>
 
       <aside class="role-column">
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Prompt</span>
+              <h2>Prompt 模板维护</h2>
+            </div>
+            <el-button
+              data-testid="admin-prompt-flow"
+              type="primary"
+              :loading="admin.loading"
+              @click="admin.runPromptTemplateManagement()"
+            >
+              创建发布
+            </el-button>
+          </div>
+          <el-form label-position="top" class="review-form">
+            <el-form-item label="模板名称">
+              <el-input v-model="admin.promptForm.name" placeholder="录入模板名称" />
+            </el-form-item>
+            <el-form-item label="变量">
+              <el-input v-model="admin.promptForm.variables" placeholder="逗号分隔变量" />
+            </el-form-item>
+            <el-form-item label="安全规则">
+              <el-input v-model="admin.promptForm.safetyRules" placeholder="逗号分隔安全规则" />
+            </el-form-item>
+            <el-form-item label="模板内容">
+              <el-input
+                v-model="admin.promptForm.content"
+                type="textarea"
+                :autosize="{ minRows: 3, maxRows: 5 }"
+                placeholder="录入 Prompt 模板内容"
+              />
+            </el-form-item>
+          </el-form>
+          <el-table :data="admin.promptTemplates" empty-text="暂无 Prompt 模板">
+            <el-table-column prop="id" label="id" width="82" />
+            <el-table-column prop="title" label="模板" min-width="140" />
+            <el-table-column prop="status" label="状态" width="116" />
+            <el-table-column label="操作" width="92">
+              <template #default="{ row }">
+                <el-button size="small" @click="admin.disablePromptTemplate(row.id)">停用</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </section>
+
         <section class="workflow-panel compact-panel">
           <div class="panel-head">
             <div>
@@ -119,10 +250,29 @@ async function logout() {
           </div>
           <dl class="id-list">
             <div><dt>draftId</dt><dd data-testid="admin-schedule-draft-id">{{ admin.scheduleDraftId || '-' }}</dd></div>
+            <div><dt>itemId</dt><dd>{{ admin.scheduleItemId || '-' }}</dd></div>
             <div><dt>status</dt><dd data-testid="admin-schedule-status">{{ admin.scheduleSuggestion?.status || '-' }}</dd></div>
             <div><dt>conflictCount</dt><dd>{{ admin.scheduleConflict?.conflictCount ?? '-' }}</dd></div>
             <div><dt>aiRecordId</dt><dd>{{ admin.scheduleSuggestion?.aiRecordId || '-' }}</dd></div>
           </dl>
+          <el-form label-position="top" class="review-form">
+            <el-row :gutter="10">
+              <el-col :span="12">
+                <el-form-item label="号源数">
+                  <el-input-number v-model="admin.scheduleForm.totalQuota" :min="1" :max="80" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="挂号费">
+                  <el-input-number v-model="admin.scheduleForm.registrationFee" :min="0" :max="500" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="排班理由">
+              <el-input v-model="admin.scheduleForm.aiReason" placeholder="录入管理员确认理由" />
+            </el-form-item>
+            <el-checkbox v-model="admin.scheduleForm.excluded">排除该草稿项</el-checkbox>
+          </el-form>
         </section>
 
         <section class="workflow-panel compact-panel">
