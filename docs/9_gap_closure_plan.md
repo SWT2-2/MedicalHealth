@@ -54,7 +54,7 @@
 | GAP-01 | AI 服务真实 Spring AI 集成证据不足 | P0 | 已完成 | ai-service 使用 Spring AI ChatClient/模型适配/Embedding 或 VectorStore 边界，并通过真实 Gateway 验收 |
 | GAP-02 | 患者端完整页面不足 | P0 | 已完成 | 注册/登录/预问诊/分诊/挂号/候诊/缴费/处方/取药/病历页面可浏览器验收 |
 | GAP-03 | 医生端完整坐诊页面不足 | P0 | 已完成 | 叫号/接诊/初诊/AI 建议/医嘱/结果/处方/病历/病案页面可浏览器验收 |
-| GAP-04 | 医技端与检验/检查完整页面不足 | P0 | 未完成 | 任务接收/执行/AI 初报/影像分析/终报页面可浏览器验收 |
+| GAP-04 | 医技端与检验/检查完整页面不足 | P0 | 已完成 | 任务接收/执行/AI 初报/影像分析/终报页面可浏览器验收 |
 | GAP-05 | 药房端完整页面不足 | P0 | 未完成 | 待发药/配药/发药/退药/药库状态页面可浏览器验收 |
 | GAP-06 | 收费员端完整页面不足 | P0 | 未完成 | 收费/退款/发票/补打/日结页面可浏览器验收 |
 | GAP-07 | 管理端完整页面不足 | P0 | 未完成 | 医生/科室/药品/项目/模板/知识库/权限/AI 排班页面可浏览器验收 |
@@ -147,14 +147,26 @@
 
 ## GAP-04 医技端页面收敛
 
-- [ ] 检查任务列表和详情页面。
-- [ ] 检验任务列表和详情页面。
-- [ ] 接收、采样、开始、完成任务操作。
-- [ ] AI 初步报告生成和复核页面。
-- [ ] 影像 AI 分析展示页面。
-- [ ] 最终结果录入页面。
+- [x] 检查任务列表和详情页面。
+- [x] 检验任务列表和详情页面。
+- [x] 接收、采样、开始、完成任务操作。
+- [x] AI 初步报告生成和复核页面。
+- [x] 影像 AI 分析展示页面。
+- [x] 最终结果录入页面。
 
 验收：浏览器端以真实任务 ID 串联检查或检验任务生命周期，并归档截图。
+
+- completedAt: 2026-06-20 11:56 UTC
+- acceptanceReport: `deliverables/frontend/gap04_medical_tech_browser_acceptance_20260620115619.md`
+- evidence:
+  - `deliverables/frontend/gap02_gap03_playwright_results.json`
+  - `deliverables/frontend/playwright-report/index.html`
+  - `deliverables/frontend/screenshots/gap04_medical_tech.png`
+- verification:
+  - `cd /root/work/frontend && npm test -- --run`
+  - `cd /root/work/frontend && npm run build`
+  - `cd /root/work/frontend && npm run e2e`
+- notes: 新增 `/medical-tech` 医技端专页，浏览器验收串联 `taskId`、`chargeBillId`、`visitCaseId`、`medicalOrderId`、AI 初报 `reportId`、影像分析 `analysisId`、AI `aiRecordId` 和 `finalResultId`。
 
 ## GAP-05 药房端页面收敛
 

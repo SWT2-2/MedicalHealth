@@ -17,7 +17,7 @@
     "grepInvert": null,
     "maxFailures": 0,
     "metadata": {
-      "actualWorkers": 1
+      "actualWorkers": 2
     },
     "preserveOutput": "always",
     "projects": [
@@ -26,7 +26,7 @@
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
-          "actualWorkers": 1
+          "actualWorkers": 2
         },
         "id": "chromium",
         "name": "chromium",
@@ -77,6 +77,48 @@
   },
   "suites": [
     {
+      "title": "medical-tech-gap.spec.ts",
+      "file": "medical-tech-gap.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "GAP-04 medical tech page completes task, AI reports, image analysis, and final result",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 2351,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-06-20T11:56:07.533Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "7080b472be248fcd36cf-0dcd8ac6ecaf29dfc389",
+          "file": "medical-tech-gap.spec.ts",
+          "line": 13,
+          "column": 1
+        }
+      ]
+    },
+    {
       "title": "patient-doctor-gap.spec.ts",
       "file": "patient-doctor-gap.spec.ts",
       "column": 0,
@@ -95,15 +137,15 @@
               "projectName": "chromium",
               "results": [
                 {
-                  "workerIndex": 0,
-                  "parallelIndex": 0,
+                  "workerIndex": 1,
+                  "parallelIndex": 1,
                   "status": "passed",
-                  "duration": 2614,
+                  "duration": 2972,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T11:50:11.982Z",
+                  "startTime": "2026-06-20T11:56:07.549Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -121,9 +163,9 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-06-20T11:50:11.146Z",
-    "duration": 3627.277,
-    "expected": 1,
+    "startTime": "2026-06-20T11:56:06.472Z",
+    "duration": 4220.65,
+    "expected": 2,
     "skipped": 0,
     "unexpected": 0,
     "flaky": 0

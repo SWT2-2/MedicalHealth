@@ -1,0 +1,192 @@
+<script setup lang="ts">
+import { computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  Checked,
+  DataAnalysis,
+  DocumentChecked,
+  Files,
+  Histogram,
+  MagicStick,
+  Picture,
+  Refresh,
+  Select,
+} from '@element-plus/icons-vue'
+import NotificationCenter from '@/components/NotificationCenter.vue'
+import { useAuthStore } from '@/stores/auth'
+import { useMedicalTechStore } from '@/stores/medicalTech'
+
+const auth = useAuthStore()
+const medicalTech = useMedicalTechStore()
+const router = useRouter()
+
+const flowSteps = computed(() => [
+  { label: '任务接收', value: medicalTech.taskId ? `taskId ${medicalTech.taskId}` : '待加载', icon: Select },
+  { label: '采样执行', value: medicalTech.taskStatus, icon: Histogram },
+  { label: 'AI 初报', value: medicalTech.aiReportId ? `reportId ${medicalTech.aiReportId}` : '待生成', icon: MagicStick },
+  { label: '影像分析', value: medicalTech.imageAnalysisId ? `analysisId ${medicalTech.imageAnalysisId}` : '待生成', icon: Picture },
+  { label: '最终报告', value: medicalTech.finalResultId ? `finalResultId ${medicalTech.finalResultId}` : '待确认', icon: Files },
+])
+
+onMounted(() => {
+  if (!medicalTech.tasks.length) {
+    void medicalTech.load('EXAMINATION')
+  }
+})
+
+async function logout() {
+  await auth.logout()
+  await router.push('/login')
+}
+</script>
+
+<template>
+  <main class="role-page medical-tech-page">
+    <header class="role-topbar">
+      <div class="role-title">
+        <span class="role-icon"><el-icon><DataAnalysis /></el-icon></span>
+        <div>
+          <h1>医技端</h1>
+          <p>检查检验任务、采样执行、AI 初报、影像分析、复核与最终结果</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <NotificationCenter />
+        <el-button :icon="Refresh" @click="medicalTech.load(medicalTech.taskType)">刷新任务</el-button>
+        <el-button @click="router.push('/workspace')">工作台</el-button>
+        <el-button @click="logout">退出</el-button>
+      </div>
+    </header>
+
+    <section class="journey-strip" aria-label="医技业务流程">
+      <div v-for="step in flowSteps" :key="step.label" class="journey-step">
+        <el-icon><component :is="step.icon" /></el-icon>
+        <span>{{ step.label }}</span>
+        <strong>{{ step.value }}</strong>
+      </div>
+    </section>
+
+    <section class="role-layout">
+      <div class="role-column">
+        <section class="workflow-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Task Board</span>
+              <h2>检查/检验任务列表</h2>
+            </div>
+            <el-segmented
+              v-model="medicalTech.taskType"
+              :options="[{ label: '检查', value: 'EXAMINATION' }, { label: '检验', value: 'LAB_TEST' }]"
+              @change="(value: string | number) => medicalTech.load(value as 'EXAMINATION' | 'LAB_TEST')"
+            />
+          </div>
+
+          <el-table :data="medicalTech.tasks" v-loading="medicalTech.loading" @row-click="(row) => { medicalTech.selectedTask = row }">
+            <el-table-column prop="id" label="taskId" width="110" />
+            <el-table-column prop="taskNo" label="任务号" min-width="156" />
+            <el-table-column prop="taskType" label="类型" width="116" />
+            <el-table-column prop="itemName" label="项目" min-width="130" />
+            <el-table-column prop="chargeBillId" label="chargeBillId" width="128" />
+            <el-table-column prop="status" label="状态" width="156" />
+          </el-table>
+        </section>
+
+        <section class="workflow-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Execution</span>
+              <h2>接收、采样、开始与完成</h2>
+            </div>
+            <el-button
+              data-testid="medical-tech-lifecycle"
+              type="primary"
+              :loading="medicalTech.loading"
+              @click="medicalTech.runTaskLifecycle()"
+            >
+              执行任务
+            </el-button>
+          </div>
+
+          <el-descriptions :column="2" border>
+            <el-descriptions-item label="taskId"><span data-testid="medical-tech-task-id">{{ medicalTech.taskId || '-' }}</span></el-descriptions-item>
+            <el-descriptions-item label="status"><span data-testid="medical-tech-task-status">{{ medicalTech.taskStatus }}</span></el-descriptions-item>
+            <el-descriptions-item label="visitCaseId">{{ medicalTech.selectedTask?.visitCaseId || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="medicalOrderId">{{ medicalTech.selectedTask?.medicalOrderId || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="patientId">{{ medicalTech.selectedTask?.patientId || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="paymentRecordId">{{ medicalTech.selectedTask?.paymentRecordId || '-' }}</el-descriptions-item>
+          </el-descriptions>
+        </section>
+      </div>
+
+      <aside class="role-column">
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">AI Report</span>
+              <h2>AI 初步报告与复核</h2>
+            </div>
+            <el-button
+              data-testid="medical-tech-ai-review"
+              type="success"
+              :disabled="!medicalTech.taskId"
+              :loading="medicalTech.loading"
+              @click="medicalTech.runAiReview()"
+            >
+              生成并复核
+            </el-button>
+          </div>
+          <dl class="id-list">
+            <div><dt>reportId</dt><dd data-testid="medical-tech-ai-report-id">{{ medicalTech.aiReportId || '-' }}</dd></div>
+            <div><dt>aiRecordId</dt><dd data-testid="medical-tech-ai-record-id">{{ medicalTech.aiReport?.aiRecordId || '-' }}</dd></div>
+            <div><dt>reportStatus</dt><dd>{{ medicalTech.aiReportStatus }}</dd></div>
+            <div><dt>reviewComment</dt><dd>{{ medicalTech.aiReport?.reviewComment || '-' }}</dd></div>
+          </dl>
+        </section>
+
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Image AI</span>
+              <h2>影像 AI 分析</h2>
+            </div>
+            <el-icon><Picture /></el-icon>
+          </div>
+          <div class="status-list">
+            <div><span>analysisId</span><strong data-testid="medical-tech-image-analysis-id">{{ medicalTech.imageAnalysisId || '-' }}</strong></div>
+            <div><span>imageAiRecordId</span><strong>{{ medicalTech.imageAnalysis?.aiRecordId || '-' }}</strong></div>
+            <div><span>riskLevel</span><strong>{{ medicalTech.imageAnalysis?.riskLevel || '-' }}</strong></div>
+            <div><span>reviewStatus</span><strong data-testid="medical-tech-image-status">{{ medicalTech.imageReviewStatus }}</strong></div>
+          </div>
+          <div class="clinical-note">
+            <strong>{{ medicalTech.imageAnalysis?.findingText || '等待影像 AI 分析' }}</strong>
+            <span>{{ medicalTech.imageAnalysis?.overlayJson || '影像叠加框、checksum 和复核状态会在这里展示。' }}</span>
+          </div>
+        </section>
+
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Final Result</span>
+              <h2>最终结果录入</h2>
+            </div>
+            <el-button
+              data-testid="medical-tech-final-result"
+              type="warning"
+              :disabled="!medicalTech.taskId"
+              :loading="medicalTech.loading"
+              @click="medicalTech.runFinalResult()"
+            >
+              确认终报
+            </el-button>
+          </div>
+          <div class="status-list">
+            <div><span>finalResultId</span><strong data-testid="medical-tech-final-result-id">{{ medicalTech.finalResultId || '-' }}</strong></div>
+            <div><span>conclusion</span><strong>{{ medicalTech.finalResult?.conclusion || '-' }}</strong></div>
+            <div><span>taskStatus</span><strong data-testid="medical-tech-final-status">{{ medicalTech.taskStatus }}</strong></div>
+            <div><span>confirmedAt</span><strong>{{ medicalTech.finalResult?.confirmedAt || '-' }}</strong></div>
+          </div>
+        </section>
+      </aside>
+    </section>
+  </main>
+</template>

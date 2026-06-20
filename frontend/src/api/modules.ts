@@ -8,8 +8,12 @@ import type {
   AiReviewResult,
   AiSuggestionDraft,
   ArchiveResult,
+  AiPreliminaryReport,
+  FinalResult,
+  ImageAiAnalysis,
   MedicalOrder,
   MedicalRecordItem,
+  MedicalTechTask,
   PatientRegisterResponse,
   PermissionResponse,
   PatientLoginResponse,
@@ -609,6 +613,200 @@ export const doctorJourneyApi = {
         visitCaseId,
         status: 'ARCHIVED',
         archiveStatus: 'ARCHIVED',
+      }),
+    )
+  },
+}
+
+const medicalTechFallback = {
+  examinationTaskId: '21001',
+  labTaskId: '21002',
+  aiReportId: '22001',
+  imageAnalysisId: '23001',
+  finalResultId: '24001',
+}
+
+function mockMedicalTechTask(taskType: 'EXAMINATION' | 'LAB_TEST', status = 'CREATED'): MedicalTechTask {
+  const isExam = taskType === 'EXAMINATION'
+  return {
+    id: isExam ? medicalTechFallback.examinationTaskId : medicalTechFallback.labTaskId,
+    taskNo: isExam ? 'MT-EXAM-20260620001' : 'MT-LAB-20260620001',
+    taskType,
+    status,
+    medicalOrderId: isExam ? '14001' : '14002',
+    visitCaseId: clinicalFallback.visitCaseId,
+    registrationId: clinicalFallback.registrationId,
+    patientId: clinicalFallback.patientId,
+    chargeBillId: isExam ? clinicalFallback.medicalOrderBillId : '15102',
+    paymentRecordId: isExam ? `PAY-${clinicalFallback.medicalOrderBillId}` : 'PAY-15102',
+    itemId: isExam ? '1' : '2',
+    itemName: isExam ? 'Chest CT' : 'Blood Routine',
+    executionSummary: status === 'COMPLETED' || status === 'FINAL_RESULT_CONFIRMED'
+      ? 'Image captured and ready for AI review'
+      : undefined,
+  }
+}
+
+export const medicalTechJourneyApi = {
+  listByType(taskType: 'EXAMINATION' | 'LAB_TEST') {
+    return request<MedicalTechTask[]>(
+      { url: '/api/medical-tech/tasks', method: 'get', params: { taskType } },
+      () => [mockMedicalTechTask(taskType)],
+    ).then(normalizeList)
+  },
+  listMine() {
+    return request<MedicalTechTask[]>(
+      { url: '/api/medical-tech/tasks/mine', method: 'get' },
+      () => [mockMedicalTechTask('EXAMINATION'), mockMedicalTechTask('LAB_TEST')],
+    ).then(normalizeList)
+  },
+  getTask(taskId: string | number) {
+    return request<MedicalTechTask>(
+      { url: `/api/medical-tech/tasks/${taskId}`, method: 'get' },
+      () => mockMedicalTechTask(String(taskId) === medicalTechFallback.labTaskId ? 'LAB_TEST' : 'EXAMINATION'),
+    )
+  },
+  collectSample(taskId: string | number) {
+    return request<MedicalTechTask>(
+      { url: `/api/medical-tech/tasks/${taskId}/sample-collect`, method: 'post' },
+      () => ({ ...mockMedicalTechTask('LAB_TEST'), id: taskId, status: 'SAMPLE_COLLECTED', sampleCollectedAt: new Date().toISOString() }),
+    )
+  },
+  accept(taskId: string | number) {
+    return request<MedicalTechTask>(
+      { url: `/api/medical-tech/tasks/${taskId}/accept`, method: 'post' },
+      () => ({ ...mockMedicalTechTask('EXAMINATION'), id: taskId, status: 'ACCEPTED', acceptedAt: new Date().toISOString() }),
+    )
+  },
+  start(taskId: string | number) {
+    return request<MedicalTechTask>(
+      { url: `/api/medical-tech/tasks/${taskId}/start`, method: 'post' },
+      () => ({ ...mockMedicalTechTask('EXAMINATION'), id: taskId, status: 'IN_PROGRESS', startedAt: new Date().toISOString() }),
+    )
+  },
+  complete(taskId: string | number, executionSummary: string) {
+    return request<MedicalTechTask>(
+      { url: `/api/medical-tech/tasks/${taskId}/complete`, method: 'post', data: { executionSummary } },
+      () => ({ ...mockMedicalTechTask('EXAMINATION'), id: taskId, status: 'COMPLETED', executionSummary, completedAt: new Date().toISOString() }),
+    )
+  },
+  createAiReport(taskId: string | number, reportContent: string) {
+    return request<AiPreliminaryReport>(
+      { url: `/api/medical-tech/tasks/${taskId}/ai-preliminary-reports`, method: 'post', data: { reportContent, source: 'frontend' } },
+      () => ({
+        id: medicalTechFallback.aiReportId,
+        taskId,
+        reportContent,
+        source: 'frontend',
+        status: 'READY_FOR_REVIEW',
+        aiRecordId: 'AI-MT-REPORT-001',
+        aiScenario: 'MEDICAL_TECH_REPORT',
+      }),
+    )
+  },
+  generateAiReport(taskId: string | number) {
+    return request<AiPreliminaryReport>(
+      {
+        url: `/api/medical-tech/tasks/${taskId}/ai-preliminary-reports/generate`,
+        method: 'post',
+        data: { forceDegraded: true, extraInput: { imageId: `img-${taskId}`, source: 'frontend' } },
+      },
+      () => ({
+        id: medicalTechFallback.aiReportId,
+        taskId,
+        reportContent: 'AI preliminary report: no obvious acute abnormality.',
+        source: 'SPRING_AI',
+        status: 'READY_FOR_REVIEW',
+        aiRecordId: 'AI-MT-REPORT-001',
+        aiRecordNo: 'AI-REPORT-20260620001',
+        aiScenario: 'MEDICAL_TECH_REPORT',
+        structuredResultJson: '{"riskLevel":"LOW"}',
+      }),
+    )
+  },
+  reviewAiReport(reportId: string | number) {
+    return request<AiPreliminaryReport>(
+      {
+        url: `/api/medical-tech/ai-preliminary-reports/${reportId}/review`,
+        method: 'post',
+        data: { action: 'ADOPT', approved: true, reviewComment: 'AI report adopted after medical tech review' },
+      },
+      () => ({
+        id: reportId,
+        taskId: medicalTechFallback.examinationTaskId,
+        reportContent: 'AI preliminary report adopted.',
+        status: 'ADOPTED',
+        aiRecordId: 'AI-MT-REPORT-001',
+        reviewComment: 'AI report adopted after medical tech review',
+      }),
+    )
+  },
+  requestImageAnalysis(taskId: string | number) {
+    return request<ImageAiAnalysis>(
+      {
+        url: `/api/medical-tech/tasks/${taskId}/image-analysis`,
+        method: 'post',
+        data: { forceDegraded: true, extraInput: { imageId: `img-${taskId}`, imageWidth: 1024, imageHeight: 768 } },
+      },
+      () => ({
+        id: medicalTechFallback.imageAnalysisId,
+        taskId,
+        imageId: `img-${taskId}`,
+        findingText: 'No obvious acute lesion detected.',
+        riskLevel: 'LOW',
+        confidence: '0.92',
+        overlayJson: '{"checksum":"frontend","boxes":[{"x":120,"y":96,"w":240,"h":180}]}',
+        source: 'SPRING_AI',
+        reviewStatus: 'READY_FOR_REVIEW',
+        aiRecordId: 'AI-IMAGE-001',
+        aiRecordNo: 'AI-IMAGE-20260620001',
+      }),
+    )
+  },
+  reviewImageAnalysis(analysisId: string | number) {
+    return request<ImageAiAnalysis>(
+      {
+        url: `/api/medical-tech/image-analysis/${analysisId}/review`,
+        method: 'post',
+        data: {
+          action: 'MODIFY',
+          modifiedFindingText: 'Medical tech reviewed finding: no obvious acute lesion',
+          modifiedOverlayJson: '{"checksum":"frontend-reviewed","boxes":[{"x":120,"y":96,"w":240,"h":180}]}',
+          reviewComment: 'Overlay checked and accepted',
+          version: 0,
+        },
+      },
+      () => ({
+        id: analysisId,
+        taskId: medicalTechFallback.examinationTaskId,
+        imageId: `img-${medicalTechFallback.examinationTaskId}`,
+        findingText: 'Medical tech reviewed finding: no obvious acute lesion',
+        riskLevel: 'LOW',
+        confidence: '0.92',
+        overlayJson: '{"checksum":"frontend-reviewed","boxes":[{"x":120,"y":96,"w":240,"h":180}]}',
+        reviewStatus: 'MODIFIED_ADOPTED',
+        aiRecordId: 'AI-IMAGE-001',
+        reviewComment: 'Overlay checked and accepted',
+      }),
+    )
+  },
+  confirmFinalResult(taskId: string | number) {
+    return request<FinalResult>(
+      {
+        url: `/api/medical-tech/tasks/${taskId}/final-result`,
+        method: 'post',
+        data: {
+          resultContent: 'Chest CT: no obvious acute lesion. AI preliminary report and image overlay reviewed.',
+          conclusion: 'No obvious acute abnormality',
+        },
+      },
+      () => ({
+        id: medicalTechFallback.finalResultId,
+        taskId,
+        resultContent: 'Chest CT: no obvious acute lesion. AI preliminary report and image overlay reviewed.',
+        conclusion: 'No obvious acute abnormality',
+        confirmedByStaffId: '301',
+        confirmedAt: new Date().toISOString(),
       }),
     )
   },

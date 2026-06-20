@@ -989,6 +989,12 @@ textarea {
   --accent-soft: #e7f0f6;
 }
 
+.medical-tech-page {
+  --accent: #5d6f2c;
+  --accent-strong: #46551f;
+  --accent-soft: #eef3df;
+}
+
 @media (max-width: 1180px) {
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

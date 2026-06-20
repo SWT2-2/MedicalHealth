@@ -290,3 +290,61 @@ export interface ArchiveResult {
   status?: string
   archiveStatus?: string
 }
+
+export interface MedicalTechTask {
+  id: string | number
+  taskNo?: string
+  taskType?: 'EXAMINATION' | 'LAB_TEST' | string
+  status?: string
+  medicalOrderId?: string | number
+  visitCaseId?: string | number
+  registrationId?: string | number
+  patientId?: string | number
+  chargeBillId?: string | number
+  paymentRecordId?: string | number
+  itemId?: string | number
+  itemName?: string
+  sampleCollectedAt?: string
+  acceptedAt?: string
+  startedAt?: string
+  completedAt?: string
+  executionSummary?: string
+}
+
+export interface AiPreliminaryReport {
+  id: string | number
+  taskId?: string | number
+  reportContent?: string
+  source?: string
+  aiRecordId?: string | number
+  aiRecordNo?: string
+  aiScenario?: string
+  structuredResultJson?: string
+  status?: string
+  reviewComment?: string
+}
+
+export interface ImageAiAnalysis {
+  id: string | number
+  taskId?: string | number
+  imageId?: string
+  findingText?: string
+  riskLevel?: string
+  confidence?: string
+  overlayJson?: string
+  source?: string
+  reviewStatus?: string
+  aiRecordId?: string | number
+  aiRecordNo?: string
+  structuredResultJson?: string
+  reviewComment?: string
+}
+
+export interface FinalResult {
+  id: string | number
+  taskId?: string | number
+  resultContent?: string
+  conclusion?: string
+  confirmedByStaffId?: string | number
+  confirmedAt?: string
+}
