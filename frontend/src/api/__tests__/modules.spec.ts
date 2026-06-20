@@ -59,4 +59,28 @@ describe('patient journey api routes', () => {
       expect.any(Function),
     )
   })
+
+  it('queries cashier settlement records with date range filters', async () => {
+    requestMock.mockResolvedValueOnce([])
+    const { billingJourneyApi } = await import('../modules')
+
+    await billingJourneyApi.listSettlements({
+      dateFrom: '2026-06-17',
+      dateTo: '2026-06-18',
+      status: 'CONFIRMED',
+    })
+
+    expect(requestMock).toHaveBeenCalledWith(
+      {
+        url: '/api/billing/settlements',
+        method: 'get',
+        params: {
+          dateFrom: '2026-06-17',
+          dateTo: '2026-06-18',
+          status: 'CONFIRMED',
+        },
+      },
+      expect.any(Function),
+    )
+  })
 })

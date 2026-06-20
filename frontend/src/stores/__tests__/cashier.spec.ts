@@ -62,6 +62,14 @@ vi.mock('@/api/modules', () => ({
       refundCount: 1,
       invoiceCount: 1,
     })),
+    listSettlements: vi.fn(async () => [{
+      id: 'st1',
+      settlementDate: '2026-06-20',
+      status: 'CONFIRMED',
+      totalPaidAmount: 128,
+      refundCount: 1,
+      exportCount: 1,
+    }]),
   },
 }))
 
@@ -81,9 +89,14 @@ describe('cashier store settlement query flow', () => {
     expect(billingJourneyApi.confirmSettlement).toHaveBeenCalledWith('st1')
     expect(billingJourneyApi.exportSettlement).toHaveBeenCalledWith('st1')
     expect(billingJourneyApi.getSettlement).toHaveBeenCalledWith('st1')
+    expect(billingJourneyApi.listSettlements).toHaveBeenCalledWith(expect.objectContaining({
+      dateFrom: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      dateTo: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    }))
     expect(store.settlement?.exportFormat).toBe('CSV')
     expect(store.settlementDetail?.status).toBe('CONFIRMED')
     expect(store.settlementDetail?.totalPaidAmount).toBe(128)
+    expect(store.settlements).toHaveLength(1)
     expect(store.lastAction).toBe('settlement')
   })
 

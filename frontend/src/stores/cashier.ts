@@ -18,6 +18,7 @@ interface CashierState {
   invoices: InvoiceRecord[]
   settlement?: SettlementRecord
   settlementDetail?: SettlementRecord
+  settlements: SettlementRecord[]
   offlineRegistrationForm: {
     patientId: string
     doctorProfileId: string
@@ -33,6 +34,7 @@ export const useCashierStore = defineStore('cashier', {
     schedules: [],
     refunds: [],
     invoices: [],
+    settlements: [],
     offlineRegistrationForm: {
       patientId: '700001',
       doctorProfileId: '1',
@@ -153,6 +155,10 @@ export const useCashierStore = defineStore('cashier', {
         this.settlement = await billingJourneyApi.confirmSettlement(this.settlement.id)
         this.settlement = await billingJourneyApi.exportSettlement(this.settlement.id)
         this.settlementDetail = await billingJourneyApi.getSettlement(this.settlement.id)
+        this.settlements = await billingJourneyApi.listSettlements({
+          dateFrom: today,
+          dateTo: today,
+        })
         this.lastAction = 'settlement'
       } finally {
         this.loading = false

@@ -491,6 +491,17 @@ public class BillingApplicationService {
         return getSettlement(settlementId);
     }
 
+    @Transactional(readOnly = true)
+    public List<SettlementResponse> listSettlementsForOperator(CurrentUserInfo currentUser, LocalDate dateFrom,
+            LocalDate dateTo, SettlementStatus status) {
+        requireBillingOperator(currentUser);
+        if (dateFrom != null && dateTo != null && dateFrom.isAfter(dateTo)) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "dateFrom must be before or equal dateTo");
+        }
+        return settlementRecordRepository.search(dateFrom, dateTo, status).stream()
+                .map(this::toSettlementResponse).toList();
+    }
+
     private CreateChargeBillResult createNewChargeBill(CreateChargeBillRequest request,
             BillingBusinessType businessType, String sourceService) {
         ChargeBill bill = new ChargeBill();

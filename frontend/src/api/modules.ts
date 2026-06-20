@@ -1643,6 +1643,12 @@ export const billingJourneyApi = {
       () => ({ ...mockSettlement('CONFIRMED', 1), id: settlementId }),
     )
   },
+  listSettlements(params: { dateFrom?: string, dateTo?: string, status?: string } = {}) {
+    return request<SettlementRecord[]>(
+      { url: '/api/billing/settlements', method: 'get', params },
+      () => [{ ...mockSettlement('CONFIRMED', 1), ...params }],
+    ).then(normalizeList)
+  },
   confirmSettlementAdjustment(settlementId: string | number) {
     return request<SettlementRecord>(
       {

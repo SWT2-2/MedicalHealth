@@ -1,6 +1,7 @@
 package com.neusoft.cloudclinic.billing.controller;
 
 import com.neusoft.cloudclinic.billing.application.BillingApplicationService;
+import com.neusoft.cloudclinic.billing.domain.SettlementStatus;
 import com.neusoft.cloudclinic.billing.dto.ApplyRefundRequest;
 import com.neusoft.cloudclinic.billing.dto.ApproveRefundRequest;
 import com.neusoft.cloudclinic.billing.dto.ChargeBillResponse;
@@ -20,14 +21,17 @@ import com.neusoft.cloudclinic.common.api.Result;
 import com.neusoft.cloudclinic.common.security.CurrentUser;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -119,6 +123,15 @@ public class BillingController {
     public Result<SettlementResponse> getSettlement(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long settlementId) {
         return Result.success(billingApplicationService.getSettlementForOperator(currentUser, settlementId));
+    }
+
+    @GetMapping("/settlements")
+    public Result<List<SettlementResponse>> listSettlements(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo,
+            @RequestParam(required = false) SettlementStatus status) {
+        return Result.success(billingApplicationService.listSettlementsForOperator(currentUser, dateFrom, dateTo,
+                status));
     }
 
     @PostMapping("/settlements/{settlementId}/confirm")

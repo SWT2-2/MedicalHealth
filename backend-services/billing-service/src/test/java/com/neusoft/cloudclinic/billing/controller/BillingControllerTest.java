@@ -398,6 +398,26 @@ class BillingControllerTest {
     }
 
     @Test
+    void listSettlementsBindsCurrentOperatorAndQueryParams() throws Exception {
+        LocalDate date = LocalDate.of(2026, 6, 17);
+        when(billingApplicationService.listSettlementsForOperator(CurrentUserResolverConfig.CASHIER_USER,
+                date, date, SettlementStatus.CONFIRMED))
+                .thenReturn(List.of(settlement(401L, date, SettlementStatus.CONFIRMED, "1001")));
+
+        mockMvc.perform(get("/api/billing/settlements")
+                        .header("Authorization", CurrentUserResolverConfig.CASHIER_TOKEN)
+                        .param("dateFrom", "2026-06-17")
+                        .param("dateTo", "2026-06-17")
+                        .param("status", "CONFIRMED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(401))
+                .andExpect(jsonPath("$.data[0].status").value("CONFIRMED"));
+
+        verify(billingApplicationService).listSettlementsForOperator(CurrentUserResolverConfig.CASHIER_USER,
+                date, date, SettlementStatus.CONFIRMED);
+    }
+
+    @Test
     void confirmSettlementBindsCurrentOperatorSettlementIdAndBody() throws Exception {
         LocalDate date = LocalDate.of(2026, 6, 17);
         when(billingApplicationService.confirmSettlementForOperator(eq(CurrentUserResolverConfig.CASHIER_USER),

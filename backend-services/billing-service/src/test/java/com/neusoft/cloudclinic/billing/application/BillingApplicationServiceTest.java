@@ -1110,6 +1110,39 @@ class BillingApplicationServiceTest {
     }
 
     @Test
+    void listSettlementsForOperatorSearchesByDateRangeAndStatus() {
+        LocalDate date = LocalDate.of(2026, 6, 17);
+        SettlementRecord settlement = settlement(401L, date, SettlementStatus.CONFIRMED);
+        when(settlementRecordRepository.search(date, date, SettlementStatus.CONFIRMED))
+                .thenReturn(List.of(settlement));
+
+        var response = service.listSettlementsForOperator(billingOperator("CASHIER", 1001L),
+                date, date, SettlementStatus.CONFIRMED);
+
+        assertThat(response).hasSize(1);
+        assertThat(response.get(0).id()).isEqualTo(401L);
+        assertThat(response.get(0).status()).isEqualTo(SettlementStatus.CONFIRMED);
+        verify(settlementRecordRepository).search(date, date, SettlementStatus.CONFIRMED);
+    }
+
+    @Test
+    void listSettlementsForOperatorRejectsUnauthorizedAndInvalidDateRangeBeforeRepositoryLookup() {
+        LocalDate dateFrom = LocalDate.of(2026, 6, 18);
+        LocalDate dateTo = LocalDate.of(2026, 6, 17);
+
+        assertThatThrownBy(() -> service.listSettlementsForOperator(userWithRole("PATIENT", 1001L),
+                dateTo, dateTo, null))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+        assertThatThrownBy(() -> service.listSettlementsForOperator(billingOperator("CASHIER", 1001L),
+                dateFrom, dateTo, null))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+
+        verify(settlementRecordRepository, never()).search(any(), any(), any());
+    }
+
+    @Test
     void confirmSettlementForOperatorUsesCurrentAccountIdAndIgnoresRequestOperatorId() {
         LocalDate date = LocalDate.of(2026, 6, 17);
         SettlementRecord settlement = settlement(401L, date, SettlementStatus.GENERATED);

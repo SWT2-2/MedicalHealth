@@ -197,6 +197,19 @@ async function logout() {
             <div><span>exportFormat</span><strong data-testid="cashier-settlement-export-format">{{ cashier.settlement?.exportFormat || '-' }}</strong></div>
             <div><span>exportCount</span><strong>{{ cashier.settlement?.exportCount ?? '-' }}</strong></div>
           </div>
+          <el-table
+            :data="cashier.settlements"
+            data-testid="cashier-settlement-list"
+            size="small"
+            empty-text="暂无日结记录"
+          >
+            <el-table-column prop="id" label="settlementId" width="120" />
+            <el-table-column prop="settlementDate" label="日期" width="120" />
+            <el-table-column prop="status" label="状态" width="118" />
+            <el-table-column prop="totalPaidAmount" label="实收" width="100" />
+            <el-table-column prop="refundCount" label="退款数" width="100" />
+            <el-table-column prop="exportCount" label="导出数" width="100" />
+          </el-table>
         </section>
       </aside>
     </section>
