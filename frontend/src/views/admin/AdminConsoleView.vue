@@ -81,6 +81,8 @@ async function logout() {
             <el-descriptions-item label="staffStatus">{{ admin.staff?.status || '-' }}</el-descriptions-item>
             <el-descriptions-item label="medicines">{{ admin.catalogCounts.medicines }}</el-descriptions-item>
             <el-descriptions-item label="medicalItems">{{ admin.catalogCounts.medicalItems }}</el-descriptions-item>
+            <el-descriptions-item label="medicineId">{{ admin.medicine?.id || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="medicalItemId">{{ admin.medicalItem?.id || '-' }}</el-descriptions-item>
           </el-descriptions>
           <el-form label-position="top" class="review-form">
             <el-row :gutter="12">
@@ -104,6 +106,30 @@ async function logout() {
                   <el-input v-model="admin.catalogForm.doctorSpecialty" placeholder="录入医生专长" />
                 </el-form-item>
               </el-col>
+              <el-col :span="12">
+                <el-form-item label="药品通用名">
+                  <el-input v-model="admin.catalogForm.medicineName" placeholder="录入药品通用名" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="药品商品名">
+                  <el-input v-model="admin.catalogForm.medicineTradeName" placeholder="录入药品商品名" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="项目名称">
+                  <el-input v-model="admin.catalogForm.medicalItemName" placeholder="录入检查、检验或处置项目" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="项目类型">
+                  <el-select v-model="admin.catalogForm.medicalItemType">
+                    <el-option label="检查" value="EXAMINATION" />
+                    <el-option label="检验" value="LAB_TEST" />
+                    <el-option label="处置" value="TREATMENT" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
             </el-row>
           </el-form>
           <el-tabs class="admin-tabs">
@@ -117,16 +143,36 @@ async function logout() {
             <el-tab-pane label="药品">
               <el-table :data="admin.medicines" empty-text="暂无药品数据">
                 <el-table-column prop="id" label="id" width="90" />
-                <el-table-column prop="drugName" label="药品" min-width="160" />
+                <el-table-column label="药品" min-width="180">
+                  <template #default="{ row }">
+                    {{ row.genericName || row.drugName || row.tradeName || '-' }}
+                  </template>
+                </el-table-column>
+                <el-table-column prop="medicineCode" label="编码" min-width="130" />
                 <el-table-column prop="status" label="状态" width="110" />
+                <el-table-column label="操作" width="86">
+                  <template #default="{ row }">
+                    <el-button size="small" @click="admin.disableMedicine(row.id)">停用</el-button>
+                  </template>
+                </el-table-column>
               </el-table>
             </el-tab-pane>
             <el-tab-pane label="检查/检验/处置">
               <el-table :data="admin.medicalItems" empty-text="暂无项目数据">
                 <el-table-column prop="id" label="id" width="90" />
-                <el-table-column prop="itemName" label="项目" min-width="160" />
+                <el-table-column label="项目" min-width="180">
+                  <template #default="{ row }">
+                    {{ row.name || row.itemName || '-' }}
+                  </template>
+                </el-table-column>
+                <el-table-column prop="itemCode" label="编码" min-width="130" />
                 <el-table-column prop="itemType" label="类型" width="130" />
                 <el-table-column prop="status" label="状态" width="110" />
+                <el-table-column label="操作" width="86">
+                  <template #default="{ row }">
+                    <el-button size="small" @click="admin.disableMedicalItem(row.id)">停用</el-button>
+                  </template>
+                </el-table-column>
               </el-table>
             </el-tab-pane>
             <el-tab-pane label="处方模板">

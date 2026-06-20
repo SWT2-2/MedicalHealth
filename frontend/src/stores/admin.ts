@@ -10,6 +10,8 @@ interface AdminState {
   department?: Record<string, unknown>
   staff?: Record<string, unknown>
   doctor?: Record<string, unknown>
+  medicine?: Record<string, unknown>
+  medicalItem?: Record<string, unknown>
   departments: Record<string, unknown>[]
   staffList: Record<string, unknown>[]
   medicines: Record<string, unknown>[]
@@ -31,6 +33,10 @@ interface AdminState {
     staffName: string
     doctorName: string
     doctorSpecialty: string
+    medicineName: string
+    medicineTradeName: string
+    medicalItemName: string
+    medicalItemType: string
   }
   knowledgeForm: {
     title: string
@@ -79,6 +85,14 @@ function records(value: unknown): unknown[] {
   return []
 }
 
+function upsertRecord(list: Record<string, unknown>[], record: Record<string, unknown>) {
+  const index = list.findIndex((item) => item.id === record.id)
+  if (index < 0) {
+    return [record, ...list]
+  }
+  return list.map((item) => item.id === record.id ? { ...item, ...record } : item)
+}
+
 export const useAdminStore = defineStore('admin', {
   state: (): AdminState => ({
     loading: false,
@@ -99,6 +113,10 @@ export const useAdminStore = defineStore('admin', {
       staffName: '管理端护士',
       doctorName: '管理端医生',
       doctorSpecialty: '呼吸系统常见病',
+      medicineName: '管理端布洛芬片',
+      medicineTradeName: '智慧退热片',
+      medicalItemName: '管理端胸部 CT',
+      medicalItemType: 'EXAMINATION',
     },
     knowledgeForm: {
       title: '呼吸道症状分诊知识',
@@ -243,6 +261,28 @@ export const useAdminStore = defineStore('admin', {
         this.medicines = records(medicines) as Record<string, unknown>[]
         this.medicalItems = records(medicalItems) as Record<string, unknown>[]
         this.prescriptionTemplates = records(templates) as Record<string, unknown>[]
+        this.medicine = await adminJourneyApi.createMedicine({
+          genericName: this.catalogForm.medicineName,
+          tradeName: this.catalogForm.medicineTradeName,
+        })
+        this.medicine = await adminJourneyApi.updateMedicine(this.medicine.id as string | number, {
+          genericName: this.catalogForm.medicineName,
+          tradeName: this.catalogForm.medicineTradeName,
+        })
+        this.medicines = upsertRecord(this.medicines, this.medicine)
+        this.medicalItem = await adminJourneyApi.createMedicalItem({
+          name: this.catalogForm.medicalItemName,
+          itemType: this.catalogForm.medicalItemType,
+          departmentId: this.department.id as string | number,
+          departmentName: this.department.name as string,
+        })
+        this.medicalItem = await adminJourneyApi.updateMedicalItem(this.medicalItem.id as string | number, {
+          name: this.catalogForm.medicalItemName,
+          itemType: this.catalogForm.medicalItemType,
+          departmentId: this.department.id as string | number,
+          departmentName: this.department.name as string,
+        })
+        this.medicalItems = upsertRecord(this.medicalItems, this.medicalItem)
         const createdTemplate = await adminJourneyApi.createPrescriptionTemplate({
           scope: 'PUBLIC',
           departmentId: this.department.id as string | number,
@@ -255,6 +295,32 @@ export const useAdminStore = defineStore('admin', {
           templates: this.prescriptionTemplates.length,
         }
         this.lastAction = 'catalog'
+      } finally {
+        this.loading = false
+      }
+    },
+    async disableMedicine(medicineId: string | number) {
+      this.loading = true
+      try {
+        const updated = await adminJourneyApi.disableMedicine(medicineId)
+        this.medicines = upsertRecord(this.medicines, updated)
+        if (this.medicine?.id === medicineId) {
+          this.medicine = { ...this.medicine, ...updated }
+        }
+        this.lastAction = 'catalog-medicine-disable'
+      } finally {
+        this.loading = false
+      }
+    },
+    async disableMedicalItem(itemId: string | number) {
+      this.loading = true
+      try {
+        const updated = await adminJourneyApi.disableMedicalItem(itemId)
+        this.medicalItems = upsertRecord(this.medicalItems, updated)
+        if (this.medicalItem?.id === itemId) {
+          this.medicalItem = { ...this.medicalItem, ...updated }
+        }
+        this.lastAction = 'catalog-medical-item-disable'
       } finally {
         this.loading = false
       }

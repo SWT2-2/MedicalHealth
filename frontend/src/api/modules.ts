@@ -1767,10 +1767,112 @@ export const adminJourneyApi = {
   },
   listCatalogItems() {
     return Promise.all([
-      request<Record<string, unknown>>({ url: '/api/catalog/medicines', method: 'get' }, () => pageRecords([{ id: 2, drugName: 'Ibuprofen Tablet', status: 'ENABLED' }])),
-      request<Record<string, unknown>>({ url: '/api/catalog/medical-items', method: 'get' }, () => pageRecords([{ id: 1, itemName: 'Chest CT', itemType: 'EXAMINATION', status: 'ENABLED' }])),
+      request<Record<string, unknown>>({ url: '/api/catalog/medicines', method: 'get' }, () => pageRecords([{ id: 2, medicineCode: 'MED-IBU', genericName: 'Ibuprofen Tablet', tradeName: 'Ibuprofen', status: 'ENABLED' }])),
+      request<Record<string, unknown>>({ url: '/api/catalog/medical-items', method: 'get' }, () => pageRecords([{ id: 1, itemCode: 'EXAM-CT', name: 'Chest CT', itemType: 'EXAMINATION', status: 'ENABLED' }])),
       request<Record<string, unknown>>({ url: '/api/catalog/prescription-templates', method: 'get' }, () => pageRecords([{ id: 1, templateName: 'URI Template', status: 'ENABLED' }])),
     ])
+  },
+  createMedicine(payload?: { genericName?: string; tradeName?: string; specification?: string; price?: number }) {
+    const medicineCode = `AMED${Date.now()}`
+    const genericName = payload?.genericName?.trim() || `Admin Medicine ${medicineCode}`
+    return request<Record<string, unknown>>(
+      {
+        url: '/api/catalog/medicines',
+        method: 'post',
+        data: {
+          medicineCode,
+          genericName,
+          tradeName: payload?.tradeName?.trim() || genericName,
+          specification: payload?.specification?.trim() || '0.2g*12',
+          dosageForm: 'TABLET',
+          unit: '盒',
+          price: payload?.price ?? 18,
+          stockUnit: '盒',
+          status: 'ENABLED',
+        },
+      },
+      () => ({ id: 62002, medicineCode, genericName, tradeName: payload?.tradeName?.trim() || genericName, status: 'ENABLED' }),
+    )
+  },
+  updateMedicine(medicineId: string | number, payload?: { genericName?: string; tradeName?: string; specification?: string; price?: number }) {
+    const medicineCode = `AMED${medicineId}`
+    const genericName = payload?.genericName?.trim() || `Admin Medicine Updated ${medicineId}`
+    return request<Record<string, unknown>>(
+      {
+        url: `/api/catalog/medicines/${medicineId}`,
+        method: 'put',
+        data: {
+          medicineCode,
+          genericName,
+          tradeName: payload?.tradeName?.trim() || genericName,
+          specification: payload?.specification?.trim() || '0.2g*12',
+          dosageForm: 'TABLET',
+          unit: '盒',
+          price: payload?.price ?? 19,
+          stockUnit: '盒',
+          status: 'ENABLED',
+        },
+      },
+      () => ({ id: medicineId, medicineCode, genericName, tradeName: payload?.tradeName?.trim() || genericName, status: 'ENABLED' }),
+    )
+  },
+  disableMedicine(medicineId: string | number) {
+    return request<Record<string, unknown>>(
+      { url: `/api/catalog/medicines/${medicineId}/disable`, method: 'post' },
+      () => ({ id: medicineId, status: 'DISABLED' }),
+    )
+  },
+  createMedicalItem(payload?: { name?: string; itemType?: string; price?: number; departmentId?: string | number; departmentName?: string }) {
+    const itemCode = `AITM${Date.now()}`
+    const name = payload?.name?.trim() || `Admin Medical Item ${itemCode}`
+    return request<Record<string, unknown>>(
+      {
+        url: '/api/catalog/medical-items',
+        method: 'post',
+        data: {
+          itemCode,
+          name,
+          itemType: payload?.itemType ?? 'EXAMINATION',
+          price: payload?.price ?? 45,
+          executionDepartmentId: payload?.departmentId,
+          executionDepartmentName: payload?.departmentName ?? '管理端执行科室',
+          sampleRequirement: '按项目要求采样或检查',
+          bodyPart: '胸部',
+          treatmentInstruction: '由对应岗位复核执行',
+          status: 'ENABLED',
+        },
+      },
+      () => ({ id: 62003, itemCode, name, itemType: payload?.itemType ?? 'EXAMINATION', status: 'ENABLED' }),
+    )
+  },
+  updateMedicalItem(itemId: string | number, payload?: { name?: string; itemType?: string; price?: number; departmentId?: string | number; departmentName?: string }) {
+    const itemCode = `AITM${itemId}`
+    const name = payload?.name?.trim() || `Admin Medical Item Updated ${itemId}`
+    return request<Record<string, unknown>>(
+      {
+        url: `/api/catalog/medical-items/${itemId}`,
+        method: 'put',
+        data: {
+          itemCode,
+          name,
+          itemType: payload?.itemType ?? 'EXAMINATION',
+          price: payload?.price ?? 48,
+          executionDepartmentId: payload?.departmentId,
+          executionDepartmentName: payload?.departmentName ?? '管理端执行科室',
+          sampleRequirement: '按项目要求采样或检查',
+          bodyPart: '胸部',
+          treatmentInstruction: '由对应岗位复核执行',
+          status: 'ENABLED',
+        },
+      },
+      () => ({ id: itemId, itemCode, name, itemType: payload?.itemType ?? 'EXAMINATION', status: 'ENABLED' }),
+    )
+  },
+  disableMedicalItem(itemId: string | number) {
+    return request<Record<string, unknown>>(
+      { url: `/api/catalog/medical-items/${itemId}/disable`, method: 'post' },
+      () => ({ id: itemId, status: 'DISABLED' }),
+    )
   },
   createPrescriptionTemplate(payload?: { scope?: string; doctorProfileId?: string | number; departmentId?: string | number; name?: string }) {
     const code = `ATPL${Date.now()}`
