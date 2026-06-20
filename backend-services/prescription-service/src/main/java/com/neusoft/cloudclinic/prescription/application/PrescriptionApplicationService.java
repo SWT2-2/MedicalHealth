@@ -110,8 +110,10 @@ public class PrescriptionApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public PrescriptionResponse getPrescription(Long prescriptionId) {
-        return toResponse(requirePrescription(prescriptionId), items(prescriptionId));
+    public PrescriptionResponse getPrescription(CurrentUserInfo currentUser, Long prescriptionId) {
+        Prescription prescription = requirePrescription(prescriptionId);
+        requirePrescriptionReadAccess(currentUser, prescription);
+        return toResponse(prescription, items(prescriptionId));
     }
 
     @Transactional(readOnly = true)
@@ -540,6 +542,24 @@ public class PrescriptionApplicationService {
             return;
         }
         throw new BusinessException(ErrorCode.FORBIDDEN, "doctors can only review and confirm their own prescriptions");
+    }
+
+    private void requirePrescriptionReadAccess(CurrentUserInfo currentUser, Prescription prescription) {
+        if (currentUser == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if ("ADMIN".equals(currentUser.getActiveRole())) {
+            return;
+        }
+        if ("PATIENT".equals(currentUser.getActiveRole()) && currentUser.getPatientId() != null
+                && currentUser.getPatientId().equals(prescription.getPatientId())) {
+            return;
+        }
+        if ("DOCTOR".equals(currentUser.getActiveRole()) && currentUser.getStaffId() != null
+                && currentUser.getStaffId().equals(prescription.getDoctorStaffId())) {
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "prescription can only be read by the patient or doctor");
     }
 
     private String idempotencyPrincipal(CurrentUserInfo currentUser) {

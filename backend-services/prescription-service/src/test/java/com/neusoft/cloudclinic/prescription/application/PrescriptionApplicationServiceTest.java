@@ -111,6 +111,33 @@ class PrescriptionApplicationServiceTest {
     }
 
     @Test
+    void getPrescriptionAllowsPatientOrOwningDoctor() {
+        Prescription prescription = prescription(101L, 1L, PrescriptionStatus.CONFIRMED);
+        when(prescriptionRepository.findById(101L)).thenReturn(Optional.of(prescription));
+        when(itemRepository.findByPrescriptionIdOrderByIdAsc(101L)).thenReturn(List.of(item(1L, 101L)));
+        when(paymentReadModelRepository.findByPrescriptionId(101L)).thenReturn(Optional.empty());
+
+        var patientView = service.getPrescription(patientUser(), 101L);
+        var doctorView = service.getPrescription(doctorUser(), 101L);
+
+        assertThat(patientView.id()).isEqualTo(101L);
+        assertThat(doctorView.id()).isEqualTo(101L);
+    }
+
+    @Test
+    void getPrescriptionRejectsUnrelatedPatientOrDoctor() {
+        Prescription prescription = prescription(101L, 1L, PrescriptionStatus.CONFIRMED);
+        when(prescriptionRepository.findById(101L)).thenReturn(Optional.of(prescription));
+
+        assertThatThrownBy(() -> service.getPrescription(otherPatientUser(), 101L))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.getPrescription(otherDoctorUser(), 101L))
+                .isInstanceOf(BusinessException.class);
+
+        verify(itemRepository, never()).findByPrescriptionIdOrderByIdAsc(any());
+    }
+
+    @Test
     void createOrUpdateAiReviewProducesReadyRecordAndSupportsCheckCompatibility() {
         Prescription prescription = prescription(101L, 0L, PrescriptionStatus.DRAFT);
         when(prescriptionRepository.findById(101L)).thenReturn(Optional.of(prescription));
@@ -503,8 +530,18 @@ class PrescriptionApplicationServiceTest {
                 301L, 12L, 21L, "default", 1L, 1L);
     }
 
+    private CurrentUserInfo otherDoctorUser() {
+        return new CurrentUserInfo(4L, "DOCTOR", Set.of("DOCTOR"), null,
+                302L, 12L, 22L, "default", 1L, 1L);
+    }
+
     private CurrentUserInfo patientUser() {
         return new CurrentUserInfo(3L, "PATIENT", Set.of("PATIENT"), 1001L,
+                null, null, null, "default", 1L, 1L);
+    }
+
+    private CurrentUserInfo otherPatientUser() {
+        return new CurrentUserInfo(5L, "PATIENT", Set.of("PATIENT"), 1002L,
                 null, null, null, "default", 1L, 1L);
     }
 }

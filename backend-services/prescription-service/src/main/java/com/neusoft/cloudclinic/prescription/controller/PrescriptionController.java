@@ -39,8 +39,9 @@ public class PrescriptionController {
     }
 
     @GetMapping("/api/prescriptions/{prescriptionId}")
-    public Result<PrescriptionResponse> getPrescription(@PathVariable Long prescriptionId) {
-        return Result.success(prescriptionApplicationService.getPrescription(prescriptionId));
+    public Result<PrescriptionResponse> getPrescription(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long prescriptionId) {
+        return Result.success(prescriptionApplicationService.getPrescription(currentUser, prescriptionId));
     }
 
     @GetMapping({"/api/prescriptions/mine", "/api/prescription/list"})
