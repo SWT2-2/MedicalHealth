@@ -10,6 +10,7 @@ import type {
   MedicalRecordItem,
   PatientInfoResponse,
   PatientRegisterResponse,
+  RecommendedDoctor,
   PrescriptionItem,
   PrescriptionTemplateDetail,
   PrescriptionTemplateSummary,
@@ -32,6 +33,7 @@ interface ClinicalState {
   patientRegistration?: PatientRegisterResponse
   preConsultation?: PreConsultationSession
   triage?: TriageResult
+  selectedRecommendedDoctor?: RecommendedDoctor
   schedules: ScheduleSnapshot[]
   registration?: RegistrationRecord
   registrations: RegistrationRecord[]
@@ -243,6 +245,10 @@ export const useClinicalStore = defineStore('clinical', {
     archiveStatus: (state) => state.archive?.archiveStatus ?? state.archive?.status,
   },
   actions: {
+    selectRecommendedDoctor(doctor: RecommendedDoctor) {
+      this.selectedRecommendedDoctor = doctor
+      this.lastAction = 'recommended-doctor-selected'
+    },
     async runPatientIntake() {
       this.loading = true
       try {
@@ -274,6 +280,8 @@ export const useClinicalStore = defineStore('clinical', {
           this.followUpMessage,
         )
         this.triage = await patientJourneyApi.triage(this.preConsultation.sessionId)
+        this.selectedRecommendedDoctor = this.triage.recommendedDoctors?.find((doctor) => doctor.canRegister !== false)
+          ?? this.triage.recommendedDoctors?.[0]
         this.medicalRecordContent.chiefComplaint = this.complaintForm.chiefComplaint
         this.medicalRecordContent.presentIllness = this.complaintForm.symptomDescription
         this.medicalRecordContent.pastHistory = this.complaintForm.medicalHistory
@@ -285,7 +293,10 @@ export const useClinicalStore = defineStore('clinical', {
     async runRegistrationPayment() {
       this.loading = true
       try {
-        const doctorProfileId = this.triage?.recommendedDoctors?.[0]?.doctorProfileId
+        const recommendedDoctor = this.selectedRecommendedDoctor
+          ?? this.triage?.recommendedDoctors?.find((doctor) => doctor.canRegister !== false)
+          ?? this.triage?.recommendedDoctors?.[0]
+        const doctorProfileId = recommendedDoctor?.doctorProfileId
         this.schedules = await patientJourneyApi.listSchedules(doctorProfileId)
         const schedule = this.schedules[0]
         this.registration = await patientJourneyApi.createRegistration({
@@ -293,13 +304,13 @@ export const useClinicalStore = defineStore('clinical', {
           scheduleId: schedule.scheduleId,
           departmentId: schedule.departmentId ?? this.triage?.departmentId,
           departmentName: schedule.departmentName ?? this.triage?.departmentName,
-          doctorProfileId: schedule.doctorProfileId,
-          doctorStaffId: schedule.staffId,
-          doctorName: schedule.doctorName ?? this.triage?.recommendedDoctors?.[0]?.doctorName,
-          doctorTitle: this.triage?.recommendedDoctors?.[0]?.title ?? '主任医师',
+          doctorProfileId: schedule.doctorProfileId ?? recommendedDoctor?.doctorProfileId,
+          doctorStaffId: schedule.staffId ?? recommendedDoctor?.staffId,
+          doctorName: schedule.doctorName ?? recommendedDoctor?.doctorName,
+          doctorTitle: recommendedDoctor?.title ?? '主任医师',
           appointmentDate: schedule.scheduleDate ?? schedule.appointmentDate,
           timeSlot: schedule.timeSlot,
-          registrationFee: schedule.registrationFee ?? this.triage?.recommendedDoctors?.[0]?.registrationFee ?? 0,
+          registrationFee: schedule.registrationFee ?? recommendedDoctor?.registrationFee ?? 0,
         })
         if (this.registration.chargeBillId) {
           await patientJourneyApi.payChargeBill(this.registration.chargeBillId)

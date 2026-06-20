@@ -36,7 +36,28 @@ vi.mock('@/api/modules', () => ({
     info: vi.fn(async () => ({ patientId: 'p1', realName: '陈晓' })),
     createPreConsultation: vi.fn(async () => ({ sessionId: 'pcs1' })),
     appendPreConsultationMessage: vi.fn(async () => ({})),
-    triage: vi.fn(async () => ({ sessionId: 'pcs1', summary: 'triage', departmentId: 'd1' })),
+    triage: vi.fn(async () => ({
+      sessionId: 'pcs1',
+      summary: 'triage',
+      departmentId: 'd1',
+      recommendedDoctors: [
+        { doctorProfileId: 'doc1', staffId: 's1', doctorName: '李医生', canRegister: true },
+        { doctorProfileId: 'doc2', staffId: 's2', doctorName: '王医生', title: '副主任医师', canRegister: true },
+      ],
+    })),
+    listSchedules: vi.fn(async (doctorProfileId) => [{
+      scheduleId: `sch-${doctorProfileId}`,
+      doctorProfileId,
+      staffId: doctorProfileId === 'doc2' ? 's2' : 's1',
+      doctorName: doctorProfileId === 'doc2' ? '王医生' : '李医生',
+      departmentId: 'd1',
+      departmentName: '呼吸内科',
+      scheduleDate: '2026-06-20',
+      timeSlot: 'AM',
+      registrationFee: 25,
+    }]),
+    createRegistration: vi.fn(async (payload) => ({ id: 'reg1', chargeBillId: 'bill1', queueTicketId: 'q1', ...payload })),
+    listRegistrations: vi.fn(async () => []),
     payChargeBill: vi.fn(async () => ({})),
     listPrescriptions: vi.fn(async () => []),
     listMedicalRecords: vi.fn(async () => []),
@@ -84,6 +105,23 @@ describe('clinical store AI stream integration', () => {
     }))
     expect(store.aiStreams.preConsultation?.status).toBe('COMPLETED')
     expect(store.aiStreams.preConsultation?.content).toBe('PRE_CONSULTATION_CHAT-session final')
+  })
+
+  it('registers with the recommended doctor selected by the patient', async () => {
+    const store = useClinicalStore()
+    await store.runPatientIntake()
+    store.selectRecommendedDoctor(store.triage!.recommendedDoctors![1])
+
+    await store.runRegistrationPayment()
+
+    expect(patientJourneyApi.listSchedules).toHaveBeenCalledWith('doc2')
+    expect(patientJourneyApi.createRegistration).toHaveBeenCalledWith(expect.objectContaining({
+      scheduleId: 'sch-doc2',
+      doctorProfileId: 'doc2',
+      doctorStaffId: 's2',
+      doctorName: '王医生',
+      doctorTitle: '副主任医师',
+    }))
   })
 
   it('starts diagnosis, prescription review, and medical record streams in doctor workflows', async () => {

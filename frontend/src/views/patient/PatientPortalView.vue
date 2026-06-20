@@ -29,7 +29,7 @@ const flowSteps = computed(() => [
   { label: '处方病历', value: clinical.medicalRecordId ? `recordId ${clinical.medicalRecordId}` : '待医生完成', icon: Document },
 ])
 
-const selectedDoctor = computed(() => clinical.triage?.recommendedDoctors?.[0])
+const selectedDoctor = computed(() => clinical.selectedRecommendedDoctor ?? clinical.triage?.recommendedDoctors?.[0])
 const latestRegistration = computed(() => clinical.registration ?? clinical.registrations[0])
 
 async function logout() {
@@ -137,6 +137,29 @@ async function logout() {
             <strong>{{ clinical.triage?.summary || '等待 AI 预问诊输出' }}</strong>
             <span>{{ clinical.triage?.reason || '提交症状后展示分诊建议、RAG 命中摘要和医生推荐。' }}</span>
           </div>
+
+          <el-table
+            :data="clinical.triage?.recommendedDoctors || []"
+            empty-text="等待 AI 推荐可挂号医生"
+            class="mt-8"
+          >
+            <el-table-column prop="doctorName" label="推荐医生" min-width="120" />
+            <el-table-column prop="title" label="职称" width="100" />
+            <el-table-column prop="specialty" label="专长" min-width="140" show-overflow-tooltip />
+            <el-table-column prop="registrationFee" label="挂号费" width="90" />
+            <el-table-column label="操作" width="132">
+              <template #default="{ row }">
+                <el-button
+                  size="small"
+                  :type="String(selectedDoctor?.doctorProfileId) === String(row.doctorProfileId) ? 'primary' : 'default'"
+                  :disabled="row.canRegister === false"
+                  @click="clinical.selectRecommendedDoctor(row)"
+                >
+                  {{ String(selectedDoctor?.doctorProfileId) === String(row.doctorProfileId) ? '已选择' : '选择挂号' }}
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
         </section>
 
         <AiStreamPanel
@@ -160,7 +183,7 @@ async function logout() {
               :loading="clinical.loading"
               @click="clinical.runRegistrationPayment()"
             >
-              挂号并支付
+              按推荐医生挂号
             </el-button>
           </div>
 
