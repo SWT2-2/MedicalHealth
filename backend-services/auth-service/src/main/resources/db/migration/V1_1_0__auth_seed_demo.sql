@@ -6,7 +6,7 @@ VALUES
     ('DOCTOR', '医生', '医生工作站角色', 'BUSINESS', 1, NOW(6), NOW(6), 0),
     ('MEDICAL_TECH', '医技', '医技检查角色', 'BUSINESS', 1, NOW(6), NOW(6), 0),
     ('TREATMENT', '处置', '治疗处置角色', 'BUSINESS', 1, NOW(6), NOW(6), 0),
-    ('PHARMACIST', '药师', '药房角色', 'BUSINESS', 1, NOW(6), NOW(6), 0),
+    ('PHARMACY', '药房人员', '药房角色', 'BUSINESS', 1, NOW(6), NOW(6), 0),
     ('CASHIER', '收费员', '收费结算角色', 'BUSINESS', 1, NOW(6), NOW(6), 0),
     ('ADMIN', '管理员', '系统管理角色', 'SYSTEM', 1, NOW(6), NOW(6), 0);
 
@@ -39,6 +39,11 @@ VALUES
     ('DOCTOR', 'auth.switch-role', NOW(6), NOW(6), 0),
     ('DOCTOR', 'auth.me', NOW(6), NOW(6), 0),
     ('DOCTOR', 'auth.permissions', NOW(6), NOW(6), 0),
+    ('PHARMACY', 'menu.pharmacy', NOW(6), NOW(6), 0),
+    ('PHARMACY', 'auth.login', NOW(6), NOW(6), 0),
+    ('PHARMACY', 'auth.switch-role', NOW(6), NOW(6), 0),
+    ('PHARMACY', 'auth.me', NOW(6), NOW(6), 0),
+    ('PHARMACY', 'auth.permissions', NOW(6), NOW(6), 0),
     ('ADMIN', 'menu.admin', NOW(6), NOW(6), 0),
     ('ADMIN', 'auth.login', NOW(6), NOW(6), 0),
     ('ADMIN', 'auth.switch-role', NOW(6), NOW(6), 0),
@@ -57,7 +62,9 @@ VALUES
     (100002, 'doctor_demo', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'ACTIVE', 'DOCTOR',
      NULL, 900002, 800001, NULL, 'default', 0, 0, NOW(6), NOW(6), 0),
     (100003, 'patient_demo', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'ACTIVE', 'PATIENT',
-     700001, NULL, NULL, NULL, 'default', 0, 0, NOW(6), NOW(6), 0);
+     700001, NULL, NULL, NULL, 'default', 0, 0, NOW(6), NOW(6), 0),
+    (100004, 'pharmacy_demo', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'ACTIVE', 'PHARMACY',
+     NULL, 900004, NULL, NULL, 'default', 0, 0, NOW(6), NOW(6), 0);
 
 INSERT INTO user_account_role (user_account_id, role_code)
 SELECT id, 'ADMIN' FROM user_account WHERE account_id = 100001;
@@ -67,3 +74,6 @@ SELECT id, 'DOCTOR' FROM user_account WHERE account_id = 100002;
 
 INSERT INTO user_account_role (user_account_id, role_code)
 SELECT id, 'PATIENT' FROM user_account WHERE account_id = 100003;
+
+INSERT INTO user_account_role (user_account_id, role_code)
+SELECT id, 'PHARMACY' FROM user_account WHERE account_id = 100004;

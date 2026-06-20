@@ -70,6 +70,18 @@ class AuthServiceApplicationTest {
         assertThat(schemaSql).contains("USE his_auth");
     }
 
+    @Test
+    void authSeedUsesFrontendPharmacyRoleContract() throws IOException {
+        String seedSql = resourceText("db/migration/V1_1_0__auth_seed_demo.sql");
+
+        assertThat(seedSql).contains("('PHARMACY', '药房人员', '药房角色'");
+        assertThat(seedSql).contains("('PHARMACY', 'menu.pharmacy'");
+        assertThat(seedSql).contains("'pharmacy_demo'");
+        assertThat(seedSql).contains("'ACTIVE', 'PHARMACY'");
+        assertThat(seedSql).contains("SELECT id, 'PHARMACY' FROM user_account WHERE account_id = 100004");
+        assertThat(seedSql).doesNotContain("PHARMACIST");
+    }
+
     private StandardEnvironment loadApplicationYaml() throws IOException {
         StandardEnvironment environment = new StandardEnvironment();
         List<PropertySource<?>> propertySources = new YamlPropertySourceLoader()
