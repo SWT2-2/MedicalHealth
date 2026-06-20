@@ -541,7 +541,7 @@ export const useClinicalStore = defineStore('clinical', {
       const saved = await catalogJourneyApi.createPrescriptionTemplate({
         templateCode: `PTPL${Date.now()}`,
         name: `${this.prescriptionDiagnosisSummary || '个人'}处方模板`,
-        scope: 'PERSONAL',
+        scope: 'DOCTOR',
         departmentId: this.registration?.departmentId ?? this.triage?.departmentId,
         doctorProfileId,
         description: '医生端从当前处方草稿保存为个人模板',

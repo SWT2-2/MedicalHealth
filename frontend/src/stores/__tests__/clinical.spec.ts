@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useClinicalStore } from '../clinical'
-import { aiApi, authApi, doctorJourneyApi, patientJourneyApi } from '@/api/modules'
+import { aiApi, authApi, catalogJourneyApi, doctorJourneyApi, patientJourneyApi } from '@/api/modules'
 
 vi.mock('@/api/modules', () => ({
   aiApi: {
@@ -29,7 +29,7 @@ vi.mock('@/api/modules', () => ({
   catalogJourneyApi: {
     listPrescriptionTemplates: vi.fn(async () => []),
     getPrescriptionTemplate: vi.fn(),
-    createPrescriptionTemplate: vi.fn(),
+    createPrescriptionTemplate: vi.fn(async (payload) => ({ id: 'tpl1', ...payload })),
   },
   patientJourneyApi: {
     register: vi.fn(async () => ({ patientId: 'p1' })),
@@ -180,6 +180,31 @@ describe('clinical store AI stream integration', () => {
 
     expect(doctorJourneyApi.getMedicalRecord).toHaveBeenCalledWith('mr1')
     expect(store.selectedDoctorMedicalRecord?.treatmentAdvice).toBe('对症治疗')
+  })
+
+  it('saves doctor prescription templates with the backend supported doctor scope', async () => {
+    const store = useClinicalStore()
+    store.registration = { id: 'reg1', departmentId: 'd1', doctorProfileId: 'doc1' }
+    store.prescriptionDiagnosisSummary = '急性上呼吸道感染'
+    store.prescriptionDraftItems = [{
+      drugId: 'drug1',
+      drugName: '布洛芬片',
+      dosage: '0.2g',
+      usageMethod: '口服',
+      frequency: '每日三次',
+      durationDays: 3,
+      quantity: 1,
+      unitPrice: 12,
+    }]
+
+    await store.savePersonalPrescriptionTemplate()
+
+    expect(catalogJourneyApi.createPrescriptionTemplate).toHaveBeenCalledWith(expect.objectContaining({
+      scope: 'DOCTOR',
+      departmentId: 'd1',
+      doctorProfileId: 'doc1',
+    }))
+    expect(store.selectedPrescriptionTemplate?.id).toBe('tpl1')
   })
 
   it('cancels the current patient registration and updates history', async () => {
