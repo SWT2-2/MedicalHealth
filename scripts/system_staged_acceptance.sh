@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT_DIR="${OUT_DIR:-$ROOT_DIR/deliverables/acceptance}"
+TS="$(date +%Y%m%d%H%M%S)"
+REPORT_FILE="$OUT_DIR/system_staged_acceptance_$TS.md"
+
+DOCKER_CONFIG_DIR="${DOCKER_CONFIG:-/tmp/cloudclinic-docker-config}"
+MYSQL_PORT="${MYSQL_PORT:-13306}"
+REDIS_PORT="${REDIS_PORT:-16379}"
+API_GATEWAY_PORT="${API_GATEWAY_PORT:-18080}"
+FRONTEND_PORT="${FRONTEND_PORT:-15173}"
+VITE_API_BASE_URL="${VITE_API_BASE_URL:-http://localhost:$API_GATEWAY_PORT}"
+JAVA_OPTS="${JAVA_OPTS:--Xms32m -Xmx144m -XX:MaxMetaspaceSize=112m -XX:ReservedCodeCacheSize=32m -Xss256k -XX:ActiveProcessorCount=1 -XX:+ExitOnOutOfMemoryError}"
+COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}"
+CURL_TIMEOUT="${CURL_TIMEOUT:-20}"
+STRICT_LIVE="${STRICT_LIVE:-1}"
+
+mkdir -p "$OUT_DIR" "$DOCKER_CONFIG_DIR"
+if [[ ! -f "$DOCKER_CONFIG_DIR/config.json" ]]; then
+  printf '{}\n' > "$DOCKER_CONFIG_DIR/config.json"
+fi
+
+CURRENT_STAGE_SERVICES=()
+FAILED=0
+
+compose() {
+  DOCKER_CONFIG="$DOCKER_CONFIG_DIR" \
+  COMPOSE_PARALLEL_LIMIT="$COMPOSE_PARALLEL_LIMIT" \
+  MYSQL_PORT="$MYSQL_PORT" \
+  REDIS_PORT="$REDIS_PORT" \
+  API_GATEWAY_PORT="$API_GATEWAY_PORT" \
+  FRONTEND_PORT="$FRONTEND_PORT" \
+  VITE_API_BASE_URL="$VITE_API_BASE_URL" \
+  JAVA_OPTS="$JAVA_OPTS" \
+  docker compose "$@"
+}
+
+append() {
+  printf '%s\n' "${1:-}" >> "$REPORT_FILE"
+}
+
+record() {
+  local stage="$1"
+  local services="$2"
+  local script="$3"
+  local result="$4"
+  local child_report="${5:-}"
+  printf '| %s | `%s` | `%s` | %s | %s |\n' "$stage" "$services" "$script" "$result" "${child_report:-N/A}" >> "$REPORT_FILE"
+}
+
+stop_current_stage() {
+  if [[ "${#CURRENT_STAGE_SERVICES[@]}" -gt 0 ]]; then
+    compose stop "${CURRENT_STAGE_SERVICES[@]}" >/dev/null || true
+    CURRENT_STAGE_SERVICES=()
+  fi
+}
+
+on_exit() {
+  stop_current_stage
+}
+trap on_exit EXIT
+
+gateway_url() {
+  local ip
+  ip="$(DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker inspect work-api-gateway-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null || true)"
+  if [[ -n "$ip" ]]; then
+    printf 'http://%s:8080' "$ip"
+  else
+    printf 'http://127.0.0.1:%s' "$API_GATEWAY_PORT"
+  fi
+}
+
+wait_gateway() {
+  local url="$1"
+  local i status
+  for ((i = 1; i <= 60; i++)); do
+    status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 "$url/actuator/health" || true)"
+    if [[ "$status" != "000" ]]; then
+      append "- gateway ready: $url returned HTTP_$status on attempt $i"
+      return 0
+    fi
+    sleep 2
+  done
+  append "- gateway not ready: $url did not respond after 60 attempts"
+  return 1
+}
+
+ensure_infra() {
+  compose up -d mysql redis
+}
+
+start_stage() {
+  stop_current_stage
+  CURRENT_STAGE_SERVICES=("$@")
+  compose up -d "${CURRENT_STAGE_SERVICES[@]}"
+  local url
+  url="$(gateway_url)"
+  wait_gateway "$url"
+  export GATEWAY_URL="$url"
+  export STRICT_LIVE CURL_TIMEOUT OUT_DIR
+  append "- active gateway: $GATEWAY_URL"
+}
+
+extract_report_path() {
+  local output_file="$1"
+  local path
+  path="$(grep -Eo '/[^ ]+/deliverables/acceptance/[^ ]+\.md' "$output_file" | tail -n 1 || true)"
+  if [[ -n "$path" ]]; then
+    printf '%s' "$path"
+    return
+  fi
+  tail -n 1 "$output_file" | tr -d '\r'
+}
+
+run_script() {
+  local stage_name="$1"
+  local services_text="$2"
+  local script_display="$3"
+  shift 3
+  local tmp child_report
+  tmp="$(mktemp)"
+  append ""
+  append "## $stage_name"
+  append ""
+  append "- services: \`$services_text\`"
+  append "- command: \`$script_display\`"
+  if "$@" >"$tmp" 2>&1; then
+    child_report="$(extract_report_path "$tmp")"
+    record "$stage_name" "$services_text" "$script_display" "PASS" "$child_report"
+    append "- result: PASS"
+    append "- childReport: ${child_report:-N/A}"
+    stop_current_stage
+    return 0
+  fi
+
+  child_report="$(extract_report_path "$tmp")"
+  record "$stage_name" "$services_text" "$script_display" "FAIL" "$child_report"
+  append "- result: FAIL"
+  append "- childReport: ${child_report:-N/A}"
+  append "- output:"
+  sed 's/^/  /' "$tmp" >> "$REPORT_FILE"
+  FAILED=1
+  return 1
+}
+
+run_remaining_stage() {
+  local stage="$1"
+  STAGE="$stage" "$ROOT_DIR/scripts/remaining_api_acceptance.sh"
+}
+
+run_staged_stage() {
+  local stage="$1"
+  STAGE="$stage" "$ROOT_DIR/scripts/staged_acceptance.sh"
+}
+
+{
+  echo "# System Staged Acceptance"
+  echo
+  echo "- generatedAt: $TS"
+  echo "- dockerConfig: $DOCKER_CONFIG_DIR"
+  echo "- gatewayPublicUrl: http://localhost:$API_GATEWAY_PORT"
+  echo "- frontendPublicUrl: http://localhost:$FRONTEND_PORT"
+  echo "- javaOpts: \`$JAVA_OPTS\`"
+  echo "- strictLive: $STRICT_LIVE"
+  echo
+  echo "| Stage | Services | Script | Result | Report |"
+  echo "|-------|----------|--------|--------|--------|"
+} > "$REPORT_FILE"
+
+ensure_infra
+
+core_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service)
+rx_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service prescription-service pharmacy-service)
+clinical_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service medical-tech-service treatment-service)
+record_ai_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service medical-record-service ai-service)
+ai_services=(api-gateway auth-service catalog-service ai-service)
+schedule_ai_services=(api-gateway auth-service patient-service catalog-service ai-service)
+notification_ops_services=(api-gateway auth-service patient-service notification-service ops-service)
+
+start_stage "${core_services[@]}"
+run_script "Foundation" "${core_services[*]}" "STAGE=foundation scripts/remaining_api_acceptance.sh" run_remaining_stage foundation || exit 1
+
+start_stage "${rx_services[@]}"
+run_script "Billing Pharmacy Finance" "${rx_services[*]}" "scripts/billing_pharmacy_finance_acceptance.sh" "$ROOT_DIR/scripts/billing_pharmacy_finance_acceptance.sh" || exit 1
+
+start_stage "${clinical_services[@]}"
+run_script "Medtech Treatment" "${clinical_services[*]}" "STAGE=medtech-treatment scripts/staged_acceptance.sh" run_staged_stage medtech-treatment || exit 1
+
+start_stage "${clinical_services[@]}"
+run_script "Record AI Clinical Prereq" "${clinical_services[*]}" "STAGE=record-ai-clinical-prereq scripts/staged_acceptance.sh" run_staged_stage record-ai-clinical-prereq || exit 1
+
+start_stage "${rx_services[@]}"
+run_script "Record AI Prescription Prereq" "${rx_services[*]}" "STAGE=record-ai-rx-prereq scripts/staged_acceptance.sh" run_staged_stage record-ai-rx-prereq || exit 1
+
+start_stage "${record_ai_services[@]}"
+run_script "Record AI Final Archive" "${record_ai_services[*]}" "STAGE=record-ai-final scripts/staged_acceptance.sh" run_staged_stage record-ai-final || exit 1
+
+start_stage "${ai_services[@]}"
+run_script "Prompt RAG" "${ai_services[*]}" "scripts/prompt_rag_acceptance.sh" "$ROOT_DIR/scripts/prompt_rag_acceptance.sh" || exit 1
+
+start_stage "${ai_services[@]}"
+run_script "AI Stream" "${ai_services[*]}" "scripts/ai_stream_acceptance.sh" "$ROOT_DIR/scripts/ai_stream_acceptance.sh" || exit 1
+
+start_stage "${schedule_ai_services[@]}"
+run_script "Schedule AI" "${schedule_ai_services[*]}" "scripts/schedule_ai_acceptance.sh" "$ROOT_DIR/scripts/schedule_ai_acceptance.sh" || exit 1
+
+start_stage "${notification_ops_services[@]}"
+run_script "Notification Ops" "${notification_ops_services[*]}" "STAGE=notification-ops scripts/staged_acceptance.sh" run_staged_stage notification-ops || exit 1
+
+start_stage "${notification_ops_services[@]}"
+NOTIFICATION_INTERNAL_URL="http://$(DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker inspect work-notification-service-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'):8113" \
+run_script "Notification Ops Extra" "${notification_ops_services[*]}" "STAGE=notification-ops-extra scripts/remaining_api_acceptance.sh" run_remaining_stage notification-ops-extra || exit 1
+
+append ""
+append "## Result"
+append ""
+if [[ "$FAILED" -eq 0 ]]; then
+  append "LIVE_SYSTEM_ASSERTION_PASS: all staged API Gateway acceptance scripts passed without starting all application services at once."
+  printf '%s\n' "$REPORT_FILE"
+  exit 0
+fi
+
+append "LIVE_SYSTEM_ASSERTION_FAIL: one or more staged API Gateway acceptance scripts failed."
+printf '%s\n' "$REPORT_FILE"
+exit 1
