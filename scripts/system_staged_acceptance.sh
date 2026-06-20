@@ -87,6 +87,50 @@ wait_gateway() {
   return 1
 }
 
+service_port() {
+  case "$1" in
+    api-gateway) printf '%s' "$API_GATEWAY_PORT" ;;
+    auth-service) printf '%s' "${AUTH_SERVICE_PORT:-8101}" ;;
+    catalog-service) printf '%s' "${CATALOG_SERVICE_PORT:-8102}" ;;
+    patient-service) printf '%s' "${PATIENT_SERVICE_PORT:-8103}" ;;
+    registration-service) printf '%s' "${REGISTRATION_SERVICE_PORT:-8104}" ;;
+    outpatient-service) printf '%s' "${OUTPATIENT_SERVICE_PORT:-8105}" ;;
+    medical-tech-service) printf '%s' "${MEDICAL_TECH_SERVICE_PORT:-8106}" ;;
+    treatment-service) printf '%s' "${TREATMENT_SERVICE_PORT:-8107}" ;;
+    prescription-service) printf '%s' "${PRESCRIPTION_SERVICE_PORT:-8108}" ;;
+    billing-service) printf '%s' "${BILLING_SERVICE_PORT:-8109}" ;;
+    pharmacy-service) printf '%s' "${PHARMACY_SERVICE_PORT:-8110}" ;;
+    medical-record-service) printf '%s' "${MEDICAL_RECORD_SERVICE_PORT:-8111}" ;;
+    ai-service) printf '%s' "${AI_SERVICE_PORT:-8112}" ;;
+    notification-service) printf '%s' "${NOTIFICATION_SERVICE_PORT:-8113}" ;;
+    ops-service) printf '%s' "${OPS_SERVICE_PORT:-8114}" ;;
+    *) return 1 ;;
+  esac
+}
+
+wait_service() {
+  local service="$1"
+  local port status i
+  port="$(service_port "$service")"
+  for ((i = 1; i <= 70; i++)); do
+    status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 "http://127.0.0.1:$port/actuator/health" || true)"
+    if [[ "$status" != "000" && "$status" != "503" ]]; then
+      append "- service ready: $service returned HTTP_$status on attempt $i"
+      return 0
+    fi
+    sleep 2
+  done
+  append "- service not ready: $service did not become reachable on port $port"
+  return 1
+}
+
+wait_stage_services() {
+  local service
+  for service in "${CURRENT_STAGE_SERVICES[@]}"; do
+    wait_service "$service"
+  done
+}
+
 ensure_infra() {
   compose up -d mysql redis
 }
@@ -95,6 +139,7 @@ start_stage() {
   stop_current_stage
   CURRENT_STAGE_SERVICES=("$@")
   compose up -d "${CURRENT_STAGE_SERVICES[@]}"
+  wait_stage_services
   local url
   url="$(gateway_url)"
   wait_gateway "$url"
