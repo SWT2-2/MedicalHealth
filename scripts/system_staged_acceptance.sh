@@ -112,6 +112,18 @@ service_container_ip() {
   DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker inspect "work-$1-1" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null || true
 }
 
+service_url() {
+  local service="$1"
+  local ip port
+  ip="$(service_container_ip "$service")"
+  port="$(service_port "$service")"
+  if [[ -n "$ip" ]]; then
+    printf 'http://%s:%s' "$ip" "$port"
+  else
+    printf 'http://127.0.0.1:%s' "$port"
+  fi
+}
+
 wait_service() {
   local service="$1"
   local ip port status i
@@ -153,6 +165,8 @@ start_stage() {
   url="$(gateway_url)"
   wait_gateway "$url"
   export GATEWAY_URL="$url"
+  export MEDICAL_RECORD_INTERNAL_URL
+  MEDICAL_RECORD_INTERNAL_URL="$(service_url medical-record-service)"
   export STRICT_LIVE CURL_TIMEOUT OUT_DIR
   append "- active gateway: $GATEWAY_URL"
 }

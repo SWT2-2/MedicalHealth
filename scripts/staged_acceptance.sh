@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/deliverables/acceptance}"
 GATEWAY_URL="${GATEWAY_URL:-http://127.0.0.1:8080}"
+MEDICAL_RECORD_INTERNAL_URL="${MEDICAL_RECORD_INTERNAL_URL:-http://127.0.0.1:8111}"
 STAGE="${STAGE:-${1:-core-rx-pharmacy}}"
 TS="$(date +%Y%m%d%H%M%S)"
 LOG_FILE="$OUT_DIR/staged_${STAGE//[^A-Za-z0-9_-]/_}_$TS.md"
@@ -208,6 +209,56 @@ wait_for_endpoint() {
   record "$step" "$endpoint" "LIVE_ASSERT_FAIL HTTP_$LAST_STATUS service not ready"
   STEP_FAILURES=$((STEP_FAILURES + 1))
   return 1
+}
+
+service_token() {
+  local caller="$1"
+  local audience="$2"
+  local scope="$3"
+  local trace_id="$4"
+  node - "$caller" "$audience" "$scope" "$trace_id" <<'NODE'
+const crypto = require('crypto');
+const [caller, audience, scope, traceId] = process.argv.slice(2);
+const secret = process.env.SERVICE_TOKEN_SECRET || process.env.CLOUDCLINIC_SERVICE_TOKEN_SECRET || 'cloudclinic-service-token-secret-must-be-at-least-32-bytes';
+function b64(value) {
+  return Buffer.from(JSON.stringify(value)).toString('base64url');
+}
+const now = Math.floor(Date.now() / 1000);
+const unsigned = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({
+  iss: 'cloudclinic-service',
+  sub: caller,
+  aud: [audience],
+  scope,
+  traceId,
+  tenant: 'default',
+  iat: now,
+  exp: now + 300
+})}`;
+const signature = crypto.createHmac('sha256', secret).update(unsigned).digest('base64url');
+process.stdout.write(`${unsigned}.${signature}`);
+NODE
+}
+
+sync_archive_readiness_for_record_ai() {
+  if [[ -z "${visit_case_id:-}" ]]; then
+    record "archive readiness replay" "internal medical-record archive-readiness" "LIVE_SKIP missing visitCaseId"
+    return 0
+  fi
+  local trace_id="staged-archive-readiness-$STAGE-$TS"
+  local token body tmp status
+  token="$(service_token "staged-acceptance" "medical-record-service" "medical-record.archive-readiness.write" "$trace_id")"
+  body="{\"visitCaseId\":$visit_case_id,\"paymentCompleted\":true,\"refundInProgress\":false,\"medicalTechResultCompleted\":true,\"treatmentCompleted\":true,\"dispenseCompleted\":true,\"sourceSnapshot\":{\"source\":\"staged_acceptance_replay\",\"reason\":\"medical-record service started after prerequisite services completed\",\"stage\":\"$STAGE\",\"generatedAt\":\"$TS\"}}"
+  tmp="$(mktemp)"
+  status="$(curl -s -o "$tmp" -w "%{http_code}" -X POST \
+    "$MEDICAL_RECORD_INTERNAL_URL/api/internal/medical-record/archive-readiness" \
+    -H "Authorization: Bearer $token" \
+    -H "X-Trace-Id: $trace_id" \
+    -H "Content-Type: application/json" \
+    --max-time "$CURL_TIMEOUT" \
+    --data "$body" || true)"
+  LAST_STATUS="$status"
+  LAST_BODY_FILE="$tmp"
+  assert_success "archive readiness replay" "internal medical-record archive-readiness" || true
 }
 
 init_log() {
@@ -540,6 +591,8 @@ run_record_ai_prereq() {
 }
 
 run_record_ai_final() {
+  sync_archive_readiness_for_record_ai
+
   request POST /api/ai/stream-sessions "{\"scenario\":\"MEDICAL_RECORD_DRAFT\",\"businessType\":\"VISIT_CASE\",\"businessId\":\"$visit_case_id\",\"patientId\":$patient_id,\"operatorStaffId\":${doctor_staff_id:-null},\"input\":{\"chiefComplaint\":\"cough and fever\"}}" "$doctor_token"
   assert_success "AI stream session" "/api/ai/stream-sessions" || true
   stream_no="$(json_value "$LAST_BODY_FILE" data.streamSessionNo)"
@@ -581,6 +634,8 @@ run_record_ai_final() {
 }
 
 run_record_ai_archive_only() {
+  sync_archive_readiness_for_record_ai
+
   request POST "/api/case-archives/check?visitCaseId=$visit_case_id" "{\"paymentCompleted\":true,\"refundInProgress\":false,\"medicalTechResultCompleted\":true,\"treatmentCompleted\":true,\"dispenseCompleted\":true,\"notificationFailed\":false,\"aiDegraded\":true,\"ragMissed\":false}" "$doctor_token"
   assert_success "case archive readiness check" "/api/case-archives/check" || true
   blocking_code="$(json_value "$LAST_BODY_FILE" data.blocking.0.code)"
