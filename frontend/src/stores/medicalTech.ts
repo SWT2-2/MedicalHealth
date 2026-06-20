@@ -42,6 +42,20 @@ export const useMedicalTechStore = defineStore('medicalTech', {
     aiReportStatus: (state) => state.aiReport?.status ?? '-',
     imageAnalysisId: (state) => state.imageAnalysis?.id,
     imageReviewStatus: (state) => state.imageAnalysis?.reviewStatus ?? '-',
+    imageOverlayBoxes: (state) => {
+      const overlay = state.imageAnalysis?.overlayJson ?? state.imageOverlayDraft
+      try {
+        const parsed = JSON.parse(overlay || '{}') as { boxes?: Array<{ x?: number; y?: number; w?: number; h?: number }> }
+        return (parsed.boxes ?? []).map((box) => ({
+          left: `${Math.max(0, Math.min(100, ((box.x ?? 0) / 480) * 100))}%`,
+          top: `${Math.max(0, Math.min(100, ((box.y ?? 0) / 360) * 100))}%`,
+          width: `${Math.max(5, Math.min(100, ((box.w ?? 80) / 480) * 100))}%`,
+          height: `${Math.max(5, Math.min(100, ((box.h ?? 80) / 360) * 100))}%`,
+        }))
+      } catch {
+        return []
+      }
+    },
     finalResultId: (state) => state.finalResult?.id,
   },
   actions: {

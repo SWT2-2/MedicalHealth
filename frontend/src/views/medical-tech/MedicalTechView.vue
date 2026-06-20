@@ -174,6 +174,15 @@ async function logout() {
             <strong>{{ medicalTech.imageAnalysis?.findingText || '等待影像 AI 分析' }}</strong>
             <span>{{ medicalTech.imageAnalysis?.overlayJson || '影像叠加框、checksum 和复核状态会在这里展示。' }}</span>
           </div>
+          <div class="image-ai-preview" aria-label="影像 AI 示例图">
+            <div
+              v-for="(box, index) in medicalTech.imageOverlayBoxes"
+              :key="index"
+              class="image-ai-box"
+              :style="{ left: box.left, top: box.top, width: box.width, height: box.height }"
+            />
+            <div class="image-ai-crosshair" />
+          </div>
           <el-form label-position="top" class="review-form">
             <el-form-item label="影像复核结论">
               <el-input

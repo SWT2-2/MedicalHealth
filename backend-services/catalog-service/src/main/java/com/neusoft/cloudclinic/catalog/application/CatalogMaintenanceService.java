@@ -1,0 +1,190 @@
+package com.neusoft.cloudclinic.catalog.application;
+
+import com.neusoft.cloudclinic.catalog.domain.CatalogStatus;
+import com.neusoft.cloudclinic.catalog.domain.MedicalItem;
+import com.neusoft.cloudclinic.catalog.domain.MedicineCatalog;
+import com.neusoft.cloudclinic.catalog.domain.PrescriptionTemplate;
+import com.neusoft.cloudclinic.catalog.domain.PrescriptionTemplateItem;
+import com.neusoft.cloudclinic.catalog.dto.MedicalItemRequest;
+import com.neusoft.cloudclinic.catalog.dto.MedicalItemResponse;
+import com.neusoft.cloudclinic.catalog.dto.MedicineCatalogRequest;
+import com.neusoft.cloudclinic.catalog.dto.MedicineResponse;
+import com.neusoft.cloudclinic.catalog.dto.PrescriptionTemplateDetailResponse;
+import com.neusoft.cloudclinic.catalog.dto.PrescriptionTemplateItemResponse;
+import com.neusoft.cloudclinic.catalog.dto.PrescriptionTemplateRequest;
+import com.neusoft.cloudclinic.catalog.repository.MedicalItemRepository;
+import com.neusoft.cloudclinic.catalog.repository.MedicineCatalogRepository;
+import com.neusoft.cloudclinic.catalog.repository.PrescriptionTemplateItemRepository;
+import com.neusoft.cloudclinic.catalog.repository.PrescriptionTemplateRepository;
+import com.neusoft.cloudclinic.common.api.ErrorCode;
+import com.neusoft.cloudclinic.common.exception.BusinessException;
+import java.util.List;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class CatalogMaintenanceService {
+
+    private final MedicineCatalogRepository medicineRepository;
+    private final MedicalItemRepository medicalItemRepository;
+    private final PrescriptionTemplateRepository templateRepository;
+    private final PrescriptionTemplateItemRepository templateItemRepository;
+
+    public CatalogMaintenanceService(MedicineCatalogRepository medicineRepository,
+            MedicalItemRepository medicalItemRepository, PrescriptionTemplateRepository templateRepository,
+            PrescriptionTemplateItemRepository templateItemRepository) {
+        this.medicineRepository = medicineRepository;
+        this.medicalItemRepository = medicalItemRepository;
+        this.templateRepository = templateRepository;
+        this.templateItemRepository = templateItemRepository;
+    }
+
+    @Transactional
+    public MedicineResponse createMedicine(MedicineCatalogRequest request) {
+        MedicineCatalog medicine = new MedicineCatalog();
+        applyMedicine(medicine, request);
+        return CatalogMappingSupport.toMedicineResponse(medicineRepository.save(medicine));
+    }
+
+    @Transactional
+    public MedicineResponse updateMedicine(Long medicineId, MedicineCatalogRequest request) {
+        MedicineCatalog medicine = medicineRepository.findById(medicineId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        applyMedicine(medicine, request);
+        return CatalogMappingSupport.toMedicineResponse(medicine);
+    }
+
+    @Transactional
+    public MedicineResponse disableMedicine(Long medicineId) {
+        MedicineCatalog medicine = medicineRepository.findById(medicineId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        medicine.setStatus(CatalogStatus.DISABLED);
+        return CatalogMappingSupport.toMedicineResponse(medicine);
+    }
+
+    @Transactional
+    public MedicalItemResponse createMedicalItem(MedicalItemRequest request) {
+        MedicalItem item = new MedicalItem();
+        applyMedicalItem(item, request);
+        return CatalogMappingSupport.toMedicalItemResponse(medicalItemRepository.save(item));
+    }
+
+    @Transactional
+    public MedicalItemResponse updateMedicalItem(Long itemId, MedicalItemRequest request) {
+        MedicalItem item = medicalItemRepository.findById(itemId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        applyMedicalItem(item, request);
+        return CatalogMappingSupport.toMedicalItemResponse(item);
+    }
+
+    @Transactional
+    public MedicalItemResponse disableMedicalItem(Long itemId) {
+        MedicalItem item = medicalItemRepository.findById(itemId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        item.setStatus(CatalogStatus.DISABLED);
+        return CatalogMappingSupport.toMedicalItemResponse(item);
+    }
+
+    @Transactional
+    public PrescriptionTemplateDetailResponse createTemplate(PrescriptionTemplateRequest request) {
+        PrescriptionTemplate template = new PrescriptionTemplate();
+        applyTemplate(template, request);
+        templateRepository.save(template);
+        replaceTemplateItems(template.getId(), request.items());
+        return templateDetail(template);
+    }
+
+    @Transactional
+    public PrescriptionTemplateDetailResponse updateTemplate(Long templateId, PrescriptionTemplateRequest request) {
+        PrescriptionTemplate template = templateRepository.findById(templateId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        applyTemplate(template, request);
+        replaceTemplateItems(template.getId(), request.items());
+        return templateDetail(template);
+    }
+
+    @Transactional
+    public PrescriptionTemplateDetailResponse disableTemplate(Long templateId) {
+        PrescriptionTemplate template = templateRepository.findById(templateId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        template.setStatus(CatalogStatus.DISABLED);
+        return templateDetail(template);
+    }
+
+    private void applyMedicine(MedicineCatalog medicine, MedicineCatalogRequest request) {
+        medicine.setMedicineCode(request.medicineCode().trim());
+        medicine.setGenericName(request.genericName().trim());
+        medicine.setTradeName(trim(request.tradeName()));
+        medicine.setSpecification(trim(request.specification()));
+        medicine.setDosageForm(trim(request.dosageForm()));
+        medicine.setUnit(trim(request.unit()));
+        medicine.setPrice(request.price());
+        medicine.setStockUnit(trim(request.stockUnit()));
+        medicine.setStatus(request.status() == null ? CatalogStatus.ENABLED : request.status());
+    }
+
+    private void applyMedicalItem(MedicalItem item, MedicalItemRequest request) {
+        item.setItemCode(request.itemCode().trim());
+        item.setName(request.name().trim());
+        item.setItemType(request.itemType());
+        item.setPrice(request.price());
+        item.setExecutionDepartmentId(request.executionDepartmentId());
+        item.setExecutionDepartmentName(trim(request.executionDepartmentName()));
+        item.setSampleRequirement(trim(request.sampleRequirement()));
+        item.setBodyPart(trim(request.bodyPart()));
+        item.setTreatmentInstruction(trim(request.treatmentInstruction()));
+        item.setStatus(request.status() == null ? CatalogStatus.ENABLED : request.status());
+    }
+
+    private void applyTemplate(PrescriptionTemplate template, PrescriptionTemplateRequest request) {
+        template.setTemplateCode(request.templateCode().trim());
+        template.setName(request.name().trim());
+        template.setScope(request.scope());
+        template.setDepartmentId(request.departmentId());
+        template.setDoctorProfileId(request.doctorProfileId());
+        template.setDescription(trim(request.description()));
+        template.setStatus(request.status() == null ? CatalogStatus.ENABLED : request.status());
+    }
+
+    private void replaceTemplateItems(Long templateId, List<PrescriptionTemplateRequest.Item> requestItems) {
+        templateItemRepository.deleteAll(templateItemRepository.findByTemplateIdOrderBySortOrderAsc(templateId));
+        if (requestItems == null || requestItems.isEmpty()) {
+            return;
+        }
+        for (int index = 0; index < requestItems.size(); index++) {
+            PrescriptionTemplateRequest.Item request = requestItems.get(index);
+            PrescriptionTemplateItem item = new PrescriptionTemplateItem();
+            item.setTemplateId(templateId);
+            item.setMedicineId(request.medicineId());
+            item.setMedicineCode(textOrDefault(request.medicineCode(), "CUSTOM-" + (index + 1)));
+            item.setMedicineName(request.medicineName().trim());
+            item.setSpecification(trim(request.specification()));
+            item.setDosageForm(trim(request.dosageForm()));
+            item.setUnitPrice(request.unitPrice());
+            item.setQuantity(request.quantity());
+            item.setUnit(trim(request.unit()));
+            item.setDosage(trim(request.dosage()));
+            item.setFrequency(trim(request.frequency()));
+            item.setUsageMethod(trim(request.usageMethod()));
+            item.setDays(request.days());
+            item.setSortOrder(request.sortOrder() == null ? index + 1 : request.sortOrder());
+            templateItemRepository.save(item);
+        }
+    }
+
+    private PrescriptionTemplateDetailResponse templateDetail(PrescriptionTemplate template) {
+        List<PrescriptionTemplateItemResponse> items = templateItemRepository
+                .findByTemplateIdOrderBySortOrderAsc(template.getId()).stream()
+                .map(CatalogMappingSupport::toTemplateItemResponse).toList();
+        return CatalogMappingSupport.toTemplateDetail(template, items);
+    }
+
+    private String textOrDefault(String value, String defaultValue) {
+        String trimmed = trim(value);
+        return trimmed == null ? defaultValue : trimmed;
+    }
+
+    private String trim(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+}

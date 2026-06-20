@@ -178,6 +178,25 @@ export const catalogJourneyApi = {
       }),
     )
   },
+  createPrescriptionTemplate(payload: Record<string, unknown>) {
+    return request<PrescriptionTemplateDetail>(
+      { url: '/api/catalog/prescription-templates', method: 'post', data: payload },
+      () => ({
+        id: `tpl-${Date.now()}`,
+        templateCode: String(payload.templateCode ?? `TPL${Date.now()}`),
+        name: String(payload.name ?? 'Personal Template'),
+        scope: String(payload.scope ?? 'PERSONAL'),
+        status: 'ENABLED',
+        items: (payload.items as PrescriptionTemplateDetail['items']) ?? [],
+      }),
+    )
+  },
+  disablePrescriptionTemplate(templateId: string | number) {
+    return request<PrescriptionTemplateDetail>(
+      { url: `/api/catalog/prescription-templates/${templateId}/disable`, method: 'post' },
+      () => ({ id: templateId, name: `Template ${templateId}`, status: 'DISABLED', items: [] }),
+    )
+  },
 }
 
 export const patientCompatApi = {
@@ -531,6 +550,30 @@ export const patientJourneyApi = {
       }],
     ).then(normalizeList)
   },
+  listTreatmentRecords() {
+    return request<Record<string, unknown>[]>(
+      { url: '/api/treatment/tasks', method: 'get' },
+      () => [{
+        id: 'TRT-1001',
+        itemName: '雾化处置',
+        status: 'COMPLETED',
+        visitCaseId: clinicalFallback.visitCaseId,
+        executionSummary: '已完成雾化处置并记录材料使用',
+      }],
+    ).then(normalizeList)
+  },
+  listDispenseOrders() {
+    return request<Record<string, unknown>[]>(
+      { url: '/api/pharmacy/dispense-orders/mine', method: 'get' },
+      () => [{
+        id: 'DP-1001',
+        prescriptionId: clinicalFallback.prescriptionId,
+        status: 'DISPENSED',
+        returnStatus: 'NONE',
+        items: [{ drugName: 'Ibuprofen Tablet', quantity: 1 }],
+      }],
+    ).then(normalizeList)
+  },
 }
 
 export const doctorJourneyApi = {
@@ -643,7 +686,12 @@ export const doctorJourneyApi = {
   },
   confirmMedicalOrder(visitCaseId: string | number, payload: Record<string, unknown>) {
     return request<MedicalOrder>(
-      { url: `/api/outpatient/visit-cases/${visitCaseId}/medical-orders/confirm`, method: 'post', data: payload },
+      {
+        url: `/api/outpatient/visit-cases/${visitCaseId}/medical-orders/confirm`,
+        method: 'post',
+        data: payload,
+        headers: { 'Idempotency-Key': `frontend-order-${visitCaseId}-${Date.now()}` },
+      },
       () => ({
         id: clinicalFallback.medicalOrderId,
         medicalOrderId: clinicalFallback.medicalOrderId,
@@ -703,7 +751,7 @@ export const doctorJourneyApi = {
         status: 'DRAFT_GENERATED',
         ...(payload.content as Record<string, unknown>),
       }),
-    )
+    ).then((record) => ({ ...record, draftId: record.draftId ?? record.id }))
   },
   saveMedicalRecord(payload: Record<string, unknown>) {
     return request<MedicalRecordItem>(
@@ -716,6 +764,22 @@ export const doctorJourneyApi = {
         status: 'SAVED',
       }),
     )
+  },
+  listMedicalRecords(params?: Record<string, unknown>) {
+    return request<MedicalRecordItem[]>(
+      { url: '/api/medical-records', method: 'get', params },
+      () => [{
+        id: clinicalFallback.medicalRecordId,
+        recordId: clinicalFallback.medicalRecordId,
+        visitCaseId: clinicalFallback.visitCaseId,
+        patientId: clinicalFallback.patientId,
+        patientName: '陈晓',
+        status: 'SAVED',
+        archiveStatus: 'ARCHIVED',
+        chiefComplaint: '咳嗽三天伴低热',
+        diagnosis: '急性上呼吸道感染',
+      }],
+    ).then(normalizeList)
   },
   archiveVisit(visitCaseId: string | number) {
     const checklist = {
@@ -1136,6 +1200,33 @@ function mockPharmacyReturn(status = 'RETURN_REQUESTED'): PharmacyReturn {
 }
 
 export const pharmacyJourneyApi = {
+  inventory(status = 'ACTIVE') {
+    return request<Record<string, unknown>[]>(
+      { url: '/api/pharmacy/inventory', method: 'get', params: { status } },
+      () => [
+        { id: 'inv-1', drugId: 2, drugName: 'Ibuprofen Tablet', stockQuantity: 420, lockedQuantity: 0, availableQuantity: 420, unit: '盒', autoDispenseEnabled: true, status },
+        { id: 'inv-2', drugId: 3, drugName: 'Amoxicillin Capsule', stockQuantity: 280, lockedQuantity: 0, availableQuantity: 280, unit: '盒', autoDispenseEnabled: true, status },
+      ],
+    ).then(normalizeList)
+  },
+  createInventory(payload: Record<string, unknown>) {
+    return request<Record<string, unknown>>(
+      { url: '/api/pharmacy/inventory', method: 'post', data: payload },
+      () => ({ id: `inv-${Date.now()}`, ...payload, availableQuantity: Number(payload.stockQuantity ?? 0) - Number(payload.lockedQuantity ?? 0) }),
+    )
+  },
+  updateInventory(inventoryId: string | number, payload: Record<string, unknown>) {
+    return request<Record<string, unknown>>(
+      { url: `/api/pharmacy/inventory/${inventoryId}`, method: 'put', data: payload },
+      () => ({ id: inventoryId, ...payload, availableQuantity: Number(payload.stockQuantity ?? 0) - Number(payload.lockedQuantity ?? 0) }),
+    )
+  },
+  disableInventory(inventoryId: string | number) {
+    return request<Record<string, unknown>>(
+      { url: `/api/pharmacy/inventory/${inventoryId}/disable`, method: 'post' },
+      () => ({ id: inventoryId, status: 'DISABLED' }),
+    )
+  },
   queue(status?: string) {
     return request<DispenseOrder[]>(
       { url: '/api/pharmacy/dispense-orders', method: 'get', params: { status } },
@@ -1552,6 +1643,33 @@ export const adminJourneyApi = {
       request<Record<string, unknown>>({ url: '/api/catalog/medical-items', method: 'get' }, () => pageRecords([{ id: 1, itemName: 'Chest CT', itemType: 'EXAMINATION', status: 'ENABLED' }])),
       request<Record<string, unknown>>({ url: '/api/catalog/prescription-templates', method: 'get' }, () => pageRecords([{ id: 1, templateName: 'URI Template', status: 'ENABLED' }])),
     ])
+  },
+  createPrescriptionTemplate(payload?: { scope?: string; doctorProfileId?: string | number; departmentId?: string | number; name?: string }) {
+    const code = `ATPL${Date.now()}`
+    return catalogJourneyApi.createPrescriptionTemplate({
+      templateCode: code,
+      name: payload?.name?.trim() || `Admin Template ${code}`,
+      scope: payload?.scope ?? 'PUBLIC',
+      departmentId: payload?.departmentId ?? 1,
+      doctorProfileId: payload?.doctorProfileId,
+      description: 'frontend admin prescription template',
+      status: 'ENABLED',
+      items: [{
+        medicineId: 2,
+        medicineCode: 'MED-IBU',
+        medicineName: 'Ibuprofen Tablet',
+        dosage: '0.2g',
+        frequency: 'tid',
+        usageMethod: 'oral',
+        days: 3,
+        quantity: 1,
+        unitPrice: 12,
+        unit: '盒',
+      }],
+    })
+  },
+  disablePrescriptionTemplate(templateId: string | number) {
+    return catalogJourneyApi.disablePrescriptionTemplate(templateId)
   },
   listKnowledgeDocuments() {
     return request<Record<string, unknown>[]>(

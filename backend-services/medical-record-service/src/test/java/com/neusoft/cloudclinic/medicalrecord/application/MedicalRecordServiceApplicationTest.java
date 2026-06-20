@@ -195,7 +195,7 @@ class MedicalRecordServiceApplicationTest {
 
     private MedicalRecord saveConfirmedRecord(Long visitCaseId) {
         var response = medicalRecordApplicationService.saveConfirmed(staffUser(), new SaveMedicalRecordRequest(
-                null, visitCaseId, 1001L, 301L, 12L,
+                null, visitCaseId, 1001L, "陈晓", 301L, 12L,
                 new MedicalRecordContentRequest("咳嗽三天", "咳嗽伴低热", "无特殊既往史",
                         "咽部充血", "血常规轻度异常", "已完成处置",
                         "上呼吸道感染", "按医嘱治疗")), "medical-record-save-" + visitCaseId);
@@ -206,7 +206,7 @@ class MedicalRecordServiceApplicationTest {
     void saveConfirmedIsIdempotentWithResponseSnapshot() {
         recordRepository.findByVisitCaseId(93001L).ifPresent(recordRepository::delete);
         idempotencyRecordRepository.deleteAll();
-        SaveMedicalRecordRequest request = new SaveMedicalRecordRequest(null, 93001L, 1001L, 301L, 12L,
+        SaveMedicalRecordRequest request = new SaveMedicalRecordRequest(null, 93001L, 1001L, "陈晓", 301L, 12L,
                 new MedicalRecordContentRequest("咳嗽三天", "咳嗽伴低热", "无特殊既往史",
                         "咽部充血", "血常规轻度异常", "已完成处置",
                         "上呼吸道感染", "按医嘱治疗"));

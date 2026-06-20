@@ -39,6 +39,7 @@ interface ClinicalState {
   visitCase?: VisitCase
   aiSuggestion?: AiSuggestionDraft
   medicalOrders: MedicalOrder[]
+  pendingMedicalOrders: MedicalOrder[]
   prescription?: Prescription
   aiReview?: AiReviewResult
   medicalRecordDraft?: MedicalRecordItem
@@ -46,6 +47,10 @@ interface ClinicalState {
   archive?: ArchiveResult
   patientPrescriptions: Prescription[]
   patientMedicalRecords: MedicalRecordItem[]
+  patientTreatmentRecords: Array<Record<string, unknown>>
+  patientDispenseRecords: Array<Record<string, unknown>>
+  doctorMedicalRecords: MedicalRecordItem[]
+  recordSearchKeyword: string
   prescriptionTemplates: PrescriptionTemplateSummary[]
   selectedPrescriptionTemplate?: PrescriptionTemplateDetail
   prescriptionDraftItems: PrescriptionItem[]
@@ -111,6 +116,54 @@ function aiSuggestedMedicalOrder(suggestion?: AiSuggestionDraft) {
   }
 }
 
+function asStringList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+  }
+  return typeof value === 'string' && value.trim() ? [value] : []
+}
+
+function aiSuggestedMedicalOrders(suggestion?: AiSuggestionDraft): MedicalOrder[] {
+  const result = parseAiSuggestionContent(suggestion)
+  const examSuggestions = [
+    ...asStringList(result.examSuggestions),
+    ...asStringList(result.examinationSuggestions),
+    ...asStringList(suggestion?.examinationSuggestions),
+  ]
+  const labSuggestions = [
+    ...asStringList(result.labSuggestions),
+    ...asStringList(suggestion?.labSuggestions),
+  ]
+  const treatmentSuggestions = [
+    ...asStringList(result.treatmentSuggestions),
+    ...asStringList(suggestion?.treatmentSuggestions),
+  ]
+  const orders = [
+    ...examSuggestions.map((itemName, index) => ({
+      orderType: 'EXAMINATION',
+      itemId: index + 1,
+      itemName,
+      quantity: 1,
+      instructions: '医生复核 AI 检查建议后确认执行',
+    })),
+    ...labSuggestions.map((itemName, index) => ({
+      orderType: 'LAB_TEST',
+      itemId: index + 101,
+      itemName,
+      quantity: 1,
+      instructions: '医生复核 AI 检验建议后确认执行',
+    })),
+    ...treatmentSuggestions.map((itemName, index) => ({
+      orderType: 'TREATMENT',
+      itemId: index + 201,
+      itemName,
+      quantity: 1,
+      instructions: '医生复核 AI 处置建议后确认执行',
+    })),
+  ]
+  return orders.length ? orders : [aiSuggestedMedicalOrder(suggestion)]
+}
+
 function contentFromDraft(draft?: MedicalRecordItem) {
   return {
     chiefComplaint: draft?.chiefComplaint ?? defaultComplaint.chiefComplaint,
@@ -135,8 +188,13 @@ export const useClinicalStore = defineStore('clinical', {
     queue: [],
     visitOverviews: [],
     medicalOrders: [],
+    pendingMedicalOrders: [],
     patientPrescriptions: [],
     patientMedicalRecords: [],
+    patientTreatmentRecords: [],
+    patientDispenseRecords: [],
+    doctorMedicalRecords: [],
+    recordSearchKeyword: '',
     prescriptionTemplates: [],
     prescriptionDraftItems: [],
     prescriptionDiagnosisSummary: '急性上呼吸道感染',
@@ -231,8 +289,16 @@ export const useClinicalStore = defineStore('clinical', {
     async refreshPatientFollowUp() {
       this.loading = true
       try {
-        this.patientPrescriptions = await patientJourneyApi.listPrescriptions()
-        this.patientMedicalRecords = await patientJourneyApi.listMedicalRecords()
+        const [prescriptions, records, treatments, dispenses] = await Promise.all([
+          patientJourneyApi.listPrescriptions(),
+          patientJourneyApi.listMedicalRecords(),
+          patientJourneyApi.listTreatmentRecords(),
+          patientJourneyApi.listDispenseOrders(),
+        ])
+        this.patientPrescriptions = prescriptions
+        this.patientMedicalRecords = records
+        this.patientTreatmentRecords = treatments
+        this.patientDispenseRecords = dispenses
         this.lastAction = 'patient-follow-up'
       } finally {
         this.loading = false
@@ -276,12 +342,47 @@ export const useClinicalStore = defineStore('clinical', {
           triageSummary: this.triage?.summary,
           diagnosis: this.prescriptionDiagnosisSummary,
         })
-        const examination = await doctorJourneyApi.confirmMedicalOrder(visitCaseId, aiSuggestedMedicalOrder(this.aiSuggestion))
-        this.medicalOrders = [examination]
-        if (examination.chargeBillId) {
-          await patientJourneyApi.payChargeBill(examination.chargeBillId)
+        this.pendingMedicalOrders = aiSuggestedMedicalOrders(this.aiSuggestion)
+        this.medicalOrders = []
+        for (const order of this.pendingMedicalOrders) {
+          const confirmed = await doctorJourneyApi.confirmMedicalOrder(visitCaseId, order)
+          this.medicalOrders.push(confirmed)
+          if (confirmed.chargeBillId) {
+            await patientJourneyApi.payChargeBill(confirmed.chargeBillId)
+          }
         }
         this.lastAction = 'doctor-clinical-plan'
+      } finally {
+        this.loading = false
+      }
+    },
+    async confirmPendingMedicalOrders() {
+      const visitCaseId = this.visitCaseId
+      if (!visitCaseId) throw new Error('missing visitCaseId')
+      this.loading = true
+      try {
+        const confirmedOrders: MedicalOrder[] = []
+        for (const order of this.pendingMedicalOrders) {
+          const confirmed = await doctorJourneyApi.confirmMedicalOrder(visitCaseId, order)
+          confirmedOrders.push(confirmed)
+          if (confirmed.chargeBillId) {
+            await patientJourneyApi.payChargeBill(confirmed.chargeBillId)
+          }
+        }
+        this.medicalOrders = confirmedOrders
+        this.lastAction = 'medical-orders-confirmed'
+      } finally {
+        this.loading = false
+      }
+    },
+    async searchMedicalRecords() {
+      this.loading = true
+      try {
+        this.doctorMedicalRecords = await doctorJourneyApi.listMedicalRecords({
+          patientKeyword: this.recordSearchKeyword,
+          visitCaseId: this.visitCaseId,
+        })
+        this.lastAction = 'medical-record-search'
       } finally {
         this.loading = false
       }
@@ -303,6 +404,35 @@ export const useClinicalStore = defineStore('clinical', {
         unitPrice: item.unitPrice,
         remarks: [item.specification, item.dosageForm].filter(Boolean).join(' ') || undefined,
       })) ?? []
+    },
+    async savePersonalPrescriptionTemplate() {
+      const doctorProfileId = this.registration?.doctorProfileId ?? this.triage?.recommendedDoctors?.[0]?.doctorProfileId
+      const saved = await catalogJourneyApi.createPrescriptionTemplate({
+        templateCode: `PTPL${Date.now()}`,
+        name: `${this.prescriptionDiagnosisSummary || '个人'}处方模板`,
+        scope: 'PERSONAL',
+        departmentId: this.registration?.departmentId ?? this.triage?.departmentId,
+        doctorProfileId,
+        description: '医生端从当前处方草稿保存为个人模板',
+        status: 'ENABLED',
+        items: this.prescriptionDraftItems.map((item, index) => ({
+          medicineId: item.drugId,
+          medicineCode: `RX-${item.drugId ?? index + 1}`,
+          medicineName: item.drugName || `药品${index + 1}`,
+          dosage: item.dosage,
+          usageMethod: item.usageMethod,
+          frequency: item.frequency,
+          days: item.durationDays,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          unit: '盒',
+          sortOrder: index + 1,
+        })),
+      })
+      this.selectedPrescriptionTemplate = saved
+      this.prescriptionTemplates = [saved, ...this.prescriptionTemplates]
+      this.lastAction = 'personal-template-save'
+      return saved
     },
     addPrescriptionItem() {
       this.prescriptionDraftItems.push({
@@ -358,6 +488,7 @@ export const useClinicalStore = defineStore('clinical', {
         this.medicalRecordDraft = await doctorJourneyApi.generateMedicalRecordDraft({
           visitCaseId,
           patientId,
+          patientName: this.patientName,
           doctorStaffId: this.registration?.doctorStaffId ?? '301',
           departmentId: this.registration?.departmentId ?? this.triage?.departmentId,
           sourceSnapshot: JSON.stringify({
@@ -373,9 +504,10 @@ export const useClinicalStore = defineStore('clinical', {
         }
         const confirmedContent = this.medicalRecordContent
         this.medicalRecord = await doctorJourneyApi.saveMedicalRecord({
-          draftId: this.medicalRecordDraft.draftId,
+          draftId: this.medicalRecordDraft.draftId ?? this.medicalRecordDraft.id,
           visitCaseId,
           patientId,
+          patientName: this.patientName,
           doctorStaffId: this.registration?.doctorStaffId ?? '301',
           departmentId: this.registration?.departmentId ?? this.triage?.departmentId,
           content: confirmedContent,

@@ -10,7 +10,15 @@ interface PharmacyState {
   selectedOrder?: DispenseOrder
   returns: PharmacyReturn[]
   returnRecord?: PharmacyReturn
-  inventory: Array<{ drugName: string; stock: number; locked: number; unit: string }>
+  inventory: Array<Record<string, unknown>>
+  inventoryForm: {
+    drugId: number
+    drugName: string
+    stockQuantity: number
+    lockedQuantity: number
+    unit: string
+    autoDispenseEnabled: boolean
+  }
   lastAction?: string
 }
 
@@ -21,11 +29,15 @@ export const usePharmacyStore = defineStore('pharmacy', {
     orders: [],
     mine: [],
     returns: [],
-    inventory: [
-      { drugName: 'Ibuprofen Tablet', stock: 420, locked: 1, unit: '盒' },
-      { drugName: 'Amoxicillin Capsule', stock: 280, locked: 0, unit: '盒' },
-      { drugName: 'Nebulization Saline', stock: 96, locked: 0, unit: '支' },
-    ],
+    inventory: [],
+    inventoryForm: {
+      drugId: 9001,
+      drugName: 'Dispense Demo Medicine',
+      stockQuantity: 120,
+      lockedQuantity: 0,
+      unit: '盒',
+      autoDispenseEnabled: true,
+    },
   }),
   getters: {
     dispenseOrderId: (state) => state.selectedOrder?.id,
@@ -45,6 +57,7 @@ export const usePharmacyStore = defineStore('pharmacy', {
         if (this.selectedOrder) {
           this.selectedOrder = await pharmacyJourneyApi.getOrder(this.selectedOrder.id)
         }
+        this.inventory = await pharmacyJourneyApi.inventory()
         this.lastAction = 'load'
       } finally {
         this.loading = false
@@ -59,6 +72,7 @@ export const usePharmacyStore = defineStore('pharmacy', {
       try {
         this.selectedOrder = await pharmacyJourneyApi.prepare(this.selectedOrder.id)
         this.selectedOrder = await pharmacyJourneyApi.dispense(this.selectedOrder.id)
+        this.inventory = await pharmacyJourneyApi.inventory()
         this.lastAction = 'dispense'
       } finally {
         this.loading = false
@@ -79,6 +93,31 @@ export const usePharmacyStore = defineStore('pharmacy', {
           returnStatus: this.returnRecord?.status ?? this.selectedOrder.returnStatus,
         }
         this.lastAction = 'return'
+      } finally {
+        this.loading = false
+      }
+    },
+    async saveInventory() {
+      this.loading = true
+      try {
+        const saved = await pharmacyJourneyApi.createInventory({
+          ...this.inventoryForm,
+          status: 'ACTIVE',
+        })
+        this.inventory = [saved, ...this.inventory]
+        this.lastAction = 'inventory-save'
+      } finally {
+        this.loading = false
+      }
+    },
+    async disableInventory(item: Record<string, unknown>) {
+      const id = item.id as string | number | undefined
+      if (!id) return
+      this.loading = true
+      try {
+        const updated = await pharmacyJourneyApi.disableInventory(id)
+        this.inventory = this.inventory.map((existing) => existing.id === id ? { ...existing, ...updated } : existing)
+        this.lastAction = 'inventory-disable'
       } finally {
         this.loading = false
       }

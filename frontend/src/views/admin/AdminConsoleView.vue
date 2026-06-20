@@ -126,8 +126,14 @@ async function logout() {
             <el-tab-pane label="处方模板">
               <el-table :data="admin.prescriptionTemplates" empty-text="暂无模板数据">
                 <el-table-column prop="id" label="id" width="90" />
-                <el-table-column prop="templateName" label="模板" min-width="160" />
+                <el-table-column prop="name" label="模板" min-width="160" />
+                <el-table-column prop="scope" label="范围" width="100" />
                 <el-table-column prop="status" label="状态" width="110" />
+                <el-table-column label="操作" width="86">
+                  <template #default="{ row }">
+                    <el-button size="small" @click="admin.disablePrescriptionTemplate(row.id)">停用</el-button>
+                  </template>
+                </el-table-column>
               </el-table>
             </el-tab-pane>
           </el-tabs>

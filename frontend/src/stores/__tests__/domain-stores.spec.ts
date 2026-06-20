@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAiStore } from '../ai'
 import { useBillingPaymentStore } from '../billingPayment'
@@ -7,6 +7,12 @@ import { usePrescriptionTemplateStore } from '../prescriptionTemplate'
 import { useRegistrationQueueStore } from '../registrationQueue'
 import { useTreatmentStore } from '../treatment'
 import { useVisitEncounterStore } from '../visitEncounter'
+
+vi.mock('@/api/modules', () => ({
+  pharmacyJourneyApi: {
+    createInventory: vi.fn(async (payload) => ({ id: 'inv1', ...payload })),
+  },
+}))
 
 describe('domain stores state coverage', () => {
   beforeEach(() => {
@@ -80,10 +86,11 @@ describe('domain stores state coverage', () => {
     expect(store.settlementId).toBe('st1')
   })
 
-  it('keeps pharmacy store inventory and return state available for role pages', () => {
+  it('keeps pharmacy store inventory and return state available for role pages', async () => {
     const store = usePharmacyStore()
     store.selectedOrder = { id: 'd1', status: 'DISPENSED', returnStatus: 'NONE' }
     store.returnRecord = { id: 'ret1', status: 'RETURNED', refundRecordId: 'rf1' }
+    await store.saveInventory()
 
     expect(store.dispenseOrderId).toBe('d1')
     expect(store.returnId).toBe('ret1')

@@ -152,12 +152,28 @@ export const useAdminStore = defineStore('admin', {
         this.medicines = records(medicines) as Record<string, unknown>[]
         this.medicalItems = records(medicalItems) as Record<string, unknown>[]
         this.prescriptionTemplates = records(templates) as Record<string, unknown>[]
+        const createdTemplate = await adminJourneyApi.createPrescriptionTemplate({
+          scope: 'PUBLIC',
+          departmentId: this.department.id as string | number,
+          name: '管理端常用退热处方模板',
+        })
+        this.prescriptionTemplates = [createdTemplate, ...this.prescriptionTemplates]
         this.catalogCounts = {
           medicines: this.medicines.length,
           medicalItems: this.medicalItems.length,
           templates: this.prescriptionTemplates.length,
         }
         this.lastAction = 'catalog'
+      } finally {
+        this.loading = false
+      }
+    },
+    async disablePrescriptionTemplate(templateId: string | number) {
+      this.loading = true
+      try {
+        const updated = await adminJourneyApi.disablePrescriptionTemplate(templateId)
+        this.prescriptionTemplates = this.prescriptionTemplates.map((item) => item.id === templateId ? { ...item, ...updated } : item)
+        this.lastAction = 'catalog-template-disable'
       } finally {
         this.loading = false
       }

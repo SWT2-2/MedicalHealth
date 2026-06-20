@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 public record GenerateMedicalRecordRequest(
         @NotNull Long visitCaseId,
         @NotNull Long patientId,
+        String patientName,
         Long doctorStaffId,
         Long departmentId,
         String aiRecordId,

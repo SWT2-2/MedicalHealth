@@ -184,6 +184,32 @@ class MedicalRecordApplicationServiceTest {
     }
 
     @Test
+    void doctorCanListFormalRecordsByPatientIdOrNumericKeyword() {
+        MedicalRecord record = record(201L, MedicalRecordStatus.CONFIRMED);
+        when(recordRepository.findByPatientIdOrderByCreatedAtDesc(1001L)).thenReturn(List.of(record));
+
+        assertThat(service.list(staffUser(), null, 1001L, null)).extracting("id").containsExactly(201L);
+        assertThat(service.list(staffUser(), null, null, "1001")).extracting("id").containsExactly(201L);
+    }
+
+    @Test
+    void doctorCanListFormalRecordsByPatientNameKeyword() {
+        MedicalRecord record = record(201L, MedicalRecordStatus.CONFIRMED);
+        when(recordRepository.findByPatientNameContainingIgnoreCaseOrderByCreatedAtDesc("陈晓"))
+                .thenReturn(List.of(record));
+
+        assertThat(service.list(staffUser(), null, null, "陈晓")).extracting("id").containsExactly(201L);
+    }
+
+    @Test
+    void patientCannotListOtherPatientRecords() {
+        assertThatThrownBy(() -> service.list(patientUser(), null, 1002L, null))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.list(patientUser(), null, null, "1002"))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
     void archiveCheckReturnsBlockingAndWarningIssues() {
         when(recordRepository.findByVisitCaseId(80001L)).thenReturn(Optional.of(record(201L, MedicalRecordStatus.CONFIRMED)));
         when(readinessRepository.findByVisitCaseId(80001L)).thenReturn(Optional.of(readiness(false, true, false, true, false)));
@@ -276,7 +302,7 @@ class MedicalRecordApplicationServiceTest {
     }
 
     private GenerateMedicalRecordRequest generateRequest(boolean degraded) {
-        return new GenerateMedicalRecordRequest(80001L, 1001L, 301L, 12L, "ai-1", "stream-1",
+        return new GenerateMedicalRecordRequest(80001L, 1001L, "陈晓", 301L, 12L, "ai-1", "stream-1",
                 "visit snapshot", true, degraded, content("上呼吸道感染"));
     }
 
@@ -291,7 +317,7 @@ class MedicalRecordApplicationServiceTest {
     }
 
     private SaveMedicalRecordRequest saveRequest() {
-        return new SaveMedicalRecordRequest(101L, 80001L, 1001L, 301L, 12L, content("上呼吸道感染"));
+        return new SaveMedicalRecordRequest(101L, 80001L, 1001L, "陈晓", 301L, 12L, content("上呼吸道感染"));
     }
 
     private MedicalRecordContentRequest content(String diagnosis) {
@@ -317,6 +343,7 @@ class MedicalRecordApplicationServiceTest {
         record.setRecordNo("MR" + id);
         record.setVisitCaseId(80001L);
         record.setPatientId(1001L);
+        record.setPatientName("陈晓");
         record.setDoctorStaffId(301L);
         record.setStatus(status);
         record.setDiagnosis("上呼吸道感染");
@@ -353,6 +380,11 @@ class MedicalRecordApplicationServiceTest {
     private CurrentUserInfo staffUser() {
         return new CurrentUserInfo(2L, "DOCTOR", Set.of("DOCTOR"), null,
                 301L, 12L, 21L, "default", 1L, 1L);
+    }
+
+    private CurrentUserInfo patientUser() {
+        return new CurrentUserInfo(1L, "PATIENT", Set.of("PATIENT"), 1001L,
+                null, null, null, "default", 1L, 1L);
     }
 
     @SuppressWarnings("unchecked")

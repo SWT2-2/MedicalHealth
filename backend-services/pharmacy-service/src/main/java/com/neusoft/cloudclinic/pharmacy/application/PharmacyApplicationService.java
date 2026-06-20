@@ -11,6 +11,7 @@ import com.neusoft.cloudclinic.pharmacy.domain.DispenseOrder;
 import com.neusoft.cloudclinic.pharmacy.domain.DispenseStatus;
 import com.neusoft.cloudclinic.pharmacy.domain.PharmacyReturnRecord;
 import com.neusoft.cloudclinic.pharmacy.domain.PharmacyReturnStatus;
+import com.neusoft.cloudclinic.pharmacy.domain.PharmacyInventoryItem;
 import com.neusoft.cloudclinic.pharmacy.dto.ApplyPrescriptionPaidEventRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.ApplyRefundTerminalEventRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.BillingRefundResponse;
@@ -20,6 +21,8 @@ import com.neusoft.cloudclinic.pharmacy.dto.DispenseItemRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.DispenseItemResponse;
 import com.neusoft.cloudclinic.pharmacy.dto.DispenseOrderResponse;
 import com.neusoft.cloudclinic.pharmacy.dto.PharmacyReturnResponse;
+import com.neusoft.cloudclinic.pharmacy.dto.PharmacyInventoryRequest;
+import com.neusoft.cloudclinic.pharmacy.dto.PharmacyInventoryResponse;
 import com.neusoft.cloudclinic.pharmacy.dto.PrepareDispenseRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.RequestPharmacyReturnRequest;
 import com.neusoft.cloudclinic.pharmacy.infrastructure.billing.BillingServiceClient;
@@ -27,6 +30,7 @@ import com.neusoft.cloudclinic.pharmacy.infrastructure.medicalrecord.MedicalReco
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseItemRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseOrderRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.PharmacyReturnRecordRepository;
+import com.neusoft.cloudclinic.pharmacy.repository.PharmacyInventoryItemRepository;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -45,6 +49,7 @@ public class PharmacyApplicationService {
     private final DispenseOrderRepository dispenseOrderRepository;
     private final DispenseItemRepository dispenseItemRepository;
     private final PharmacyReturnRecordRepository returnRecordRepository;
+    private final PharmacyInventoryItemRepository inventoryRepository;
     private final InboxEventRepository inboxEventRepository;
     private final PharmacyOutboxEventPublisher outboxEventPublisher;
     private final BillingServiceClient billingServiceClient;
@@ -52,11 +57,13 @@ public class PharmacyApplicationService {
 
     public PharmacyApplicationService(DispenseOrderRepository dispenseOrderRepository,
             DispenseItemRepository dispenseItemRepository, PharmacyReturnRecordRepository returnRecordRepository,
-            InboxEventRepository inboxEventRepository, PharmacyOutboxEventPublisher outboxEventPublisher,
+            PharmacyInventoryItemRepository inventoryRepository, InboxEventRepository inboxEventRepository,
+            PharmacyOutboxEventPublisher outboxEventPublisher,
             BillingServiceClient billingServiceClient, MedicalRecordArchiveReadinessClient archiveReadinessClient) {
         this.dispenseOrderRepository = dispenseOrderRepository;
         this.dispenseItemRepository = dispenseItemRepository;
         this.returnRecordRepository = returnRecordRepository;
+        this.inventoryRepository = inventoryRepository;
         this.inboxEventRepository = inboxEventRepository;
         this.outboxEventPublisher = outboxEventPublisher;
         this.billingServiceClient = billingServiceClient;
@@ -125,11 +132,44 @@ public class PharmacyApplicationService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<PharmacyInventoryResponse> inventory(String status) {
+        List<PharmacyInventoryItem> items = status == null || status.isBlank()
+                ? inventoryRepository.findAll()
+                : inventoryRepository.findByStatusOrderByDrugNameAsc(status);
+        return items.stream().map(this::toInventoryResponse).toList();
+    }
+
+    @Transactional
+    public PharmacyInventoryResponse createInventory(PharmacyInventoryRequest request) {
+        PharmacyInventoryItem item = new PharmacyInventoryItem();
+        applyInventory(item, request);
+        return toInventoryResponse(inventoryRepository.save(item));
+    }
+
+    @Transactional
+    public PharmacyInventoryResponse updateInventory(Long inventoryId, PharmacyInventoryRequest request) {
+        PharmacyInventoryItem item = inventoryRepository.findById(inventoryId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        applyInventory(item, request);
+        return toInventoryResponse(item);
+    }
+
+    @Transactional
+    public PharmacyInventoryResponse disableInventory(Long inventoryId) {
+        PharmacyInventoryItem item = inventoryRepository.findById(inventoryId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        item.setStatus("DISABLED");
+        return toInventoryResponse(item);
+    }
+
     @Transactional
     public DispenseOrderResponse prepare(Long orderId, CurrentUserInfo currentUser, PrepareDispenseRequest request) {
         DispenseOrder order = requireOrder(orderId);
+        List<DispenseItem> orderItems = items(orderId);
         if (order.getStatus() == DispenseStatus.WAITING) {
             order.setStatus(DispenseStatus.PREPARING);
+            lockInventory(orderItems);
         } else if (order.getStatus() != DispenseStatus.PREPARING) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "dispense order is not waiting or preparing");
         }
@@ -137,7 +177,7 @@ public class PharmacyApplicationService {
         order.setPreparedByStaffId(staffId(currentUser));
         order.setPreparedAt(LocalDateTime.now());
         order.setRemarks(mergeRemarks(order.getRemarks(), request == null ? null : request.remarks()));
-        return toResponse(order, items(orderId));
+        return toResponse(order, orderItems);
     }
 
     @Transactional
@@ -151,6 +191,7 @@ public class PharmacyApplicationService {
         order.setDispensedAt(LocalDateTime.now());
         order.setRemarks(mergeRemarks(order.getRemarks(), request == null ? null : request.remarks()));
         List<DispenseItem> orderItems = items(orderId);
+        consumeLockedInventory(orderItems);
         publishDispenseCompleted(order, orderItems);
         archiveReadinessClient.markDispenseCompleted(order);
         return toResponse(order, orderItems);
@@ -299,6 +340,59 @@ public class PharmacyApplicationService {
                 : request.amount());
         item.setRemarks(request.remarks());
         return item;
+    }
+
+    private void lockInventory(List<DispenseItem> orderItems) {
+        for (DispenseItem orderItem : orderItems) {
+            PharmacyInventoryItem inventory = inventoryRepository.findByDrugId(orderItem.getDrugId())
+                    .orElseGet(() -> createInventoryFromDispenseItem(orderItem));
+            int available = inventory.getStockQuantity() - inventory.getLockedQuantity();
+            if (available < orderItem.getQuantity()) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                        "insufficient pharmacy inventory for " + orderItem.getDrugName());
+            }
+            inventory.setLockedQuantity(inventory.getLockedQuantity() + orderItem.getQuantity());
+        }
+    }
+
+    private void consumeLockedInventory(List<DispenseItem> orderItems) {
+        for (DispenseItem orderItem : orderItems) {
+            PharmacyInventoryItem inventory = inventoryRepository.findByDrugId(orderItem.getDrugId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.STATE_CONFLICT,
+                            "pharmacy inventory missing for " + orderItem.getDrugName()));
+            inventory.setLockedQuantity(Math.max(0, inventory.getLockedQuantity() - orderItem.getQuantity()));
+            inventory.setStockQuantity(Math.max(0, inventory.getStockQuantity() - orderItem.getQuantity()));
+        }
+    }
+
+    private PharmacyInventoryItem createInventoryFromDispenseItem(DispenseItem orderItem) {
+        PharmacyInventoryItem inventory = new PharmacyInventoryItem();
+        inventory.setDrugId(orderItem.getDrugId());
+        inventory.setDrugName(orderItem.getDrugName());
+        inventory.setStockQuantity(Math.max(orderItem.getQuantity(), 50));
+        inventory.setLockedQuantity(0);
+        inventory.setUnit("盒");
+        inventory.setAutoDispenseEnabled(true);
+        inventory.setStatus("ACTIVE");
+        return inventoryRepository.save(inventory);
+    }
+
+    private void applyInventory(PharmacyInventoryItem item, PharmacyInventoryRequest request) {
+        item.setDrugId(request.drugId());
+        item.setDrugName(request.drugName().trim());
+        item.setStockQuantity(request.stockQuantity() == null ? 0 : request.stockQuantity());
+        item.setLockedQuantity(request.lockedQuantity() == null ? 0 : request.lockedQuantity());
+        item.setUnit(request.unit() == null || request.unit().isBlank() ? "盒" : request.unit().trim());
+        item.setAutoDispenseEnabled(!Boolean.FALSE.equals(request.autoDispenseEnabled()));
+        item.setStatus(request.status() == null || request.status().isBlank() ? "ACTIVE" : request.status().trim());
+    }
+
+    private PharmacyInventoryResponse toInventoryResponse(PharmacyInventoryItem item) {
+        int stock = item.getStockQuantity() == null ? 0 : item.getStockQuantity();
+        int locked = item.getLockedQuantity() == null ? 0 : item.getLockedQuantity();
+        return new PharmacyInventoryResponse(item.getId(), item.getDrugId(), item.getDrugName(), stock, locked,
+                Math.max(0, stock - locked), item.getUnit(), item.getAutoDispenseEnabled(), item.getStatus(),
+                item.getVersion());
     }
 
     private Long staffId(CurrentUserInfo currentUser) {

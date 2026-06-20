@@ -123,6 +123,33 @@ async function logout() {
             <strong>{{ clinical.aiSuggestion?.summary || '等待 AI 辅助诊断建议' }}</strong>
             <span>{{ clinical.aiSuggestion?.examinationSuggestions?.join('、') || '确认后会生成检查/检验/处置建议，并创建收费单。' }}</span>
           </div>
+          <el-table :data="clinical.pendingMedicalOrders" empty-text="等待 AI 建议">
+            <el-table-column prop="orderType" label="类型" width="116" />
+            <el-table-column label="项目" min-width="150">
+              <template #default="{ row }">
+                <el-input v-model="row.itemName" />
+              </template>
+            </el-table-column>
+            <el-table-column label="数量" width="96">
+              <template #default="{ row }">
+                <el-input-number v-model="row.quantity" :min="1" controls-position="right" />
+              </template>
+            </el-table-column>
+            <el-table-column label="医嘱说明" min-width="180">
+              <template #default="{ row }">
+                <el-input v-model="row.instructions" />
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-button
+            class="wide-action"
+            text
+            type="primary"
+            :disabled="!clinical.pendingMedicalOrders.length"
+            @click="clinical.confirmPendingMedicalOrders()"
+          >
+            复核确认全部建议
+          </el-button>
         </section>
       </div>
 
@@ -196,7 +223,17 @@ async function logout() {
               </template>
             </el-table-column>
           </el-table>
-          <el-button class="wide-action" text type="primary" @click="clinical.addPrescriptionItem()">新增药品</el-button>
+          <div class="button-row">
+            <el-button text type="primary" @click="clinical.addPrescriptionItem()">新增药品</el-button>
+            <el-button
+              text
+              type="success"
+              :disabled="!clinical.prescriptionDraftItems.length"
+              @click="clinical.savePersonalPrescriptionTemplate()"
+            >
+              保存为个人模板
+            </el-button>
+          </div>
           <dl class="id-list">
             <div><dt>prescriptionId</dt><dd data-testid="doctor-prescription-id">{{ clinical.prescriptionId || '-' }}</dd></div>
             <div><dt>aiReviewId</dt><dd>{{ clinical.aiReview?.aiReviewId || '-' }}</dd></div>
@@ -266,6 +303,18 @@ async function logout() {
             <strong>{{ currentVisit?.patientName || clinical.patientName }}</strong>
             <span>{{ currentVisit?.chiefComplaint || clinical.triage?.summary || '等待接诊后展示患者摘要。' }}</span>
           </div>
+          <el-form label-position="top" class="review-form">
+            <el-form-item label="历史病历查询">
+              <el-input v-model="clinical.recordSearchKeyword" placeholder="患者姓名或患者ID" />
+            </el-form-item>
+            <el-button class="wide-action" type="primary" text @click="clinical.searchMedicalRecords()">查询病案</el-button>
+          </el-form>
+          <el-table :data="clinical.doctorMedicalRecords" empty-text="暂无历史病历">
+            <el-table-column prop="recordId" label="recordId" width="110" />
+            <el-table-column prop="patientName" label="患者" width="90" />
+            <el-table-column prop="diagnosis" label="诊断" min-width="130" />
+            <el-table-column prop="archiveStatus" label="归档" width="90" />
+          </el-table>
         </section>
       </aside>
     </section>

@@ -7,6 +7,7 @@ public record SaveMedicalRecordRequest(
         Long draftId,
         @NotNull Long visitCaseId,
         @NotNull Long patientId,
+        String patientName,
         Long doctorStaffId,
         Long departmentId,
         @Valid MedicalRecordContentRequest content) {

@@ -45,8 +45,10 @@ public class MedicalRecordController {
 
     @GetMapping({"/api/medical-records", "/api/medical-record/list"})
     public Result<List<MedicalRecordResponse>> list(@CurrentUser CurrentUserInfo currentUser,
-            @RequestParam(required = false) Long visitCaseId) {
-        return Result.success(medicalRecordApplicationService.list(currentUser, visitCaseId));
+            @RequestParam(required = false) Long visitCaseId,
+            @RequestParam(required = false) Long patientId,
+            @RequestParam(required = false) String patientKeyword) {
+        return Result.success(medicalRecordApplicationService.list(currentUser, visitCaseId, patientId, patientKeyword));
     }
 
     @GetMapping("/api/medical-records/{recordId}")

@@ -8,5 +8,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface MedicalRecordRepository extends JpaRepository<MedicalRecord, Long> {
     Optional<MedicalRecord> findByVisitCaseId(Long visitCaseId);
     List<MedicalRecord> findByPatientIdOrderByCreatedAtDesc(Long patientId);
+    List<MedicalRecord> findByPatientIdAndRecordNoContainingIgnoreCaseOrderByCreatedAtDesc(Long patientId, String recordNo);
+    List<MedicalRecord> findByPatientNameContainingIgnoreCaseOrderByCreatedAtDesc(String patientName);
     List<MedicalRecord> findByVisitCaseIdOrderByCreatedAtDesc(Long visitCaseId);
 }

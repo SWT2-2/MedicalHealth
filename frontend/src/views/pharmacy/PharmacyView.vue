@@ -152,16 +152,51 @@ async function logout() {
           <div class="panel-head">
             <div>
               <span class="section-kicker">Inventory</span>
-              <h2>基础药库状态</h2>
+              <h2>基础药库维护与自动配药</h2>
             </div>
-            <el-icon><DocumentChecked /></el-icon>
+            <el-icon><FirstAidKit /></el-icon>
           </div>
-          <div class="status-list">
-            <div v-for="item in pharmacy.inventory" :key="item.drugName">
-              <span>{{ item.drugName }}</span>
-              <strong>{{ item.stock - item.locked }} / {{ item.stock }} {{ item.unit }}</strong>
-            </div>
-          </div>
+          <el-form label-position="top" class="review-form">
+            <el-form-item label="药品名称">
+              <el-input v-model="pharmacy.inventoryForm.drugName" data-testid="pharmacy-inventory-drug-name" />
+            </el-form-item>
+            <el-row :gutter="8">
+              <el-col :span="9">
+                <el-form-item label="药品ID">
+                  <el-input-number v-model="pharmacy.inventoryForm.drugId" :min="1" controls-position="right" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="10">
+                <el-form-item label="库存">
+                  <el-input-number v-model="pharmacy.inventoryForm.stockQuantity" :min="0" controls-position="right" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="5">
+                <el-form-item label="单位">
+                  <el-input v-model="pharmacy.inventoryForm.unit" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-checkbox v-model="pharmacy.inventoryForm.autoDispenseEnabled">自动配药</el-checkbox>
+            <el-button class="wide-action" type="primary" :loading="pharmacy.loading" @click="pharmacy.saveInventory()">
+              保存药库
+            </el-button>
+          </el-form>
+          <el-table :data="pharmacy.inventory" empty-text="暂无药库数据">
+            <el-table-column prop="drugName" label="药品" min-width="140" />
+            <el-table-column prop="availableQuantity" label="可用" width="74" />
+            <el-table-column prop="stockQuantity" label="总量" width="74" />
+            <el-table-column prop="lockedQuantity" label="锁定" width="74" />
+            <el-table-column prop="unit" label="单位" width="64" />
+            <el-table-column label="自动" width="64">
+              <template #default="{ row }">{{ row.autoDispenseEnabled ? '是' : '否' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="76">
+              <template #default="{ row }">
+                <el-button text type="danger" @click="pharmacy.disableInventory(row)">停用</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
         </section>
 
         <section class="workflow-panel compact-panel">

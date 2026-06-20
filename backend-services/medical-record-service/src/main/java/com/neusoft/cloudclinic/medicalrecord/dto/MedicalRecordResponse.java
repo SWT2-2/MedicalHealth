@@ -9,6 +9,7 @@ public record MedicalRecordResponse(
         Long draftId,
         Long visitCaseId,
         Long patientId,
+        String patientName,
         Long doctorStaffId,
         Long departmentId,
         MedicalRecordStatus status,

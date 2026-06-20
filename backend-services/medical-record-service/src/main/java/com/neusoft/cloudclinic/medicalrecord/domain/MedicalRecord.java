@@ -19,6 +19,8 @@ public class MedicalRecord extends BaseEntity {
     private Long visitCaseId;
     @Column(name = "patient_id", nullable = false)
     private Long patientId;
+    @Column(name = "patient_name", length = 64)
+    private String patientName;
     @Column(name = "doctor_staff_id")
     private Long doctorStaffId;
     @Column(name = "department_id")
@@ -55,6 +57,8 @@ public class MedicalRecord extends BaseEntity {
     public void setVisitCaseId(Long visitCaseId) { this.visitCaseId = visitCaseId; }
     public Long getPatientId() { return patientId; }
     public void setPatientId(Long patientId) { this.patientId = patientId; }
+    public String getPatientName() { return patientName; }
+    public void setPatientName(String patientName) { this.patientName = patientName; }
     public Long getDoctorStaffId() { return doctorStaffId; }
     public void setDoctorStaffId(Long doctorStaffId) { this.doctorStaffId = doctorStaffId; }
     public Long getDepartmentId() { return departmentId; }

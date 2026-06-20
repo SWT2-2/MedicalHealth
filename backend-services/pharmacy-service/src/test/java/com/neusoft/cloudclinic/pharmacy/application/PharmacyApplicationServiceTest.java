@@ -18,6 +18,7 @@ import com.neusoft.cloudclinic.pharmacy.domain.DispenseOrder;
 import com.neusoft.cloudclinic.pharmacy.domain.DispenseStatus;
 import com.neusoft.cloudclinic.pharmacy.domain.PharmacyReturnRecord;
 import com.neusoft.cloudclinic.pharmacy.domain.PharmacyReturnStatus;
+import com.neusoft.cloudclinic.pharmacy.domain.PharmacyInventoryItem;
 import com.neusoft.cloudclinic.pharmacy.dto.ApplyPrescriptionPaidEventRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.ApplyRefundTerminalEventRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.BillingRefundResponse;
@@ -31,6 +32,7 @@ import com.neusoft.cloudclinic.pharmacy.infrastructure.medicalrecord.MedicalReco
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseItemRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseOrderRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.PharmacyReturnRecordRepository;
+import com.neusoft.cloudclinic.pharmacy.repository.PharmacyInventoryItemRepository;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -44,14 +46,15 @@ class PharmacyApplicationServiceTest {
     private final DispenseOrderRepository orderRepository = mock(DispenseOrderRepository.class);
     private final DispenseItemRepository itemRepository = mock(DispenseItemRepository.class);
     private final PharmacyReturnRecordRepository returnRecordRepository = mock(PharmacyReturnRecordRepository.class);
+    private final PharmacyInventoryItemRepository inventoryRepository = mock(PharmacyInventoryItemRepository.class);
     private final InboxEventRepository inboxEventRepository = mock(InboxEventRepository.class);
     private final PharmacyOutboxEventPublisher outboxEventPublisher = mock(PharmacyOutboxEventPublisher.class);
     private final BillingServiceClient billingServiceClient = mock(BillingServiceClient.class);
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient =
             mock(MedicalRecordArchiveReadinessClient.class);
     private final PharmacyApplicationService service = new PharmacyApplicationService(
-            orderRepository, itemRepository, returnRecordRepository, inboxEventRepository, outboxEventPublisher,
-            billingServiceClient, archiveReadinessClient);
+            orderRepository, itemRepository, returnRecordRepository, inventoryRepository, inboxEventRepository,
+            outboxEventPublisher, billingServiceClient, archiveReadinessClient);
 
     @Test
     void applyPrescriptionPaidCreatesWaitingOrderIdempotently() {
@@ -103,6 +106,8 @@ class PharmacyApplicationServiceTest {
     void prepareMovesWaitingOrderToPrepared() {
         DispenseOrder order = order(501L, DispenseStatus.WAITING);
         when(orderRepository.findById(501L)).thenReturn(Optional.of(order));
+        when(itemRepository.findByDispenseOrderIdOrderByIdAsc(501L)).thenReturn(List.of(item(1L, 501L)));
+        when(inventoryRepository.findByDrugId(6101L)).thenReturn(Optional.of(inventory(6101L, 10, 0)));
 
         var prepared = service.prepare(501L, staffUser(), new PrepareDispenseRequest("药品已核对"));
 
@@ -116,6 +121,7 @@ class PharmacyApplicationServiceTest {
         DispenseOrder order = order(501L, DispenseStatus.PREPARED);
         when(orderRepository.findById(501L)).thenReturn(Optional.of(order));
         when(itemRepository.findByDispenseOrderIdOrderByIdAsc(501L)).thenReturn(List.of(item(1L, 501L)));
+        when(inventoryRepository.findByDrugId(6101L)).thenReturn(Optional.of(inventory(6101L, 10, 2)));
 
         var completed = service.complete(501L, staffUser(), new CompleteDispenseRequest("患者已取药"));
 
@@ -212,10 +218,25 @@ class PharmacyApplicationServiceTest {
         DispenseItem item = new DispenseItem();
         ReflectionTestUtils.setField(item, "id", id);
         item.setDispenseOrderId(orderId);
+        item.setDrugId(6101L);
         item.setDrugName("阿莫西林胶囊");
         item.setQuantity(2);
         item.setUnitPrice(new BigDecimal("14.00"));
         item.setAmount(new BigDecimal("28.00"));
+        return item;
+    }
+
+    private PharmacyInventoryItem inventory(Long drugId, int stock, int locked) {
+        PharmacyInventoryItem item = new PharmacyInventoryItem();
+        ReflectionTestUtils.setField(item, "id", drugId);
+        ReflectionTestUtils.setField(item, "version", 0L);
+        item.setDrugId(drugId);
+        item.setDrugName("阿莫西林胶囊");
+        item.setStockQuantity(stock);
+        item.setLockedQuantity(locked);
+        item.setUnit("盒");
+        item.setAutoDispenseEnabled(true);
+        item.setStatus("ACTIVE");
         return item;
     }
 

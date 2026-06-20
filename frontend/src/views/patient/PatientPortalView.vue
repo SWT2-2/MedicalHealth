@@ -203,23 +203,43 @@ async function logout() {
             <el-button :icon="Bell" @click="clinical.refreshPatientFollowUp()">同步</el-button>
           </div>
           <div class="status-list">
-            <div>
-              <span>prescriptionId</span>
-              <strong data-testid="patient-prescription-id">{{ clinical.patientPrescriptions[0]?.id || clinical.prescriptionId || '-' }}</strong>
-            </div>
-            <div>
-              <span>dispenseOrderId</span>
-              <strong>{{ clinical.patientPrescriptions[0] ? '由药房端生成' : '-' }}</strong>
-            </div>
-            <div>
-              <span>medicalRecordId</span>
-              <strong data-testid="patient-medical-record-id">{{ clinical.patientMedicalRecords[0]?.recordId || clinical.medicalRecordId || '-' }}</strong>
-            </div>
-            <div>
-              <span>archiveStatus</span>
-              <strong>{{ clinical.patientMedicalRecords[0]?.archiveStatus || clinical.archiveStatus || '-' }}</strong>
-            </div>
+            <div><span>处方数</span><strong data-testid="patient-prescription-id">{{ clinical.patientPrescriptions.length || (clinical.prescriptionId ? 1 : 0) }}</strong></div>
+            <div><span>处置数</span><strong>{{ clinical.patientTreatmentRecords.length }}</strong></div>
+            <div><span>发药数</span><strong>{{ clinical.patientDispenseRecords.length }}</strong></div>
+            <div><span>病历数</span><strong data-testid="patient-medical-record-id">{{ clinical.patientMedicalRecords.length || (clinical.medicalRecordId ? 1 : 0) }}</strong></div>
           </div>
+          <el-tabs class="mt-8">
+            <el-tab-pane label="处方">
+              <el-table :data="clinical.patientPrescriptions" empty-text="暂无处方">
+                <el-table-column prop="id" label="prescriptionId" width="120" />
+                <el-table-column prop="diagnosisSummary" label="诊断" min-width="130" />
+                <el-table-column prop="status" label="状态" width="100" />
+                <el-table-column prop="chargeBillId" label="收费单" width="110" />
+              </el-table>
+            </el-tab-pane>
+            <el-tab-pane label="处置">
+              <el-table :data="clinical.patientTreatmentRecords" empty-text="暂无处置记录">
+                <el-table-column prop="id" label="taskId" width="110" />
+                <el-table-column prop="itemName" label="项目" min-width="130" />
+                <el-table-column prop="status" label="状态" width="110" />
+              </el-table>
+            </el-tab-pane>
+            <el-tab-pane label="取药">
+              <el-table :data="clinical.patientDispenseRecords" empty-text="暂无取药记录">
+                <el-table-column prop="id" label="dispenseId" width="118" />
+                <el-table-column prop="prescriptionId" label="处方" width="110" />
+                <el-table-column prop="status" label="发药" width="100" />
+                <el-table-column prop="returnStatus" label="退药" width="100" />
+              </el-table>
+            </el-tab-pane>
+            <el-tab-pane label="病历">
+              <el-table :data="clinical.patientMedicalRecords" empty-text="暂无电子病历">
+                <el-table-column prop="recordId" label="recordId" width="118" />
+                <el-table-column prop="diagnosis" label="诊断" min-width="130" />
+                <el-table-column prop="archiveStatus" label="归档" width="100" />
+              </el-table>
+            </el-tab-pane>
+          </el-tabs>
         </section>
 
         <section class="workflow-panel compact-panel">

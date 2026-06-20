@@ -283,7 +283,10 @@ export interface MedicalOrder {
   medicalOrderId?: string | number
   visitCaseId?: string | number
   orderType?: string
+  itemId?: string | number
   itemName?: string
+  quantity?: number
+  instructions?: string
   status?: string
   chargeBillId?: string | number
 }
@@ -293,6 +296,7 @@ export interface Prescription {
   prescriptionId?: string | number
   visitCaseId?: string | number
   patientId?: string | number
+  patientName?: string
   status?: string
   aiReviewId?: string | number
   chargeBillId?: string | number
@@ -333,6 +337,7 @@ export interface MedicalRecordItem {
   draftId?: string | number
   visitCaseId?: string | number
   patientId?: string | number
+  patientName?: string
   status?: string
   archiveStatus?: string
   chiefComplaint?: string

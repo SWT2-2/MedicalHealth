@@ -114,6 +114,7 @@ public class MedicalRecordApplicationService {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("visitCaseId", request.visitCaseId());
         input.put("patientId", request.patientId());
+        input.put("patientName", request.patientName());
         input.put("doctorStaffId", request.doctorStaffId());
         input.put("departmentId", request.departmentId());
         input.put("sourceSnapshot", request.sourceSnapshot());
@@ -222,6 +223,7 @@ public class MedicalRecordApplicationService {
         record.setDraftId(request.draftId());
         record.setVisitCaseId(request.visitCaseId());
         record.setPatientId(request.patientId());
+        record.setPatientName(trim(request.patientName()));
         record.setDoctorStaffId(request.doctorStaffId());
         record.setDepartmentId(request.departmentId());
         record.setStatus(MedicalRecordStatus.CONFIRMED);
@@ -237,14 +239,32 @@ public class MedicalRecordApplicationService {
 
     @Transactional(readOnly = true)
     public List<MedicalRecordResponse> list(CurrentUserInfo currentUser, Long visitCaseId) {
+        return list(currentUser, visitCaseId, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MedicalRecordResponse> list(CurrentUserInfo currentUser, Long visitCaseId, Long patientId,
+            String patientKeyword) {
         if (visitCaseId != null) {
             return recordRepository.findByVisitCaseIdOrderByCreatedAtDesc(visitCaseId).stream()
                     .map(this::toRecordResponse).toList();
         }
-        if (currentUser == null || currentUser.getPatientId() == null) {
-            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        Long effectivePatientId = effectivePatientId(currentUser, patientId, patientKeyword);
+        if (effectivePatientId == null) {
+            String keyword = trim(patientKeyword);
+            if (keyword != null) {
+                return recordRepository.findByPatientNameContainingIgnoreCaseOrderByCreatedAtDesc(keyword).stream()
+                        .map(this::toRecordResponse).toList();
+            }
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "patientId or patientKeyword is required");
         }
-        return recordRepository.findByPatientIdOrderByCreatedAtDesc(currentUser.getPatientId()).stream()
+        String keyword = trim(patientKeyword);
+        if (keyword != null && !keyword.equals(String.valueOf(effectivePatientId))) {
+            return recordRepository
+                    .findByPatientIdAndRecordNoContainingIgnoreCaseOrderByCreatedAtDesc(effectivePatientId, keyword)
+                    .stream().map(this::toRecordResponse).toList();
+        }
+        return recordRepository.findByPatientIdOrderByCreatedAtDesc(effectivePatientId).stream()
                 .map(this::toRecordResponse).toList();
     }
 
@@ -363,6 +383,44 @@ public class MedicalRecordApplicationService {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "patientId is required");
         }
         return patientId;
+    }
+
+    private Long effectivePatientId(CurrentUserInfo currentUser, Long patientId, String patientKeyword) {
+        Long tokenPatientId = currentUser == null ? null : currentUser.getPatientId();
+        if (tokenPatientId != null) {
+            if (patientId != null && !tokenPatientId.equals(patientId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "patient can only query own medical records");
+            }
+            Long keywordPatientId = numericKeyword(patientKeyword);
+            if (keywordPatientId != null && !tokenPatientId.equals(keywordPatientId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "patient can only query own medical records");
+            }
+            return tokenPatientId;
+        }
+        if (patientId != null) {
+            return patientId;
+        }
+        return numericKeyword(patientKeyword);
+    }
+
+    private Long numericKeyword(String keyword) {
+        String text = trim(keyword);
+        if (text == null || !text.chars().allMatch(Character::isDigit)) {
+            return null;
+        }
+        try {
+            return Long.valueOf(text);
+        } catch (NumberFormatException e) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "patientKeyword is too large");
+        }
+    }
+
+    private String trim(String value) {
+        if (value == null) {
+            return null;
+        }
+        String text = value.trim();
+        return text.isEmpty() ? null : text;
     }
 
     private String aiRecordIdentifier(AiStreamCompletedEventRequest request) {
@@ -511,10 +569,10 @@ public class MedicalRecordApplicationService {
 
     private MedicalRecordResponse toRecordResponse(MedicalRecord record) {
         return new MedicalRecordResponse(record.getId(), record.getRecordNo(), record.getDraftId(),
-                record.getVisitCaseId(), record.getPatientId(), record.getDoctorStaffId(), record.getDepartmentId(),
-                record.getStatus(), record.getChiefComplaint(), record.getPresentIllness(), record.getPastHistory(),
-                record.getPhysicalExam(), record.getAuxiliaryExamSummary(), record.getTreatmentSummary(),
-                record.getDiagnosis(), record.getTreatmentAdvice(), record.getConfirmedByStaffId(),
+                record.getVisitCaseId(), record.getPatientId(), record.getPatientName(), record.getDoctorStaffId(),
+                record.getDepartmentId(), record.getStatus(), record.getChiefComplaint(), record.getPresentIllness(),
+                record.getPastHistory(), record.getPhysicalExam(), record.getAuxiliaryExamSummary(),
+                record.getTreatmentSummary(), record.getDiagnosis(), record.getTreatmentAdvice(), record.getConfirmedByStaffId(),
                 record.getConfirmedAt(), record.getVersion());
     }
 

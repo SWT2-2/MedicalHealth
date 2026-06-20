@@ -8,6 +8,8 @@ import com.neusoft.cloudclinic.pharmacy.domain.DispenseStatus;
 import com.neusoft.cloudclinic.pharmacy.dto.CompleteDispenseRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.CompletePharmacyReturnRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.DispenseOrderResponse;
+import com.neusoft.cloudclinic.pharmacy.dto.PharmacyInventoryRequest;
+import com.neusoft.cloudclinic.pharmacy.dto.PharmacyInventoryResponse;
 import com.neusoft.cloudclinic.pharmacy.dto.PharmacyReturnResponse;
 import com.neusoft.cloudclinic.pharmacy.dto.PrepareDispenseRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.RequestPharmacyReturnRequest;
@@ -16,6 +18,7 @@ import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -44,6 +47,27 @@ public class PharmacyController {
     @GetMapping("/dispense-orders/mine")
     public Result<List<DispenseOrderResponse>> listMine(@CurrentUser CurrentUserInfo currentUser) {
         return Result.success(pharmacyApplicationService.listMine(currentUser));
+    }
+
+    @GetMapping("/inventory")
+    public Result<List<PharmacyInventoryResponse>> inventory(@RequestParam(required = false) String status) {
+        return Result.success(pharmacyApplicationService.inventory(status));
+    }
+
+    @PostMapping("/inventory")
+    public Result<PharmacyInventoryResponse> createInventory(@Valid @RequestBody PharmacyInventoryRequest request) {
+        return Result.success(pharmacyApplicationService.createInventory(request));
+    }
+
+    @PutMapping("/inventory/{inventoryId}")
+    public Result<PharmacyInventoryResponse> updateInventory(@PathVariable Long inventoryId,
+            @Valid @RequestBody PharmacyInventoryRequest request) {
+        return Result.success(pharmacyApplicationService.updateInventory(inventoryId, request));
+    }
+
+    @PostMapping("/inventory/{inventoryId}/disable")
+    public Result<PharmacyInventoryResponse> disableInventory(@PathVariable Long inventoryId) {
+        return Result.success(pharmacyApplicationService.disableInventory(inventoryId));
     }
 
     @PostMapping("/dispense-orders/{orderId}/prepare")
