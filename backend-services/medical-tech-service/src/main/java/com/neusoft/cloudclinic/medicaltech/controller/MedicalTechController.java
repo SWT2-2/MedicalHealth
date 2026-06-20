@@ -10,8 +10,10 @@ import com.neusoft.cloudclinic.medicaltech.dto.CompleteTaskRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.CreateAiPreliminaryReportRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.CreateFinalResultRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.FinalResultResponse;
+import com.neusoft.cloudclinic.medicaltech.dto.ImageAiAnalysisResponse;
 import com.neusoft.cloudclinic.medicaltech.dto.MedicalTechTaskResponse;
 import com.neusoft.cloudclinic.medicaltech.dto.RequestAiReportRequest;
+import com.neusoft.cloudclinic.medicaltech.dto.ReviewAiAnalysisRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.ReviewAiReportRequest;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -85,7 +87,7 @@ public class MedicalTechController {
     }
 
     @PostMapping("/tasks/{taskId}/image-analysis")
-    public Result<AiPreliminaryReportResponse> requestImageAnalysis(@CurrentUser CurrentUserInfo currentUser,
+    public Result<ImageAiAnalysisResponse> requestImageAnalysis(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long taskId, @RequestBody(required = false) RequestAiReportRequest request) {
         return Result.success(medicalTechApplicationService.requestImageAnalysis(currentUser, taskId, request));
     }
@@ -94,6 +96,12 @@ public class MedicalTechController {
     public Result<AiPreliminaryReportResponse> reviewAiReport(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long reportId, @Valid @RequestBody ReviewAiReportRequest request) {
         return Result.success(medicalTechApplicationService.reviewAiReport(currentUser, reportId, request));
+    }
+
+    @PostMapping("/image-analysis/{analysisId}/review")
+    public Result<ImageAiAnalysisResponse> reviewImageAnalysis(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long analysisId, @Valid @RequestBody ReviewAiAnalysisRequest request) {
+        return Result.success(medicalTechApplicationService.reviewImageAnalysis(currentUser, analysisId, request));
     }
 
     @PostMapping("/tasks/{taskId}/final-result")

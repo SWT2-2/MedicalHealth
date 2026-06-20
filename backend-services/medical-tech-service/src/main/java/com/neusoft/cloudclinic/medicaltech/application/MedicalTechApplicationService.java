@@ -9,6 +9,7 @@ import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.medicaltech.domain.AiPreliminaryReport;
 import com.neusoft.cloudclinic.medicaltech.domain.AiReportStatus;
 import com.neusoft.cloudclinic.medicaltech.domain.FinalResult;
+import com.neusoft.cloudclinic.medicaltech.domain.ImageAiAnalysisRecord;
 import com.neusoft.cloudclinic.medicaltech.domain.MedicalTechTask;
 import com.neusoft.cloudclinic.medicaltech.domain.MedicalTechTaskStatus;
 import com.neusoft.cloudclinic.medicaltech.domain.MedicalTechTaskType;
@@ -19,14 +20,17 @@ import com.neusoft.cloudclinic.medicaltech.dto.CompleteTaskRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.CreateAiPreliminaryReportRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.CreateFinalResultRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.FinalResultResponse;
+import com.neusoft.cloudclinic.medicaltech.dto.ImageAiAnalysisResponse;
 import com.neusoft.cloudclinic.medicaltech.dto.MedicalTechTaskResponse;
 import com.neusoft.cloudclinic.medicaltech.dto.RequestAiReportRequest;
+import com.neusoft.cloudclinic.medicaltech.dto.ReviewAiAnalysisRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.ReviewAiReportRequest;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneInvokeResponse;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.medicaltech.repository.AiPreliminaryReportRepository;
 import com.neusoft.cloudclinic.medicaltech.repository.FinalResultRepository;
+import com.neusoft.cloudclinic.medicaltech.repository.ImageAiAnalysisRecordRepository;
 import com.neusoft.cloudclinic.medicaltech.repository.MedicalTechTaskRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,6 +48,7 @@ public class MedicalTechApplicationService {
     private final MedicalTechTaskRepository taskRepository;
     private final AiPreliminaryReportRepository aiReportRepository;
     private final FinalResultRepository finalResultRepository;
+    private final ImageAiAnalysisRecordRepository imageAnalysisRepository;
     private final InboxEventRepository inboxEventRepository;
     private final MedicalTechOutboxEventPublisher outboxEventPublisher;
     private final AiSceneClient aiSceneClient;
@@ -52,12 +57,14 @@ public class MedicalTechApplicationService {
 
     public MedicalTechApplicationService(MedicalTechTaskRepository taskRepository,
             AiPreliminaryReportRepository aiReportRepository, FinalResultRepository finalResultRepository,
-            InboxEventRepository inboxEventRepository, MedicalTechOutboxEventPublisher outboxEventPublisher,
-            AiSceneClient aiSceneClient, MedicalRecordArchiveReadinessClient archiveReadinessClient,
+            ImageAiAnalysisRecordRepository imageAnalysisRepository, InboxEventRepository inboxEventRepository,
+            MedicalTechOutboxEventPublisher outboxEventPublisher, AiSceneClient aiSceneClient,
+            MedicalRecordArchiveReadinessClient archiveReadinessClient,
             ObjectMapper objectMapper) {
         this.taskRepository = taskRepository;
         this.aiReportRepository = aiReportRepository;
         this.finalResultRepository = finalResultRepository;
+        this.imageAnalysisRepository = imageAnalysisRepository;
         this.inboxEventRepository = inboxEventRepository;
         this.outboxEventPublisher = outboxEventPublisher;
         this.aiSceneClient = aiSceneClient;
@@ -183,7 +190,7 @@ public class MedicalTechApplicationService {
         report.setTaskId(taskId);
         report.setReportContent(request.reportContent());
         report.setSource(request.source() == null || request.source().isBlank() ? "mock-ai" : request.source());
-        report.setStatus(AiReportStatus.PENDING_REVIEW);
+        report.setStatus(AiReportStatus.READY_FOR_REVIEW);
         aiReportRepository.save(report);
         return toAiReportResponse(report);
     }
@@ -198,13 +205,13 @@ public class MedicalTechApplicationService {
     }
 
     @Transactional
-    public AiPreliminaryReportResponse requestImageAnalysis(CurrentUserInfo currentUser, Long taskId,
+    public ImageAiAnalysisResponse requestImageAnalysis(CurrentUserInfo currentUser, Long taskId,
             RequestAiReportRequest request) {
         MedicalTechTask task = requireTask(taskId);
         if (task.getTaskType() != MedicalTechTaskType.EXAMINATION) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "image analysis is only available for examination tasks");
         }
-        return saveAiGeneratedReport(task, "IMAGE_ANALYSIS", currentUser, request);
+        return saveImageAnalysis(task, currentUser, request);
     }
 
     @Transactional
@@ -212,14 +219,57 @@ public class MedicalTechApplicationService {
             ReviewAiReportRequest request) {
         AiPreliminaryReport report = aiReportRepository.findById(reportId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        if (report.getStatus() != AiReportStatus.PENDING_REVIEW) {
+        if (!isReviewable(report.getStatus())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }
-        report.setStatus(Boolean.TRUE.equals(request.approved()) ? AiReportStatus.APPROVED : AiReportStatus.REJECTED);
+        ReviewAiReportRequest.Action action = request.resolvedAction();
+        if (action == ReviewAiReportRequest.Action.MODIFY) {
+            if (request.modifiedReportContent() == null || request.modifiedReportContent().isBlank()) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED, "modified report content is required");
+            }
+            report.setReportContent(request.modifiedReportContent().trim());
+            report.setStatus(AiReportStatus.MODIFIED_ADOPTED);
+        } else if (action == ReviewAiReportRequest.Action.ADOPT) {
+            report.setStatus(AiReportStatus.ADOPTED);
+        } else {
+            report.setStatus(AiReportStatus.REJECTED);
+        }
         report.setReviewComment(request.reviewComment());
         report.setReviewedAt(LocalDateTime.now());
         report.setReviewedByStaffId(staffId(currentUser));
         return toAiReportResponse(report);
+    }
+
+    @Transactional
+    public ImageAiAnalysisResponse reviewImageAnalysis(CurrentUserInfo currentUser, Long analysisId,
+            ReviewAiAnalysisRequest request) {
+        ImageAiAnalysisRecord analysis = imageAnalysisRepository.findById(analysisId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (!isReviewable(analysis.getReviewStatus())) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        }
+        if (request.version() != null && analysis.getVersion() != null
+                && !request.version().equals(analysis.getVersion())) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "image analysis version conflict");
+        }
+        if (request.action() == ReviewAiAnalysisRequest.Action.MODIFY) {
+            if (request.modifiedFindingText() == null || request.modifiedFindingText().isBlank()) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED, "modified finding text is required");
+            }
+            analysis.setFindingText(request.modifiedFindingText().trim());
+            if (request.modifiedOverlayJson() != null && !request.modifiedOverlayJson().isBlank()) {
+                analysis.setOverlayJson(request.modifiedOverlayJson().trim());
+            }
+            analysis.setReviewStatus(AiReportStatus.MODIFIED_ADOPTED);
+        } else if (request.action() == ReviewAiAnalysisRequest.Action.ADOPT) {
+            analysis.setReviewStatus(AiReportStatus.ADOPTED);
+        } else {
+            analysis.setReviewStatus(AiReportStatus.REJECTED);
+        }
+        analysis.setReviewComment(request.reviewComment());
+        analysis.setReviewedAt(LocalDateTime.now());
+        analysis.setReviewedByStaffId(staffId(currentUser));
+        return toImageAnalysisResponse(analysis);
     }
 
     @Transactional
@@ -360,9 +410,44 @@ public class MedicalTechApplicationService {
         report.setAiRecordNo(ai.aiRecordNo());
         report.setAiScenario(ai.scenario());
         report.setStructuredResultJson(write(ai.result()));
-        report.setStatus(AiReportStatus.PENDING_REVIEW);
+        report.setStatus(AiReportStatus.READY_FOR_REVIEW);
         aiReportRepository.save(report);
         return toAiReportResponse(report);
+    }
+
+    private ImageAiAnalysisResponse saveImageAnalysis(MedicalTechTask task, CurrentUserInfo currentUser,
+            RequestAiReportRequest request) {
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("taskId", task.getId());
+        input.put("taskType", task.getTaskType().name());
+        input.put("medicalOrderId", task.getMedicalOrderId());
+        input.put("visitCaseId", task.getVisitCaseId());
+        input.put("patientId", task.getPatientId());
+        input.put("itemName", task.getItemName());
+        if (request != null && request.extraInput() != null) {
+            input.putAll(request.extraInput());
+        }
+        String imageId = String.valueOf(input.getOrDefault("imageId", "task-" + task.getId() + "-image"));
+        AiSceneInvokeResponse ai = aiSceneClient.invoke("IMAGE_ANALYSIS", "IMAGE_ATTACHMENT",
+                imageId, task.getPatientId(), staffId(currentUser), input,
+                request != null && Boolean.TRUE.equals(request.forceDegraded()));
+
+        ImageAiAnalysisRecord analysis = new ImageAiAnalysisRecord();
+        analysis.setTaskId(task.getId());
+        analysis.setImageId(imageId);
+        analysis.setFindingText(findingText(ai));
+        analysis.setRiskLevel(text(ai.result().get("riskLevel"), "LOW"));
+        analysis.setConfidence(text(ai.result().get("confidence"), "MOCK_STABLE"));
+        analysis.setOverlaySchemaVersion("1.0");
+        analysis.setOverlayCoordinateSystem("NORMALIZED");
+        analysis.setOverlayJson(write(overlay(ai, imageId)));
+        analysis.setSource("ai-service");
+        analysis.setReviewStatus(AiReportStatus.READY_FOR_REVIEW);
+        analysis.setAiRecordId(ai.aiRecordId());
+        analysis.setAiRecordNo(ai.aiRecordNo());
+        analysis.setStructuredResultJson(write(ai.result()));
+        imageAnalysisRepository.save(analysis);
+        return toImageAnalysisResponse(analysis);
     }
 
     private String reportContent(AiSceneInvokeResponse ai) {
@@ -374,6 +459,48 @@ public class MedicalTechApplicationService {
             impression = ai.result().get("findings");
         }
         return impression == null ? "AI 已生成结构化初步报告，请医技人员复核。" : String.valueOf(impression);
+    }
+
+    private String findingText(AiSceneInvokeResponse ai) {
+        Object findings = ai.result().get("findings");
+        if (findings instanceof List<?> list && !list.isEmpty()) {
+            return String.join("；", list.stream().map(String::valueOf).toList());
+        }
+        return text(findings, "AI 影像分析已生成，请医技人员复核。");
+    }
+
+    private Map<String, Object> overlay(AiSceneInvokeResponse ai, String imageId) {
+        Map<String, Object> overlay = new LinkedHashMap<>();
+        overlay.put("schemaVersion", "1.0");
+        overlay.put("coordinateSystem", "NORMALIZED");
+        overlay.put("imageId", imageId);
+        overlay.put("imageWidth", 1);
+        overlay.put("imageHeight", 1);
+        overlay.put("layers", List.of("lung-field", "mediastinum"));
+        overlay.put("boxes", List.of(Map.of(
+                "label", "肺野区域",
+                "x", 0.12,
+                "y", 0.18,
+                "width", 0.72,
+                "height", 0.58,
+                "confidence", 0.86)));
+        overlay.put("masks", List.of());
+        overlay.put("heatmaps", List.of());
+        overlay.put("labels", ai.result().getOrDefault("overlayHints", List.of("肺野区域")));
+        overlay.put("confidence", text(ai.result().get("confidence"), "MOCK_STABLE"));
+        overlay.put("checksum", UUID.nameUUIDFromBytes((imageId + ":" + ai.aiRecordNo()).getBytes()).toString());
+        return overlay;
+    }
+
+    private String text(Object value, String fallback) {
+        return value == null || value.toString().isBlank() ? fallback : value.toString();
+    }
+
+    private boolean isReviewable(AiReportStatus status) {
+        return status == AiReportStatus.READY_FOR_REVIEW
+                || status == AiReportStatus.PENDING_REVIEW
+                || status == AiReportStatus.PARSE_FAILED_REVIEWABLE
+                || status == AiReportStatus.DEGRADED_READY_FOR_REVIEW;
     }
 
     private String write(Object value) {
@@ -463,6 +590,16 @@ public class MedicalTechApplicationService {
                 report.getSource(), report.getAiRecordId(), report.getAiRecordNo(), report.getAiScenario(),
                 report.getStructuredResultJson(), report.getStatus(), report.getReviewComment(),
                 report.getReviewedByStaffId(), report.getReviewedAt(), report.getVersion());
+    }
+
+    private ImageAiAnalysisResponse toImageAnalysisResponse(ImageAiAnalysisRecord analysis) {
+        return new ImageAiAnalysisResponse(analysis.getId(), analysis.getTaskId(), analysis.getImageId(),
+                analysis.getFindingText(), analysis.getRiskLevel(), analysis.getConfidence(),
+                analysis.getOverlayJson(), analysis.getOverlaySchemaVersion(),
+                analysis.getOverlayCoordinateSystem(), analysis.getSource(), analysis.getReviewStatus(),
+                analysis.getAiRecordId(), analysis.getAiRecordNo(), analysis.getStructuredResultJson(),
+                analysis.getReviewComment(), analysis.getReviewedByStaffId(), analysis.getReviewedAt(),
+                analysis.getVersion());
     }
 
     private FinalResultResponse toFinalResultResponse(FinalResult result) {

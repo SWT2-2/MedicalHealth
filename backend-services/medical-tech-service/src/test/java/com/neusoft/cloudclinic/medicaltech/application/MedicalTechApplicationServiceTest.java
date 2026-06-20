@@ -19,6 +19,7 @@ import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.medicaltech.domain.AiPreliminaryReport;
 import com.neusoft.cloudclinic.medicaltech.domain.AiReportStatus;
 import com.neusoft.cloudclinic.medicaltech.domain.FinalResult;
+import com.neusoft.cloudclinic.medicaltech.domain.ImageAiAnalysisRecord;
 import com.neusoft.cloudclinic.medicaltech.domain.MedicalTechTask;
 import com.neusoft.cloudclinic.medicaltech.domain.MedicalTechTaskStatus;
 import com.neusoft.cloudclinic.medicaltech.domain.MedicalTechTaskType;
@@ -27,12 +28,14 @@ import com.neusoft.cloudclinic.medicaltech.dto.CompleteTaskRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.CreateAiPreliminaryReportRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.CreateFinalResultRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.RequestAiReportRequest;
+import com.neusoft.cloudclinic.medicaltech.dto.ReviewAiAnalysisRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.ReviewAiReportRequest;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneInvokeResponse;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.medicaltech.repository.AiPreliminaryReportRepository;
 import com.neusoft.cloudclinic.medicaltech.repository.FinalResultRepository;
+import com.neusoft.cloudclinic.medicaltech.repository.ImageAiAnalysisRecordRepository;
 import com.neusoft.cloudclinic.medicaltech.repository.MedicalTechTaskRepository;
 import java.util.Optional;
 import java.util.Set;
@@ -44,14 +47,15 @@ class MedicalTechApplicationServiceTest {
     private final MedicalTechTaskRepository taskRepository = mock(MedicalTechTaskRepository.class);
     private final AiPreliminaryReportRepository aiReportRepository = mock(AiPreliminaryReportRepository.class);
     private final FinalResultRepository finalResultRepository = mock(FinalResultRepository.class);
+    private final ImageAiAnalysisRecordRepository imageAnalysisRepository = mock(ImageAiAnalysisRecordRepository.class);
     private final InboxEventRepository inboxEventRepository = mock(InboxEventRepository.class);
     private final MedicalTechOutboxEventPublisher outboxEventPublisher = mock(MedicalTechOutboxEventPublisher.class);
     private final AiSceneClient aiSceneClient = mock(AiSceneClient.class);
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient =
             mock(MedicalRecordArchiveReadinessClient.class);
     private final MedicalTechApplicationService service = new MedicalTechApplicationService(
-            taskRepository, aiReportRepository, finalResultRepository, inboxEventRepository, outboxEventPublisher,
-            aiSceneClient, archiveReadinessClient, new ObjectMapper());
+            taskRepository, aiReportRepository, finalResultRepository, imageAnalysisRepository,
+            inboxEventRepository, outboxEventPublisher, aiSceneClient, archiveReadinessClient, new ObjectMapper());
 
     @Test
     void paymentSucceededCreatesExaminationTaskIdempotently() {
@@ -151,7 +155,7 @@ class MedicalTechApplicationServiceTest {
         report.setTaskId(101L);
         report.setReportContent("AI 初步提示轻微炎症");
         report.setSource("mock-ai");
-        report.setStatus(AiReportStatus.PENDING_REVIEW);
+        report.setStatus(AiReportStatus.READY_FOR_REVIEW);
         when(taskRepository.findById(101L)).thenReturn(Optional.of(task));
         when(aiReportRepository.save(any(AiPreliminaryReport.class))).thenAnswer(invocation -> {
             AiPreliminaryReport saved = invocation.getArgument(0);
@@ -162,10 +166,11 @@ class MedicalTechApplicationServiceTest {
 
         var created = service.createAiReport(101L,
                 new CreateAiPreliminaryReportRequest("AI 初步提示轻微炎症", "mock-ai"));
-        var reviewed = service.reviewAiReport(staffUser(), 201L, new ReviewAiReportRequest(true, "同意"));
+        var reviewed = service.reviewAiReport(staffUser(), 201L,
+                new ReviewAiReportRequest(true, null, null, "同意", null));
 
-        assertThat(created.status()).isEqualTo(AiReportStatus.PENDING_REVIEW);
-        assertThat(reviewed.status()).isEqualTo(AiReportStatus.APPROVED);
+        assertThat(created.status()).isEqualTo(AiReportStatus.READY_FOR_REVIEW);
+        assertThat(reviewed.status()).isEqualTo(AiReportStatus.ADOPTED);
         assertThat(task.getStatus()).isEqualTo(MedicalTechTaskStatus.IN_PROGRESS);
         verify(outboxEventPublisher, never()).publish(any(), any(), any(), any(), any(), any());
     }
@@ -191,8 +196,59 @@ class MedicalTechApplicationServiceTest {
         assertThat(report.aiRecordId()).isEqualTo(501L);
         assertThat(report.aiScenario()).isEqualTo("EXAMINATION_REPORT_ASSIST");
         assertThat(report.structuredResultJson()).contains("impression");
-        assertThat(report.status()).isEqualTo(AiReportStatus.PENDING_REVIEW);
+        assertThat(report.status()).isEqualTo(AiReportStatus.READY_FOR_REVIEW);
         assertThat(task.getStatus()).isEqualTo(MedicalTechTaskStatus.COMPLETED);
+    }
+
+    @Test
+    void imageAnalysisStoresOverlayAndRequiresReviewBeforeFormalResult() {
+        MedicalTechTask task = task(101L, MedicalTechTaskType.EXAMINATION, MedicalTechTaskStatus.COMPLETED);
+        when(taskRepository.findById(101L)).thenReturn(Optional.of(task));
+        when(aiSceneClient.invoke(eq("IMAGE_ANALYSIS"), eq("IMAGE_ATTACHMENT"), eq("img-101"),
+                eq(1001L), eq(301L), anyMap(), eq(false)))
+                .thenReturn(new AiSceneInvokeResponse(601L, "AIR601", "IMAGE_ANALYSIS",
+                        "SUCCEEDED", "MOCK", "image-analysis-v1", false,
+                        java.util.Map.of("findings", java.util.List.of("未识别明显占位性病变"),
+                                "confidence", "MOCK_STABLE", "riskLevel", "LOW",
+                                "overlayHints", java.util.List.of("肺野区域")),
+                        java.util.List.of(), java.util.Map.of("provider", "stable-mock")));
+        when(imageAnalysisRepository.save(any(ImageAiAnalysisRecord.class))).thenAnswer(invocation -> {
+            ImageAiAnalysisRecord saved = invocation.getArgument(0);
+            ReflectionTestUtils.setField(saved, "id", 401L);
+            ReflectionTestUtils.setField(saved, "version", 0L);
+            return saved;
+        });
+
+        var analysis = service.requestImageAnalysis(staffUser(), 101L,
+                new RequestAiReportRequest(false, java.util.Map.of("imageId", "img-101")));
+
+        assertThat(analysis.id()).isEqualTo(401L);
+        assertThat(analysis.aiRecordId()).isEqualTo(601L);
+        assertThat(analysis.reviewStatus()).isEqualTo(AiReportStatus.READY_FOR_REVIEW);
+        assertThat(analysis.overlayJson()).contains("coordinateSystem", "boxes", "checksum");
+        assertThat(task.getStatus()).isEqualTo(MedicalTechTaskStatus.COMPLETED);
+
+        ImageAiAnalysisRecord record = new ImageAiAnalysisRecord();
+        ReflectionTestUtils.setField(record, "id", 401L);
+        ReflectionTestUtils.setField(record, "version", 0L);
+        record.setTaskId(101L);
+        record.setImageId("img-101");
+        record.setFindingText(analysis.findingText());
+        record.setOverlayJson(analysis.overlayJson());
+        record.setOverlaySchemaVersion("1.0");
+        record.setOverlayCoordinateSystem("NORMALIZED");
+        record.setSource("ai-service");
+        record.setReviewStatus(AiReportStatus.READY_FOR_REVIEW);
+        record.setAiRecordId(601L);
+        record.setAiRecordNo("AIR601");
+        when(imageAnalysisRepository.findById(401L)).thenReturn(Optional.of(record));
+
+        var reviewed = service.reviewImageAnalysis(staffUser(), 401L,
+                new ReviewAiAnalysisRequest(ReviewAiAnalysisRequest.Action.MODIFY,
+                        "医技复核后：未见明显异常", null, "复核采纳", 0L));
+
+        assertThat(reviewed.reviewStatus()).isEqualTo(AiReportStatus.MODIFIED_ADOPTED);
+        assertThat(reviewed.findingText()).contains("医技复核后");
     }
 
     private ApplyPaymentSucceededEventRequest payment(String businessType, Long chargeBillId,
