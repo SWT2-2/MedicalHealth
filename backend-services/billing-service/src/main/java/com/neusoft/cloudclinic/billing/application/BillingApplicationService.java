@@ -256,6 +256,7 @@ public class BillingApplicationService {
                 ? ChargeBillStatus.REFUNDED : ChargeBillStatus.PAID);
         archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundSucceededEvent", "billing.refund.succeeded.v1", refund, bill);
+        outboxDispatcher.dispatchNewEvents();
         return toRefundResponse(refund);
     }
 
@@ -282,6 +283,7 @@ public class BillingApplicationService {
         bill.setStatus(ChargeBillStatus.PAID);
         archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundRejectedEvent", "billing.refund.rejected.v1", refund, bill);
+        outboxDispatcher.dispatchNewEvents();
         return toRefundResponse(refund);
     }
 
@@ -312,6 +314,7 @@ public class BillingApplicationService {
         bill.setStatus(ChargeBillStatus.PAID);
         archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundManuallyClosedEvent", "billing.refund.manually-closed.v1", refund, bill);
+        outboxDispatcher.dispatchNewEvents();
         return toRefundResponse(refund);
     }
 

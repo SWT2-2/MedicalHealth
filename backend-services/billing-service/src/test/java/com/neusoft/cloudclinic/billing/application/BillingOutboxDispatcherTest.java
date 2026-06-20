@@ -211,6 +211,31 @@ class BillingOutboxDispatcherTest {
     }
 
     @Test
+    void dispatchesPharmacyRefundSucceededEventWithEventIdTraceFallback() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://pharmacy-service:8110");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        BillingOutboxDispatcher dispatcher = dispatcher(null, null, null, null,
+                new PharmacyServiceClient(builder.build(), provider()));
+        OutboxEvent event = outboxEventRepository.saveAndFlush(event("RefundSucceededEvent", """
+                {"eventId":"refund-event-pharmacy-fallback","eventType":"RefundSucceededEvent","producer":"billing-service","payload":{"refundId":932,"chargeBillId":732,"paymentRecordId":832,"businessType":"PHARMACY_RETURN","businessId":702,"patientId":1002,"amount":18.00,"status":"SUCCEEDED"}}
+                """));
+
+        server.expect(once(), requestTo(
+                        "http://pharmacy-service:8110/api/internal/pharmacy/refund-terminal-events"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header(SecurityConstants.X_TRACE_ID, "refund-event-pharmacy-fallback"))
+                .andExpect(header("Idempotency-Key", "refund-event-pharmacy-fallback"))
+                .andExpect(jsonPath("$.traceId").value("refund-event-pharmacy-fallback"))
+                .andExpect(jsonPath("$.eventId").value("refund-event-pharmacy-fallback"))
+                .andExpect(jsonPath("$.businessType").value("PHARMACY_RETURN"))
+                .andRespond(withSuccess("{\"code\":\"SUCCESS\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(dispatcher.dispatch(List.of(event))).isEqualTo(1);
+        assertThat(event.getStatus()).isEqualTo(OutboxStatus.PUBLISHED);
+        server.verify();
+    }
+
+    @Test
     void ignoresUnsupportedPaymentEvents() {
         BillingOutboxDispatcher dispatcher = dispatcher(
                 new RegistrationServiceClient(RestClient.builder().baseUrl("http://127.0.0.1:9").build(), provider()),

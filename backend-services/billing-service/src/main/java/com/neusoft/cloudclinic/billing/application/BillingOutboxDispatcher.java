@@ -23,11 +23,15 @@ import com.neusoft.cloudclinic.common.repository.OutboxEventRepository;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class BillingOutboxDispatcher {
+
+    private static final Logger log = LoggerFactory.getLogger(BillingOutboxDispatcher.class);
 
     private final OutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
@@ -68,6 +72,8 @@ public class BillingOutboxDispatcher {
                 event.setPublishedAt(LocalDateTime.now());
                 published++;
             } catch (RuntimeException ex) {
+                log.warn("Failed to dispatch billing outbox event type={} id={} aggregateId={}",
+                        event.getEventType(), event.getEventId(), event.getAggregateId(), ex);
                 event.setStatus(OutboxStatus.PARTIAL_FAILED);
                 event.setRetryCount(event.getRetryCount() == null ? 1 : event.getRetryCount() + 1);
                 event.setNextRetryAt(LocalDateTime.now().plusMinutes(1));
@@ -177,7 +183,7 @@ public class BillingOutboxDispatcher {
         JsonNode payload = envelope.path("payload");
         String businessType = text(payload, "businessType");
         String eventId = text(envelope, "eventId");
-        String traceId = coalesce(text(envelope, "traceId"), text(payload, "traceId"));
+        String traceId = coalesce(coalesce(text(envelope, "traceId"), text(payload, "traceId")), eventId);
         String sourceService = coalesce(text(payload, "sourceService"), text(envelope, "producer"));
         String sourceEventId = coalesce(text(payload, "sourceEventId"), eventId);
         if ("EXAMINATION".equals(businessType) || "LAB_TEST".equals(businessType)) {
