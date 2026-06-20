@@ -368,7 +368,44 @@ async function logout() {
             <el-table-column prop="patientName" label="患者" width="90" />
             <el-table-column prop="diagnosis" label="诊断" min-width="130" />
             <el-table-column prop="archiveStatus" label="归档" width="90" />
+            <el-table-column label="操作" width="86">
+              <template #default="{ row }">
+                <el-button text type="primary" @click="clinical.viewDoctorMedicalRecord(row)">查看</el-button>
+              </template>
+            </el-table-column>
           </el-table>
+          <el-descriptions
+            v-if="clinical.selectedDoctorMedicalRecord"
+            class="mt-8"
+            :column="1"
+            border
+            size="small"
+          >
+            <el-descriptions-item label="主诉">
+              {{ clinical.selectedDoctorMedicalRecord.chiefComplaint || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="现病史">
+              {{ clinical.selectedDoctorMedicalRecord.presentIllness || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="既往史">
+              {{ clinical.selectedDoctorMedicalRecord.pastHistory || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="体格检查">
+              {{ clinical.selectedDoctorMedicalRecord.physicalExam || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="辅助检查">
+              {{ clinical.selectedDoctorMedicalRecord.auxiliaryExamSummary || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="处置摘要">
+              {{ clinical.selectedDoctorMedicalRecord.treatmentSummary || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="诊断">
+              {{ clinical.selectedDoctorMedicalRecord.diagnosis || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="治疗意见">
+              {{ clinical.selectedDoctorMedicalRecord.treatmentAdvice || '-' }}
+            </el-descriptions-item>
+          </el-descriptions>
         </section>
       </aside>
     </section>

@@ -900,6 +900,28 @@ export const doctorJourneyApi = {
       }],
     ).then(normalizeList)
   },
+  getMedicalRecord(recordId: string | number) {
+    return request<MedicalRecordItem>(
+      { url: `/api/medical-records/${recordId}`, method: 'get' },
+      () => ({
+        id: recordId,
+        recordId,
+        visitCaseId: clinicalFallback.visitCaseId,
+        patientId: clinicalFallback.patientId,
+        patientName: '陈晓',
+        status: 'CONFIRMED',
+        archiveStatus: 'ARCHIVED',
+        chiefComplaint: '咳嗽三天伴低热',
+        presentIllness: '咳嗽三天，体温 37.8C，咽痛，无胸痛',
+        pastHistory: '无特殊病史',
+        physicalExam: '咽部充血，双肺未闻及明显干湿啰音',
+        auxiliaryExamSummary: '检查/检验结果由医生复核后归档',
+        treatmentSummary: '已完成门诊处置和用药审核',
+        diagnosis: '急性上呼吸道感染',
+        treatmentAdvice: '对症治疗，必要时复诊',
+      }),
+    )
+  },
   archiveVisit(visitCaseId: string | number) {
     const checklist = {
       paymentCompleted: true,

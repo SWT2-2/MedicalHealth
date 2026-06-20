@@ -57,6 +57,7 @@ interface ClinicalState {
   patientTreatmentRecords: Array<Record<string, unknown>>
   patientDispenseRecords: Array<Record<string, unknown>>
   doctorMedicalRecords: MedicalRecordItem[]
+  selectedDoctorMedicalRecord?: MedicalRecordItem
   doctorPrescriptions: Prescription[]
   recordSearchKeyword: string
   prescriptionTemplates: PrescriptionTemplateSummary[]
@@ -492,10 +493,18 @@ export const useClinicalStore = defineStore('clinical', {
           patientKeyword: this.recordSearchKeyword,
           visitCaseId: this.visitCaseId,
         })
+        this.selectedDoctorMedicalRecord = this.doctorMedicalRecords[0] ?? this.selectedDoctorMedicalRecord
         this.lastAction = 'medical-record-search'
       } finally {
         this.loading = false
       }
+    },
+    async viewDoctorMedicalRecord(record: MedicalRecordItem) {
+      const recordId = record.recordId ?? record.id
+      if (!recordId) throw new Error('missing medical record id')
+      this.selectedDoctorMedicalRecord = await doctorJourneyApi.getMedicalRecord(recordId)
+      this.lastAction = 'doctor-medical-record-detail'
+      return this.selectedDoctorMedicalRecord
     },
     async loadDoctorPrescriptionHistory() {
       this.doctorPrescriptions = await doctorJourneyApi.listPrescriptions({

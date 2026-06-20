@@ -104,6 +104,13 @@ vi.mock('@/api/modules', () => ({
     getVisitByRegistration: vi.fn(async () => ({ id: 'v1', patientId: 'p1' })),
     listVisitOverviews: vi.fn(async () => []),
     listMedicalRecords: vi.fn(async () => []),
+    getMedicalRecord: vi.fn(async (recordId) => ({
+      id: recordId,
+      recordId,
+      patientName: '陈晓',
+      diagnosis: '急性上呼吸道感染',
+      treatmentAdvice: '对症治疗',
+    })),
   },
 }))
 
@@ -161,6 +168,15 @@ describe('clinical store AI stream integration', () => {
 
     expect(patientJourneyApi.getMedicalRecord).toHaveBeenCalledWith('mr1')
     expect(store.selectedPatientMedicalRecord?.diagnosis).toBe('急性上呼吸道感染')
+  })
+
+  it('loads doctor medical record detail for case review', async () => {
+    const store = useClinicalStore()
+
+    await store.viewDoctorMedicalRecord({ recordId: 'mr1' })
+
+    expect(doctorJourneyApi.getMedicalRecord).toHaveBeenCalledWith('mr1')
+    expect(store.selectedDoctorMedicalRecord?.treatmentAdvice).toBe('对症治疗')
   })
 
   it('cancels the current patient registration and updates history', async () => {
