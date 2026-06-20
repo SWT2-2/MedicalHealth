@@ -37,13 +37,15 @@ public class ScheduleSuggestionController {
     }
 
     @GetMapping
-    public Result<List<ScheduleSuggestionResponse>> list(@RequestParam(required = false) Long departmentId) {
-        return Result.success(applicationService.list(departmentId));
+    public Result<List<ScheduleSuggestionResponse>> list(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam(required = false) Long departmentId) {
+        return Result.success(applicationService.list(currentUser, departmentId));
     }
 
     @GetMapping("/{draftId}")
-    public Result<ScheduleSuggestionResponse> get(@PathVariable Long draftId) {
-        return Result.success(applicationService.get(draftId));
+    public Result<ScheduleSuggestionResponse> get(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long draftId) {
+        return Result.success(applicationService.get(currentUser, draftId));
     }
 
     @PatchMapping("/{draftId}/items/{itemId}")
@@ -54,8 +56,9 @@ public class ScheduleSuggestionController {
     }
 
     @PostMapping("/{draftId}/conflicts/check")
-    public Result<ScheduleSuggestionConflictResponse> checkConflicts(@PathVariable Long draftId) {
-        return Result.success(applicationService.checkConflicts(draftId));
+    public Result<ScheduleSuggestionConflictResponse> checkConflicts(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long draftId) {
+        return Result.success(applicationService.checkConflicts(currentUser, draftId));
     }
 
     @PostMapping("/{draftId}/apply")

@@ -3,9 +3,11 @@ package com.neusoft.cloudclinic.catalog.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.times;
@@ -93,7 +95,7 @@ class ScheduleSuggestionApplicationServiceTest {
         when(draftRepository.findByDepartmentIdOrderByCreatedAtDesc(10L)).thenReturn(List.of(draft(created)));
         when(draftRepository.findById(501L)).thenReturn(Optional.of(draft(created)));
 
-        var listed = service.list(10L);
+        var listed = service.list(staffUser(), 10L);
         var applied = service.apply(501L, new ScheduleSuggestionApplyRequest("accept", null, true), staffUser());
 
         assertThat(created.status()).isEqualTo(ScheduleSuggestionStatus.READY_FOR_REVIEW);
@@ -144,7 +146,7 @@ class ScheduleSuggestionApplicationServiceTest {
             return schedule;
         });
 
-        var checked = service.checkConflicts(501L);
+        var checked = service.checkConflicts(staffUser(), 501L);
         var edited = service.updateItem(501L, 601L,
                 new ScheduleSuggestionItemPatchRequest(null, null, null, null, null, true, "管理员排除冲突项"),
                 staffUser());
@@ -162,6 +164,29 @@ class ScheduleSuggestionApplicationServiceTest {
         assertThat(applied.items()).filteredOn(item -> item.id().equals(602L)).first()
                 .extracting("itemStatus", "appliedScheduleId")
                 .containsExactly(ScheduleSuggestionItemStatus.APPLIED, 801L);
+    }
+
+    @Test
+    void nonAdminCannotManageAiScheduleSuggestions() {
+        LocalDate date = LocalDate.now().plusDays(1);
+
+        assertThatThrownBy(() -> service.createScheduleSuggestion(request(date), doctorUser()))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.list(doctorUser(), 10L))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.get(doctorUser(), 501L))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.checkConflicts(doctorUser(), 501L))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.updateItem(501L, 601L,
+                new ScheduleSuggestionItemPatchRequest(null, null, null, null, null, true, "医生越权"),
+                doctorUser())).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.apply(501L, new ScheduleSuggestionApplyRequest("越权应用", null, true),
+                doctorUser())).isInstanceOf(BusinessException.class);
+
+        verify(draftRepository, never()).findById(501L);
+        verify(departmentRepository, never()).findById(10L);
+        verifyNoAiCall();
     }
 
     private void stubCatalog(LocalDate date) {
@@ -257,6 +282,15 @@ class ScheduleSuggestionApplicationServiceTest {
     private CurrentUserInfo staffUser() {
         return new CurrentUserInfo(2L, "ADMIN", Set.of("ADMIN"), null,
                 301L, 10L, 21L, "default", 1L, 1L);
+    }
+
+    private CurrentUserInfo doctorUser() {
+        return new CurrentUserInfo(3L, "DOCTOR", Set.of("DOCTOR"), null,
+                302L, 10L, 20L, "default", 1L, 1L);
+    }
+
+    private void verifyNoAiCall() {
+        verify(aiSceneClient, never()).invoke(any(), any(), any(), any(), anyMap(), anyBoolean());
     }
 
     private void setId(Object entity, Long id) {

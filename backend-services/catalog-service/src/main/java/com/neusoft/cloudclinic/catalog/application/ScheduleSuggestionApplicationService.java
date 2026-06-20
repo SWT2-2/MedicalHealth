@@ -80,6 +80,7 @@ public class ScheduleSuggestionApplicationService {
     @Transactional
     public ScheduleSuggestionResponse createScheduleSuggestion(ScheduleSuggestionCreateRequest request,
             CurrentUserInfo operator) {
+        requireAdmin(operator);
         LocalDate start = requireDate(request.getStartDate(), "startDate 必填");
         LocalDate end = request.getEndDate() == null ? start : request.getEndDate();
         if (end.isBefore(start) || ChronoUnit.DAYS.between(start, end) > 14) {
@@ -141,7 +142,8 @@ public class ScheduleSuggestionApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public List<ScheduleSuggestionResponse> list(Long departmentId) {
+    public List<ScheduleSuggestionResponse> list(CurrentUserInfo operator, Long departmentId) {
+        requireAdmin(operator);
         List<ScheduleSuggestionDraft> drafts = departmentId == null
                 ? draftRepository.findAll()
                 : draftRepository.findByDepartmentIdOrderByCreatedAtDesc(departmentId);
@@ -150,7 +152,8 @@ public class ScheduleSuggestionApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public ScheduleSuggestionResponse get(Long draftId) {
+    public ScheduleSuggestionResponse get(CurrentUserInfo operator, Long draftId) {
+        requireAdmin(operator);
         ScheduleSuggestionDraft draft = draftRepository.findById(draftId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         return toResponse(draft, itemRepository.findByDraftIdOrderByScheduleDateAscTimeSlotAscDoctorProfileIdAsc(draftId));
@@ -159,6 +162,7 @@ public class ScheduleSuggestionApplicationService {
     @Transactional
     public ScheduleSuggestionResponse updateItem(Long draftId, Long itemId, ScheduleSuggestionItemPatchRequest request,
             CurrentUserInfo operator) {
+        requireAdmin(operator);
         ScheduleSuggestionDraft draft = requireEditableDraft(draftId);
         ScheduleSuggestionItem item = itemRepository.findById(itemId)
                 .filter(candidate -> draftId.equals(candidate.getDraftId()))
@@ -207,7 +211,8 @@ public class ScheduleSuggestionApplicationService {
     }
 
     @Transactional
-    public ScheduleSuggestionConflictResponse checkConflicts(Long draftId) {
+    public ScheduleSuggestionConflictResponse checkConflicts(CurrentUserInfo operator, Long draftId) {
+        requireAdmin(operator);
         ScheduleSuggestionDraft draft = draftRepository.findById(draftId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         List<ScheduleSuggestionItem> items = itemRepository.findByDraftIdOrderByScheduleDateAscTimeSlotAscDoctorProfileIdAsc(draftId);
@@ -222,6 +227,7 @@ public class ScheduleSuggestionApplicationService {
     @Transactional
     public ScheduleSuggestionResponse apply(Long draftId, ScheduleSuggestionApplyRequest request,
             CurrentUserInfo operator) {
+        requireAdmin(operator);
         ScheduleSuggestionDraft draft = draftRepository.findById(draftId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (draft.getStatus() == ScheduleSuggestionStatus.APPLIED) {
@@ -355,6 +361,12 @@ public class ScheduleSuggestionApplicationService {
 
     private Long staffId(CurrentUserInfo operator) {
         return operator == null ? null : operator.getStaffId();
+    }
+
+    private void requireAdmin(CurrentUserInfo operator) {
+        if (operator == null || !"ADMIN".equals(operator.getActiveRole())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only administrators can manage AI schedule suggestions");
+        }
     }
 
     private void audit(String operationType, ScheduleSuggestionDraft draft, CurrentUserInfo operator, String result) {
