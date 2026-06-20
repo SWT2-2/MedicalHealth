@@ -32,6 +32,7 @@ import com.neusoft.cloudclinic.outpatient.repository.MedicalOrderRepository;
 import com.neusoft.cloudclinic.outpatient.repository.VisitCaseRepository;
 import com.neusoft.cloudclinic.outpatient.infrastructure.billing.BillingServiceClient;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -203,6 +204,7 @@ public class OutpatientApplicationService {
             ConfirmMedicalOrderRequest request) {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseWriteAccess(currentUser, visitCase);
+        validateOrderReasonableness(visitCaseId, request);
         MedicalOrder order = new MedicalOrder();
         order.setVisitCaseId(visitCaseId);
         order.setOrderType(request.orderType());
@@ -240,6 +242,68 @@ public class OutpatientApplicationService {
             case TREATMENT -> new BigDecimal("36.00");
             case PRESCRIPTION -> new BigDecimal("12.00");
         };
+    }
+
+    private void validateOrderReasonableness(Long visitCaseId, ConfirmMedicalOrderRequest request) {
+        if (request.orderType() != MedicalOrderType.EXAMINATION || !isCtExamination(request.itemName())) {
+            return;
+        }
+        String clinicalContext = clinicalContext(visitCaseId, request.instructions());
+        if (mentionsOrdinaryCold(clinicalContext) && !mentionsCtJustification(clinicalContext)) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "ordinary cold visit cannot directly confirm CT examination without red-flag justification");
+        }
+    }
+
+    private String clinicalContext(Long visitCaseId, String instructions) {
+        List<String> parts = new ArrayList<>();
+        parts.add(instructions);
+        InitialConsultationRecord initial = initialRepository.findByVisitCaseId(visitCaseId).orElse(null);
+        if (initial != null) {
+            parts.add(initial.getChiefComplaint());
+            parts.add(initial.getPresentIllness());
+            parts.add(initial.getPhysicalExam());
+        }
+        diagnosisRepository.findByVisitCaseIdOrderByIdAsc(visitCaseId).forEach(diagnosis -> {
+            parts.add(diagnosis.getDiagnosisCode());
+            parts.add(diagnosis.getDiagnosisName());
+        });
+        return String.join(" ", parts.stream()
+                .filter(text -> text != null && !text.isBlank())
+                .map(String::toLowerCase)
+                .toList());
+    }
+
+    private boolean isCtExamination(String itemName) {
+        String text = itemName == null ? "" : itemName.toLowerCase();
+        return text.contains("ct") || text.contains("计算机断层");
+    }
+
+    private boolean mentionsOrdinaryCold(String context) {
+        return context.contains("普通感冒") || context.contains("感冒")
+                || context.contains("上呼吸道感染") || context.contains("急性鼻咽炎");
+    }
+
+    private boolean mentionsCtJustification(String context) {
+        return containsAffirmed(context, "肺炎") || containsAffirmed(context, "胸痛")
+                || containsAffirmed(context, "呼吸困难") || containsAffirmed(context, "咯血")
+                || containsAffirmed(context, "外伤") || containsAffirmed(context, "肿瘤")
+                || containsAffirmed(context, "重症") || containsAffirmed(context, "高热")
+                || containsAffirmed(context, "意识障碍") || containsAffirmed(context, "神经系统")
+                || containsAffirmed(context, "红旗");
+    }
+
+    private boolean containsAffirmed(String context, String keyword) {
+        int index = context.indexOf(keyword);
+        while (index >= 0) {
+            String prefix = context.substring(Math.max(0, index - 4), index);
+            if (!prefix.contains("无") && !prefix.contains("未见") && !prefix.contains("否认")
+                    && !prefix.contains("不伴") && !prefix.contains("没有")) {
+                return true;
+            }
+            index = context.indexOf(keyword, index + keyword.length());
+        }
+        return false;
     }
 
     private VisitCaseResponse createVisitCase(ApplyRegistrationPaidEventRequest request) {

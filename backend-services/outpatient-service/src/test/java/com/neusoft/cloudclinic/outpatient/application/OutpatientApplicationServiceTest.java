@@ -205,6 +205,51 @@ class OutpatientApplicationServiceTest {
     }
 
     @Test
+    void confirmMedicalOrderRejectsDirectCtForOrdinaryColdWithoutJustification() {
+        VisitCase visitCase = visitCase();
+        when(visitCaseRepository.findById(101L)).thenReturn(Optional.of(visitCase));
+        InitialConsultationRecord initial = new InitialConsultationRecord();
+        initial.setChiefComplaint("普通感冒三天");
+        initial.setPresentIllness("鼻塞流涕，无胸痛和呼吸困难");
+        when(initialRepository.findByVisitCaseId(101L)).thenReturn(Optional.of(initial));
+        DiagnosisRecord diagnosis = new DiagnosisRecord();
+        diagnosis.setDiagnosisName("普通感冒");
+        when(diagnosisRepository.findByVisitCaseIdOrderByIdAsc(101L)).thenReturn(List.of(diagnosis));
+
+        assertThatThrownBy(() -> service.confirmMedicalOrder(doctorUser(), 101L,
+                new ConfirmMedicalOrderRequest(MedicalOrderType.EXAMINATION, 6001L, "胸部CT", 1, "筛查"),
+                "idem-cold-ct"))
+                .isInstanceOf(com.neusoft.cloudclinic.common.exception.BusinessException.class)
+                .hasMessageContaining("ordinary cold");
+
+        verify(medicalOrderRepository, never()).save(any());
+        verify(billingServiceClient, never()).createOrderBill(any(), any());
+    }
+
+    @Test
+    void confirmMedicalOrderAllowsCtWhenColdVisitHasRedFlagJustification() {
+        VisitCase visitCase = visitCase();
+        when(visitCaseRepository.findById(101L)).thenReturn(Optional.of(visitCase));
+        InitialConsultationRecord initial = new InitialConsultationRecord();
+        initial.setChiefComplaint("感冒后持续高热伴胸痛");
+        initial.setPresentIllness("考虑肺炎风险，需排查");
+        when(initialRepository.findByVisitCaseId(101L)).thenReturn(Optional.of(initial));
+        when(diagnosisRepository.findByVisitCaseIdOrderByIdAsc(101L)).thenReturn(List.of());
+        when(medicalOrderRepository.save(any(MedicalOrder.class))).thenAnswer(invocation -> {
+            MedicalOrder saved = invocation.getArgument(0);
+            ReflectionTestUtils.setField(saved, "id", 502L);
+            return saved;
+        });
+
+        var response = service.confirmMedicalOrder(doctorUser(), 101L,
+                new ConfirmMedicalOrderRequest(MedicalOrderType.EXAMINATION, 6001L, "胸部CT", 1, "肺炎风险排查"),
+                "idem-red-flag-ct");
+
+        assertThat(response.id()).isEqualTo(502L);
+        verify(billingServiceClient).createOrderBill(any(), any());
+    }
+
+    @Test
     void patientCannotReadOtherPatientVisitCase() {
         when(visitCaseRepository.findById(101L)).thenReturn(Optional.of(visitCase()));
 
