@@ -73,6 +73,7 @@ public class ScheduleApplicationService {
 
     @Transactional
     public ScheduleSnapshotResponse createSchedule(ScheduleRequest request, CurrentUserInfo operator) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         validateQuota(request.getTotalQuota(), request.getRemainingQuota());
         DoctorProfile doctor = activeDoctor(request.getDoctorProfileId());
         StaffProfile staff = activeStaff(doctor.getStaffId());
@@ -89,6 +90,7 @@ public class ScheduleApplicationService {
 
     @Transactional
     public ScheduleSnapshotResponse updateSchedule(Long id, ScheduleRequest request, CurrentUserInfo operator) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         validateQuota(request.getTotalQuota(), request.getRemainingQuota());
         DoctorSchedule schedule = scheduleRepository.findById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));

@@ -75,6 +75,7 @@ public class StaffApplicationService {
 
     @Transactional
     public StaffResponse createStaff(StaffRequest request, CurrentUserInfo operator, String traceId) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         if (staffRepository.existsByStaffNo(request.getStaffNo())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "员工编号已存在");
         }
@@ -88,6 +89,7 @@ public class StaffApplicationService {
 
     @Transactional
     public StaffResponse updateStaff(Long id, StaffRequest request, CurrentUserInfo operator, String traceId) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         StaffProfile staff = staffRepository.findById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         staffRepository.findByStaffNo(request.getStaffNo())
@@ -103,6 +105,7 @@ public class StaffApplicationService {
 
     @Transactional
     public StaffResponse disableStaff(Long id, String reason, CurrentUserInfo operator, String traceId) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         StaffProfile staff = staffRepository.findById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         staff.setStatus(StaffStatus.INACTIVE);
@@ -124,6 +127,7 @@ public class StaffApplicationService {
 
     @Transactional
     public DoctorDetailResponse createDoctor(DoctorRequest request, CurrentUserInfo operator, String traceId) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         if (request.getStaffRole() != StaffRole.DOCTOR) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "医生角色必须为DOCTOR");
         }
@@ -148,6 +152,7 @@ public class StaffApplicationService {
 
     @Transactional
     public DoctorDetailResponse updateDoctor(Long doctorProfileId, DoctorRequest request, CurrentUserInfo operator, String traceId) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         if (request.getStaffRole() != StaffRole.DOCTOR) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "医生角色必须为DOCTOR");
         }

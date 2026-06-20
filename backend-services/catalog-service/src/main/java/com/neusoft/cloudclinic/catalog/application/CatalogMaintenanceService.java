@@ -18,6 +18,7 @@ import com.neusoft.cloudclinic.catalog.repository.PrescriptionTemplateItemReposi
 import com.neusoft.cloudclinic.catalog.repository.PrescriptionTemplateRepository;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,14 +41,17 @@ public class CatalogMaintenanceService {
     }
 
     @Transactional
-    public MedicineResponse createMedicine(MedicineCatalogRequest request) {
+    public MedicineResponse createMedicine(MedicineCatalogRequest request, CurrentUserInfo operator) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         MedicineCatalog medicine = new MedicineCatalog();
         applyMedicine(medicine, request);
         return CatalogMappingSupport.toMedicineResponse(medicineRepository.save(medicine));
     }
 
     @Transactional
-    public MedicineResponse updateMedicine(Long medicineId, MedicineCatalogRequest request) {
+    public MedicineResponse updateMedicine(Long medicineId, MedicineCatalogRequest request,
+            CurrentUserInfo operator) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         MedicineCatalog medicine = medicineRepository.findById(medicineId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         applyMedicine(medicine, request);
@@ -55,7 +59,8 @@ public class CatalogMaintenanceService {
     }
 
     @Transactional
-    public MedicineResponse disableMedicine(Long medicineId) {
+    public MedicineResponse disableMedicine(Long medicineId, CurrentUserInfo operator) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         MedicineCatalog medicine = medicineRepository.findById(medicineId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         medicine.setStatus(CatalogStatus.DISABLED);
@@ -63,14 +68,17 @@ public class CatalogMaintenanceService {
     }
 
     @Transactional
-    public MedicalItemResponse createMedicalItem(MedicalItemRequest request) {
+    public MedicalItemResponse createMedicalItem(MedicalItemRequest request, CurrentUserInfo operator) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         MedicalItem item = new MedicalItem();
         applyMedicalItem(item, request);
         return CatalogMappingSupport.toMedicalItemResponse(medicalItemRepository.save(item));
     }
 
     @Transactional
-    public MedicalItemResponse updateMedicalItem(Long itemId, MedicalItemRequest request) {
+    public MedicalItemResponse updateMedicalItem(Long itemId, MedicalItemRequest request,
+            CurrentUserInfo operator) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         MedicalItem item = medicalItemRepository.findById(itemId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         applyMedicalItem(item, request);
@@ -78,7 +86,8 @@ public class CatalogMaintenanceService {
     }
 
     @Transactional
-    public MedicalItemResponse disableMedicalItem(Long itemId) {
+    public MedicalItemResponse disableMedicalItem(Long itemId, CurrentUserInfo operator) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         MedicalItem item = medicalItemRepository.findById(itemId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         item.setStatus(CatalogStatus.DISABLED);

@@ -12,17 +12,23 @@ import com.neusoft.cloudclinic.catalog.domain.StaffRole;
 import com.neusoft.cloudclinic.catalog.domain.StaffStatus;
 import com.neusoft.cloudclinic.catalog.dto.ReservePreviewRequest;
 import com.neusoft.cloudclinic.catalog.dto.ReservePreviewResponse;
+import com.neusoft.cloudclinic.catalog.dto.ScheduleRequest;
 import com.neusoft.cloudclinic.catalog.repository.DepartmentRepository;
 import com.neusoft.cloudclinic.catalog.repository.DoctorProfileRepository;
 import com.neusoft.cloudclinic.catalog.repository.DoctorScheduleRepository;
 import com.neusoft.cloudclinic.catalog.repository.StaffProfileRepository;
+import com.neusoft.cloudclinic.common.api.ErrorCode;
+import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -118,6 +124,28 @@ class ScheduleApplicationServiceTest {
         assertThat(service.reservePreview(2L, request()).unavailableReason()).isEqualTo("剩余号源不足");
     }
 
+    @Test
+    void nonAdminCannotMaintainManualSchedulesBeforeRepositoryLookup() {
+        ScheduleRequest request = new ScheduleRequest();
+        request.setDoctorProfileId(20L);
+        request.setDepartmentId(10L);
+        request.setScheduleDate(LocalDate.now().plusDays(1));
+        request.setTimeSlot(ScheduleTimeSlot.MORNING);
+        request.setTotalQuota(20);
+
+        assertThatThrownBy(() -> service.createSchedule(request, doctorUser()))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+        assertThatThrownBy(() -> service.updateSchedule(1L, request, doctorUser()))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+
+        verify(doctorProfileRepository, never()).findById(20L);
+        verify(scheduleRepository, never()).findById(1L);
+    }
+
     private ReservePreviewRequest request() {
         ReservePreviewRequest request = new ReservePreviewRequest();
         request.setPatientId(100L);
@@ -171,6 +199,11 @@ class ScheduleApplicationServiceTest {
         staff.setDepartmentName("内科");
         staff.setStatus(status);
         return staff;
+    }
+
+    private CurrentUserInfo doctorUser() {
+        return new CurrentUserInfo(2L, "DOCTOR", Set.of("DOCTOR"), null,
+                30L, 10L, 20L, "default", 1L, 1L);
     }
 
     private void setId(Object entity, Long id) {

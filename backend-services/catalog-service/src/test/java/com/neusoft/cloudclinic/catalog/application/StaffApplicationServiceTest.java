@@ -19,6 +19,7 @@ import com.neusoft.cloudclinic.catalog.repository.DoctorProfileRepository;
 import com.neusoft.cloudclinic.catalog.repository.StaffProfileRepository;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -72,7 +73,7 @@ class StaffApplicationServiceTest {
         });
         when(staffRepository.existsByAuthAccountIdAndIdNot(9001L, 20L)).thenReturn(false);
 
-        service.createDoctor(request, null, "trace-1");
+        service.createDoctor(request, adminUser(), "trace-1");
 
         ArgumentCaptor<BindAccountRolesCommand> commandCaptor =
                 ArgumentCaptor.forClass(BindAccountRolesCommand.class);
@@ -106,7 +107,7 @@ class StaffApplicationServiceTest {
         });
         when(staffRepository.existsByAuthAccountIdAndIdNot(9012L, 20L)).thenReturn(false);
 
-        StaffResponse response = service.createStaff(request, null, "trace-13");
+        StaffResponse response = service.createStaff(request, adminUser(), "trace-13");
 
         ArgumentCaptor<BindAccountRolesCommand> commandCaptor =
                 ArgumentCaptor.forClass(BindAccountRolesCommand.class);
@@ -124,7 +125,7 @@ class StaffApplicationServiceTest {
     void updateDoctorRejectsNonDoctorRole() {
         DoctorRequest request = doctorRequest(StaffRole.NURSE);
 
-        assertThatThrownBy(() -> service.updateDoctor(30L, request, null, "trace-2"))
+        assertThatThrownBy(() -> service.updateDoctor(30L, request, adminUser(), "trace-2"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -149,7 +150,7 @@ class StaffApplicationServiceTest {
         when(departmentRepository.findById(10L)).thenReturn(Optional.of(department));
         when(staffRepository.existsByAuthAccountIdAndIdNot(9002L, 20L)).thenReturn(false);
 
-        DoctorDetailResponse response = service.updateDoctor(30L, request, null, "trace-3");
+        DoctorDetailResponse response = service.updateDoctor(30L, request, adminUser(), "trace-3");
 
         ArgumentCaptor<BindAccountRolesCommand> commandCaptor =
                 ArgumentCaptor.forClass(BindAccountRolesCommand.class);
@@ -177,7 +178,7 @@ class StaffApplicationServiceTest {
         when(departmentRepository.findById(10L)).thenReturn(Optional.of(department));
         when(staffRepository.existsByAuthAccountIdAndIdNot(9010L, 20L)).thenReturn(false);
 
-        StaffResponse response = service.updateStaff(20L, request, null, "trace-11");
+        StaffResponse response = service.updateStaff(20L, request, adminUser(), "trace-11");
 
         verify(authServiceClient).bindAccountRoles(eq(9010L), any(), eq("trace-11"));
         assertThat(response.authAccountId()).isEqualTo(9010L);
@@ -201,7 +202,7 @@ class StaffApplicationServiceTest {
         doThrow(new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE))
                 .when(authServiceClient).bindAccountRoles(eq(9011L), any(), eq("trace-12"));
 
-        StaffResponse response = service.updateStaff(20L, request, null, "trace-12");
+        StaffResponse response = service.updateStaff(20L, request, adminUser(), "trace-12");
 
         assertThat(response.authAccountId()).isEqualTo(9011L);
         assertThat(response.accountBindingStatus()).isEqualTo(AccountBindingStatus.AUTH_TIMEOUT_RETRYABLE);
@@ -228,7 +229,7 @@ class StaffApplicationServiceTest {
         doThrow(new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE))
                 .when(authServiceClient).bindAccountRoles(eq(9014L), any(), eq("trace-14"));
 
-        StaffResponse response = service.createStaff(request, null, "trace-14");
+        StaffResponse response = service.createStaff(request, adminUser(), "trace-14");
 
         assertThat(response.authAccountId()).isEqualTo(9014L);
         assertThat(response.accountBindingStatus()).isEqualTo(AccountBindingStatus.AUTH_TIMEOUT_RETRYABLE);
@@ -250,7 +251,7 @@ class StaffApplicationServiceTest {
         when(departmentRepository.findById(10L)).thenReturn(Optional.of(department));
         when(staffRepository.existsByAuthAccountIdAndIdNot(9003L, 20L)).thenReturn(true);
 
-        assertThatThrownBy(() -> service.updateDoctor(30L, request, null, "trace-4"))
+        assertThatThrownBy(() -> service.updateDoctor(30L, request, adminUser(), "trace-4"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.STATE_CONFLICT);
@@ -276,7 +277,7 @@ class StaffApplicationServiceTest {
         doThrow(new DataIntegrityViolationException("uk_staff_profile_auth_account"))
                 .when(staffRepository).flush();
 
-        assertThatThrownBy(() -> service.updateDoctor(30L, request, null, "trace-9"))
+        assertThatThrownBy(() -> service.updateDoctor(30L, request, adminUser(), "trace-9"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.STATE_CONFLICT);
@@ -302,7 +303,7 @@ class StaffApplicationServiceTest {
 
         TransactionSynchronizationManager.initSynchronization();
         try {
-            service.updateDoctor(30L, request, null, "trace-10");
+            service.updateDoctor(30L, request, adminUser(), "trace-10");
             assertThat(TransactionSynchronizationManager.getSynchronizations()).isEmpty();
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
@@ -324,7 +325,7 @@ class StaffApplicationServiceTest {
         when(staffRepository.findById(20L)).thenReturn(Optional.of(staff));
         when(departmentRepository.findById(10L)).thenReturn(Optional.of(department(10L)));
 
-        assertThatThrownBy(() -> service.updateDoctor(30L, request, null, "trace-7"))
+        assertThatThrownBy(() -> service.updateDoctor(30L, request, adminUser(), "trace-7"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -346,7 +347,7 @@ class StaffApplicationServiceTest {
         when(staffRepository.findById(20L)).thenReturn(Optional.of(staff));
         when(departmentRepository.findById(10L)).thenReturn(Optional.of(department(10L)));
 
-        assertThatThrownBy(() -> service.updateDoctor(30L, request, null, "trace-8"))
+        assertThatThrownBy(() -> service.updateDoctor(30L, request, adminUser(), "trace-8"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -367,7 +368,7 @@ class StaffApplicationServiceTest {
         when(staffRepository.findById(20L)).thenReturn(Optional.of(staff));
         when(staffRepository.findByStaffNo("DOC-001")).thenReturn(Optional.of(existing));
 
-        assertThatThrownBy(() -> service.updateDoctor(30L, request, null, "trace-6"))
+        assertThatThrownBy(() -> service.updateDoctor(30L, request, adminUser(), "trace-6"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.STATE_CONFLICT);
@@ -394,11 +395,43 @@ class StaffApplicationServiceTest {
         doThrow(new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE))
                 .when(authServiceClient).bindAccountRoles(eq(9004L), any(), eq("trace-5"));
 
-        service.updateDoctor(30L, request, null, "trace-5");
+        service.updateDoctor(30L, request, adminUser(), "trace-5");
 
         assertThat(staff.getAuthAccountId()).isEqualTo(9004L);
         assertThat(staff.getAccountBindingStatus()).isEqualTo(AccountBindingStatus.AUTH_TIMEOUT_RETRYABLE);
         assertThat(staff.getBindingFailureReason()).isNotBlank();
+    }
+
+    @Test
+    void nonAdminCannotMaintainStaffOrDoctorProfilesBeforeRepositoryLookup() {
+        DoctorRequest doctorRequest = doctorRequest(StaffRole.DOCTOR);
+        StaffRequest staffRequest = staffRequest();
+
+        assertThatThrownBy(() -> service.createDoctor(doctorRequest, doctorUser(), "trace-auth"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+        assertThatThrownBy(() -> service.updateDoctor(30L, doctorRequest, doctorUser(), "trace-auth"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+        assertThatThrownBy(() -> service.createStaff(staffRequest, doctorUser(), "trace-auth"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+        assertThatThrownBy(() -> service.updateStaff(20L, staffRequest, doctorUser(), "trace-auth"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+        assertThatThrownBy(() -> service.disableStaff(20L, "越权停用", doctorUser(), "trace-auth"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+
+        verify(staffRepository, never()).findById(any());
+        verify(staffRepository, never()).existsByStaffNo(any());
+        verify(doctorProfileRepository, never()).findById(any());
+        verify(departmentRepository, never()).findById(any());
     }
 
     private DoctorRequest doctorRequest(StaffRole role) {
@@ -456,6 +489,16 @@ class StaffApplicationServiceTest {
         setId(doctor, id);
         doctor.setStaffId(staffId);
         return doctor;
+    }
+
+    private CurrentUserInfo adminUser() {
+        return new CurrentUserInfo(1L, "ADMIN", Set.of("ADMIN"), null,
+                900L, 10L, null, "default", 1L, 1L);
+    }
+
+    private CurrentUserInfo doctorUser() {
+        return new CurrentUserInfo(2L, "DOCTOR", Set.of("DOCTOR"), null,
+                901L, 10L, 30L, "default", 1L, 1L);
     }
 
     private void setId(Object entity, Long id) {

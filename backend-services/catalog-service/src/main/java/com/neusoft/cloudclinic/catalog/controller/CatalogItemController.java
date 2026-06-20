@@ -15,6 +15,8 @@ import com.neusoft.cloudclinic.catalog.dto.PrescriptionTemplateSummaryResponse;
 import com.neusoft.cloudclinic.common.api.PageRequest;
 import com.neusoft.cloudclinic.common.api.PageResult;
 import com.neusoft.cloudclinic.common.api.Result;
+import com.neusoft.cloudclinic.common.security.CurrentUser;
+import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -45,19 +47,22 @@ public class CatalogItemController {
     }
 
     @PostMapping("/medicines")
-    public Result<MedicineResponse> createMedicine(@Valid @RequestBody MedicineCatalogRequest request) {
-        return Result.success(maintenanceService.createMedicine(request));
+    public Result<MedicineResponse> createMedicine(@Valid @RequestBody MedicineCatalogRequest request,
+            @CurrentUser CurrentUserInfo currentUser) {
+        return Result.success(maintenanceService.createMedicine(request, currentUser));
     }
 
     @PutMapping("/medicines/{id}")
     public Result<MedicineResponse> updateMedicine(@PathVariable Long id,
-            @Valid @RequestBody MedicineCatalogRequest request) {
-        return Result.success(maintenanceService.updateMedicine(id, request));
+            @Valid @RequestBody MedicineCatalogRequest request,
+            @CurrentUser CurrentUserInfo currentUser) {
+        return Result.success(maintenanceService.updateMedicine(id, request, currentUser));
     }
 
     @PostMapping("/medicines/{id}/disable")
-    public Result<MedicineResponse> disableMedicine(@PathVariable Long id) {
-        return Result.success(maintenanceService.disableMedicine(id));
+    public Result<MedicineResponse> disableMedicine(@PathVariable Long id,
+            @CurrentUser CurrentUserInfo currentUser) {
+        return Result.success(maintenanceService.disableMedicine(id, currentUser));
     }
 
     @GetMapping("/medical-items")
@@ -69,19 +74,22 @@ public class CatalogItemController {
     }
 
     @PostMapping("/medical-items")
-    public Result<MedicalItemResponse> createMedicalItem(@Valid @RequestBody MedicalItemRequest request) {
-        return Result.success(maintenanceService.createMedicalItem(request));
+    public Result<MedicalItemResponse> createMedicalItem(@Valid @RequestBody MedicalItemRequest request,
+            @CurrentUser CurrentUserInfo currentUser) {
+        return Result.success(maintenanceService.createMedicalItem(request, currentUser));
     }
 
     @PutMapping("/medical-items/{id}")
     public Result<MedicalItemResponse> updateMedicalItem(@PathVariable Long id,
-            @Valid @RequestBody MedicalItemRequest request) {
-        return Result.success(maintenanceService.updateMedicalItem(id, request));
+            @Valid @RequestBody MedicalItemRequest request,
+            @CurrentUser CurrentUserInfo currentUser) {
+        return Result.success(maintenanceService.updateMedicalItem(id, request, currentUser));
     }
 
     @PostMapping("/medical-items/{id}/disable")
-    public Result<MedicalItemResponse> disableMedicalItem(@PathVariable Long id) {
-        return Result.success(maintenanceService.disableMedicalItem(id));
+    public Result<MedicalItemResponse> disableMedicalItem(@PathVariable Long id,
+            @CurrentUser CurrentUserInfo currentUser) {
+        return Result.success(maintenanceService.disableMedicalItem(id, currentUser));
     }
 
     @GetMapping("/prescription-templates")

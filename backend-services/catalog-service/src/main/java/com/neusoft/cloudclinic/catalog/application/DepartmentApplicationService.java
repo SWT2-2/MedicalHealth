@@ -36,6 +36,7 @@ public class DepartmentApplicationService {
 
     @Transactional
     public DepartmentResponse createDepartment(DepartmentRequest request, CurrentUserInfo operator) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         if (departmentRepository.existsByCode(request.getCode())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "科室编码已存在");
         }
@@ -46,6 +47,7 @@ public class DepartmentApplicationService {
 
     @Transactional
     public DepartmentResponse updateDepartment(Long id, DepartmentRequest request, CurrentUserInfo operator) {
+        CatalogAuthorizationSupport.requireAdmin(operator);
         Department department = departmentRepository.findById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         departmentRepository.findByCode(request.getCode())
