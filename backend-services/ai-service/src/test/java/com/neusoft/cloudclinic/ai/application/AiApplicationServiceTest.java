@@ -18,13 +18,18 @@ import com.neusoft.cloudclinic.ai.domain.AiStreamFragment;
 import com.neusoft.cloudclinic.ai.domain.AiStreamSession;
 import com.neusoft.cloudclinic.ai.domain.AiStreamStatus;
 import com.neusoft.cloudclinic.ai.domain.PromptTemplateDefinition;
+import com.neusoft.cloudclinic.ai.domain.PromptTemplateStatus;
+import com.neusoft.cloudclinic.ai.domain.PromptTemplateVersion;
 import com.neusoft.cloudclinic.ai.dto.AiSceneRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamChunkRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamCreateRequest;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplateCreateRequest;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplatePublishRequest;
 import com.neusoft.cloudclinic.ai.repository.AiInteractionRecordRepository;
 import com.neusoft.cloudclinic.ai.repository.AiStreamFragmentRepository;
 import com.neusoft.cloudclinic.ai.repository.AiStreamSessionRepository;
 import com.neusoft.cloudclinic.ai.repository.PromptTemplateDefinitionRepository;
+import com.neusoft.cloudclinic.ai.repository.PromptTemplateVersionRepository;
 import com.neusoft.cloudclinic.ai.dto.RagQueryResponse;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
@@ -42,17 +47,20 @@ class AiApplicationServiceTest {
 
     private final AiInteractionRecordRepository recordRepository = mock(AiInteractionRecordRepository.class);
     private final PromptTemplateDefinitionRepository templateRepository = mock(PromptTemplateDefinitionRepository.class);
+    private final PromptTemplateVersionRepository templateVersionRepository = mock(PromptTemplateVersionRepository.class);
     private final AiStreamSessionRepository streamSessionRepository = mock(AiStreamSessionRepository.class);
     private final AiStreamFragmentRepository streamFragmentRepository = mock(AiStreamFragmentRepository.class);
     private final KnowledgeApplicationService knowledgeApplicationService = mock(KnowledgeApplicationService.class);
     private final AiOutboxEventPublisher outboxEventPublisher = mock(AiOutboxEventPublisher.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final Map<Long, AiInteractionRecord> records = new HashMap<>();
+    private final Map<Long, PromptTemplateDefinition> templates = new HashMap<>();
+    private final Map<Long, List<PromptTemplateVersion>> templateVersions = new HashMap<>();
     private final Map<String, AiStreamSession> sessions = new HashMap<>();
     private final Map<Long, List<AiStreamFragment>> fragments = new HashMap<>();
     private final AiApplicationService service = new AiApplicationService(recordRepository, templateRepository,
-            streamSessionRepository, streamFragmentRepository, knowledgeApplicationService, outboxEventPublisher,
-            idempotencyService, new ObjectMapper());
+            templateVersionRepository, streamSessionRepository, streamFragmentRepository, knowledgeApplicationService,
+            outboxEventPublisher, idempotencyService, new ObjectMapper());
 
     @Test
     void allRequiredScenesCreateRecordAndReturnStableMockContract() {
@@ -109,6 +117,33 @@ class AiApplicationServiceTest {
     }
 
     @Test
+    void promptTemplateCanBeCreatedPublishedAndUsedByInvocation() {
+        stubRepositories();
+
+        var created = service.createPromptTemplate(new PromptTemplateCreateRequest(AiScenario.TRIAGE,
+                "验收分诊 Prompt", List.of("chiefComplaint"), Map.of("type", "object"),
+                List.of("must be reviewed by doctor"), "根据 cough remaining 生成分诊建议，必须返回结构化 JSON。",
+                "acceptance draft"), "prompt-create-1");
+        assertThat(created.active()).isFalse();
+
+        var published = service.publishPromptTemplate(created.id(),
+                new PromptTemplatePublishRequest(created.latestVersion(), List.of(1L), "acceptance publish",
+                        "acceptance-admin"),
+                "prompt-publish-1");
+        assertThat(published.active()).isTrue();
+        assertThat(published.activeVersion()).isEqualTo(created.latestVersion());
+        verify(outboxEventPublisher).publish(eq("PromptTemplatePublishedEvent"),
+                eq("PromptTemplateDefinition"), eq(created.id()), eq(0L),
+                eq("ai.prompt-template.published.v1"), eq("PROMPT_TEMPLATE"),
+                eq(String.valueOf(created.id())), eq("acceptance-admin"), eq(null),
+                eq("prompt:" + created.id() + ":" + created.latestVersion() + ":publish"), anyMap());
+
+        var response = service.invoke(new AiSceneRequest(AiScenario.TRIAGE, "ACCEPTANCE", "prompt-rag",
+                1001L, 1L, Map.of("keyword", "cough remaining"), false), "ai-new-template");
+        assertThat(response.promptVersion()).isEqualTo(created.latestVersion());
+    }
+
+    @Test
     void streamSessionAppendsChunksAndWritesFinalBackToRecord() {
         stubRepositories();
         var created = service.createStreamSession(new AiStreamCreateRequest(AiScenario.MEDICAL_RECORD_DRAFT,
@@ -135,9 +170,62 @@ class AiApplicationServiceTest {
     private void stubRepositories() {
         stubIdempotency();
         for (AiScenario scenario : AiScenario.values()) {
+            PromptTemplateDefinition template = template(scenario);
+            templates.put((long) scenario.ordinal() + 1, template);
             when(templateRepository.findFirstByScenarioAndActiveTrueOrderByIdDesc(scenario))
-                    .thenReturn(Optional.of(template(scenario)));
+                    .thenAnswer(invocation -> templates.values().stream()
+                            .filter(item -> item.getScenario() == invocation.getArgument(0) && item.isActive())
+                            .reduce((first, second) -> second));
         }
+        when(templateRepository.findAll()).thenAnswer(invocation -> List.copyOf(templates.values()));
+        when(templateRepository.findById(any(Long.class)))
+                .thenAnswer(invocation -> Optional.ofNullable(templates.get(invocation.getArgument(0))));
+        when(templateRepository.findByScenarioOrderByIdDesc(any(AiScenario.class)))
+                .thenAnswer(invocation -> templates.values().stream()
+                        .filter(template -> template.getScenario() == invocation.getArgument(0))
+                        .toList());
+        when(templateRepository.save(any(PromptTemplateDefinition.class))).thenAnswer(invocation -> {
+            PromptTemplateDefinition template = invocation.getArgument(0);
+            if (template.getId() == null) {
+                ReflectionTestUtils.setField(template, "id", 100L + templates.size());
+                ReflectionTestUtils.setField(template, "version", 0L);
+            }
+            templates.put(template.getId(), template);
+            return template;
+        });
+        when(templateVersionRepository.save(any(PromptTemplateVersion.class))).thenAnswer(invocation -> {
+            PromptTemplateVersion version = invocation.getArgument(0);
+            if (version.getId() == null) {
+                ReflectionTestUtils.setField(version, "id", 1000L + templateVersions.values().stream()
+                        .mapToLong(List::size).sum());
+                ReflectionTestUtils.setField(version, "version", 0L);
+            }
+            templateVersions.computeIfAbsent(version.getTemplateId(), ignored -> new ArrayList<>()).add(version);
+            return version;
+        });
+        when(templateVersionRepository.countByScenario(any(AiScenario.class))).thenAnswer(invocation ->
+                templateVersions.values().stream()
+                        .flatMap(List::stream)
+                        .filter(version -> version.getScenario() == invocation.getArgument(0))
+                        .count());
+        when(templateVersionRepository.findFirstByTemplateIdOrderByIdDesc(any(Long.class))).thenAnswer(invocation ->
+                templateVersions.getOrDefault(invocation.getArgument(0), List.of()).stream()
+                        .reduce((first, second) -> second));
+        when(templateVersionRepository.findByTemplateIdOrderByIdDesc(any(Long.class))).thenAnswer(invocation -> {
+            List<PromptTemplateVersion> versions = new ArrayList<>(
+                    templateVersions.getOrDefault(invocation.getArgument(0), List.of()));
+            java.util.Collections.reverse(versions);
+            return versions;
+        });
+        when(templateVersionRepository.findByTemplateIdAndStatusOrderByIdDesc(any(Long.class),
+                any(PromptTemplateStatus.class))).thenAnswer(invocation -> templateVersions
+                        .getOrDefault(invocation.getArgument(0), List.of()).stream()
+                        .filter(version -> version.getStatus() == invocation.getArgument(1))
+                        .toList());
+        when(templateVersionRepository.findByTemplateIdAndTemplateVersion(any(Long.class), any(String.class)))
+                .thenAnswer(invocation -> templateVersions.getOrDefault(invocation.getArgument(0), List.of()).stream()
+                        .filter(version -> version.getTemplateVersion().equals(invocation.getArgument(1)))
+                        .findFirst());
         when(recordRepository.save(any(AiInteractionRecord.class))).thenAnswer(invocation -> {
             AiInteractionRecord record = invocation.getArgument(0);
             if (record.getId() == null) {

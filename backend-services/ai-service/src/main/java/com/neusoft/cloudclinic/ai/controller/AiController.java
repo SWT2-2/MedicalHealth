@@ -1,23 +1,32 @@
 package com.neusoft.cloudclinic.ai.controller;
 
 import com.neusoft.cloudclinic.ai.application.AiApplicationService;
+import com.neusoft.cloudclinic.ai.domain.PromptTemplateStatus;
 import com.neusoft.cloudclinic.ai.dto.AiSceneRequest;
 import com.neusoft.cloudclinic.ai.dto.AiSceneResponse;
 import com.neusoft.cloudclinic.ai.dto.AiStreamChunkRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamCreateRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamSessionResponse;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplateCreateRequest;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplateDisableRequest;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplatePatchRequest;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplatePublishRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateResponse;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplateRollbackRequest;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplateVersionResponse;
 import com.neusoft.cloudclinic.common.api.Result;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -45,6 +54,47 @@ public class AiController {
     @GetMapping("/prompt-templates")
     public Result<List<PromptTemplateResponse>> promptTemplates() {
         return Result.success(aiApplicationService.promptTemplates());
+    }
+
+    @PostMapping("/prompt-templates")
+    public Result<PromptTemplateResponse> createPromptTemplate(
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody PromptTemplateCreateRequest request) {
+        return Result.success(aiApplicationService.createPromptTemplate(request, idempotencyKey));
+    }
+
+    @PatchMapping("/prompt-templates/{templateId}")
+    public Result<PromptTemplateResponse> patchPromptTemplate(@PathVariable Long templateId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody PromptTemplatePatchRequest request) {
+        return Result.success(aiApplicationService.patchPromptTemplate(templateId, request, idempotencyKey));
+    }
+
+    @GetMapping("/prompt-templates/{templateId}/versions")
+    public Result<List<PromptTemplateVersionResponse>> promptTemplateVersions(@PathVariable Long templateId,
+            @RequestParam(required = false) PromptTemplateStatus status) {
+        return Result.success(aiApplicationService.promptTemplateVersions(templateId, status));
+    }
+
+    @PostMapping("/prompt-templates/{templateId}/publish")
+    public Result<PromptTemplateResponse> publishPromptTemplate(@PathVariable Long templateId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody PromptTemplatePublishRequest request) {
+        return Result.success(aiApplicationService.publishPromptTemplate(templateId, request, idempotencyKey));
+    }
+
+    @PostMapping("/prompt-templates/{templateId}/rollback")
+    public Result<PromptTemplateResponse> rollbackPromptTemplate(@PathVariable Long templateId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody PromptTemplateRollbackRequest request) {
+        return Result.success(aiApplicationService.rollbackPromptTemplate(templateId, request, idempotencyKey));
+    }
+
+    @PostMapping("/prompt-templates/{templateId}/disable")
+    public Result<PromptTemplateResponse> disablePromptTemplate(@PathVariable Long templateId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody PromptTemplateDisableRequest request) {
+        return Result.success(aiApplicationService.disablePromptTemplate(templateId, request, idempotencyKey));
     }
 
     @PostMapping("/stream-sessions")

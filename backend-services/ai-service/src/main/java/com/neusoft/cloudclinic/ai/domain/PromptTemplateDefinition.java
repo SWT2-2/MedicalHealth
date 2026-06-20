@@ -30,6 +30,12 @@ public class PromptTemplateDefinition extends BaseEntity {
     @Column(name = "template_body", nullable = false, columnDefinition = "TEXT")
     private String templateBody;
 
+    @Column(name = "owner", length = 64)
+    private String owner;
+
+    @Column(name = "version_note", length = 512)
+    private String versionNote;
+
     public AiScenario getScenario() {
         return scenario;
     }
@@ -68,5 +74,21 @@ public class PromptTemplateDefinition extends BaseEntity {
 
     public void setTemplateBody(String templateBody) {
         this.templateBody = templateBody;
+    }
+
+    public String getOwner() {
+        return owner;
+    }
+
+    public void setOwner(String owner) {
+        this.owner = owner;
+    }
+
+    public String getVersionNote() {
+        return versionNote;
+    }
+
+    public void setVersionNote(String versionNote) {
+        this.versionNote = versionNote;
     }
 }

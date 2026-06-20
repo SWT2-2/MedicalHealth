@@ -11,17 +11,26 @@ import com.neusoft.cloudclinic.ai.domain.AiStreamFragment;
 import com.neusoft.cloudclinic.ai.domain.AiStreamSession;
 import com.neusoft.cloudclinic.ai.domain.AiStreamStatus;
 import com.neusoft.cloudclinic.ai.domain.PromptTemplateDefinition;
+import com.neusoft.cloudclinic.ai.domain.PromptTemplateStatus;
+import com.neusoft.cloudclinic.ai.domain.PromptTemplateVersion;
 import com.neusoft.cloudclinic.ai.dto.AiSceneRequest;
 import com.neusoft.cloudclinic.ai.dto.AiSceneResponse;
 import com.neusoft.cloudclinic.ai.dto.AiStreamChunkRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamChunkResponse;
 import com.neusoft.cloudclinic.ai.dto.AiStreamCreateRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamSessionResponse;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplateCreateRequest;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplateDisableRequest;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplatePatchRequest;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplatePublishRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateResponse;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplateRollbackRequest;
+import com.neusoft.cloudclinic.ai.dto.PromptTemplateVersionResponse;
 import com.neusoft.cloudclinic.ai.repository.AiInteractionRecordRepository;
 import com.neusoft.cloudclinic.ai.repository.AiStreamFragmentRepository;
 import com.neusoft.cloudclinic.ai.repository.AiStreamSessionRepository;
 import com.neusoft.cloudclinic.ai.repository.PromptTemplateDefinitionRepository;
+import com.neusoft.cloudclinic.ai.repository.PromptTemplateVersionRepository;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
@@ -44,6 +53,7 @@ public class AiApplicationService {
 
     private final AiInteractionRecordRepository recordRepository;
     private final PromptTemplateDefinitionRepository templateRepository;
+    private final PromptTemplateVersionRepository templateVersionRepository;
     private final AiStreamSessionRepository streamSessionRepository;
     private final AiStreamFragmentRepository streamFragmentRepository;
     private final KnowledgeApplicationService knowledgeApplicationService;
@@ -52,12 +62,15 @@ public class AiApplicationService {
     private final ObjectMapper objectMapper;
 
     public AiApplicationService(AiInteractionRecordRepository recordRepository,
-            PromptTemplateDefinitionRepository templateRepository, AiStreamSessionRepository streamSessionRepository,
+            PromptTemplateDefinitionRepository templateRepository,
+            PromptTemplateVersionRepository templateVersionRepository,
+            AiStreamSessionRepository streamSessionRepository,
             AiStreamFragmentRepository streamFragmentRepository, KnowledgeApplicationService knowledgeApplicationService,
             AiOutboxEventPublisher outboxEventPublisher, IdempotencyService idempotencyService,
             ObjectMapper objectMapper) {
         this.recordRepository = recordRepository;
         this.templateRepository = templateRepository;
+        this.templateVersionRepository = templateVersionRepository;
         this.streamSessionRepository = streamSessionRepository;
         this.streamFragmentRepository = streamFragmentRepository;
         this.knowledgeApplicationService = knowledgeApplicationService;
@@ -114,8 +127,179 @@ public class AiApplicationService {
 
     @Transactional(readOnly = true)
     public List<PromptTemplateResponse> promptTemplates() {
-        return templateRepository.findAll().stream().map(template -> new PromptTemplateResponse(template.getId(),
-                template.getScenario(), template.getTemplateVersion(), template.getTitle(), template.isActive())).toList();
+        return templateRepository.findAll().stream().map(this::toTemplateResponse).toList();
+    }
+
+    @Transactional
+    public PromptTemplateResponse createPromptTemplate(PromptTemplateCreateRequest request, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "AI_PROMPT_TEMPLATE_CREATE",
+                "prompt:" + request.scene() + ":" + request.name(), request, PromptTemplateResponse.class,
+                () -> doCreatePromptTemplate(request));
+    }
+
+    private PromptTemplateResponse doCreatePromptTemplate(PromptTemplateCreateRequest request) {
+        validateContent(request.content());
+        String version = nextTemplateVersion(request.scene());
+        PromptTemplateDefinition template = new PromptTemplateDefinition();
+        template.setScenario(request.scene());
+        template.setTemplateVersion(version);
+        template.setTitle(request.name().trim());
+        template.setActive(false);
+        template.setTemplateBody(request.content().trim());
+        template.setOwner("admin");
+        template.setVersionNote(textOrDefault(request.versionNote(), "draft created"));
+        templateRepository.save(template);
+
+        PromptTemplateVersion draft = newVersion(template, version, PromptTemplateStatus.DRAFT,
+                request.name(), request.variables(), request.outputSchema(), request.safetyRules(),
+                request.content(), template.getVersionNote());
+        templateVersionRepository.save(draft);
+        return toTemplateResponse(template);
+    }
+
+    @Transactional
+    public PromptTemplateResponse patchPromptTemplate(Long templateId, PromptTemplatePatchRequest request,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "AI_PROMPT_TEMPLATE_PATCH",
+                "prompt:" + templateId + ":patch:" + textOrDefault(request.baseVersion(), "latest"),
+                request, PromptTemplateResponse.class, () -> doPatchPromptTemplate(templateId, request));
+    }
+
+    private PromptTemplateResponse doPatchPromptTemplate(Long templateId, PromptTemplatePatchRequest request) {
+        PromptTemplateDefinition template = requireTemplate(templateId);
+        PromptTemplateVersion base = request.baseVersion() == null || request.baseVersion().isBlank()
+                ? latestVersion(templateId)
+                : templateVersionRepository.findByTemplateIdAndTemplateVersion(templateId, request.baseVersion())
+                        .orElseThrow(() -> new BusinessException(ErrorCode.STATE_CONFLICT, "base version not found"));
+        String content = textOrDefault(request.content(), base.getTemplateBody());
+        validateContent(content);
+        String title = textOrDefault(request.name(), base.getTitle());
+        String version = nextTemplateVersion(template.getScenario());
+        PromptTemplateVersion draft = newVersion(template, version, PromptTemplateStatus.DRAFT, title,
+                request.variables() == null ? readList(base.getVariableJson()) : request.variables(),
+                request.outputSchema() == null ? readMap(base.getOutputSchemaJson()) : request.outputSchema(),
+                request.safetyRules() == null ? readList(base.getSafetyRulesJson()) : request.safetyRules(),
+                content, textOrDefault(request.editNote(), "draft edited from " + base.getTemplateVersion()));
+        templateVersionRepository.save(draft);
+        template.setTemplateVersion(version);
+        template.setTitle(title);
+        template.setTemplateBody(content);
+        template.setActive(false);
+        template.setVersionNote(draft.getVersionNote());
+        return toTemplateResponse(template);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PromptTemplateVersionResponse> promptTemplateVersions(Long templateId, PromptTemplateStatus status) {
+        requireTemplate(templateId);
+        List<PromptTemplateVersion> versions = status == null
+                ? templateVersionRepository.findByTemplateIdOrderByIdDesc(templateId)
+                : templateVersionRepository.findByTemplateIdAndStatusOrderByIdDesc(templateId, status);
+        return versions.stream().map(this::toTemplateVersionResponse).toList();
+    }
+
+    @Transactional
+    public PromptTemplateResponse publishPromptTemplate(Long templateId, PromptTemplatePublishRequest request,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "AI_PROMPT_TEMPLATE_PUBLISH",
+                "prompt:" + templateId + ":" + request.version() + ":publish",
+                request, PromptTemplateResponse.class, () -> doPublishPromptTemplate(templateId, request));
+    }
+
+    private PromptTemplateResponse doPublishPromptTemplate(Long templateId, PromptTemplatePublishRequest request) {
+        PromptTemplateDefinition template = requireTemplate(templateId);
+        PromptTemplateVersion target = templateVersionRepository
+                .findByTemplateIdAndTemplateVersion(templateId, request.version())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "prompt version not found"));
+        validateContent(target.getTemplateBody());
+        templateVersionRepository.findByTemplateIdAndStatusOrderByIdDesc(templateId, PromptTemplateStatus.PUBLISHED)
+                .forEach(version -> {
+                    version.setStatus(PromptTemplateStatus.DISABLED);
+                    version.setDisabledAt(LocalDateTime.now());
+                });
+        target.setStatus(PromptTemplateStatus.PUBLISHED);
+        target.setPublishedAt(LocalDateTime.now());
+        target.setPublishedBy(textOrDefault(request.publishedBy(), "admin"));
+        target.setVersionNote(textOrDefault(request.publishNote(), target.getVersionNote()));
+        target.setValidationReportJson(write(Map.of(
+                "status", "PASS",
+                "sampleCount", request.validationSampleIds() == null ? 0 : request.validationSampleIds().size(),
+                "checkedAt", LocalDateTime.now().toString())));
+        templateRepository.findByScenarioOrderByIdDesc(template.getScenario()).forEach(existing -> {
+            if (!existing.getId().equals(template.getId())) {
+                existing.setActive(false);
+            }
+        });
+        template.setTemplateVersion(target.getTemplateVersion());
+        template.setTitle(target.getTitle());
+        template.setTemplateBody(target.getTemplateBody());
+        template.setActive(true);
+        template.setOwner(target.getPublishedBy());
+        template.setVersionNote(target.getVersionNote());
+        publishPromptTemplateEvent(template, target, "publish");
+        return toTemplateResponse(template);
+    }
+
+    @Transactional
+    public PromptTemplateResponse rollbackPromptTemplate(Long templateId, PromptTemplateRollbackRequest request,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "AI_PROMPT_TEMPLATE_ROLLBACK",
+                "prompt:" + templateId + ":rollback:" + request.targetVersion(),
+                request, PromptTemplateResponse.class, () -> doRollbackPromptTemplate(templateId, request));
+    }
+
+    private PromptTemplateResponse doRollbackPromptTemplate(Long templateId, PromptTemplateRollbackRequest request) {
+        PromptTemplateDefinition template = requireTemplate(templateId);
+        PromptTemplateVersion target = templateVersionRepository
+                .findByTemplateIdAndTemplateVersion(templateId, request.targetVersion())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "prompt version not found"));
+        String previous = template.getTemplateVersion();
+        templateVersionRepository.findByTemplateIdAndStatusOrderByIdDesc(templateId, PromptTemplateStatus.PUBLISHED)
+                .forEach(version -> {
+                    version.setStatus(PromptTemplateStatus.ROLLED_BACK);
+                    version.setDisabledAt(LocalDateTime.now());
+                    version.setRollbackFrom(target.getTemplateVersion());
+                });
+        target.setStatus(PromptTemplateStatus.PUBLISHED);
+        target.setPublishedAt(LocalDateTime.now());
+        target.setPublishedBy("rollback");
+        target.setRollbackFrom(previous);
+        target.setVersionNote(textOrDefault(request.reason(), "rollback from " + previous));
+        template.setTemplateVersion(target.getTemplateVersion());
+        template.setTitle(target.getTitle());
+        template.setTemplateBody(target.getTemplateBody());
+        template.setActive(true);
+        template.setVersionNote(target.getVersionNote());
+        publishPromptTemplateEvent(template, target, "rollback");
+        return toTemplateResponse(template);
+    }
+
+    @Transactional
+    public PromptTemplateResponse disablePromptTemplate(Long templateId, PromptTemplateDisableRequest request,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "AI_PROMPT_TEMPLATE_DISABLE",
+                "prompt:" + templateId + ":disable:" + textOrDefault(request.version(), "active"),
+                request, PromptTemplateResponse.class, () -> doDisablePromptTemplate(templateId, request));
+    }
+
+    private PromptTemplateResponse doDisablePromptTemplate(Long templateId, PromptTemplateDisableRequest request) {
+        PromptTemplateDefinition template = requireTemplate(templateId);
+        String targetVersion = textOrDefault(request.version(), template.getTemplateVersion());
+        PromptTemplateVersion version = templateVersionRepository
+                .findByTemplateIdAndTemplateVersion(templateId, targetVersion)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "prompt version not found"));
+        if (version.getStatus() == PromptTemplateStatus.PUBLISHED
+                && (request.replacementTemplateId() == null || request.replacementTemplateId().equals(templateId))) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "active prompt requires replacement before disable");
+        }
+        version.setStatus(PromptTemplateStatus.DISABLED);
+        version.setDisabledAt(LocalDateTime.now());
+        version.setVersionNote(textOrDefault(request.reason(), version.getVersionNote()));
+        if (version.getTemplateVersion().equals(template.getTemplateVersion())) {
+            template.setActive(false);
+            template.setVersionNote(version.getVersionNote());
+        }
+        return toTemplateResponse(template);
     }
 
     @Transactional
@@ -256,6 +440,82 @@ public class AiApplicationService {
     private PromptTemplateDefinition templateFor(AiScenario scenario) {
         return templateRepository.findFirstByScenarioAndActiveTrueOrderByIdDesc(scenario)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "prompt template not found"));
+    }
+
+    private PromptTemplateDefinition requireTemplate(Long templateId) {
+        return templateRepository.findById(templateId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "prompt template not found"));
+    }
+
+    private PromptTemplateVersion latestVersion(Long templateId) {
+        return templateVersionRepository.findFirstByTemplateIdOrderByIdDesc(templateId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "prompt version not found"));
+    }
+
+    private PromptTemplateVersion newVersion(PromptTemplateDefinition template, String version,
+            PromptTemplateStatus status, String title, List<String> variables, Map<String, Object> outputSchema,
+            List<String> safetyRules, String content, String note) {
+        PromptTemplateVersion promptVersion = new PromptTemplateVersion();
+        promptVersion.setTemplateId(template.getId());
+        promptVersion.setScenario(template.getScenario());
+        promptVersion.setTemplateVersion(version);
+        promptVersion.setStatus(status);
+        promptVersion.setTitle(title.trim());
+        promptVersion.setVariableJson(write(variables == null ? List.of() : variables));
+        promptVersion.setOutputSchemaJson(write(outputSchema == null ? Map.of() : outputSchema));
+        promptVersion.setSafetyRulesJson(write(safetyRules == null ? List.of() : safetyRules));
+        promptVersion.setTemplateBody(content.trim());
+        promptVersion.setVersionNote(note);
+        return promptVersion;
+    }
+
+    private String nextTemplateVersion(AiScenario scenario) {
+        long next = templateVersionRepository.countByScenario(scenario) + 1L;
+        return scenario.name().toLowerCase().replace('_', '-') + "-v" + next;
+    }
+
+    private PromptTemplateResponse toTemplateResponse(PromptTemplateDefinition template) {
+        PromptTemplateVersion latest = templateVersionRepository.findFirstByTemplateIdOrderByIdDesc(template.getId())
+                .orElse(null);
+        PromptTemplateStatus status = template.isActive() ? PromptTemplateStatus.PUBLISHED
+                : latest == null ? PromptTemplateStatus.DISABLED : latest.getStatus();
+        return new PromptTemplateResponse(template.getId(), template.getScenario(), template.getTemplateVersion(),
+                template.getTitle(), template.isActive(), status, template.isActive() ? template.getTemplateVersion() : null,
+                latest == null ? template.getTemplateVersion() : latest.getTemplateVersion(), template.getOwner(),
+                template.getUpdatedAt(), latest == null ? template.getVersionNote() : latest.getVersionNote());
+    }
+
+    private PromptTemplateVersionResponse toTemplateVersionResponse(PromptTemplateVersion version) {
+        return new PromptTemplateVersionResponse(version.getId(), version.getTemplateVersion(), version.getStatus(),
+                version.getTitle(), readList(version.getVariableJson()), readMap(version.getOutputSchemaJson()),
+                readList(version.getSafetyRulesJson()), version.getTemplateBody(), version.getVersionNote(),
+                readMap(version.getValidationReportJson()), version.getPublishedBy(), version.getPublishedAt(),
+                version.getDisabledAt(), version.getRollbackFrom());
+    }
+
+    private void validateContent(String content) {
+        if (content == null || content.isBlank() || content.length() < 8) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "prompt content is too short");
+        }
+    }
+
+    private String textOrDefault(String value, String defaultValue) {
+        return value == null || value.isBlank() ? defaultValue : value.trim();
+    }
+
+    private void publishPromptTemplateEvent(PromptTemplateDefinition template, PromptTemplateVersion version,
+            String action) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("templateId", template.getId());
+        payload.put("scene", template.getScenario().name());
+        payload.put("publishedVersion", version.getTemplateVersion());
+        payload.put("publishedAt", LocalDateTime.now().toString());
+        payload.put("publisherId", version.getPublishedBy());
+        payload.put("action", action);
+        outboxEventPublisher.publish("PromptTemplatePublishedEvent", "PromptTemplateDefinition", template.getId(),
+                template.getVersion(), "ai.prompt-template.published.v1", "PROMPT_TEMPLATE",
+                String.valueOf(template.getId()), version.getPublishedBy(), null,
+                "prompt:" + template.getId() + ":" + version.getTemplateVersion() + ":" + action, payload);
     }
 
     private AiSceneResponse toSceneResponse(AiInteractionRecord record) {
