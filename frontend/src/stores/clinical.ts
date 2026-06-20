@@ -54,6 +54,7 @@ interface ClinicalState {
   patientTreatmentRecords: Array<Record<string, unknown>>
   patientDispenseRecords: Array<Record<string, unknown>>
   doctorMedicalRecords: MedicalRecordItem[]
+  doctorPrescriptions: Prescription[]
   recordSearchKeyword: string
   prescriptionTemplates: PrescriptionTemplateSummary[]
   selectedPrescriptionTemplate?: PrescriptionTemplateDetail
@@ -220,6 +221,7 @@ export const useClinicalStore = defineStore('clinical', {
     patientTreatmentRecords: [],
     patientDispenseRecords: [],
     doctorMedicalRecords: [],
+    doctorPrescriptions: [],
     recordSearchKeyword: '',
     prescriptionTemplates: [],
     prescriptionDraftItems: [],
@@ -368,6 +370,7 @@ export const useClinicalStore = defineStore('clinical', {
           this.visitCase = await doctorJourneyApi.getVisitByRegistration(this.queueTicket.registrationId ?? this.registrationId!)
         }
         this.visitOverviews = await doctorJourneyApi.listVisitOverviews()
+        await this.loadDoctorPrescriptionHistory()
         this.lastAction = 'doctor-reception'
       } finally {
         this.loading = false
@@ -451,6 +454,13 @@ export const useClinicalStore = defineStore('clinical', {
       } finally {
         this.loading = false
       }
+    },
+    async loadDoctorPrescriptionHistory() {
+      this.doctorPrescriptions = await doctorJourneyApi.listPrescriptions({
+        patientId: this.patientId,
+        visitCaseId: this.visitCaseId,
+      })
+      return this.doctorPrescriptions
     },
     async loadPrescriptionTemplates() {
       this.prescriptionTemplates = await catalogJourneyApi.listPrescriptionTemplates()
@@ -561,6 +571,7 @@ export const useClinicalStore = defineStore('clinical', {
         if (this.prescription.chargeBillId) {
           await patientJourneyApi.payChargeBill(this.prescription.chargeBillId)
         }
+        await this.loadDoctorPrescriptionHistory()
         const content = { ...this.medicalRecordContent }
         await this.startClinicalAiStream('medicalRecordDraft', {
           title: '病历草稿流式响应',

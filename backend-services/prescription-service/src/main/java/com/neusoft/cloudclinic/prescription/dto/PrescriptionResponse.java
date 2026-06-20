@@ -12,5 +12,6 @@ public record PrescriptionResponse(Long id, String prescriptionNo, PrescriptionS
         Long chargeBillId, String withdrawReason, String compensationStatus, String compensationAction,
         String compensationContext, Integer compensationRetryCount, LocalDateTime nextCompensationRetryAt,
         LocalDateTime confirmedAt, LocalDateTime withdrawnAt, LocalDateTime paidAt,
-        Long version, List<PrescriptionItemResponse> items, PrescriptionPaymentResponse payment) {
+        Long version, List<PrescriptionItemResponse> items, PrescriptionPaymentResponse payment,
+        PrescriptionAiReviewResponse aiReview) {
 }

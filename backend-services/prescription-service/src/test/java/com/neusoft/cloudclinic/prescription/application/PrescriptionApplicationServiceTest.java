@@ -373,6 +373,40 @@ class PrescriptionApplicationServiceTest {
         assertThatThrownBy(() -> service.listMine(null)).isInstanceOf(BusinessException.class);
     }
 
+    @Test
+    void listDoctorHistoryReturnsPrescriptionsWithBoundAiReview() {
+        Prescription prescription = prescription(101L, 1L, PrescriptionStatus.CONFIRMED);
+        prescription.setDoctorStaffId(301L);
+        prescription.setConfirmedAiReviewId(201L);
+        PrescriptionAiReviewRecord review = reviewRecord(201L, 101L, 1L,
+                PrescriptionAiReviewStatus.CONFIRMED_BOUND);
+        review.setRiskLevel("MEDIUM");
+        review.setMedicationSuggestions("短期对症用药");
+        review.setInteractionWarnings("留意胃肠道反应");
+
+        when(prescriptionRepository.findByDoctorStaffIdAndPatientIdOrderByCreatedAtDesc(301L, 1001L))
+                .thenReturn(List.of(prescription));
+        when(itemRepository.findByPrescriptionIdOrderByIdAsc(101L)).thenReturn(List.of(item(1L, 101L)));
+        when(paymentReadModelRepository.findByPrescriptionId(101L)).thenReturn(Optional.empty());
+        when(aiReviewRecordRepository.findById(201L)).thenReturn(Optional.of(review));
+
+        var history = service.listDoctorHistory(doctorUser(), 1001L, null);
+
+        assertThat(history).hasSize(1);
+        assertThat(history.get(0).confirmedAiReviewId()).isEqualTo(201L);
+        assertThat(history.get(0).aiReview()).isNotNull();
+        assertThat(history.get(0).aiReview().riskLevel()).isEqualTo("MEDIUM");
+        assertThat(history.get(0).aiReview().interactionWarnings()).isEqualTo("留意胃肠道反应");
+    }
+
+    @Test
+    void listDoctorHistoryRequiresDoctorIdentity() {
+        assertThatThrownBy(() -> service.listDoctorHistory(null, null, null))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.listDoctorHistory(patientUser(), null, null))
+                .isInstanceOf(BusinessException.class);
+    }
+
     private CreatePrescriptionDraftRequest draftRequest() {
         return new CreatePrescriptionDraftRequest(90011L, 80001L, 70001L, 1001L, 12L,
                 "上呼吸道感染", 501L, List.of(new PrescriptionItemRequest(6101L, "阿莫西林胶囊",
@@ -433,5 +467,10 @@ class PrescriptionApplicationServiceTest {
     private CurrentUserInfo doctorUser() {
         return new CurrentUserInfo(2L, "DOCTOR", Set.of("DOCTOR"), null,
                 301L, 12L, 21L, "default", 1L, 1L);
+    }
+
+    private CurrentUserInfo patientUser() {
+        return new CurrentUserInfo(3L, "PATIENT", Set.of("PATIENT"), 1001L,
+                null, null, null, "default", 1L, 1L);
     }
 }

@@ -6,4 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface PrescriptionRepository extends JpaRepository<Prescription, Long> {
     List<Prescription> findByPatientIdOrderByCreatedAtDesc(Long patientId);
+    List<Prescription> findByDoctorStaffIdOrderByCreatedAtDesc(Long doctorStaffId);
+    List<Prescription> findByDoctorStaffIdAndPatientIdOrderByCreatedAtDesc(Long doctorStaffId, Long patientId);
+    List<Prescription> findByDoctorStaffIdAndVisitCaseIdOrderByCreatedAtDesc(Long doctorStaffId, Long visitCaseId);
 }

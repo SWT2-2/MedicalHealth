@@ -241,6 +241,27 @@ async function logout() {
             <div><dt>chargeBillId</dt><dd>{{ clinical.prescriptionBillId || '-' }}</dd></div>
             <div><dt>riskLevel</dt><dd>{{ clinical.aiReview?.riskLevel || '-' }}</dd></div>
           </dl>
+          <div class="panel-subhead">
+            <strong>历史处方与 AI 审核</strong>
+            <el-button text type="primary" @click="clinical.loadDoctorPrescriptionHistory()">刷新</el-button>
+          </div>
+          <el-table :data="clinical.doctorPrescriptions" empty-text="暂无历史处方" data-testid="doctor-prescription-history">
+            <el-table-column prop="prescriptionNo" label="处方号" min-width="132" />
+            <el-table-column prop="diagnosisSummary" label="诊断" min-width="126" />
+            <el-table-column prop="status" label="状态" width="102" />
+            <el-table-column label="风险" width="82">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.aiReview?.riskLevel === 'HIGH' || row.aiReview?.riskLevel === 'CRITICAL' ? 'danger' : 'success'">
+                  {{ row.aiReview?.riskLevel || '-' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="审核结果" min-width="180">
+              <template #default="{ row }">
+                {{ row.aiReview?.interactionWarnings || row.aiReview?.medicationSuggestions || '-' }}
+              </template>
+            </el-table-column>
+          </el-table>
         </section>
 
         <section class="workflow-panel compact-panel">

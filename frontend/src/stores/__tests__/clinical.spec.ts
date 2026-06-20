@@ -78,6 +78,11 @@ vi.mock('@/api/modules', () => ({
     generateMedicalRecordDraft: vi.fn(async () => ({ draftId: 'draft1' })),
     saveMedicalRecord: vi.fn(async () => ({ recordId: 'mr1' })),
     archiveVisit: vi.fn(async () => ({ archiveId: 'arc1', status: 'ARCHIVED' })),
+    listPrescriptions: vi.fn(async () => [{
+      id: 'rx1',
+      confirmedAiReviewId: 'ar1',
+      aiReview: { aiReviewId: 'ar1', riskLevel: 'LOW', interactionWarnings: '无相互作用' },
+    }]),
     listQueue: vi.fn(async () => []),
     callNext: vi.fn(async () => ({ id: 'q1', registrationId: 'reg1' })),
     acceptQueue: vi.fn(async () => ({ id: 'q1', registrationId: 'reg1' })),
@@ -145,6 +150,8 @@ describe('clinical store AI stream integration', () => {
     expect(doctorJourneyApi.createAiSuggestion).toHaveBeenCalled()
     expect(doctorJourneyApi.aiReviewPrescription).toHaveBeenCalled()
     expect(doctorJourneyApi.generateMedicalRecordDraft).toHaveBeenCalled()
+    expect(doctorJourneyApi.listPrescriptions).toHaveBeenCalled()
+    expect(store.doctorPrescriptions[0].aiReview?.riskLevel).toBe('LOW')
     expect(aiApi.createStream).toHaveBeenCalledWith(expect.objectContaining({
       scenario: 'ORDER_SUGGESTION',
       businessType: 'VISIT',

@@ -123,6 +123,30 @@ public class PrescriptionApplicationService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<PrescriptionResponse> listDoctorHistory(CurrentUserInfo currentUser, Long patientId, Long visitCaseId) {
+        if (currentUser == null || currentUser.getStaffId() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if (!"DOCTOR".equals(currentUser.getActiveRole()) && !"ADMIN".equals(currentUser.getActiveRole())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        Long doctorStaffId = currentUser.getStaffId();
+        List<Prescription> prescriptions;
+        if (visitCaseId != null) {
+            prescriptions = prescriptionRepository.findByDoctorStaffIdAndVisitCaseIdOrderByCreatedAtDesc(
+                    doctorStaffId, visitCaseId);
+        } else if (patientId != null) {
+            prescriptions = prescriptionRepository.findByDoctorStaffIdAndPatientIdOrderByCreatedAtDesc(
+                    doctorStaffId, patientId);
+        } else {
+            prescriptions = prescriptionRepository.findByDoctorStaffIdOrderByCreatedAtDesc(doctorStaffId);
+        }
+        return prescriptions.stream()
+                .map(prescription -> toResponse(prescription, items(prescription.getId())))
+                .toList();
+    }
+
     @Transactional
     public PrescriptionAiReviewResponse createOrUpdateAiReview(Long prescriptionId, CreateAiReviewRequest request) {
         if (prescriptionId == null) {
@@ -696,7 +720,7 @@ public class PrescriptionApplicationService {
                 prescription.getCompensationRetryCount(), prescription.getNextCompensationRetryAt(),
                 prescription.getConfirmedAt(), prescription.getWithdrawnAt(),
                 prescription.getPaidAt(), prescription.getVersion(), items.stream().map(this::toItemResponse).toList(),
-                payment);
+                payment, aiReviewResponse(prescription));
     }
 
     private PrescriptionItemResponse toItemResponse(PrescriptionItem item) {
@@ -710,6 +734,18 @@ public class PrescriptionApplicationService {
                 record.getPrescriptionVersion(), record.getReviewStatus(), record.getRiskLevel(),
                 record.getMedicationSuggestions(), record.getInteractionWarnings(), record.getRawResult(),
                 record.getReviewedAt(), record.getBoundAt(), record.getVersion());
+    }
+
+    private PrescriptionAiReviewResponse aiReviewResponse(Prescription prescription) {
+        if (prescription.getConfirmedAiReviewId() != null) {
+            return aiReviewRecordRepository.findById(prescription.getConfirmedAiReviewId())
+                    .map(this::toAiReviewResponse)
+                    .orElse(null);
+        }
+        return aiReviewRecordRepository.findByPrescriptionIdOrderByReviewedAtDesc(prescription.getId()).stream()
+                .findFirst()
+                .map(this::toAiReviewResponse)
+                .orElse(null);
     }
 
     private PrescriptionPaymentResponse toPaymentResponse(PrescriptionPaymentReadModel payment) {

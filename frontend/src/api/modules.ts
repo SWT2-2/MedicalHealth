@@ -766,8 +766,41 @@ export const doctorJourneyApi = {
         status: 'CONFIRMED',
         aiReviewId: aiReviewRecordId,
         chargeBillId: clinicalFallback.prescriptionBillId,
+        confirmedAiReviewId: aiReviewRecordId,
+        aiReview: {
+          id: aiReviewRecordId,
+          aiReviewId: aiReviewRecordId,
+          riskLevel: 'LOW',
+          reviewStatus: 'CONFIRMED_BOUND',
+          medicationSuggestions: 'AI审核通过，可由医生确认后使用。',
+          interactionWarnings: '未发现明确药物相互作用风险。',
+        },
       }),
     )
+  },
+  listPrescriptions(params?: Record<string, unknown>) {
+    return request<Prescription[]>(
+      { url: '/api/prescriptions/doctor/history', method: 'get', params },
+      () => [{
+        id: clinicalFallback.prescriptionId,
+        prescriptionId: clinicalFallback.prescriptionId,
+        prescriptionNo: 'RX20260620001',
+        visitCaseId: clinicalFallback.visitCaseId,
+        patientId: clinicalFallback.patientId,
+        status: 'CONFIRMED',
+        confirmedAiReviewId: clinicalFallback.aiReviewId,
+        chargeBillId: clinicalFallback.prescriptionBillId,
+        diagnosisSummary: '急性上呼吸道感染',
+        aiReview: {
+          id: clinicalFallback.aiReviewId,
+          aiReviewId: clinicalFallback.aiReviewId,
+          riskLevel: 'LOW',
+          reviewStatus: 'CONFIRMED_BOUND',
+          medicationSuggestions: '可短期对症用药。',
+          interactionWarnings: '未发现明确药物相互作用风险。',
+        },
+      }],
+    ).then(normalizeList)
   },
   generateMedicalRecordDraft(payload: Record<string, unknown>) {
     return request<MedicalRecordItem>(

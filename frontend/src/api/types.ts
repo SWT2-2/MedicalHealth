@@ -296,16 +296,19 @@ export interface MedicalOrder {
 export interface Prescription {
   id: string | number
   prescriptionId?: string | number
+  prescriptionNo?: string
   visitCaseId?: string | number
   patientId?: string | number
   patientName?: string
   status?: string
+  confirmedAiReviewId?: string | number
   aiReviewId?: string | number
   chargeBillId?: string | number
   templateId?: string | number
   templateName?: string
   diagnosisSummary?: string
   items?: PrescriptionItem[]
+  aiReview?: AiReviewResult
 }
 
 export interface PrescriptionItem {

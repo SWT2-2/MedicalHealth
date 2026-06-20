@@ -941,6 +941,20 @@ textarea {
   margin: 0;
 }
 
+.panel-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 14px 0 8px;
+}
+
+.panel-subhead strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 760;
+}
+
 .id-list div,
 .status-list > div {
   justify-content: space-between;

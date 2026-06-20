@@ -16,6 +16,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -45,6 +46,13 @@ public class PrescriptionController {
     @GetMapping({"/api/prescriptions/mine", "/api/prescription/list"})
     public Result<List<PrescriptionResponse>> listMine(@CurrentUser CurrentUserInfo currentUser) {
         return Result.success(prescriptionApplicationService.listMine(currentUser));
+    }
+
+    @GetMapping("/api/prescriptions/doctor/history")
+    public Result<List<PrescriptionResponse>> listDoctorHistory(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam(required = false) Long patientId,
+            @RequestParam(required = false) Long visitCaseId) {
+        return Result.success(prescriptionApplicationService.listDoctorHistory(currentUser, patientId, visitCaseId));
     }
 
     @PostMapping({"/api/prescriptions/{prescriptionId}/ai-review", "/api/prescription/check"})
