@@ -4,8 +4,11 @@ import com.neusoft.cloudclinic.auth.application.AuthApplicationService;
 import com.neusoft.cloudclinic.auth.dto.CurrentUserResponse;
 import com.neusoft.cloudclinic.auth.dto.LoginRequest;
 import com.neusoft.cloudclinic.auth.dto.LoginResponse;
+import com.neusoft.cloudclinic.auth.dto.PermissionDefinitionResponse;
+import com.neusoft.cloudclinic.auth.dto.PermissionMutationResponse;
 import com.neusoft.cloudclinic.auth.dto.PermissionResponse;
 import com.neusoft.cloudclinic.auth.dto.RefreshResponse;
+import com.neusoft.cloudclinic.auth.dto.RoleDefinitionResponse;
 import com.neusoft.cloudclinic.auth.dto.SwitchRoleResponse;
 import com.neusoft.cloudclinic.common.exception.GlobalExceptionHandler;
 import com.neusoft.cloudclinic.common.security.CurrentUser;
@@ -39,6 +42,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -52,6 +56,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthControllerTest {
 
     private static final String USER_TOKEN = "Bearer user-token";
+    private static final String ADMIN_TOKEN = "Bearer admin-token";
 
     @Autowired
     private MockMvc mockMvc;
@@ -203,6 +208,66 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
+    @Test
+    void adminPermissionMaintenanceEndpointsRequireAdminAndWrapResults() throws Exception {
+        PermissionMutationResponse mutation = new PermissionMutationResponse();
+        mutation.setAffectedAccountCount(1);
+        mutation.setAffectedAccountIds(List.of(42L));
+        when(authApplicationService.listRoleDefinitions())
+                .thenReturn(List.of(new RoleDefinitionResponse("DOCTOR", "医生", "医生角色",
+                        "BUSINESS", true, List.of("menu.doctor"))));
+        when(authApplicationService.listPermissionDefinitions())
+                .thenReturn(List.of(new PermissionDefinitionResponse("menu.doctor", "医生菜单",
+                        "医生菜单入口", "MENU", null, 20, true)));
+        when(authApplicationService.bindAccountRoles(eq(42L), any(), eq("admin bind account roles")))
+                .thenReturn(mutation);
+        when(authApplicationService.replaceRolePermissions(eq("DOCTOR"), any())).thenReturn(mutation);
+
+        mockMvc.perform(get("/api/auth/admin/roles").header("Authorization", ADMIN_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].roleCode").value("DOCTOR"))
+                .andExpect(jsonPath("$.data[0].permissions[0]").value("menu.doctor"));
+
+        mockMvc.perform(get("/api/auth/admin/permissions").header("Authorization", ADMIN_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].permissionCode").value("menu.doctor"));
+
+        mockMvc.perform(put("/api/auth/admin/accounts/42/roles")
+                        .header("Authorization", ADMIN_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json("""
+                                {
+                                  "roles": ["DOCTOR"],
+                                  "defaultRole": "DOCTOR",
+                                  "staffId": 301,
+                                  "tenant": "default"
+                                }
+                                """)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.affectedAccountIds[0]").value(42));
+
+        mockMvc.perform(put("/api/auth/admin/roles/DOCTOR/permissions")
+                        .header("Authorization", ADMIN_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json("""
+                                {
+                                  "permissionCodes": ["menu.doctor"],
+                                  "reason": "admin console"
+                                }
+                                """)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.affectedAccountCount").value(1));
+
+        mockMvc.perform(get("/api/auth/admin/roles").header("Authorization", USER_TOKEN))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        verify(authApplicationService).listRoleDefinitions();
+        verify(authApplicationService).listPermissionDefinitions();
+        verify(authApplicationService).bindAccountRoles(eq(42L), any(), eq("admin bind account roles"));
+        verify(authApplicationService).replaceRolePermissions(eq("DOCTOR"), any());
+    }
+
     private String json(String value) {
         return value;
     }
@@ -223,11 +288,18 @@ class AuthControllerTest {
                 public Object resolveArgument(MethodParameter parameter, ModelAndViewContainer mavContainer,
                         NativeWebRequest webRequest, WebDataBinderFactory binderFactory) {
                     HttpServletRequest request = webRequest.getNativeRequest(HttpServletRequest.class);
-                    if (request == null || !USER_TOKEN.equals(request.getHeader("Authorization"))) {
+                    if (request == null) {
                         return null;
                     }
-                    return new CurrentUserInfo(1L, "DOCTOR", Set.of("DOCTOR"), null,
-                            10L, 20L, 30L, "default", 0L, 0L);
+                    if (ADMIN_TOKEN.equals(request.getHeader("Authorization"))) {
+                        return new CurrentUserInfo(1L, "ADMIN", Set.of("ADMIN"), null,
+                                10L, 20L, 30L, "default", 0L, 0L);
+                    }
+                    if (USER_TOKEN.equals(request.getHeader("Authorization"))) {
+                        return new CurrentUserInfo(1L, "DOCTOR", Set.of("DOCTOR"), null,
+                                10L, 20L, 30L, "default", 0L, 0L);
+                    }
+                    return null;
                 }
             });
         }

@@ -4,6 +4,9 @@ import { adminJourneyApi } from '@/api/modules'
 interface AdminState {
   loading: boolean
   permissions: string[]
+  roleDefinitions: Record<string, unknown>[]
+  permissionDefinitions: Record<string, unknown>[]
+  permissionMutation?: Record<string, unknown>
   department?: Record<string, unknown>
   staff?: Record<string, unknown>
   doctor?: Record<string, unknown>
@@ -49,6 +52,17 @@ interface AdminState {
     aiReason: string
     excluded: boolean
   }
+  permissionForm: {
+    accountId: string
+    accountRoles: string[]
+    defaultRole: string
+    staffId?: number
+    departmentId?: number
+    profileId?: number
+    roleCode: string
+    permissionCodes: string[]
+    reason: string
+  }
   opsTargets: string[]
   opsOutbox?: Record<string, unknown>
   opsInbox?: Record<string, unknown>
@@ -69,6 +83,8 @@ export const useAdminStore = defineStore('admin', {
   state: (): AdminState => ({
     loading: false,
     permissions: [],
+    roleDefinitions: [],
+    permissionDefinitions: [],
     departments: [],
     staffList: [],
     medicines: [],
@@ -104,6 +120,17 @@ export const useAdminStore = defineStore('admin', {
       aiReason: '根据历史号源和医生可用时间生成',
       excluded: false,
     },
+    permissionForm: {
+      accountId: '100002',
+      accountRoles: ['DOCTOR'],
+      defaultRole: 'DOCTOR',
+      staffId: 1,
+      departmentId: 1,
+      profileId: 1,
+      roleCode: 'DOCTOR',
+      permissionCodes: ['menu.doctor', 'auth.me', 'auth.permissions'],
+      reason: '管理端维护角色权限',
+    },
     opsTargets: [],
   }),
   getters: {
@@ -120,8 +147,72 @@ export const useAdminStore = defineStore('admin', {
     },
     promptTemplateId: (state) => state.promptTemplate?.id as string | number | undefined,
     ragHit: (state) => state.ragResult?.hit,
+    permissionAffectedCount: (state) => state.permissionMutation?.affectedAccountCount as number | undefined,
   },
   actions: {
+    async loadPermissionMaintenance() {
+      this.loading = true
+      try {
+        const [currentPermissions, roleDefinitions, permissionDefinitions] = await Promise.all([
+          adminJourneyApi.permissions(),
+          adminJourneyApi.listRoleDefinitions(),
+          adminJourneyApi.listPermissionDefinitions(),
+        ])
+        this.permissions = currentPermissions.permissions
+        this.roleDefinitions = roleDefinitions
+        this.permissionDefinitions = permissionDefinitions
+        const selectedRole = this.roleDefinitions.find((role) => role.roleCode === this.permissionForm.roleCode)
+        const rolePermissions = selectedRole?.permissions as string[] | undefined
+        if (rolePermissions?.length) {
+          this.permissionForm.permissionCodes = rolePermissions
+        }
+        this.lastAction = 'permission-load'
+      } finally {
+        this.loading = false
+      }
+    },
+    syncPermissionFormFromRole(roleCode: string) {
+      this.permissionForm.roleCode = roleCode
+      const selectedRole = this.roleDefinitions.find((role) => role.roleCode === roleCode)
+      const rolePermissions = selectedRole?.permissions as string[] | undefined
+      this.permissionForm.permissionCodes = rolePermissions?.length ? [...rolePermissions] : []
+    },
+    async runPermissionMaintenance() {
+      this.loading = true
+      try {
+        if (!this.roleDefinitions.length || !this.permissionDefinitions.length) {
+          const [roleDefinitions, permissionDefinitions] = await Promise.all([
+            adminJourneyApi.listRoleDefinitions(),
+            adminJourneyApi.listPermissionDefinitions(),
+          ])
+          this.roleDefinitions = roleDefinitions
+          this.permissionDefinitions = permissionDefinitions
+        }
+        const accountMutation = await adminJourneyApi.bindAccountRoles(this.permissionForm.accountId, {
+          roles: this.permissionForm.accountRoles,
+          defaultRole: this.permissionForm.defaultRole,
+          staffId: this.permissionForm.staffId,
+          departmentId: this.permissionForm.departmentId,
+          profileId: this.permissionForm.profileId,
+          tenant: 'default',
+        })
+        const permissionMutation = await adminJourneyApi.replaceRolePermissions(
+          this.permissionForm.roleCode,
+          this.permissionForm.permissionCodes,
+          this.permissionForm.reason,
+        )
+        this.permissionMutation = {
+          ...permissionMutation,
+          accountAffectedAccountIds: accountMutation.affectedAccountIds,
+        }
+        this.roleDefinitions = this.roleDefinitions.map((role) => role.roleCode === this.permissionForm.roleCode
+          ? { ...role, permissions: [...this.permissionForm.permissionCodes] }
+          : role)
+        this.lastAction = 'permission-maintenance'
+      } finally {
+        this.loading = false
+      }
+    },
     async runCatalogManagement() {
       this.loading = true
       try {

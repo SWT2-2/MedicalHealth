@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Connection, Document, Files, Key, OfficeBuilding, Operation, Refresh, Tickets } from '@element-plus/icons-vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
@@ -18,6 +18,12 @@ const flowSteps = computed(() => [
   { label: 'AI 排班', value: admin.scheduleDraftId ? `draftId ${admin.scheduleDraftId}` : '待生成', icon: Tickets },
   { label: '运维事件', value: `${admin.opsTargets.length} targets`, icon: Connection },
 ])
+
+onMounted(() => {
+  if (!admin.roleDefinitions.length) {
+    void admin.loadPermissionMaintenance()
+  }
+})
 
 async function logout() {
   await auth.logout()
@@ -285,7 +291,102 @@ async function logout() {
           <div class="panel-head">
             <div>
               <span class="section-kicker">Permissions / Ops</span>
-              <h2>权限和运维事件聚合</h2>
+              <h2>角色权限维护</h2>
+            </div>
+            <el-button
+              data-testid="admin-permission-flow"
+              type="primary"
+              :loading="admin.loading"
+              @click="admin.runPermissionMaintenance()"
+            >
+              保存权限
+            </el-button>
+          </div>
+          <el-form label-position="top" class="review-form">
+            <el-form-item label="账号角色绑定">
+              <el-input v-model="admin.permissionForm.accountId" placeholder="accountId" />
+            </el-form-item>
+            <el-row :gutter="10">
+              <el-col :span="12">
+                <el-form-item label="账号角色">
+                  <el-select v-model="admin.permissionForm.accountRoles" multiple>
+                    <el-option
+                      v-for="role in admin.roleDefinitions"
+                      :key="String(role.roleCode)"
+                      :label="`${role.roleName || role.roleCode}`"
+                      :value="String(role.roleCode)"
+                    />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="默认角色">
+                  <el-select v-model="admin.permissionForm.defaultRole">
+                    <el-option
+                      v-for="role in admin.roleDefinitions"
+                      :key="String(role.roleCode)"
+                      :label="`${role.roleName || role.roleCode}`"
+                      :value="String(role.roleCode)"
+                    />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="维护角色权限">
+              <el-select
+                v-model="admin.permissionForm.roleCode"
+                @change="(value: string | number | boolean) => admin.syncPermissionFormFromRole(String(value))"
+              >
+                <el-option
+                  v-for="role in admin.roleDefinitions"
+                  :key="String(role.roleCode)"
+                  :label="`${role.roleName || role.roleCode}`"
+                  :value="String(role.roleCode)"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="权限点">
+              <el-select v-model="admin.permissionForm.permissionCodes" multiple collapse-tags>
+                <el-option
+                  v-for="permission in admin.permissionDefinitions"
+                  :key="String(permission.permissionCode)"
+                  :label="`${permission.permissionName || permission.permissionCode}`"
+                  :value="String(permission.permissionCode)"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="变更原因">
+              <el-input v-model="admin.permissionForm.reason" />
+            </el-form-item>
+          </el-form>
+          <div class="status-list">
+            <div><span>permissionCount</span><strong data-testid="admin-permission-count">{{ admin.permissions.length }}</strong></div>
+            <div><span>roleDefinitions</span><strong data-testid="admin-role-count">{{ admin.roleDefinitions.length }}</strong></div>
+            <div><span>affectedAccounts</span><strong data-testid="admin-permission-affected-count">{{ admin.permissionAffectedCount ?? '-' }}</strong></div>
+          </div>
+          <el-table :data="admin.roleDefinitions" empty-text="暂无角色权限数据">
+            <el-table-column prop="roleCode" label="角色" width="132" />
+            <el-table-column prop="roleName" label="名称" width="120" />
+            <el-table-column label="权限" min-width="180">
+              <template #default="{ row }">
+                <el-tag
+                  v-for="permission in row.permissions || []"
+                  :key="permission"
+                  size="small"
+                  effect="plain"
+                >
+                  {{ permission }}
+                </el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+        </section>
+
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Ops</span>
+              <h2>运维事件聚合</h2>
             </div>
             <el-button
               data-testid="admin-ops-flow"
@@ -297,7 +398,6 @@ async function logout() {
             </el-button>
           </div>
           <div class="status-list">
-            <div><span>permissionCount</span><strong data-testid="admin-permission-count">{{ admin.permissions.length }}</strong></div>
             <div><span>targetCount</span><strong data-testid="admin-ops-target-count">{{ admin.opsTargets.length }}</strong></div>
             <div><span>outbox</span><strong>{{ admin.opsOutbox?.stream || '-' }}</strong></div>
             <div><span>inbox</span><strong>{{ admin.opsInbox?.stream || '-' }}</strong></div>

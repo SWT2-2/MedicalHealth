@@ -13,10 +13,12 @@ import com.neusoft.cloudclinic.auth.dto.CurrentUserResponse;
 import com.neusoft.cloudclinic.auth.dto.DisableAccountRequest;
 import com.neusoft.cloudclinic.auth.dto.LoginRequest;
 import com.neusoft.cloudclinic.auth.dto.LoginResponse;
+import com.neusoft.cloudclinic.auth.dto.PermissionDefinitionResponse;
 import com.neusoft.cloudclinic.auth.dto.PermissionMutationResponse;
 import com.neusoft.cloudclinic.auth.dto.PermissionResponse;
 import com.neusoft.cloudclinic.auth.dto.RefreshRequest;
 import com.neusoft.cloudclinic.auth.dto.RefreshResponse;
+import com.neusoft.cloudclinic.auth.dto.RoleDefinitionResponse;
 import com.neusoft.cloudclinic.auth.dto.ReplaceRolePermissionsRequest;
 import com.neusoft.cloudclinic.auth.dto.SwitchRoleRequest;
 import com.neusoft.cloudclinic.auth.dto.SwitchRoleResponse;
@@ -204,6 +206,35 @@ public class AuthApplicationService {
         response.setPermissions(resolveEnabledPermissions(activeRole));
         response.setPermissionsVersion(valueOrZero(account.getPermissionsVersion()));
         return response;
+    }
+
+    @Transactional(readOnly = true)
+    public List<RoleDefinitionResponse> listRoleDefinitions() {
+        return roleDefinitionRepository.findAll().stream()
+                .sorted(Comparator.comparing(RoleDefinition::getRoleCode))
+                .map(role -> new RoleDefinitionResponse(
+                        role.getRoleCode(),
+                        role.getRoleName(),
+                        role.getDescription(),
+                        role.getRoleType() == null ? null : role.getRoleType().name(),
+                        role.isEnabled(),
+                        resolveEnabledPermissions(role.getRoleCode())))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<PermissionDefinitionResponse> listPermissionDefinitions() {
+        return permissionDefinitionRepository.findAll().stream()
+                .sorted(Comparator.comparing(PermissionDefinition::getPermissionCode))
+                .map(permission -> new PermissionDefinitionResponse(
+                        permission.getPermissionCode(),
+                        permission.getPermissionName(),
+                        permission.getDescription(),
+                        permission.getPermissionType() == null ? null : permission.getPermissionType().name(),
+                        permission.getParentCode(),
+                        permission.getSortOrder(),
+                        permission.isEnabled()))
+                .toList();
     }
 
     @Transactional(readOnly = true)

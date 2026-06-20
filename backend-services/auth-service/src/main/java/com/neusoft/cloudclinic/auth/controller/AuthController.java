@@ -1,12 +1,17 @@
 package com.neusoft.cloudclinic.auth.controller;
 
 import com.neusoft.cloudclinic.auth.application.AuthApplicationService;
+import com.neusoft.cloudclinic.auth.dto.BindAccountRolesRequest;
 import com.neusoft.cloudclinic.auth.dto.CurrentUserResponse;
 import com.neusoft.cloudclinic.auth.dto.LoginRequest;
 import com.neusoft.cloudclinic.auth.dto.LoginResponse;
+import com.neusoft.cloudclinic.auth.dto.PermissionDefinitionResponse;
+import com.neusoft.cloudclinic.auth.dto.PermissionMutationResponse;
 import com.neusoft.cloudclinic.auth.dto.PermissionResponse;
 import com.neusoft.cloudclinic.auth.dto.RefreshRequest;
 import com.neusoft.cloudclinic.auth.dto.RefreshResponse;
+import com.neusoft.cloudclinic.auth.dto.ReplaceRolePermissionsRequest;
+import com.neusoft.cloudclinic.auth.dto.RoleDefinitionResponse;
 import com.neusoft.cloudclinic.auth.dto.SwitchRoleRequest;
 import com.neusoft.cloudclinic.auth.dto.SwitchRoleResponse;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
@@ -15,8 +20,11 @@ import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUser;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import jakarta.validation.Valid;
+import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -67,10 +75,44 @@ public class AuthController {
         return Result.success(authApplicationService.permissions(user.getAccountId(), user.getActiveRole()));
     }
 
+    @GetMapping("/admin/roles")
+    public Result<List<RoleDefinitionResponse>> adminRoles(@CurrentUser CurrentUserInfo currentUser) {
+        requireAdmin(currentUser);
+        return Result.success(authApplicationService.listRoleDefinitions());
+    }
+
+    @GetMapping("/admin/permissions")
+    public Result<List<PermissionDefinitionResponse>> adminPermissions(@CurrentUser CurrentUserInfo currentUser) {
+        requireAdmin(currentUser);
+        return Result.success(authApplicationService.listPermissionDefinitions());
+    }
+
+    @PutMapping("/admin/accounts/{accountId}/roles")
+    public Result<PermissionMutationResponse> adminBindAccountRoles(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long accountId, @RequestBody @Valid BindAccountRolesRequest request) {
+        requireAdmin(currentUser);
+        return Result.success(authApplicationService.bindAccountRoles(accountId, request, "admin bind account roles"));
+    }
+
+    @PutMapping("/admin/roles/{roleCode}/permissions")
+    public Result<PermissionMutationResponse> adminReplaceRolePermissions(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String roleCode, @RequestBody @Valid ReplaceRolePermissionsRequest request) {
+        requireAdmin(currentUser);
+        return Result.success(authApplicationService.replaceRolePermissions(roleCode, request));
+    }
+
     private CurrentUserInfo requireCurrentUser(CurrentUserInfo currentUser) {
         if (currentUser == null) {
             throw new BusinessException(ErrorCode.AUTH_REQUIRED);
         }
         return currentUser;
+    }
+
+    private CurrentUserInfo requireAdmin(CurrentUserInfo currentUser) {
+        CurrentUserInfo user = requireCurrentUser(currentUser);
+        if (!"ADMIN".equals(user.getActiveRole())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        return user;
     }
 }

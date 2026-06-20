@@ -580,6 +580,28 @@ class AuthApplicationServiceTest {
     }
 
     @Test
+    void adminQueriesReturnRoleAndPermissionDefinitionsWithCurrentBindings() {
+        RoleDefinition doctorRole = enabledRole("DOCTOR");
+        PermissionDefinition menuPermission = enabledPermission("menu.doctor");
+        PermissionDefinition disabledPermission = disabledPermission("auth.disabled");
+        when(roleDefinitionRepository.findAll()).thenReturn(List.of(doctorRole));
+        when(rolePermissionBindingRepository.findByRoleCodeIn(Set.of("DOCTOR")))
+                .thenReturn(List.of(binding("DOCTOR", "menu.doctor"), binding("DOCTOR", "auth.disabled")));
+        when(permissionDefinitionRepository.findByPermissionCodeIn(Set.of("menu.doctor", "auth.disabled")))
+                .thenReturn(List.of(menuPermission, disabledPermission));
+        when(permissionDefinitionRepository.findAll()).thenReturn(List.of(disabledPermission, menuPermission));
+
+        var roles = service.listRoleDefinitions();
+        var permissions = service.listPermissionDefinitions();
+
+        assertThat(roles).hasSize(1);
+        assertThat(roles.get(0).roleCode()).isEqualTo("DOCTOR");
+        assertThat(roles.get(0).permissions()).containsExactly("menu.doctor");
+        assertThat(permissions).extracting("permissionCode")
+                .containsExactly("auth.disabled", "menu.doctor");
+    }
+
+    @Test
     void replaceRolePermissionsRejectsMissingRole() {
         ReplaceRolePermissionsRequest request = new ReplaceRolePermissionsRequest();
         request.setPermissionCodes(Set.of("auth.permissions"));

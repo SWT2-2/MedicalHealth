@@ -1541,6 +1541,30 @@ export const adminJourneyApi = {
   permissions() {
     return authApi.permissions()
   },
+  listRoleDefinitions() {
+    return request<Record<string, unknown>[]>(
+      { url: '/api/auth/admin/roles', method: 'get' },
+    ).then(normalizeList)
+  },
+  listPermissionDefinitions() {
+    return request<Record<string, unknown>[]>(
+      { url: '/api/auth/admin/permissions', method: 'get' },
+    ).then(normalizeList)
+  },
+  bindAccountRoles(accountId: string | number, payload: Record<string, unknown>) {
+    return request<Record<string, unknown>>(
+      { url: `/api/auth/admin/accounts/${accountId}/roles`, method: 'put', data: payload },
+    )
+  },
+  replaceRolePermissions(roleCode: string, permissionCodes: string[], reason: string) {
+    return request<Record<string, unknown>>(
+      {
+        url: `/api/auth/admin/roles/${roleCode}/permissions`,
+        method: 'put',
+        data: { permissionCodes, reason },
+      },
+    )
+  },
   listDepartments() {
     return request<Record<string, unknown>[]>(
       { url: '/api/catalog/departments', method: 'get' },
