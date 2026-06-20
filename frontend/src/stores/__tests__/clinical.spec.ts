@@ -57,7 +57,7 @@ vi.mock('@/api/modules', () => ({
       registrationFee: 25,
     }]),
     createRegistration: vi.fn(async (payload) => ({ id: 'reg1', chargeBillId: 'bill1', queueTicketId: 'q1', ...payload })),
-    listRegistrations: vi.fn(async () => []),
+    listRegistrations: vi.fn(async () => [{ id: 'reg1', status: 'WAITING', paymentStatus: 'PAID' }]),
     payChargeBill: vi.fn(async () => ({})),
     listPrescriptions: vi.fn(async () => []),
     listMedicalRecords: vi.fn(async () => []),
@@ -122,6 +122,16 @@ describe('clinical store AI stream integration', () => {
       doctorName: '王医生',
       doctorTitle: '副主任医师',
     }))
+  })
+
+  it('loads patient registration history with follow-up records', async () => {
+    const store = useClinicalStore()
+
+    await store.refreshPatientFollowUp()
+
+    expect(patientJourneyApi.listRegistrations).toHaveBeenCalled()
+    expect(store.registrations).toHaveLength(1)
+    expect(store.registration?.id).toBe('reg1')
   })
 
   it('starts diagnosis, prescription review, and medical record streams in doctor workflows', async () => {

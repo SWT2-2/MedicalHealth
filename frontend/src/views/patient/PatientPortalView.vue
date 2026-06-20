@@ -187,14 +187,28 @@ async function logout() {
             </el-button>
           </div>
 
-          <el-table :data="latestRegistration ? [latestRegistration] : []" empty-text="等待挂号数据">
-            <el-table-column prop="id" label="registrationId" width="136" />
-            <el-table-column prop="chargeBillId" label="chargeBillId" width="132" />
-            <el-table-column prop="queueTicketId" label="queueTicketId" width="132" />
-            <el-table-column prop="departmentName" label="科室" min-width="120" />
-            <el-table-column prop="doctorName" label="医生" width="110" />
-            <el-table-column prop="paymentStatus" label="支付状态" width="110" />
-          </el-table>
+          <el-tabs>
+            <el-tab-pane label="本次挂号">
+              <el-table :data="latestRegistration ? [latestRegistration] : []" empty-text="等待挂号数据">
+                <el-table-column prop="id" label="registrationId" width="136" />
+                <el-table-column prop="chargeBillId" label="chargeBillId" width="132" />
+                <el-table-column prop="queueTicketId" label="queueTicketId" width="132" />
+                <el-table-column prop="departmentName" label="科室" min-width="120" />
+                <el-table-column prop="doctorName" label="医生" width="110" />
+                <el-table-column prop="paymentStatus" label="支付状态" width="110" />
+              </el-table>
+            </el-tab-pane>
+            <el-tab-pane label="我的挂号记录">
+              <el-table :data="clinical.registrations" empty-text="暂无挂号记录">
+                <el-table-column prop="id" label="registrationId" width="136" />
+                <el-table-column prop="appointmentDate" label="日期" width="118" />
+                <el-table-column prop="departmentName" label="科室" min-width="120" />
+                <el-table-column prop="doctorName" label="医生" width="110" />
+                <el-table-column prop="status" label="候诊状态" width="110" />
+                <el-table-column prop="paymentStatus" label="支付" width="90" />
+              </el-table>
+            </el-tab-pane>
+          </el-tabs>
         </section>
       </div>
 

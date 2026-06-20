@@ -336,12 +336,17 @@ export const useClinicalStore = defineStore('clinical', {
     async refreshPatientFollowUp() {
       this.loading = true
       try {
-        const [prescriptions, records, treatments, dispenses] = await Promise.all([
+        const [registrations, prescriptions, records, treatments, dispenses] = await Promise.all([
+          patientJourneyApi.listRegistrations(),
           patientJourneyApi.listPrescriptions(),
           patientJourneyApi.listMedicalRecords(),
           patientJourneyApi.listTreatmentRecords(),
           patientJourneyApi.listDispenseOrders(),
         ])
+        this.registrations = registrations
+        this.registration = registrations.find((item) => String(item.id) === String(this.registration?.id))
+          ?? registrations[0]
+          ?? this.registration
         this.patientPrescriptions = prescriptions
         this.patientMedicalRecords = records
         this.patientTreatmentRecords = treatments
