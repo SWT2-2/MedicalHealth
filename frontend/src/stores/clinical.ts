@@ -6,6 +6,7 @@ import type {
   AiReviewResult,
   AiSuggestionDraft,
   ArchiveResult,
+  ChargeBill,
   MedicalOrder,
   MedicalTechTask,
   MedicalRecordItem,
@@ -56,6 +57,7 @@ interface ClinicalState {
   patientMedicalRecords: MedicalRecordItem[]
   patientTreatmentRecords: Array<Record<string, unknown>>
   patientDispenseRecords: Array<Record<string, unknown>>
+  patientChargeBills: ChargeBill[]
   doctorMedicalRecords: MedicalRecordItem[]
   selectedDoctorMedicalRecord?: MedicalRecordItem
   doctorPrescriptions: Prescription[]
@@ -225,6 +227,7 @@ export const useClinicalStore = defineStore('clinical', {
     patientMedicalRecords: [],
     patientTreatmentRecords: [],
     patientDispenseRecords: [],
+    patientChargeBills: [],
     doctorMedicalRecords: [],
     doctorPrescriptions: [],
     recordSearchKeyword: '',
@@ -343,12 +346,13 @@ export const useClinicalStore = defineStore('clinical', {
     async refreshPatientFollowUp() {
       this.loading = true
       try {
-        const [registrations, prescriptions, records, treatments, dispenses] = await Promise.all([
+        const [registrations, prescriptions, records, treatments, dispenses, bills] = await Promise.all([
           patientJourneyApi.listRegistrations(),
           patientJourneyApi.listPrescriptions(),
           patientJourneyApi.listMedicalRecords(),
           patientJourneyApi.listTreatmentRecords(),
           patientJourneyApi.listDispenseOrders(),
+          patientJourneyApi.listChargeBills(),
         ])
         this.registrations = registrations
         this.registration = registrations.find((item) => String(item.id) === String(this.registration?.id))
@@ -359,6 +363,7 @@ export const useClinicalStore = defineStore('clinical', {
         this.selectedPatientMedicalRecord = records[0] ?? this.selectedPatientMedicalRecord
         this.patientTreatmentRecords = treatments
         this.patientDispenseRecords = dispenses
+        this.patientChargeBills = bills
         this.lastAction = 'patient-follow-up'
       } finally {
         this.loading = false

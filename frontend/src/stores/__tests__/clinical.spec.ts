@@ -60,6 +60,7 @@ vi.mock('@/api/modules', () => ({
     listRegistrations: vi.fn(async () => [{ id: 'reg1', status: 'WAITING', paymentStatus: 'PAID' }]),
     cancelRegistration: vi.fn(async (registrationId) => ({ id: registrationId, status: 'CANCELLED', paymentStatus: 'CANCELLED' })),
     payChargeBill: vi.fn(async () => ({})),
+    listChargeBills: vi.fn(async () => [{ id: 'bill1', status: 'PAID', totalAmount: 25, paidAmount: 25 }]),
     listPrescriptions: vi.fn(async () => []),
     listMedicalRecords: vi.fn(async () => []),
     getMedicalRecord: vi.fn(async (recordId) => ({
@@ -157,7 +158,9 @@ describe('clinical store AI stream integration', () => {
     await store.refreshPatientFollowUp()
 
     expect(patientJourneyApi.listRegistrations).toHaveBeenCalled()
+    expect(patientJourneyApi.listChargeBills).toHaveBeenCalled()
     expect(store.registrations).toHaveLength(1)
+    expect(store.patientChargeBills).toHaveLength(1)
     expect(store.registration?.id).toBe('reg1')
   })
 

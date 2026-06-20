@@ -247,17 +247,28 @@ async function logout() {
           <div class="panel-head">
             <div>
               <span class="section-kicker">Follow Up</span>
-              <h2>处方、取药与电子病历</h2>
+              <h2>费用、处方、取药与电子病历</h2>
             </div>
             <el-button :icon="Bell" @click="clinical.refreshPatientFollowUp()">同步</el-button>
           </div>
           <div class="status-list">
             <div><span>处方数</span><strong data-testid="patient-prescription-id">{{ clinical.patientPrescriptions.length || (clinical.prescriptionId ? 1 : 0) }}</strong></div>
+            <div><span>费用单</span><strong>{{ clinical.patientChargeBills.length }}</strong></div>
             <div><span>处置数</span><strong>{{ clinical.patientTreatmentRecords.length }}</strong></div>
             <div><span>发药数</span><strong>{{ clinical.patientDispenseRecords.length }}</strong></div>
             <div><span>病历数</span><strong data-testid="patient-medical-record-id">{{ clinical.patientMedicalRecords.length || (clinical.medicalRecordId ? 1 : 0) }}</strong></div>
           </div>
           <el-tabs class="mt-8">
+            <el-tab-pane label="费用">
+              <el-table :data="clinical.patientChargeBills" empty-text="暂无费用记录">
+                <el-table-column prop="id" label="chargeBillId" width="120" />
+                <el-table-column prop="businessType" label="业务" width="120" />
+                <el-table-column prop="totalAmount" label="应收" width="90" />
+                <el-table-column prop="paidAmount" label="实收" width="90" />
+                <el-table-column prop="status" label="状态" width="100" />
+                <el-table-column prop="paidAt" label="支付时间" min-width="150" show-overflow-tooltip />
+              </el-table>
+            </el-tab-pane>
             <el-tab-pane label="处方">
               <el-table :data="clinical.patientPrescriptions" empty-text="暂无处方">
                 <el-table-column prop="id" label="prescriptionId" width="120" />

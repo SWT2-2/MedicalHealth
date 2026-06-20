@@ -24,6 +24,18 @@ describe('patient journey api routes', () => {
     )
   })
 
+  it('loads patient charge bills from the billing service patient endpoint', async () => {
+    requestMock.mockResolvedValueOnce([])
+    const { patientJourneyApi } = await import('../modules')
+
+    await patientJourneyApi.listChargeBills()
+
+    expect(requestMock).toHaveBeenCalledWith(
+      { url: '/api/billing/charge-bills', method: 'get' },
+      expect.any(Function),
+    )
+  })
+
   it('loads patient medical record detail through the compatible detail endpoint', async () => {
     requestMock.mockResolvedValueOnce({ id: 'mr1' })
     const { patientJourneyApi } = await import('../modules')

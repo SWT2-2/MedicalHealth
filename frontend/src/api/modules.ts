@@ -532,6 +532,35 @@ export const patientJourneyApi = {
       () => ({ chargeBillId, status: 'PAID', paymentRecordId: `PAY-${chargeBillId}` }),
     )
   },
+  listChargeBills() {
+    return request<ChargeBill[]>(
+      { url: '/api/billing/charge-bills', method: 'get' },
+      () => [
+        {
+          id: clinicalFallback.registrationBillId,
+          billNo: 'CB-REG-20260620001',
+          businessType: 'REGISTRATION',
+          businessId: clinicalFallback.registrationId,
+          patientId: clinicalFallback.patientId,
+          totalAmount: firstSchedule().registrationFee,
+          paidAmount: firstSchedule().registrationFee,
+          status: 'PAID',
+          paidAt: new Date().toISOString(),
+        },
+        {
+          id: clinicalFallback.prescriptionBillId,
+          billNo: 'CB-RX-20260620001',
+          businessType: 'PRESCRIPTION',
+          businessId: clinicalFallback.prescriptionId,
+          patientId: clinicalFallback.patientId,
+          totalAmount: 128,
+          paidAmount: 128,
+          status: 'PAID',
+          paidAt: new Date().toISOString(),
+        },
+      ],
+    ).then(normalizeList)
+  },
   listRegistrations() {
     return request<RegistrationRecord[]>(
       { url: '/api/registration/list', method: 'get' },
