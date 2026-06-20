@@ -37,6 +37,7 @@ class RestAiSceneClient implements AiSceneClient {
                 .header("X-Trace-Id", traceId)
                 .header("X-Caller-Service", "medical-tech-service")
                 .header("X-Service-Scope", "ai.scene.invoke")
+                .header("Idempotency-Key", "medical-tech-ai:" + scenario + ":" + businessId + ":" + traceId)
                 .body(new AiSceneInvokeRequest(scenario, businessType, businessId, patientId, operatorStaffId,
                         input, forceDegraded))
                 .retrieve()

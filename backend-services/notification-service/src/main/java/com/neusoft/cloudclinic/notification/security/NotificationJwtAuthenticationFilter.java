@@ -36,6 +36,8 @@ public class NotificationJwtAuthenticationFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         return path.equals("/api/internal/notifications")
                 || path.startsWith("/api/internal/notifications/")
+                || path.equals("/api/internal/notification")
+                || path.startsWith("/api/internal/notification/")
                 || path.equals("/ws/notifications")
                 || path.equals("/swagger-ui.html")
                 || path.equals("/swagger-ui")

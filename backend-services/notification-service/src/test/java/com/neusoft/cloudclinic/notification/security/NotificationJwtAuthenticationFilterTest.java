@@ -41,6 +41,7 @@ class NotificationJwtAuthenticationFilterTest {
     void internalDocumentationHealthAndWebSocketPathsBypassJwtParsing() throws Exception {
         String[] bypassedPaths = {
                 "/api/internal/notifications/events",
+                "/api/internal/notification/ops/outbox",
                 "/ws/notifications",
                 "/swagger-ui.html",
                 "/v3/api-docs/notification-service",
