@@ -995,6 +995,12 @@ textarea {
   --accent-soft: #eef3df;
 }
 
+.pharmacy-page {
+  --accent: #2f7561;
+  --accent-strong: #245948;
+  --accent-soft: #e5f3ee;
+}
+
 @media (max-width: 1180px) {
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

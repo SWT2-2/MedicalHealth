@@ -348,3 +348,57 @@ export interface FinalResult {
   confirmedByStaffId?: string | number
   confirmedAt?: string
 }
+
+export interface DispenseItem {
+  id?: string | number
+  drugId?: string | number
+  drugName: string
+  dosage?: string
+  usageMethod?: string
+  frequency?: string
+  durationDays?: number
+  quantity?: number
+  unitPrice?: number
+  amount?: number
+  remarks?: string
+}
+
+export interface DispenseOrder {
+  id: string | number
+  dispenseNo?: string
+  status?: string
+  returnStatus?: string
+  prescriptionId?: string | number
+  prescriptionNo?: string
+  medicalOrderId?: string | number
+  visitCaseId?: string | number
+  registrationId?: string | number
+  patientId?: string | number
+  doctorStaffId?: string | number
+  departmentId?: string | number
+  chargeBillId?: string | number
+  paymentRecordId?: string | number
+  paidAmount?: number
+  paidAt?: string
+  preparedByStaffId?: string | number
+  preparedAt?: string
+  dispensedByStaffId?: string | number
+  dispensedAt?: string
+  remarks?: string
+  items?: DispenseItem[]
+}
+
+export interface PharmacyReturn {
+  id: string | number
+  returnNo?: string
+  dispenseOrderId?: string | number
+  prescriptionId?: string | number
+  patientId?: string | number
+  chargeBillId?: string | number
+  paymentRecordId?: string | number
+  refundRecordId?: string | number
+  reason?: string
+  status?: string
+  requestedAt?: string
+  completedAt?: string
+}

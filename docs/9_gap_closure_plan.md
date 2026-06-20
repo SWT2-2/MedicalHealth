@@ -55,7 +55,7 @@
 | GAP-02 | 患者端完整页面不足 | P0 | 已完成 | 注册/登录/预问诊/分诊/挂号/候诊/缴费/处方/取药/病历页面可浏览器验收 |
 | GAP-03 | 医生端完整坐诊页面不足 | P0 | 已完成 | 叫号/接诊/初诊/AI 建议/医嘱/结果/处方/病历/病案页面可浏览器验收 |
 | GAP-04 | 医技端与检验/检查完整页面不足 | P0 | 已完成 | 任务接收/执行/AI 初报/影像分析/终报页面可浏览器验收 |
-| GAP-05 | 药房端完整页面不足 | P0 | 未完成 | 待发药/配药/发药/退药/药库状态页面可浏览器验收 |
+| GAP-05 | 药房端完整页面不足 | P0 | 已完成 | 待发药/配药/发药/退药/药库状态页面可浏览器验收 |
 | GAP-06 | 收费员端完整页面不足 | P0 | 未完成 | 收费/退款/发票/补打/日结页面可浏览器验收 |
 | GAP-07 | 管理端完整页面不足 | P0 | 未完成 | 医生/科室/药品/项目/模板/知识库/权限/AI 排班页面可浏览器验收 |
 | GAP-08 | 前端状态管理覆盖不足 | P1 | 未完成 | Pinia store 覆盖需求列出的用户、角色、挂号、候诊、就诊、处方、模板、处置、支付、发药、AI、通知状态 |
@@ -170,12 +170,24 @@
 
 ## GAP-05 药房端页面收敛
 
-- [ ] 待发药列表和详情页面。
-- [ ] 配药/发药操作页面。
-- [ ] 退药申请和退药完成页面。
-- [ ] 基础药库或模拟库存状态展示。
+- [x] 待发药列表和详情页面。
+- [x] 配药/发药操作页面。
+- [x] 退药申请和退药完成页面。
+- [x] 基础药库或模拟库存状态展示。
 
 验收：处方支付后药房端看到 dispenseOrderId，完成 prepare/dispense/return 流程。
+
+- completedAt: 2026-06-20 12:01 UTC
+- acceptanceReport: `deliverables/frontend/gap05_pharmacy_browser_acceptance_20260620120101.md`
+- evidence:
+  - `deliverables/frontend/gap02_gap03_playwright_results.json`
+  - `deliverables/frontend/playwright-report/index.html`
+  - `deliverables/frontend/screenshots/gap05_pharmacy.png`
+- verification:
+  - `cd /root/work/frontend && npm test -- --run`
+  - `cd /root/work/frontend && npm run build`
+  - `cd /root/work/frontend && npm run e2e`
+- notes: 新增 `/pharmacy` 药房端专页，浏览器验收串联 `dispenseOrderId`、`prescriptionId`、`chargeBillId`、`paymentRecordId`、配药/发药状态、`returnId`、`refundRecordId` 和 `RETURNED` 状态。
 
 ## GAP-06 收费员端页面收敛
 

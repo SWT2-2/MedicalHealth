@@ -4,6 +4,7 @@ import WorkspaceView from '@/views/WorkspaceView.vue'
 import PatientPortalView from '@/views/patient/PatientPortalView.vue'
 import DoctorClinicView from '@/views/doctor/DoctorClinicView.vue'
 import MedicalTechView from '@/views/medical-tech/MedicalTechView.vue'
+import PharmacyView from '@/views/pharmacy/PharmacyView.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const router = createRouter({
@@ -15,6 +16,7 @@ const router = createRouter({
     { path: '/patient', component: PatientPortalView, meta: { requiresAuth: true } },
     { path: '/doctor', component: DoctorClinicView, meta: { requiresAuth: true } },
     { path: '/medical-tech', component: MedicalTechView, meta: { requiresAuth: true } },
+    { path: '/pharmacy', component: PharmacyView, meta: { requiresAuth: true } },
   ],
 })
 

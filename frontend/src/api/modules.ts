@@ -14,12 +14,14 @@ import type {
   MedicalOrder,
   MedicalRecordItem,
   MedicalTechTask,
+  DispenseOrder,
   PatientRegisterResponse,
   PermissionResponse,
   PatientLoginResponse,
   PatientInfoResponse,
   PreConsultationSession,
   Prescription,
+  PharmacyReturn,
   QueueTicket,
   RegistrationRecord,
   RoleCode,
@@ -808,6 +810,132 @@ export const medicalTechJourneyApi = {
         confirmedByStaffId: '301',
         confirmedAt: new Date().toISOString(),
       }),
+    )
+  },
+}
+
+const pharmacyFallback = {
+  dispenseOrderId: '31001',
+  returnId: '32001',
+  refundRecordId: '33001',
+}
+
+function mockDispenseOrder(status = 'WAITING', returnStatus = 'NONE'): DispenseOrder {
+  return {
+    id: pharmacyFallback.dispenseOrderId,
+    dispenseNo: 'DSP-20260620001',
+    status,
+    returnStatus,
+    prescriptionId: clinicalFallback.prescriptionId,
+    prescriptionNo: 'RX-20260620001',
+    visitCaseId: clinicalFallback.visitCaseId,
+    registrationId: clinicalFallback.registrationId,
+    patientId: clinicalFallback.patientId,
+    doctorStaffId: '301',
+    departmentId: '1',
+    chargeBillId: clinicalFallback.prescriptionBillId,
+    paymentRecordId: `PAY-${clinicalFallback.prescriptionBillId}`,
+    paidAmount: 12,
+    paidAt: '2026-06-20T11:56:00Z',
+    preparedByStaffId: status === 'PREPARED' || status === 'DISPENSED' ? '501' : undefined,
+    preparedAt: status === 'PREPARED' || status === 'DISPENSED' ? new Date().toISOString() : undefined,
+    dispensedByStaffId: status === 'DISPENSED' ? '501' : undefined,
+    dispensedAt: status === 'DISPENSED' ? new Date().toISOString() : undefined,
+    remarks: status === 'DISPENSED' ? 'frontend dispensed' : undefined,
+    items: [{
+      id: '1',
+      drugId: '2',
+      drugName: 'Ibuprofen Tablet',
+      dosage: '0.2g',
+      usageMethod: 'oral',
+      frequency: 'three times daily',
+      durationDays: 3,
+      quantity: 1,
+      unitPrice: 12,
+      amount: 12,
+      remarks: 'use when fever occurs',
+    }],
+  }
+}
+
+function mockPharmacyReturn(status = 'RETURN_REQUESTED'): PharmacyReturn {
+  return {
+    id: pharmacyFallback.returnId,
+    returnNo: 'RET-20260620001',
+    dispenseOrderId: pharmacyFallback.dispenseOrderId,
+    prescriptionId: clinicalFallback.prescriptionId,
+    patientId: clinicalFallback.patientId,
+    chargeBillId: clinicalFallback.prescriptionBillId,
+    paymentRecordId: `PAY-${clinicalFallback.prescriptionBillId}`,
+    refundRecordId: pharmacyFallback.refundRecordId,
+    reason: 'frontend return request',
+    status,
+    requestedAt: '2026-06-20T11:58:00Z',
+    completedAt: status === 'RETURNED' ? new Date().toISOString() : undefined,
+  }
+}
+
+export const pharmacyJourneyApi = {
+  queue(status?: string) {
+    return request<DispenseOrder[]>(
+      { url: '/api/pharmacy/dispense-orders', method: 'get', params: { status } },
+      () => [mockDispenseOrder(status === 'WAITING' ? 'WAITING' : 'WAITING')],
+    ).then(normalizeList)
+  },
+  queueAlias() {
+    return request<DispenseOrder[]>(
+      { url: '/api/pharmacy/queue', method: 'get' },
+      () => [mockDispenseOrder('WAITING')],
+    ).then(normalizeList)
+  },
+  getOrder(orderId: string | number) {
+    return request<DispenseOrder>(
+      { url: `/api/pharmacy/dispense-orders/${orderId}`, method: 'get' },
+      () => ({ ...mockDispenseOrder('WAITING'), id: orderId }),
+    )
+  },
+  listMine() {
+    return request<DispenseOrder[]>(
+      { url: '/api/pharmacy/dispense-orders/mine', method: 'get' },
+      () => [mockDispenseOrder('DISPENSED')],
+    ).then(normalizeList)
+  },
+  prepare(orderId: string | number) {
+    return request<DispenseOrder>(
+      { url: `/api/pharmacy/dispense-orders/${orderId}/prepare`, method: 'post', data: { remarks: 'frontend prepared' } },
+      () => ({ ...mockDispenseOrder('PREPARED'), id: orderId }),
+    )
+  },
+  dispense(orderId: string | number) {
+    return request<DispenseOrder>(
+      { url: `/api/pharmacy/dispense-orders/${orderId}/dispense`, method: 'post', data: { remarks: 'frontend dispensed' } },
+      () => ({ ...mockDispenseOrder('DISPENSED'), id: orderId }),
+    )
+  },
+  requestReturn(orderId: string | number) {
+    return request<PharmacyReturn>(
+      {
+        url: `/api/pharmacy/dispense-orders/${orderId}/returns`,
+        method: 'post',
+        data: { reason: 'frontend return request' },
+      },
+      () => ({ ...mockPharmacyReturn('RETURN_REQUESTED'), dispenseOrderId: orderId }),
+    )
+  },
+  listReturns(orderId: string | number) {
+    return request<PharmacyReturn[]>(
+      { url: `/api/pharmacy/dispense-orders/${orderId}/returns`, method: 'get' },
+      () => [mockPharmacyReturn('RETURN_REQUESTED')],
+    ).then(normalizeList)
+  },
+  completeReturn(returnId: string | number) {
+    return request<PharmacyReturn>(
+      {
+        url: `/api/pharmacy/returns/${returnId}/complete`,
+        method: 'post',
+        data: { refundRecordId: pharmacyFallback.refundRecordId, remarks: 'frontend return completed' },
+      },
+      () => ({ ...mockPharmacyReturn('RETURNED'), id: returnId }),
     )
   },
 }
