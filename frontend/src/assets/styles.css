@@ -1007,6 +1007,12 @@ textarea {
   --accent-soft: #f5edd8;
 }
 
+.admin-page {
+  --accent: #4d6685;
+  --accent-strong: #374d68;
+  --accent-soft: #e8eef5;
+}
+
 @media (max-width: 1180px) {
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1134,3 +1134,260 @@ export const billingJourneyApi = {
     )
   },
 }
+
+const adminFallback = {
+  departmentId: '61001',
+  staffId: '62001',
+  doctorProfileId: '63001',
+  knowledgeDocumentId: '64001',
+  embeddingJobNo: 'EMB-20260620001',
+  indexVersion: 'idx-20260620001',
+  scheduleDraftId: '65001',
+  scheduleItemId: '65011',
+}
+
+function pageRecords<T>(records: T[]) {
+  return {
+    records,
+    total: records.length,
+    pageNo: 1,
+    pageSize: 10,
+  }
+}
+
+export const adminJourneyApi = {
+  permissions() {
+    return authApi.permissions()
+  },
+  listDepartments() {
+    return request<Record<string, unknown>[]>(
+      { url: '/api/catalog/departments', method: 'get' },
+      () => [{ id: '1', code: 'RESP', name: '呼吸内科', status: 'ENABLED' }],
+    ).then(normalizeList)
+  },
+  createDepartment() {
+    const code = `ADM${Date.now()}`
+    return request<Record<string, unknown>>(
+      {
+        url: '/api/catalog/departments',
+        method: 'post',
+        data: {
+          code,
+          name: `Admin Dept ${code}`,
+          departmentType: 'CLINICAL',
+          location: 'A1',
+          triageEnabled: true,
+          triageKeywords: 'cough',
+          description: 'frontend admin',
+          sortOrder: 9,
+          status: 'ENABLED',
+        },
+      },
+      () => ({ id: adminFallback.departmentId, code, name: `Admin Dept ${code}`, status: 'ENABLED' }),
+    )
+  },
+  updateDepartment(departmentId: string | number) {
+    return request<Record<string, unknown>>(
+      {
+        url: `/api/catalog/departments/${departmentId}`,
+        method: 'put',
+        data: {
+          code: `ADM${departmentId}`,
+          name: `Admin Dept Updated ${departmentId}`,
+          departmentType: 'CLINICAL',
+          location: 'A2',
+          triageEnabled: true,
+          triageKeywords: 'fever',
+          description: 'frontend admin updated',
+          sortOrder: 10,
+          status: 'ENABLED',
+        },
+      },
+      () => ({ id: departmentId, code: `ADM${departmentId}`, name: `Admin Dept Updated ${departmentId}`, status: 'ENABLED' }),
+    )
+  },
+  listStaff() {
+    return request<Record<string, unknown>>(
+      { url: '/api/catalog/staff', method: 'get' },
+      () => pageRecords([{ id: adminFallback.staffId, staffNo: 'ADMSTAFF', name: 'Admin Staff', staffRole: 'NURSE', status: 'ACTIVE' }]),
+    )
+  },
+  createStaff(departmentId: string | number) {
+    const staffNo = `AST${Date.now()}`
+    return request<Record<string, unknown>>(
+      {
+        url: '/api/catalog/staff',
+        method: 'post',
+        data: {
+          staffNo,
+          name: `Admin Staff ${staffNo}`,
+          staffRole: 'NURSE',
+          departmentId,
+          title: 'Nurse',
+          phone: `139${String(Date.now()).slice(-8)}`,
+          status: 'ACTIVE',
+          tenant: 'default',
+        },
+      },
+      () => ({ id: adminFallback.staffId, staffNo, name: `Admin Staff ${staffNo}`, staffRole: 'NURSE', status: 'ACTIVE' }),
+    )
+  },
+  disableStaff(staffId: string | number) {
+    return request<Record<string, unknown>>(
+      { url: `/api/catalog/staff/${staffId}/disable`, method: 'post', data: { reason: 'frontend admin disable' } },
+      () => ({ id: staffId, status: 'DISABLED' }),
+    )
+  },
+  createDoctor(departmentId: string | number) {
+    const staffNo = `ADOC${Date.now()}`
+    return request<Record<string, unknown>>(
+      {
+        url: '/api/catalog/staff/doctors',
+        method: 'post',
+        data: {
+          staffNo,
+          name: `Admin Doctor ${staffNo}`,
+          staffRole: 'DOCTOR',
+          departmentId,
+          title: 'Attending',
+          phone: `137${String(Date.now()).slice(-8)}`,
+          status: 'ACTIVE',
+          tenant: 'default',
+          specialty: 'general',
+          introduction: 'frontend admin',
+          registrationFee: 18,
+          consultationCapacity: 8,
+          canRegister: true,
+        },
+      },
+      () => ({ id: adminFallback.doctorProfileId, doctorProfileId: adminFallback.doctorProfileId, staffId: '63002', name: `Admin Doctor ${staffNo}`, canRegister: true }),
+    )
+  },
+  updateDoctor(doctorProfileId: string | number, departmentId: string | number) {
+    return request<Record<string, unknown>>(
+      {
+        url: `/api/catalog/staff/doctors/${doctorProfileId}`,
+        method: 'put',
+        data: {
+          staffNo: `ADOC${doctorProfileId}`,
+          name: `Admin Doctor Updated ${doctorProfileId}`,
+          staffRole: 'DOCTOR',
+          departmentId,
+          title: 'Chief',
+          phone: '13600000000',
+          status: 'ACTIVE',
+          tenant: 'default',
+          specialty: 'general',
+          introduction: 'frontend admin updated',
+          registrationFee: 19,
+          consultationCapacity: 9,
+          canRegister: true,
+        },
+      },
+      () => ({ id: doctorProfileId, doctorProfileId, name: `Admin Doctor Updated ${doctorProfileId}`, canRegister: true }),
+    )
+  },
+  listCatalogItems() {
+    return Promise.all([
+      request<Record<string, unknown>>({ url: '/api/catalog/medicines', method: 'get' }, () => pageRecords([{ id: 2, drugName: 'Ibuprofen Tablet', status: 'ENABLED' }])),
+      request<Record<string, unknown>>({ url: '/api/catalog/medical-items', method: 'get' }, () => pageRecords([{ id: 1, itemName: 'Chest CT', itemType: 'EXAMINATION', status: 'ENABLED' }])),
+      request<Record<string, unknown>>({ url: '/api/catalog/prescription-templates', method: 'get' }, () => pageRecords([{ id: 1, templateName: 'URI Template', status: 'ENABLED' }])),
+    ])
+  },
+  importKnowledge() {
+    const sourceKey = `admin-rag-${Date.now()}`
+    return request<Record<string, unknown>>(
+      {
+        url: '/api/ai/knowledge/documents',
+        method: 'post',
+        data: {
+          title: `Admin Knowledge ${sourceKey}`,
+          scenario: 'TRIAGE',
+          sourceType: 'FRONTEND',
+          sourceKey,
+          versionLabel: 'v1',
+          keywords: ['cough', 'admin'],
+          content: 'cough fever should prefer respiratory medicine and doctor review',
+        },
+      },
+      () => ({ id: adminFallback.knowledgeDocumentId, documentNo: 'KB-20260620001', title: `Admin Knowledge ${sourceKey}`, scenario: 'TRIAGE', enabled: true, chunkCount: 2 }),
+    )
+  },
+  createEmbeddingJob(documentId: string | number) {
+    return request<Record<string, unknown>>(
+      { url: `/api/ai/knowledge/documents/${documentId}/embedding-jobs`, method: 'post' },
+      () => ({ id: '64011', jobNo: adminFallback.embeddingJobNo, documentId, status: 'CREATED', chunkCount: 2, indexVersion: adminFallback.indexVersion }),
+    )
+  },
+  executeEmbeddingJob(jobNo: string) {
+    return request<Record<string, unknown>>(
+      { url: `/api/ai/knowledge/embedding-jobs/${jobNo}/execute`, method: 'post' },
+      () => ({ jobNo, status: 'SUCCEEDED', chunkCount: 2, indexVersion: adminFallback.indexVersion }),
+    )
+  },
+  vectorIndexes() {
+    return request<Record<string, unknown>[]>(
+      { url: '/api/ai/knowledge/vector-indexes', method: 'get' },
+      () => [{ id: '64101', indexVersion: adminFallback.indexVersion, status: 'READY', chunkCount: 2, active: false, enabled: true }],
+    ).then(normalizeList)
+  },
+  activateVectorIndex(indexVersion: string) {
+    return request<Record<string, unknown>>(
+      { url: `/api/ai/knowledge/vector-indexes/${indexVersion}/activate`, method: 'post' },
+      () => ({ indexVersion, status: 'ACTIVE', chunkCount: 2, active: true, enabled: true }),
+    )
+  },
+  ragQuery() {
+    return request<Record<string, unknown>>(
+      { url: '/api/ai/knowledge/rag/query', method: 'post', data: { scenario: 'TRIAGE', keyword: 'cough admin', topK: 3 } },
+      () => ({ scenario: 'TRIAGE', keyword: 'cough admin', hit: true, hits: [{ chunkId: 'c1', score: 0.91 }] }),
+    )
+  },
+  createScheduleSuggestion(departmentId: string | number, doctorProfileId: string | number) {
+    const today = new Date()
+    today.setUTCDate(today.getUTCDate() + 1)
+    const date = today.toISOString().slice(0, 10)
+    return request<Record<string, unknown>>(
+      {
+        url: '/api/catalog/schedule-suggestions',
+        method: 'post',
+        data: {
+          departmentId,
+          startDate: date,
+          endDate: date,
+          doctorProfileIds: [doctorProfileId],
+          constraints: { mode: 'frontend-admin' },
+          stream: false,
+        },
+      },
+      () => ({
+        id: adminFallback.scheduleDraftId,
+        draftNo: 'SCH-AI-20260620001',
+        departmentId,
+        status: 'DRAFT',
+        aiRecordId: 'AI-SCH-001',
+        items: [{ id: adminFallback.scheduleItemId, doctorProfileId, scheduleDate: date, timeSlot: 'MORNING', itemStatus: 'PENDING' }],
+      }),
+    )
+  },
+  checkScheduleConflicts(draftId: string | number) {
+    return request<Record<string, unknown>>(
+      { url: `/api/catalog/schedule-suggestions/${draftId}/conflicts/check`, method: 'post' },
+      () => ({ draftId, totalItemCount: 1, conflictCount: 0, applicableItemCount: 1, conflicts: [] }),
+    )
+  },
+  applyScheduleSuggestion(draftId: string | number) {
+    return request<Record<string, unknown>>(
+      { url: `/api/catalog/schedule-suggestions/${draftId}/apply`, method: 'post', data: { applyReason: 'frontend admin apply', applyAll: true } },
+      () => ({ id: draftId, status: 'APPLIED', appliedAt: new Date().toISOString() }),
+    )
+  },
+  opsSummary() {
+    return Promise.all([
+      request<string[]>({ url: '/api/ops/targets', method: 'get' }, () => ['billing-service', 'ai-service', 'catalog-service']),
+      request<Record<string, unknown>>({ url: '/api/ops/events/outbox', method: 'get' }, () => ({ stream: 'OUTBOX', degraded: false, services: [{ serviceName: 'billing-service', status: 'OK' }] })),
+      request<Record<string, unknown>>({ url: '/api/ops/events/inbox', method: 'get' }, () => ({ stream: 'INBOX', degraded: false, services: [{ serviceName: 'ai-service', status: 'OK' }] })),
+      request<Record<string, unknown>>({ url: '/api/ops/events/dead-letters', method: 'get' }, () => ({ stream: 'DEAD_LETTER', degraded: false, services: [] })),
+    ])
+  },
+}

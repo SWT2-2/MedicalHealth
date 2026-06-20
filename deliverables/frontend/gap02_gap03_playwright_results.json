@@ -77,6 +77,48 @@
   },
   "suites": [
     {
+      "title": "admin-gap.spec.ts",
+      "file": "admin-gap.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "GAP-07 admin page completes catalog, knowledge, schedule AI, permissions, and ops",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3958,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-06-20T12:11:24.073Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "2a0b5248e09adb5a5994-8fb7675fda3233f796f7",
+          "file": "admin-gap.spec.ts",
+          "line": 13,
+          "column": 1
+        }
+      ]
+    },
+    {
       "title": "cashier-gap.spec.ts",
       "file": "cashier-gap.spec.ts",
       "column": 0,
@@ -95,15 +137,15 @@
               "projectName": "chromium",
               "results": [
                 {
-                  "workerIndex": 0,
-                  "parallelIndex": 0,
+                  "workerIndex": 1,
+                  "parallelIndex": 1,
                   "status": "passed",
-                  "duration": 3473,
+                  "duration": 4075,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:06:09.688Z",
+                  "startTime": "2026-06-20T12:11:24.078Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -137,15 +179,15 @@
               "projectName": "chromium",
               "results": [
                 {
-                  "workerIndex": 1,
-                  "parallelIndex": 1,
+                  "workerIndex": 2,
+                  "parallelIndex": 2,
                   "status": "passed",
-                  "duration": 3467,
+                  "duration": 3875,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:06:09.735Z",
+                  "startTime": "2026-06-20T12:11:24.112Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -179,15 +221,15 @@
               "projectName": "chromium",
               "results": [
                 {
-                  "workerIndex": 2,
-                  "parallelIndex": 2,
+                  "workerIndex": 3,
+                  "parallelIndex": 3,
                   "status": "passed",
-                  "duration": 4062,
+                  "duration": 4659,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:06:09.708Z",
+                  "startTime": "2026-06-20T12:11:24.090Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -221,15 +263,15 @@
               "projectName": "chromium",
               "results": [
                 {
-                  "workerIndex": 3,
-                  "parallelIndex": 3,
+                  "workerIndex": 2,
+                  "parallelIndex": 2,
                   "status": "passed",
-                  "duration": 3667,
+                  "duration": 1934,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:06:09.730Z",
+                  "startTime": "2026-06-20T12:11:28.172Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -247,9 +289,9 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-06-20T12:06:08.515Z",
-    "duration": 5492.726000000001,
-    "expected": 4,
+    "startTime": "2026-06-20T12:11:22.929Z",
+    "duration": 7276.861,
+    "expected": 5,
     "skipped": 0,
     "unexpected": 0,
     "flaky": 0

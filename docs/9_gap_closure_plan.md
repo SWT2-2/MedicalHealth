@@ -57,7 +57,7 @@
 | GAP-04 | 医技端与检验/检查完整页面不足 | P0 | 已完成 | 任务接收/执行/AI 初报/影像分析/终报页面可浏览器验收 |
 | GAP-05 | 药房端完整页面不足 | P0 | 已完成 | 待发药/配药/发药/退药/药库状态页面可浏览器验收 |
 | GAP-06 | 收费员端完整页面不足 | P0 | 已完成 | 收费/退款/发票/补打/日结页面可浏览器验收 |
-| GAP-07 | 管理端完整页面不足 | P0 | 未完成 | 医生/科室/药品/项目/模板/知识库/权限/AI 排班页面可浏览器验收 |
+| GAP-07 | 管理端完整页面不足 | P0 | 已完成 | 医生/科室/药品/项目/模板/知识库/权限/AI 排班页面可浏览器验收 |
 | GAP-08 | 前端状态管理覆盖不足 | P1 | 未完成 | Pinia store 覆盖需求列出的用户、角色、挂号、候诊、就诊、处方、模板、处置、支付、发药、AI、通知状态 |
 | GAP-09 | 浏览器级完整业务 E2E 验收不足 | P0 | 未完成 | Playwright 串联完整诊疗案例并归档截图/报告 |
 | GAP-10 | 前后端部署文档需对齐固定验收端口 | P1 | 已完成 | 文档覆盖 `18080/15173/13306/16379` 和 Docker config 约束 |
@@ -213,15 +213,27 @@
 
 ## GAP-07 管理端页面收敛
 
-- [ ] 科室维护页面。
-- [ ] 医生/员工维护、停用、账号绑定状态页面。
-- [ ] 药品、检查项目、检验项目、处置项目维护页面。
-- [ ] 处方模板维护页面。
-- [ ] 知识库导入、chunk、embedding job、vector index、RAG query 页面。
-- [ ] AI 排班建议、冲突检查、应用排班页面。
-- [ ] 权限和运维事件聚合页面。
+- [x] 科室维护页面。
+- [x] 医生/员工维护、停用、账号绑定状态页面。
+- [x] 药品、检查项目、检验项目、处置项目维护页面。
+- [x] 处方模板维护页面。
+- [x] 知识库导入、chunk、embedding job、vector index、RAG query 页面。
+- [x] AI 排班建议、冲突检查、应用排班页面。
+- [x] 权限和运维事件聚合页面。
 
 验收：管理员通过浏览器完成基础资料维护、知识库/RAG、AI 排班和 ops 查询。
+
+- completedAt: 2026-06-20 12:11 UTC
+- acceptanceReport: `deliverables/frontend/gap07_admin_browser_acceptance_20260620121139.md`
+- evidence:
+  - `deliverables/frontend/gap02_gap03_playwright_results.json`
+  - `deliverables/frontend/playwright-report/index.html`
+  - `deliverables/frontend/screenshots/gap07_admin.png`
+- verification:
+  - `cd /root/work/frontend && npm test -- --run`
+  - `cd /root/work/frontend && npm run build`
+  - `cd /root/work/frontend && npm run e2e`
+- notes: 新增 `/admin` 管理端专页，浏览器验收串联 `departmentId`、`staffId`、`doctorProfileId`、权限 scope 数、知识库 `documentId`、embedding `jobNo`、`indexVersion`、`ragHit=true`、AI 排班 `draftId` 和 ops target 聚合。
 
 ## GAP-08 前端状态管理收敛
 

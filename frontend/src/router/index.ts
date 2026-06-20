@@ -6,6 +6,7 @@ import DoctorClinicView from '@/views/doctor/DoctorClinicView.vue'
 import MedicalTechView from '@/views/medical-tech/MedicalTechView.vue'
 import PharmacyView from '@/views/pharmacy/PharmacyView.vue'
 import CashierView from '@/views/cashier/CashierView.vue'
+import AdminConsoleView from '@/views/admin/AdminConsoleView.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const router = createRouter({
@@ -19,6 +20,7 @@ const router = createRouter({
     { path: '/medical-tech', component: MedicalTechView, meta: { requiresAuth: true } },
     { path: '/pharmacy', component: PharmacyView, meta: { requiresAuth: true } },
     { path: '/cashier', component: CashierView, meta: { requiresAuth: true } },
+    { path: '/admin', component: AdminConsoleView, meta: { requiresAuth: true } },
   ],
 })
 
