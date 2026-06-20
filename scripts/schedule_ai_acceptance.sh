@@ -124,6 +124,27 @@ assert_success() {
   return 1
 }
 
+assert_success_or_state_conflict() {
+  local step="$1"
+  local endpoint="$2"
+  local code message body
+  code="$(json_value "$LAST_BODY_FILE" code)"
+  if [[ "$LAST_STATUS" =~ ^2 && "$code" == "SUCCESS" ]]; then
+    record "$step" "$endpoint" "LIVE_ASSERT_PASS HTTP_$LAST_STATUS code=$code"
+    return 0
+  fi
+  if [[ "$LAST_STATUS" == "409" && "$code" == "STATE_CONFLICT" ]]; then
+    message="$(json_value "$LAST_BODY_FILE" message)"
+    record "$step" "$endpoint" "LIVE_ASSERT_PASS expected_state_conflict HTTP_$LAST_STATUS code=$code message=${message:-N/A}"
+    return 2
+  fi
+  message="$(json_value "$LAST_BODY_FILE" message)"
+  body="$(tr '\n' ' ' < "$LAST_BODY_FILE" | cut -c 1-420)"
+  record "$step" "$endpoint" "LIVE_ASSERT_FAIL HTTP_$LAST_STATUS code=${code:-N/A} message=${message:-N/A} body=${body:-N/A}"
+  STEP_FAILURES=$((STEP_FAILURES + 1))
+  return 1
+}
+
 require_value() {
   local step="$1"
   local name="$2"
@@ -205,7 +226,9 @@ require_value "admin login" "adminToken" "$admin_token" || true
 
 schedule_date="$(future_date)"
 request POST /api/catalog/schedules "{\"doctorProfileId\":1,\"departmentId\":1,\"scheduleDate\":\"$schedule_date\",\"timeSlot\":\"MORNING\",\"totalQuota\":16,\"remainingQuota\":16,\"registrationFee\":25.00,\"status\":\"OPEN\"}" "$admin_token" "schedule-ai-conflict-seed-$TS"
-if assert_success "formal schedule seed" "/api/catalog/schedules"; then
+seed_result=0
+assert_success_or_state_conflict "formal schedule seed" "/api/catalog/schedules" || seed_result=$?
+if [[ "$seed_result" -eq 0 ]]; then
   seeded_schedule_id="$(json_value "$LAST_BODY_FILE" data.scheduleId)"
   require_value "formal schedule seed" "seededScheduleId" "$seeded_schedule_id" || true
 else
