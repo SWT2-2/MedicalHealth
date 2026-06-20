@@ -30,6 +30,7 @@ import com.neusoft.cloudclinic.billing.dto.PaymentResponse;
 import com.neusoft.cloudclinic.billing.dto.RefundResponse;
 import com.neusoft.cloudclinic.billing.dto.RejectRefundRequest;
 import com.neusoft.cloudclinic.billing.dto.SettlementResponse;
+import com.neusoft.cloudclinic.billing.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.billing.repository.ChargeBillRepository;
 import com.neusoft.cloudclinic.billing.repository.ChargeItemRepository;
 import com.neusoft.cloudclinic.billing.repository.InvoiceRecordRepository;
@@ -63,13 +64,14 @@ public class BillingApplicationService {
     private final BillingOutboxEventPublisher outboxEventPublisher;
     private final BillingOutboxDispatcher outboxDispatcher;
     private final IdempotencyService idempotencyService;
+    private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
 
     public BillingApplicationService(ChargeBillRepository chargeBillRepository,
             ChargeItemRepository chargeItemRepository, PaymentRecordRepository paymentRecordRepository,
             RefundRecordRepository refundRecordRepository, InvoiceRecordRepository invoiceRecordRepository,
             SettlementRecordRepository settlementRecordRepository,
             BillingOutboxEventPublisher outboxEventPublisher, BillingOutboxDispatcher outboxDispatcher,
-            IdempotencyService idempotencyService) {
+            IdempotencyService idempotencyService, MedicalRecordArchiveReadinessClient archiveReadinessClient) {
         this.chargeBillRepository = chargeBillRepository;
         this.chargeItemRepository = chargeItemRepository;
         this.paymentRecordRepository = paymentRecordRepository;
@@ -79,6 +81,7 @@ public class BillingApplicationService {
         this.outboxEventPublisher = outboxEventPublisher;
         this.outboxDispatcher = outboxDispatcher;
         this.idempotencyService = idempotencyService;
+        this.archiveReadinessClient = archiveReadinessClient;
     }
 
     @Transactional
@@ -163,6 +166,7 @@ public class BillingApplicationService {
         bill.setPaidAmount(bill.getTotalAmount());
         bill.setPaidAt(payment.getPaidAt());
         publishPaymentSucceeded(bill, payment, request.traceId());
+        archiveReadinessClient.markPaymentCompleted(bill, payment.getId(), request.traceId());
         outboxDispatcher.dispatchNewEvents();
         return new PaymentResponse(payment.getId(), payment.getPaymentNo(), bill.getId(), payment.getAmount(),
                 payment.getStatus().name(), payment.getPaidAt());
@@ -250,6 +254,7 @@ public class BillingApplicationService {
         bill.setRefundedAmount(bill.getRefundedAmount().add(refund.getAmount()));
         bill.setStatus(bill.getRefundedAmount().compareTo(bill.getPaidAmount()) >= 0
                 ? ChargeBillStatus.REFUNDED : ChargeBillStatus.PAID);
+        archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundSucceededEvent", "billing.refund.succeeded.v1", refund, bill);
         return toRefundResponse(refund);
     }
@@ -275,6 +280,7 @@ public class BillingApplicationService {
         refund.setOperatorId(operatorId);
         refund.setProcessedAt(LocalDateTime.now());
         bill.setStatus(ChargeBillStatus.PAID);
+        archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundRejectedEvent", "billing.refund.rejected.v1", refund, bill);
         return toRefundResponse(refund);
     }
@@ -304,6 +310,7 @@ public class BillingApplicationService {
         refund.setAllowArchive(Boolean.TRUE.equals(request.allowArchive()));
         refund.setClosedAt(LocalDateTime.now());
         bill.setStatus(ChargeBillStatus.PAID);
+        archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundManuallyClosedEvent", "billing.refund.manually-closed.v1", refund, bill);
         return toRefundResponse(refund);
     }
@@ -556,6 +563,7 @@ public class BillingApplicationService {
         refund.setAppliedAt(LocalDateTime.now());
         refundRecordRepository.save(refund);
         bill.setStatus(ChargeBillStatus.REFUNDING);
+        archiveReadinessClient.markRefundInProgress(bill, null);
         publishRefund("RefundAppliedEvent", "billing.refund.applied.v1", refund, bill);
         return toRefundResponse(refund);
     }

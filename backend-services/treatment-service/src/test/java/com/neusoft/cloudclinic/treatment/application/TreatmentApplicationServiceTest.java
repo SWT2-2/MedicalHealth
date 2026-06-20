@@ -25,6 +25,7 @@ import com.neusoft.cloudclinic.treatment.dto.CompleteTaskRequest;
 import com.neusoft.cloudclinic.treatment.dto.CorrectTreatmentExecutionRecordRequest;
 import com.neusoft.cloudclinic.treatment.dto.CreateTreatmentExecutionRecordRequest;
 import com.neusoft.cloudclinic.treatment.dto.ResolveManualReviewRequest;
+import com.neusoft.cloudclinic.treatment.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.treatment.repository.TreatmentExecutionRecordRepository;
 import com.neusoft.cloudclinic.treatment.repository.TreatmentManualReviewRecordRepository;
 import com.neusoft.cloudclinic.treatment.repository.TreatmentTaskRepository;
@@ -42,8 +43,11 @@ class TreatmentApplicationServiceTest {
             mock(TreatmentManualReviewRecordRepository.class);
     private final InboxEventRepository inboxEventRepository = mock(InboxEventRepository.class);
     private final TreatmentOutboxEventPublisher outboxEventPublisher = mock(TreatmentOutboxEventPublisher.class);
+    private final MedicalRecordArchiveReadinessClient archiveReadinessClient =
+            mock(MedicalRecordArchiveReadinessClient.class);
     private final TreatmentApplicationService service = new TreatmentApplicationService(
-            taskRepository, recordRepository, manualReviewRecordRepository, inboxEventRepository, outboxEventPublisher);
+            taskRepository, recordRepository, manualReviewRecordRepository, inboxEventRepository, outboxEventPublisher,
+            archiveReadinessClient);
 
     @Test
     void paymentSucceededCreatesTreatmentTaskIdempotently() {

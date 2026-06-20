@@ -55,11 +55,13 @@ class PrescriptionApplicationServiceTest {
     private final PrescriptionPaymentReadModelRepository paymentReadModelRepository = mock(PrescriptionPaymentReadModelRepository.class);
     private final InboxEventRepository inboxEventRepository = mock(InboxEventRepository.class);
     private final PrescriptionOutboxEventPublisher outboxEventPublisher = mock(PrescriptionOutboxEventPublisher.class);
+    private final PrescriptionOutboxDispatcher outboxDispatcher = mock(PrescriptionOutboxDispatcher.class);
     private final BillingServiceClient billingServiceClient = mock(BillingServiceClient.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final PrescriptionApplicationService service = new PrescriptionApplicationService(
             prescriptionRepository, itemRepository, aiReviewRecordRepository, paymentReadModelRepository,
-            inboxEventRepository, outboxEventPublisher, billingServiceClient, idempotencyService, new ObjectMapper());
+            inboxEventRepository, outboxEventPublisher, outboxDispatcher, billingServiceClient, idempotencyService,
+            new ObjectMapper());
 
     @BeforeEach
     void executeIdempotentSuppliers() {
@@ -342,8 +344,11 @@ class PrescriptionApplicationServiceTest {
 
         assertThat(paid.status()).isEqualTo(PrescriptionStatus.PAID);
         assertThat(payment.getPaymentStatus()).isEqualTo(PrescriptionPaymentStatus.PAID);
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
         verify(outboxEventPublisher).publish(eq("PrescriptionPaidEvent"), eq("Prescription"), eq(101L),
-                eq(1L), eq("prescription.paid.v1"), anyMap());
+                eq(1L), eq("prescription.paid.v1"), payloadCaptor.capture());
+        assertThat(payloadCaptor.getValue()).containsEntry("traceId", "trace-rx");
+        verify(outboxDispatcher).dispatchNewEvents();
     }
 
     @Test

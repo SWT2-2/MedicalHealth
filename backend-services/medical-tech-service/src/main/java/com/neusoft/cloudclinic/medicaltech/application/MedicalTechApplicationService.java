@@ -24,6 +24,7 @@ import com.neusoft.cloudclinic.medicaltech.dto.RequestAiReportRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.ReviewAiReportRequest;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneInvokeResponse;
+import com.neusoft.cloudclinic.medicaltech.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.medicaltech.repository.AiPreliminaryReportRepository;
 import com.neusoft.cloudclinic.medicaltech.repository.FinalResultRepository;
 import com.neusoft.cloudclinic.medicaltech.repository.MedicalTechTaskRepository;
@@ -46,18 +47,21 @@ public class MedicalTechApplicationService {
     private final InboxEventRepository inboxEventRepository;
     private final MedicalTechOutboxEventPublisher outboxEventPublisher;
     private final AiSceneClient aiSceneClient;
+    private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
     private final ObjectMapper objectMapper;
 
     public MedicalTechApplicationService(MedicalTechTaskRepository taskRepository,
             AiPreliminaryReportRepository aiReportRepository, FinalResultRepository finalResultRepository,
             InboxEventRepository inboxEventRepository, MedicalTechOutboxEventPublisher outboxEventPublisher,
-            AiSceneClient aiSceneClient, ObjectMapper objectMapper) {
+            AiSceneClient aiSceneClient, MedicalRecordArchiveReadinessClient archiveReadinessClient,
+            ObjectMapper objectMapper) {
         this.taskRepository = taskRepository;
         this.aiReportRepository = aiReportRepository;
         this.finalResultRepository = finalResultRepository;
         this.inboxEventRepository = inboxEventRepository;
         this.outboxEventPublisher = outboxEventPublisher;
         this.aiSceneClient = aiSceneClient;
+        this.archiveReadinessClient = archiveReadinessClient;
         this.objectMapper = objectMapper;
     }
 
@@ -235,6 +239,7 @@ public class MedicalTechApplicationService {
         finalResultRepository.save(result);
         task.setStatus(MedicalTechTaskStatus.FINAL_RESULT_CONFIRMED);
         publishTaskCompleted(task, result);
+        archiveReadinessClient.markMedicalTechResultCompleted(task);
         return toFinalResultResponse(result);
     }
 

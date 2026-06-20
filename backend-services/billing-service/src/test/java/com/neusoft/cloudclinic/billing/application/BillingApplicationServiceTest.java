@@ -22,6 +22,7 @@ import com.neusoft.cloudclinic.billing.dto.IssueInvoiceRequest;
 import com.neusoft.cloudclinic.billing.dto.RejectRefundRequest;
 import com.neusoft.cloudclinic.billing.dto.CreateChargeBillRequest;
 import com.neusoft.cloudclinic.billing.dto.PayChargeBillRequest;
+import com.neusoft.cloudclinic.billing.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.billing.repository.ChargeBillRepository;
 import com.neusoft.cloudclinic.billing.repository.ChargeItemRepository;
 import com.neusoft.cloudclinic.billing.repository.InvoiceRecordRepository;
@@ -66,9 +67,12 @@ class BillingApplicationServiceTest {
     private final BillingOutboxEventPublisher outboxEventPublisher = mock(BillingOutboxEventPublisher.class);
     private final BillingOutboxDispatcher outboxDispatcher = mock(BillingOutboxDispatcher.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
+    private final MedicalRecordArchiveReadinessClient archiveReadinessClient =
+            mock(MedicalRecordArchiveReadinessClient.class);
     private final BillingApplicationService service = new BillingApplicationService(chargeBillRepository,
             chargeItemRepository, paymentRecordRepository, refundRecordRepository, invoiceRecordRepository,
-            settlementRecordRepository, outboxEventPublisher, outboxDispatcher, idempotencyService);
+            settlementRecordRepository, outboxEventPublisher, outboxDispatcher, idempotencyService,
+            archiveReadinessClient);
 
     BillingApplicationServiceTest() {
         when(idempotencyService.execute(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {

@@ -21,6 +21,7 @@ import com.neusoft.cloudclinic.treatment.dto.ResolveManualReviewRequest;
 import com.neusoft.cloudclinic.treatment.dto.TreatmentExecutionRecordResponse;
 import com.neusoft.cloudclinic.treatment.dto.TreatmentManualReviewResponse;
 import com.neusoft.cloudclinic.treatment.dto.TreatmentTaskResponse;
+import com.neusoft.cloudclinic.treatment.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.treatment.repository.TreatmentExecutionRecordRepository;
 import com.neusoft.cloudclinic.treatment.repository.TreatmentManualReviewRecordRepository;
 import com.neusoft.cloudclinic.treatment.repository.TreatmentTaskRepository;
@@ -40,17 +41,20 @@ public class TreatmentApplicationService {
     private final TreatmentManualReviewRecordRepository manualReviewRecordRepository;
     private final InboxEventRepository inboxEventRepository;
     private final TreatmentOutboxEventPublisher outboxEventPublisher;
+    private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
 
     public TreatmentApplicationService(TreatmentTaskRepository taskRepository,
             TreatmentExecutionRecordRepository recordRepository,
             TreatmentManualReviewRecordRepository manualReviewRecordRepository,
             InboxEventRepository inboxEventRepository,
-            TreatmentOutboxEventPublisher outboxEventPublisher) {
+            TreatmentOutboxEventPublisher outboxEventPublisher,
+            MedicalRecordArchiveReadinessClient archiveReadinessClient) {
         this.taskRepository = taskRepository;
         this.recordRepository = recordRepository;
         this.manualReviewRecordRepository = manualReviewRecordRepository;
         this.inboxEventRepository = inboxEventRepository;
         this.outboxEventPublisher = outboxEventPublisher;
+        this.archiveReadinessClient = archiveReadinessClient;
     }
 
     @Transactional
@@ -152,6 +156,7 @@ public class TreatmentApplicationService {
         recordRepository.save(record);
 
         publishTreatmentCompleted(task, record);
+        archiveReadinessClient.markTreatmentCompleted(task);
         return toTaskResponse(task);
     }
 

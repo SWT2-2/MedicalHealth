@@ -56,6 +56,7 @@ public class PrescriptionApplicationService {
     private final PrescriptionPaymentReadModelRepository paymentReadModelRepository;
     private final InboxEventRepository inboxEventRepository;
     private final PrescriptionOutboxEventPublisher outboxEventPublisher;
+    private final PrescriptionOutboxDispatcher outboxDispatcher;
     private final BillingServiceClient billingServiceClient;
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
@@ -66,6 +67,7 @@ public class PrescriptionApplicationService {
             PrescriptionPaymentReadModelRepository paymentReadModelRepository,
             InboxEventRepository inboxEventRepository,
             PrescriptionOutboxEventPublisher outboxEventPublisher,
+            PrescriptionOutboxDispatcher outboxDispatcher,
             BillingServiceClient billingServiceClient, IdempotencyService idempotencyService,
             ObjectMapper objectMapper) {
         this.prescriptionRepository = prescriptionRepository;
@@ -74,6 +76,7 @@ public class PrescriptionApplicationService {
         this.paymentReadModelRepository = paymentReadModelRepository;
         this.inboxEventRepository = inboxEventRepository;
         this.outboxEventPublisher = outboxEventPublisher;
+        this.outboxDispatcher = outboxDispatcher;
         this.billingServiceClient = billingServiceClient;
         this.idempotencyService = idempotencyService;
         this.objectMapper = objectMapper;
@@ -316,7 +319,8 @@ public class PrescriptionApplicationService {
         prescription.setStatus(PrescriptionStatus.PAID);
         prescription.setChargeBillId(request.chargeBillId());
         prescription.setPaidAt(payment.getPaidAt());
-        publishPrescriptionPaid(prescription, payment, items(prescription.getId()));
+        publishPrescriptionPaid(prescription, payment, items(prescription.getId()), request.traceId());
+        outboxDispatcher.dispatchNewEvents();
         return toResponse(prescription, items(prescription.getId()));
     }
 
@@ -557,12 +561,13 @@ public class PrescriptionApplicationService {
     }
 
     private void publishPrescriptionPaid(Prescription prescription, PrescriptionPaymentReadModel payment,
-            List<PrescriptionItem> items) {
+            List<PrescriptionItem> items, String traceId) {
         Map<String, Object> payload = prescriptionPayload(prescription, items);
         payload.put("chargeBillId", payment.getChargeBillId());
         payload.put("paymentRecordId", payment.getPaymentRecordId());
         payload.put("paidAmount", payment.getPaidAmount());
         payload.put("paidAt", payment.getPaidAt().toString());
+        payload.put("traceId", traceId);
         outboxEventPublisher.publish("PrescriptionPaidEvent", "Prescription", prescription.getId(),
                 prescription.getVersion(), "prescription.paid.v1", payload);
     }

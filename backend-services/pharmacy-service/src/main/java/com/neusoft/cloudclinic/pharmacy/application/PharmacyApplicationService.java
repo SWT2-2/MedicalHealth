@@ -23,6 +23,7 @@ import com.neusoft.cloudclinic.pharmacy.dto.PharmacyReturnResponse;
 import com.neusoft.cloudclinic.pharmacy.dto.PrepareDispenseRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.RequestPharmacyReturnRequest;
 import com.neusoft.cloudclinic.pharmacy.infrastructure.billing.BillingServiceClient;
+import com.neusoft.cloudclinic.pharmacy.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseItemRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseOrderRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.PharmacyReturnRecordRepository;
@@ -47,17 +48,19 @@ public class PharmacyApplicationService {
     private final InboxEventRepository inboxEventRepository;
     private final PharmacyOutboxEventPublisher outboxEventPublisher;
     private final BillingServiceClient billingServiceClient;
+    private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
 
     public PharmacyApplicationService(DispenseOrderRepository dispenseOrderRepository,
             DispenseItemRepository dispenseItemRepository, PharmacyReturnRecordRepository returnRecordRepository,
             InboxEventRepository inboxEventRepository, PharmacyOutboxEventPublisher outboxEventPublisher,
-            BillingServiceClient billingServiceClient) {
+            BillingServiceClient billingServiceClient, MedicalRecordArchiveReadinessClient archiveReadinessClient) {
         this.dispenseOrderRepository = dispenseOrderRepository;
         this.dispenseItemRepository = dispenseItemRepository;
         this.returnRecordRepository = returnRecordRepository;
         this.inboxEventRepository = inboxEventRepository;
         this.outboxEventPublisher = outboxEventPublisher;
         this.billingServiceClient = billingServiceClient;
+        this.archiveReadinessClient = archiveReadinessClient;
     }
 
     @Transactional
@@ -149,6 +152,7 @@ public class PharmacyApplicationService {
         order.setRemarks(mergeRemarks(order.getRemarks(), request == null ? null : request.remarks()));
         List<DispenseItem> orderItems = items(orderId);
         publishDispenseCompleted(order, orderItems);
+        archiveReadinessClient.markDispenseCompleted(order);
         return toResponse(order, orderItems);
     }
 

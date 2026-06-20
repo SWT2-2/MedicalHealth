@@ -41,6 +41,11 @@ services:
         CLOUDCLINIC_JWT_SIGNING_SECRET: cloudclinic-jwt-signing-secret-must-be-at-least-32-bytes
         SERVICE_TOKEN_SECRET: cloudclinic-service-token-secret-must-be-at-least-32-bytes
         CLOUDCLINIC_SERVICE_TOKEN_SECRET: cloudclinic-service-token-secret-must-be-at-least-32-bytes
+        SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE:-3}
+        SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: ${SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE:-0}
+        SPRING_DATASOURCE_HIKARI_IDLE_TIMEOUT: ${SPRING_DATASOURCE_HIKARI_IDLE_TIMEOUT:-30000}
+        SERVER_TOMCAT_THREADS_MAX: ${SERVER_TOMCAT_THREADS_MAX:-24}
+        SERVER_TOMCAT_THREADS_MIN_SPARE: ${SERVER_TOMCAT_THREADS_MIN_SPARE:-2}
         JAVA_OPTS: ${JAVA_OPTS:--Xms64m -Xmx224m -XX:MaxMetaspaceSize=160m -XX:+ExitOnOutOfMemoryError}
     environment:
       <<: *common-env

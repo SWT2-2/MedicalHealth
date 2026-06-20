@@ -27,6 +27,7 @@ import com.neusoft.cloudclinic.pharmacy.dto.DispenseItemRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.PrepareDispenseRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.RequestPharmacyReturnRequest;
 import com.neusoft.cloudclinic.pharmacy.infrastructure.billing.BillingServiceClient;
+import com.neusoft.cloudclinic.pharmacy.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseItemRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseOrderRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.PharmacyReturnRecordRepository;
@@ -46,9 +47,11 @@ class PharmacyApplicationServiceTest {
     private final InboxEventRepository inboxEventRepository = mock(InboxEventRepository.class);
     private final PharmacyOutboxEventPublisher outboxEventPublisher = mock(PharmacyOutboxEventPublisher.class);
     private final BillingServiceClient billingServiceClient = mock(BillingServiceClient.class);
+    private final MedicalRecordArchiveReadinessClient archiveReadinessClient =
+            mock(MedicalRecordArchiveReadinessClient.class);
     private final PharmacyApplicationService service = new PharmacyApplicationService(
             orderRepository, itemRepository, returnRecordRepository, inboxEventRepository, outboxEventPublisher,
-            billingServiceClient);
+            billingServiceClient, archiveReadinessClient);
 
     @Test
     void applyPrescriptionPaidCreatesWaitingOrderIdempotently() {

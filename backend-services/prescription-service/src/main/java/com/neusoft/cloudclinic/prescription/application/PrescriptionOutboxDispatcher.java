@@ -7,18 +7,22 @@ import com.neusoft.cloudclinic.common.domain.OutboxEvent;
 import com.neusoft.cloudclinic.common.domain.OutboxStatus;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.repository.OutboxEventRepository;
+import com.neusoft.cloudclinic.prescription.dto.ApplyPharmacyDispenseItemCommand;
 import com.neusoft.cloudclinic.prescription.dto.ApplyPharmacyPrescriptionPaidCommand;
-import com.neusoft.cloudclinic.prescription.dto.PrescriptionItemResponse;
 import com.neusoft.cloudclinic.prescription.infrastructure.pharmacy.PharmacyServiceClient;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PrescriptionOutboxDispatcher {
+
+    private static final Logger log = LoggerFactory.getLogger(PrescriptionOutboxDispatcher.class);
 
     private final OutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
@@ -52,6 +56,8 @@ public class PrescriptionOutboxDispatcher {
                 event.setStatus(OutboxStatus.PARTIAL_FAILED);
                 event.setRetryCount(event.getRetryCount() == null ? 1 : event.getRetryCount() + 1);
                 event.setNextRetryAt(LocalDateTime.now().plusMinutes(1));
+                log.warn("Failed to dispatch prescription outbox event id={} eventId={} eventType={} aggregateId={}",
+                        event.getId(), event.getEventId(), event.getEventType(), event.getAggregateId(), ex);
             }
         }
         return published;
@@ -86,13 +92,13 @@ public class PrescriptionOutboxDispatcher {
         }
     }
 
-    private List<PrescriptionItemResponse> items(JsonNode itemsNode) {
-        List<PrescriptionItemResponse> items = new ArrayList<>();
+    private List<ApplyPharmacyDispenseItemCommand> items(JsonNode itemsNode) {
+        List<ApplyPharmacyDispenseItemCommand> items = new ArrayList<>();
         if (itemsNode == null || !itemsNode.isArray()) {
             return items;
         }
         for (JsonNode item : itemsNode) {
-            items.add(new PrescriptionItemResponse(nullableLong(item, "id"), nullableLong(item, "drugId"),
+            items.add(new ApplyPharmacyDispenseItemCommand(nullableLong(item, "drugId"),
                     text(item, "drugName"), text(item, "dosage"), text(item, "usageMethod"),
                     text(item, "frequency"), intValue(item, "durationDays"), intValue(item, "quantity"),
                     decimalValue(item, "unitPrice"), decimalValue(item, "amount"), text(item, "remarks")));

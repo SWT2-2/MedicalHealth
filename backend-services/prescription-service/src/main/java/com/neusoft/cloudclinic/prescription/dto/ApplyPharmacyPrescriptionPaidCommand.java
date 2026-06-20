@@ -18,6 +18,6 @@ public record ApplyPharmacyPrescriptionPaidCommand(
         Long paymentRecordId,
         BigDecimal paidAmount,
         LocalDateTime paidAt,
-        List<PrescriptionItemResponse> items,
+        List<ApplyPharmacyDispenseItemCommand> items,
         String traceId) {
 }

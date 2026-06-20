@@ -30,6 +30,7 @@ import com.neusoft.cloudclinic.medicaltech.dto.RequestAiReportRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.ReviewAiReportRequest;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneInvokeResponse;
+import com.neusoft.cloudclinic.medicaltech.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.medicaltech.repository.AiPreliminaryReportRepository;
 import com.neusoft.cloudclinic.medicaltech.repository.FinalResultRepository;
 import com.neusoft.cloudclinic.medicaltech.repository.MedicalTechTaskRepository;
@@ -46,9 +47,11 @@ class MedicalTechApplicationServiceTest {
     private final InboxEventRepository inboxEventRepository = mock(InboxEventRepository.class);
     private final MedicalTechOutboxEventPublisher outboxEventPublisher = mock(MedicalTechOutboxEventPublisher.class);
     private final AiSceneClient aiSceneClient = mock(AiSceneClient.class);
+    private final MedicalRecordArchiveReadinessClient archiveReadinessClient =
+            mock(MedicalRecordArchiveReadinessClient.class);
     private final MedicalTechApplicationService service = new MedicalTechApplicationService(
             taskRepository, aiReportRepository, finalResultRepository, inboxEventRepository, outboxEventPublisher,
-            aiSceneClient, new ObjectMapper());
+            aiSceneClient, archiveReadinessClient, new ObjectMapper());
 
     @Test
     void paymentSucceededCreatesExaminationTaskIdempotently() {
