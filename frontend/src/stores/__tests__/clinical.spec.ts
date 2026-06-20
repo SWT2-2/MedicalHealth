@@ -58,6 +58,7 @@ vi.mock('@/api/modules', () => ({
     }]),
     createRegistration: vi.fn(async (payload) => ({ id: 'reg1', chargeBillId: 'bill1', queueTicketId: 'q1', ...payload })),
     listRegistrations: vi.fn(async () => [{ id: 'reg1', status: 'WAITING', paymentStatus: 'PAID' }]),
+    cancelRegistration: vi.fn(async (registrationId) => ({ id: registrationId, status: 'CANCELLED', paymentStatus: 'CANCELLED' })),
     payChargeBill: vi.fn(async () => ({})),
     listPrescriptions: vi.fn(async () => []),
     listMedicalRecords: vi.fn(async () => []),
@@ -144,6 +145,18 @@ describe('clinical store AI stream integration', () => {
     expect(patientJourneyApi.listRegistrations).toHaveBeenCalled()
     expect(store.registrations).toHaveLength(1)
     expect(store.registration?.id).toBe('reg1')
+  })
+
+  it('cancels the current patient registration and updates history', async () => {
+    const store = useClinicalStore()
+    store.registration = { id: 'reg1', status: 'WAITING', paymentStatus: 'PAID' }
+    store.registrations = [store.registration]
+
+    await store.cancelCurrentRegistration()
+
+    expect(patientJourneyApi.cancelRegistration).toHaveBeenCalledWith('reg1')
+    expect(store.registration?.status).toBe('CANCELLED')
+    expect(store.registrations[0].paymentStatus).toBe('CANCELLED')
   })
 
   it('starts diagnosis, prescription review, and medical record streams in doctor workflows', async () => {

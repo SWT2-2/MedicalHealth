@@ -552,6 +552,24 @@ export const patientJourneyApi = {
       }],
     ).then(normalizeList)
   },
+  cancelRegistration(registrationId: string | number, reason = 'patient cancelled from portal') {
+    return request<RegistrationRecord>(
+      {
+        url: '/api/registration/cancel',
+        method: 'post',
+        params: { registrationId },
+        data: { reason },
+        headers: { 'Idempotency-Key': `frontend-registration-cancel-${registrationId}-${Date.now()}` },
+      },
+      () => ({
+        id: registrationId,
+        status: 'CANCELLED',
+        paymentStatus: 'CANCELLED',
+        chargeBillId: clinicalFallback.registrationBillId,
+        queueTicketId: clinicalFallback.queueTicketId,
+      }),
+    )
+  },
   listPrescriptions() {
     return request<Prescription[]>(
       { url: '/api/prescription/list', method: 'get' },

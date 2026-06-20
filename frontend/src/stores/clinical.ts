@@ -361,6 +361,25 @@ export const useClinicalStore = defineStore('clinical', {
         this.loading = false
       }
     },
+    async cancelCurrentRegistration() {
+      const registrationId = this.registrationId
+      if (!registrationId) throw new Error('missing registrationId')
+      this.loading = true
+      try {
+        const cancelled = await patientJourneyApi.cancelRegistration(registrationId)
+        this.registration = { ...this.registration, ...cancelled }
+        this.registrations = this.registrations.map((item) => String(item.id) === String(registrationId)
+          ? { ...item, ...cancelled }
+          : item)
+        if (!this.registrations.some((item) => String(item.id) === String(registrationId))) {
+          this.registrations = [this.registration, ...this.registrations].filter(Boolean) as RegistrationRecord[]
+        }
+        this.lastAction = 'registration-cancel'
+        return this.registration
+      } finally {
+        this.loading = false
+      }
+    },
     async runDoctorReception() {
       this.loading = true
       try {

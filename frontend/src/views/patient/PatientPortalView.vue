@@ -206,6 +206,18 @@ async function logout() {
                 <el-table-column prop="doctorName" label="医生" width="110" />
                 <el-table-column prop="status" label="候诊状态" width="110" />
                 <el-table-column prop="paymentStatus" label="支付" width="90" />
+                <el-table-column label="操作" width="96">
+                  <template #default="{ row }">
+                    <el-button
+                      text
+                      type="danger"
+                      :disabled="row.status === 'CANCELLED'"
+                      @click="() => { clinical.registration = row; clinical.cancelCurrentRegistration() }"
+                    >
+                      取消
+                    </el-button>
+                  </template>
+                </el-table-column>
               </el-table>
             </el-tab-pane>
           </el-tabs>
