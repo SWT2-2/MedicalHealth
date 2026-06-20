@@ -17,7 +17,7 @@
     "grepInvert": null,
     "maxFailures": 0,
     "metadata": {
-      "actualWorkers": 3
+      "actualWorkers": 4
     },
     "preserveOutput": "always",
     "projects": [
@@ -26,7 +26,7 @@
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
-          "actualWorkers": 3
+          "actualWorkers": 4
         },
         "id": "chromium",
         "name": "chromium",
@@ -77,6 +77,48 @@
   },
   "suites": [
     {
+      "title": "cashier-gap.spec.ts",
+      "file": "cashier-gap.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "GAP-06 cashier page completes payment, refunds, invoice, and settlement",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3473,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-06-20T12:06:09.688Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "17d1c96d344ab20137bd-9112a399513c971cb71f",
+          "file": "cashier-gap.spec.ts",
+          "line": 13,
+          "column": 1
+        }
+      ]
+    },
+    {
       "title": "medical-tech-gap.spec.ts",
       "file": "medical-tech-gap.spec.ts",
       "column": 0,
@@ -95,15 +137,15 @@
               "projectName": "chromium",
               "results": [
                 {
-                  "workerIndex": 0,
-                  "parallelIndex": 0,
+                  "workerIndex": 1,
+                  "parallelIndex": 1,
                   "status": "passed",
-                  "duration": 2736,
+                  "duration": 3467,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:00:47.442Z",
+                  "startTime": "2026-06-20T12:06:09.735Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -137,15 +179,15 @@
               "projectName": "chromium",
               "results": [
                 {
-                  "workerIndex": 1,
-                  "parallelIndex": 1,
+                  "workerIndex": 2,
+                  "parallelIndex": 2,
                   "status": "passed",
-                  "duration": 3273,
+                  "duration": 4062,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:00:47.431Z",
+                  "startTime": "2026-06-20T12:06:09.708Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -179,15 +221,15 @@
               "projectName": "chromium",
               "results": [
                 {
-                  "workerIndex": 2,
-                  "parallelIndex": 2,
+                  "workerIndex": 3,
+                  "parallelIndex": 3,
                   "status": "passed",
-                  "duration": 2676,
+                  "duration": 3667,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-06-20T12:00:47.420Z",
+                  "startTime": "2026-06-20T12:06:09.730Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -205,9 +247,9 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-06-20T12:00:46.253Z",
-    "duration": 4628.554,
-    "expected": 3,
+    "startTime": "2026-06-20T12:06:08.515Z",
+    "duration": 5492.726000000001,
+    "expected": 4,
     "skipped": 0,
     "unexpected": 0,
     "flaky": 0

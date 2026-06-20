@@ -15,17 +15,22 @@ import type {
   MedicalRecordItem,
   MedicalTechTask,
   DispenseOrder,
+  ChargeBill,
+  InvoiceRecord,
   PatientRegisterResponse,
+  PaymentRecord,
   PermissionResponse,
   PatientLoginResponse,
   PatientInfoResponse,
   PreConsultationSession,
   Prescription,
   PharmacyReturn,
+  RefundRecord,
   QueueTicket,
   RegistrationRecord,
   RoleCode,
   ScheduleSnapshot,
+  SettlementRecord,
   TriageResult,
   VisitCase,
   VisitOverview,
@@ -936,6 +941,196 @@ export const pharmacyJourneyApi = {
         data: { refundRecordId: pharmacyFallback.refundRecordId, remarks: 'frontend return completed' },
       },
       () => ({ ...mockPharmacyReturn('RETURNED'), id: returnId }),
+    )
+  },
+}
+
+const billingFallback = {
+  chargeBillId: '41001',
+  paymentRecordId: '42001',
+  refundId: '43001',
+  failedRefundId: '43002',
+  invoiceId: '44001',
+  settlementId: '45001',
+}
+
+function mockChargeBill(status = 'UNPAID'): ChargeBill {
+  return {
+    id: billingFallback.chargeBillId,
+    billNo: 'CB-20260620001',
+    businessType: 'PRESCRIPTION',
+    businessId: clinicalFallback.prescriptionId,
+    patientId: clinicalFallback.patientId,
+    totalAmount: 128,
+    paidAmount: status === 'UNPAID' ? 0 : 128,
+    status,
+    paidAt: status === 'UNPAID' ? undefined : new Date().toISOString(),
+  }
+}
+
+function mockRefund(id = billingFallback.refundId, status = 'APPLIED'): RefundRecord {
+  return {
+    id,
+    refundNo: `RF-${id}`,
+    chargeBillId: billingFallback.chargeBillId,
+    paymentRecordId: billingFallback.paymentRecordId,
+    businessType: 'PRESCRIPTION',
+    businessId: clinicalFallback.prescriptionId,
+    patientId: clinicalFallback.patientId,
+    amount: 12,
+    status,
+    reason: 'frontend refund',
+    rejectReason: status === 'REJECTED' ? 'frontend rejection' : undefined,
+    manualCloseReason: status === 'MANUAL_CLOSED' ? 'frontend manual close' : undefined,
+    allowArchive: status === 'MANUAL_CLOSED' ? true : undefined,
+  }
+}
+
+function mockInvoice(printedCount = 0): InvoiceRecord {
+  return {
+    id: billingFallback.invoiceId,
+    invoiceNo: 'INV-20260620001',
+    chargeBillId: billingFallback.chargeBillId,
+    status: 'ISSUED',
+    issuedAt: new Date().toISOString(),
+    printedCount,
+    lastPrintedAt: printedCount > 0 ? new Date().toISOString() : undefined,
+    invoiceAmount: 128,
+  }
+}
+
+function mockSettlement(status = 'GENERATED', exportCount = 0): SettlementRecord {
+  return {
+    id: billingFallback.settlementId,
+    settlementDate: new Date().toISOString().slice(0, 10),
+    totalPaidAmount: 128,
+    totalRefundedAmount: 12,
+    totalInvoiceAmount: 128,
+    adjustmentAmount: 0,
+    paymentCount: 1,
+    refundCount: 1,
+    invoiceCount: 1,
+    status,
+    adjustmentReason: 'frontend adjustment balanced',
+    exportFormat: exportCount > 0 ? 'CSV' : undefined,
+    exportCount,
+  }
+}
+
+export const billingJourneyApi = {
+  listBills() {
+    return request<ChargeBill[]>(
+      { url: '/api/billing/charge-bills', method: 'get' },
+      () => [mockChargeBill('UNPAID')],
+    ).then(normalizeList)
+  },
+  getBill(chargeBillId: string | number) {
+    return request<ChargeBill>(
+      { url: `/api/billing/charge-bills/${chargeBillId}`, method: 'get' },
+      () => ({ ...mockChargeBill('UNPAID'), id: chargeBillId }),
+    )
+  },
+  pay(chargeBillId: string | number) {
+    return request<PaymentRecord>(
+      {
+        url: `/api/billing/charge-bills/${chargeBillId}/pay`,
+        method: 'post',
+        data: { paymentMethod: 'MOCK', operatorSource: 'cashier-frontend', traceId: `cashier-${Date.now()}` },
+      },
+      () => ({
+        paymentRecordId: billingFallback.paymentRecordId,
+        paymentNo: 'PAY-20260620001',
+        chargeBillId,
+        amount: 128,
+        status: 'SUCCEEDED',
+        paidAt: new Date().toISOString(),
+      }),
+    )
+  },
+  applyRefund(chargeBillId: string | number, amount = 12) {
+    return request<RefundRecord>(
+      {
+        url: `/api/billing/charge-bills/${chargeBillId}/refunds`,
+        method: 'post',
+        data: { amount, reason: 'frontend refund', operatorId: 'cashier', businessType: 'PRESCRIPTION', businessId: clinicalFallback.prescriptionId },
+      },
+      () => mockRefund(billingFallback.refundId, 'APPLIED'),
+    )
+  },
+  listRefunds(chargeBillId: string | number) {
+    return request<RefundRecord[]>(
+      { url: `/api/billing/charge-bills/${chargeBillId}/refunds`, method: 'get' },
+      () => [mockRefund(billingFallback.refundId, 'SUCCEEDED')],
+    ).then(normalizeList)
+  },
+  approveRefund(refundId: string | number, simulateFailure = false) {
+    return request<RefundRecord>(
+      { url: `/api/billing/refunds/${refundId}/approve`, method: 'post', data: { operatorId: 'cashier', note: 'frontend approve', simulateFailure } },
+      () => mockRefund(refundId, simulateFailure ? 'FAILED' : 'SUCCEEDED'),
+    )
+  },
+  rejectRefund(refundId: string | number) {
+    return request<RefundRecord>(
+      { url: `/api/billing/refunds/${refundId}/reject`, method: 'post', data: { rejectReason: 'frontend rejection', operatorId: 'cashier' } },
+      () => mockRefund(refundId, 'REJECTED'),
+    )
+  },
+  manualCloseRefund(refundId: string | number) {
+    return request<RefundRecord>(
+      { url: `/api/billing/refunds/${refundId}/manual-close`, method: 'post', data: { reason: 'frontend manual close', operatorId: 'cashier', allowArchive: true } },
+      () => mockRefund(refundId, 'MANUAL_CLOSED'),
+    )
+  },
+  issueInvoice(chargeBillId: string | number) {
+    return request<InvoiceRecord>(
+      { url: `/api/billing/charge-bills/${chargeBillId}/invoices`, method: 'post', data: { operatorId: 'cashier' } },
+      () => ({ ...mockInvoice(0), chargeBillId }),
+    )
+  },
+  listInvoices(chargeBillId: string | number) {
+    return request<InvoiceRecord[]>(
+      { url: `/api/billing/charge-bills/${chargeBillId}/invoices`, method: 'get' },
+      () => [{ ...mockInvoice(0), chargeBillId }],
+    ).then(normalizeList)
+  },
+  reprintInvoice(invoiceId: string | number) {
+    return request<InvoiceRecord>(
+      { url: `/api/billing/invoices/${invoiceId}/reprint`, method: 'post' },
+      () => ({ ...mockInvoice(1), id: invoiceId }),
+    )
+  },
+  createSettlement(settlementDate: string) {
+    return request<SettlementRecord>(
+      { url: '/api/billing/settlements', method: 'post', data: { settlementDate } },
+      () => mockSettlement('GENERATED'),
+    )
+  },
+  getSettlement(settlementId: string | number) {
+    return request<SettlementRecord>(
+      { url: `/api/billing/settlements/${settlementId}`, method: 'get' },
+      () => ({ ...mockSettlement('CONFIRMED', 1), id: settlementId }),
+    )
+  },
+  confirmSettlementAdjustment(settlementId: string | number) {
+    return request<SettlementRecord>(
+      {
+        url: `/api/billing/settlements/${settlementId}/adjustments/confirm`,
+        method: 'post',
+        data: { adjustmentAmount: 0, reason: 'frontend adjustment balanced', operatorId: 'cashier' },
+      },
+      () => ({ ...mockSettlement('GENERATED'), id: settlementId, adjustmentReason: 'frontend adjustment balanced' }),
+    )
+  },
+  confirmSettlement(settlementId: string | number) {
+    return request<SettlementRecord>(
+      { url: `/api/billing/settlements/${settlementId}/confirm`, method: 'post', data: { operatorId: 'cashier' } },
+      () => ({ ...mockSettlement('CONFIRMED'), id: settlementId }),
+    )
+  },
+  exportSettlement(settlementId: string | number) {
+    return request<SettlementRecord>(
+      { url: `/api/billing/settlements/${settlementId}/export`, method: 'post', data: { exportFormat: 'CSV', operatorId: 'cashier' } },
+      () => ({ ...mockSettlement('CONFIRMED', 1), id: settlementId }),
     )
   },
 }

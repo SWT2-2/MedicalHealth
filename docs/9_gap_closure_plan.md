@@ -56,7 +56,7 @@
 | GAP-03 | 医生端完整坐诊页面不足 | P0 | 已完成 | 叫号/接诊/初诊/AI 建议/医嘱/结果/处方/病历/病案页面可浏览器验收 |
 | GAP-04 | 医技端与检验/检查完整页面不足 | P0 | 已完成 | 任务接收/执行/AI 初报/影像分析/终报页面可浏览器验收 |
 | GAP-05 | 药房端完整页面不足 | P0 | 已完成 | 待发药/配药/发药/退药/药库状态页面可浏览器验收 |
-| GAP-06 | 收费员端完整页面不足 | P0 | 未完成 | 收费/退款/发票/补打/日结页面可浏览器验收 |
+| GAP-06 | 收费员端完整页面不足 | P0 | 已完成 | 收费/退款/发票/补打/日结页面可浏览器验收 |
 | GAP-07 | 管理端完整页面不足 | P0 | 未完成 | 医生/科室/药品/项目/模板/知识库/权限/AI 排班页面可浏览器验收 |
 | GAP-08 | 前端状态管理覆盖不足 | P1 | 未完成 | Pinia store 覆盖需求列出的用户、角色、挂号、候诊、就诊、处方、模板、处置、支付、发药、AI、通知状态 |
 | GAP-09 | 浏览器级完整业务 E2E 验收不足 | P0 | 未完成 | Playwright 串联完整诊疗案例并归档截图/报告 |
@@ -191,13 +191,25 @@
 
 ## GAP-06 收费员端页面收敛
 
-- [ ] 收费单列表和详情页面。
-- [ ] 模拟收款页面。
-- [ ] 退款申请、审核、驳回、人工关闭页面。
-- [ ] 发票开具、查看、补打/重打页面。
-- [ ] 门诊收费日结、差异调整、导出页面。
+- [x] 收费单列表和详情页面。
+- [x] 模拟收款页面。
+- [x] 退款申请、审核、驳回、人工关闭页面。
+- [x] 发票开具、查看、补打/重打页面。
+- [x] 门诊收费日结、差异调整、导出页面。
 
 验收：真实 chargeBillId、invoiceId、refundId、settlementId 串联完成并归档。
+
+- completedAt: 2026-06-20 12:06 UTC
+- acceptanceReport: `deliverables/frontend/gap06_cashier_browser_acceptance_20260620120623.md`
+- evidence:
+  - `deliverables/frontend/gap02_gap03_playwright_results.json`
+  - `deliverables/frontend/playwright-report/index.html`
+  - `deliverables/frontend/screenshots/gap06_cashier.png`
+- verification:
+  - `cd /root/work/frontend && npm test -- --run`
+  - `cd /root/work/frontend && npm run build`
+  - `cd /root/work/frontend && npm run e2e`
+- notes: 新增 `/cashier` 收费员端专页，浏览器验收串联 `chargeBillId`、`paymentRecordId`、`invoiceId`、`refundId`、拒绝/人工关闭退款状态、`settlementId`、`CONFIRMED` 和 `CSV` 导出状态。
 
 ## GAP-07 管理端页面收敛
 

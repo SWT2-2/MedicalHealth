@@ -402,3 +402,67 @@ export interface PharmacyReturn {
   requestedAt?: string
   completedAt?: string
 }
+
+export interface ChargeBill {
+  id: string | number
+  billNo?: string
+  businessType?: string
+  businessId?: string | number
+  patientId?: string | number
+  totalAmount?: number
+  paidAmount?: number
+  status?: string
+  paidAt?: string
+}
+
+export interface PaymentRecord {
+  paymentRecordId?: string | number
+  paymentNo?: string
+  chargeBillId?: string | number
+  amount?: number
+  status?: string
+  paidAt?: string
+}
+
+export interface RefundRecord {
+  id: string | number
+  refundNo?: string
+  chargeBillId?: string | number
+  paymentRecordId?: string | number
+  businessType?: string
+  businessId?: string | number
+  patientId?: string | number
+  amount?: number
+  status?: string
+  reason?: string
+  rejectReason?: string
+  manualCloseReason?: string
+  allowArchive?: boolean
+}
+
+export interface InvoiceRecord {
+  id: string | number
+  invoiceNo?: string
+  chargeBillId?: string | number
+  status?: string
+  issuedAt?: string
+  printedCount?: number
+  lastPrintedAt?: string
+  invoiceAmount?: number
+}
+
+export interface SettlementRecord {
+  id: string | number
+  settlementDate?: string
+  totalPaidAmount?: number
+  totalRefundedAmount?: number
+  totalInvoiceAmount?: number
+  adjustmentAmount?: number
+  paymentCount?: number
+  refundCount?: number
+  invoiceCount?: number
+  status?: string
+  adjustmentReason?: string
+  exportFormat?: string
+  exportCount?: number
+}
