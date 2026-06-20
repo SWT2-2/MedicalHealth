@@ -66,7 +66,7 @@ public class RegistrationApplicationService {
     @Transactional
     public RegistrationResponse create(CurrentUserInfo currentUser, CreateRegistrationRequest request,
             String idempotencyKey) {
-        Long patientId = requirePatientId(currentUser);
+        Long patientId = resolveRegistrationPatientId(currentUser, request.patientId());
         return idempotencyService.execute(idempotencyKey, "REGISTRATION_CREATE", "patient:" + patientId,
                 request, RegistrationResponse.class, () -> createRegistration(currentUser, request, patientId,
                         idempotencyKey));
@@ -129,7 +129,7 @@ public class RegistrationApplicationService {
     @Transactional
     public RegistrationResponse cancel(CurrentUserInfo currentUser, Long registrationId, CancelRegistrationRequest request,
             String idempotencyKey) {
-        Long patientId = requirePatientId(currentUser);
+        Long patientId = resolveCancelPatientId(currentUser, registrationId);
         return idempotencyService.execute(idempotencyKey, "REGISTRATION_CANCEL", "registration:" + registrationId
                 + ":patient:" + patientId, request, RegistrationResponse.class,
                 () -> cancelRegistration(patientId, registrationId, request));
@@ -434,6 +434,34 @@ public class RegistrationApplicationService {
             throw new BusinessException(ErrorCode.AUTH_REQUIRED);
         }
         return currentUser.getPatientId();
+    }
+
+    private Long resolveRegistrationPatientId(CurrentUserInfo currentUser, Long requestedPatientId) {
+        if (requestedPatientId != null) {
+            requireCashierOrAdmin(currentUser);
+            return requestedPatientId;
+        }
+        return requirePatientId(currentUser);
+    }
+
+    private Long resolveCancelPatientId(CurrentUserInfo currentUser, Long registrationId) {
+        if (isCashierOrAdmin(currentUser)) {
+            return registrationRepository.findById(registrationId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND))
+                    .getPatientId();
+        }
+        return requirePatientId(currentUser);
+    }
+
+    private void requireCashierOrAdmin(CurrentUserInfo currentUser) {
+        if (!isCashierOrAdmin(currentUser)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+    }
+
+    private boolean isCashierOrAdmin(CurrentUserInfo currentUser) {
+        return currentUser != null
+                && ("CASHIER".equals(currentUser.getActiveRole()) || "ADMIN".equals(currentUser.getActiveRole()));
     }
 
     private String idempotencyPrincipal(CurrentUserInfo currentUser) {

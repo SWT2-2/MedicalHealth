@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 public record CreateRegistrationRequest(
+        Long patientId,
         Long preConsultationSessionId,
         @NotNull Long scheduleId,
         Long departmentId,

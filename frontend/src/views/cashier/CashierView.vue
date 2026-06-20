@@ -12,6 +12,7 @@ const router = useRouter()
 
 const flowSteps = computed(() => [
   { label: '收费单', value: cashier.chargeBillId ? `chargeBillId ${cashier.chargeBillId}` : '待加载', icon: Tickets },
+  { label: '线下挂号', value: cashier.offlineRegistrationId ? `registrationId ${cashier.offlineRegistrationId}` : '待办理', icon: Tickets },
   { label: '收款', value: cashier.paymentRecordId ? `paymentRecordId ${cashier.paymentRecordId}` : cashier.billStatus, icon: CreditCard },
   { label: '退款', value: cashier.refundId ? `refundId ${cashier.refundId}` : '待处理', icon: Warning },
   { label: '发票', value: cashier.invoiceId ? `invoiceId ${cashier.invoiceId}` : '待开票', icon: Document },
@@ -105,6 +106,48 @@ async function logout() {
       </div>
 
       <aside class="role-column">
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Offline Registration</span>
+              <h2>线下挂号和退号</h2>
+            </div>
+            <el-button
+              data-testid="cashier-offline-registration-flow"
+              type="primary"
+              :loading="cashier.loading"
+              @click="cashier.runOfflineRegistrationFlow()"
+            >
+              办理挂号
+            </el-button>
+          </div>
+          <el-form label-position="top" class="review-form">
+            <el-form-item label="患者 ID">
+              <el-input v-model="cashier.offlineRegistrationForm.patientId" />
+            </el-form-item>
+            <el-form-item label="医生档案 ID">
+              <el-input v-model="cashier.offlineRegistrationForm.doctorProfileId" />
+            </el-form-item>
+            <el-form-item label="退号原因">
+              <el-input v-model="cashier.offlineRegistrationForm.cancelReason" />
+            </el-form-item>
+          </el-form>
+          <dl class="id-list">
+            <div><dt>registrationId</dt><dd data-testid="cashier-offline-registration-id">{{ cashier.offlineRegistrationId || '-' }}</dd></div>
+            <div><dt>chargeBillId</dt><dd>{{ cashier.offlineRegistration?.chargeBillId || '-' }}</dd></div>
+            <div><dt>registrationStatus</dt><dd>{{ cashier.offlineRegistration?.status || '-' }}</dd></div>
+            <div><dt>cancelledStatus</dt><dd data-testid="cashier-offline-cancel-status">{{ cashier.cancelledRegistration?.status || '-' }}</dd></div>
+          </dl>
+          <el-button
+            data-testid="cashier-offline-cancel"
+            :disabled="!cashier.offlineRegistrationId"
+            :loading="cashier.loading"
+            @click="cashier.cancelOfflineRegistration()"
+          >
+            退号
+          </el-button>
+        </section>
+
         <section class="workflow-panel compact-panel">
           <div class="panel-head">
             <div>

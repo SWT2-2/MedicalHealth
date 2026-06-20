@@ -114,6 +114,43 @@ class RegistrationApplicationServiceTest {
     }
 
     @Test
+    void cashierCanCreateOfflineRegistrationForRequestedPatient() {
+        when(catalogServiceClient.reserveSchedule(eq(2L), any(), notNull()))
+                .thenReturn(new ReserveCatalogScheduleResult(true, null, catalogSchedule()));
+        when(registrationRepository.save(any(Registration.class))).thenAnswer(invocation -> {
+            Registration registration = invocation.getArgument(0);
+            ReflectionTestUtils.setField(registration, "id", 10L);
+            return registration;
+        });
+        when(billingServiceClient.createRegistrationBill(any(), any()))
+                .thenReturn(new CreateChargeBillResult(99L, "UNPAID", true));
+
+        var request = new CreateRegistrationRequest(700001L, null, 2L, null, null, null, null,
+                null, "主任医师", null, null, null);
+
+        var response = service.create(cashierUser(), request, "idem-cashier-create-1");
+
+        assertThat(response.patientId()).isEqualTo(700001L);
+        ArgumentCaptor<Registration> registrationCaptor = ArgumentCaptor.forClass(Registration.class);
+        verify(registrationRepository).save(registrationCaptor.capture());
+        assertThat(registrationCaptor.getValue().getPatientId()).isEqualTo(700001L);
+        assertThat(registrationCaptor.getValue().getChargeBillId()).isEqualTo(99L);
+    }
+
+    @Test
+    void cashierCanCancelOfflineRegistrationForAnyPatient() {
+        Registration registration = paidTargetRegistration();
+        registration.setPaymentStatus(RegistrationPaymentStatus.UNPAID);
+        registration.setChargeBillId(null);
+        when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
+
+        var response = service.cancel(cashierUser(), 10L, null, "idem-cashier-cancel-1");
+
+        assertThat(response.status()).isEqualTo(RegistrationStatus.CANCELLED);
+        assertThat(response.paymentStatus()).isEqualTo(RegistrationPaymentStatus.CANCELLED);
+    }
+
+    @Test
     void applyPaymentSucceededCreatesWaitingQueueTicket() {
         Registration registration = paidTargetRegistration();
         when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
@@ -248,8 +285,13 @@ class RegistrationApplicationServiceTest {
                 1L, null, "default", 1, 1);
     }
 
+    private CurrentUserInfo cashierUser() {
+        return new CurrentUserInfo(5L, "CASHIER", Set.of("CASHIER"), null, 501L,
+                null, null, "default", 1, 1);
+    }
+
     private CreateRegistrationRequest createRequest() {
-        return new CreateRegistrationRequest(5L, 2L, 1L, "全科门诊", 3L, 4L,
+        return new CreateRegistrationRequest(null, 5L, 2L, 1L, "全科门诊", 3L, 4L,
                 "王医生", "主任医师", LocalDate.now(), "上午", BigDecimal.valueOf(20));
     }
 

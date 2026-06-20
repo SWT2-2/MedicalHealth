@@ -111,7 +111,7 @@ class RegistrationCreateCatalogFactsIntegrationTest {
     }
 
     private CreateRegistrationRequest forgedRequest() {
-        return new CreateRegistrationRequest(1001L, 2001L, 99L, "伪造科室", 88L, 77L,
+        return new CreateRegistrationRequest(null, 1001L, 2001L, 99L, "伪造科室", 88L, 77L,
                 "伪造医生", "主任医师", LocalDate.now(), "伪造时段", BigDecimal.ZERO);
     }
 

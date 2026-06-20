@@ -1,11 +1,14 @@
 import { defineStore } from 'pinia'
 import { billingJourneyApi } from '@/api/modules'
-import type { ChargeBill, InvoiceRecord, PaymentRecord, RefundRecord, SettlementRecord } from '@/api/types'
+import type { ChargeBill, InvoiceRecord, PaymentRecord, RefundRecord, RegistrationRecord, ScheduleSnapshot, SettlementRecord } from '@/api/types'
 
 interface CashierState {
   loading: boolean
   bills: ChargeBill[]
   selectedBill?: ChargeBill
+  schedules: ScheduleSnapshot[]
+  offlineRegistration?: RegistrationRecord
+  cancelledRegistration?: RegistrationRecord
   payment?: PaymentRecord
   refunds: RefundRecord[]
   approvedRefund?: RefundRecord
@@ -15,6 +18,11 @@ interface CashierState {
   invoices: InvoiceRecord[]
   settlement?: SettlementRecord
   settlementDetail?: SettlementRecord
+  offlineRegistrationForm: {
+    patientId: string
+    doctorProfileId: string
+    cancelReason: string
+  }
   lastAction?: string
 }
 
@@ -22,13 +30,21 @@ export const useCashierStore = defineStore('cashier', {
   state: (): CashierState => ({
     loading: false,
     bills: [],
+    schedules: [],
     refunds: [],
     invoices: [],
+    offlineRegistrationForm: {
+      patientId: '700001',
+      doctorProfileId: '1',
+      cancelReason: '收费员线下退号',
+    },
   }),
   getters: {
     chargeBillId: (state) => state.selectedBill?.id,
     billStatus: (state) => state.selectedBill?.status ?? '-',
     paymentRecordId: (state) => state.payment?.paymentRecordId,
+    offlineRegistrationId: (state) => state.offlineRegistration?.id,
+    cancelledRegistrationId: (state) => state.cancelledRegistration?.id,
     refundId: (state) => state.approvedRefund?.id,
     invoiceId: (state) => state.invoice?.id,
     settlementId: (state) => state.settlement?.id,
@@ -43,6 +59,48 @@ export const useCashierStore = defineStore('cashier', {
           this.selectedBill = await billingJourneyApi.getBill(this.selectedBill.id)
         }
         this.lastAction = 'load'
+      } finally {
+        this.loading = false
+      }
+    },
+    async runOfflineRegistrationFlow() {
+      this.loading = true
+      try {
+        this.schedules = await billingJourneyApi.listAvailableSchedules(this.offlineRegistrationForm.doctorProfileId)
+        const schedule = this.schedules[0]
+        if (!schedule) throw new Error('missing available schedule')
+        this.offlineRegistration = await billingJourneyApi.createOfflineRegistration({
+          patientId: Number(this.offlineRegistrationForm.patientId),
+          scheduleId: schedule.scheduleId,
+          departmentId: schedule.departmentId,
+          departmentName: schedule.departmentName,
+          doctorProfileId: schedule.doctorProfileId,
+          doctorStaffId: schedule.staffId,
+          doctorName: schedule.doctorName,
+          doctorTitle: '主任医师',
+          appointmentDate: schedule.scheduleDate ?? schedule.appointmentDate,
+          timeSlot: schedule.timeSlot,
+          registrationFee: schedule.registrationFee ?? 0,
+        })
+        this.selectedBill = this.offlineRegistration.chargeBillId
+          ? await billingJourneyApi.getBill(this.offlineRegistration.chargeBillId)
+          : this.selectedBill
+        this.lastAction = 'offline-registration'
+      } finally {
+        this.loading = false
+      }
+    },
+    async cancelOfflineRegistration() {
+      const registrationId = this.offlineRegistration?.id
+      if (!registrationId) throw new Error('missing offline registration')
+      this.loading = true
+      try {
+        this.cancelledRegistration = await billingJourneyApi.cancelOfflineRegistration(
+          registrationId,
+          this.offlineRegistrationForm.cancelReason,
+        )
+        this.offlineRegistration = this.cancelledRegistration
+        this.lastAction = 'offline-registration-cancel'
       } finally {
         this.loading = false
       }

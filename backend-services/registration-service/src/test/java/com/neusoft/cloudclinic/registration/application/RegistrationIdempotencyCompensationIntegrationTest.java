@@ -91,7 +91,7 @@ class RegistrationIdempotencyCompensationIntegrationTest {
     void createRegistrationSameKeyDifferentRequestConflicts() {
         service.create(patientUser(), createRequest(), "reg-create-key-2");
 
-        assertThatThrownBy(() -> service.create(patientUser(), new CreateRegistrationRequest(5L, 3L, 1L,
+        assertThatThrownBy(() -> service.create(patientUser(), new CreateRegistrationRequest(null, 5L, 3L, 1L,
                 "全科门诊", 3L, 4L, "王医生", "主任医师", LocalDate.now(), "上午", BigDecimal.valueOf(20)),
                 "reg-create-key-2"))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -158,7 +158,7 @@ class RegistrationIdempotencyCompensationIntegrationTest {
     }
 
     private CreateRegistrationRequest createRequest() {
-        return new CreateRegistrationRequest(5L, 2L, 1L, "全科门诊", 3L, 4L,
+        return new CreateRegistrationRequest(null, 5L, 2L, 1L, "全科门诊", 3L, 4L,
                 "王医生", "主任医师", LocalDate.now(), "上午", BigDecimal.valueOf(20));
     }
 

@@ -1474,6 +1474,15 @@ export const billingJourneyApi = {
       () => [mockChargeBill('UNPAID')],
     ).then(normalizeList)
   },
+  listAvailableSchedules(doctorProfileId?: string | number) {
+    return patientJourneyApi.listSchedules(doctorProfileId)
+  },
+  createOfflineRegistration(payload: Record<string, unknown>) {
+    return patientJourneyApi.createRegistration(payload)
+  },
+  cancelOfflineRegistration(registrationId: string | number, reason = 'cashier offline cancel') {
+    return patientJourneyApi.cancelRegistration(registrationId, reason)
+  },
   getBill(chargeBillId: string | number) {
     return request<ChargeBill>(
       { url: `/api/billing/charge-bills/${chargeBillId}`, method: 'get' },
