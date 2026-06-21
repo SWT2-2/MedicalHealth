@@ -21,6 +21,10 @@ spring:
               uri: http://catalog-service:8102
               predicates:
                 - Path=/api/catalog/**,/api/doctor/**
+            - id: ai-business-streams
+              uri: http://ai-service:8112
+              predicates:
+                - Path=/api/triage/consult/stream,/api/outpatient/ai-suggestions/stream,/api/prescription/check/stream,/api/medical-record/generate/stream,/api/medical-tech/ai-preliminary-reports/stream
             - id: patient-service
               uri: http://patient-service:8103
               predicates:

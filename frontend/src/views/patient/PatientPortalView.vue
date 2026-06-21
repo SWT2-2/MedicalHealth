@@ -29,7 +29,11 @@ const flowSteps = computed(() => [
   { label: '处方病历', value: clinical.medicalRecordId ? `recordId ${clinical.medicalRecordId}` : '待医生完成', icon: Document },
 ])
 
-const selectedDoctor = computed(() => clinical.selectedRecommendedDoctor ?? clinical.triage?.recommendedDoctors?.[0])
+const selectedManualDoctor = computed(() => clinical.manualDoctors.find((doctor) => {
+  const doctorProfileId = doctor.doctorProfileId ?? doctor.doctorId
+  return String(doctorProfileId) === String(clinical.manualDoctorProfileId)
+}))
+const selectedDoctor = computed(() => clinical.selectedRecommendedDoctor ?? clinical.triage?.recommendedDoctors?.[0] ?? selectedManualDoctor.value)
 const latestRegistration = computed(() => clinical.registration ?? clinical.registrations[0])
 
 async function logout() {
@@ -124,6 +128,15 @@ async function logout() {
             </el-form-item>
           </el-form>
 
+          <el-alert
+            v-if="clinical.intakeError"
+            class="mb-12"
+            type="warning"
+            :closable="false"
+            title="AI 分诊暂不可用，可继续手动选择科室或医生"
+            :description="clinical.intakeError"
+          />
+
           <el-descriptions :column="2" border>
             <el-descriptions-item label="patientId"><span data-testid="patient-id">{{ clinical.patientId || '-' }}</span></el-descriptions-item>
             <el-descriptions-item label="姓名">{{ clinical.patientName }}</el-descriptions-item>
@@ -160,6 +173,44 @@ async function logout() {
               </template>
             </el-table-column>
           </el-table>
+
+          <div class="panel-subhead">
+            <strong>手动选择科室或医生</strong>
+            <el-button size="small" :loading="clinical.loading" @click="clinical.loadManualDoctors()">
+              查询医生
+            </el-button>
+          </div>
+          <el-row :gutter="12">
+            <el-col :span="12">
+              <el-input v-model="clinical.manualDepartmentId" placeholder="departmentId" data-testid="patient-manual-department" />
+            </el-col>
+            <el-col :span="12">
+              <el-button class="wide-action" @click="clinical.loadManualSchedules()">查询排班</el-button>
+            </el-col>
+          </el-row>
+          <el-table
+            :data="clinical.manualDoctors"
+            empty-text="AI 失败或需要人工选择时查询医生"
+            class="mt-8"
+          >
+            <el-table-column prop="doctorName" label="医生" min-width="110" />
+            <el-table-column prop="departmentName" label="科室" min-width="110" />
+            <el-table-column prop="title" label="职称" width="96" />
+            <el-table-column prop="specialty" label="专长" min-width="130" show-overflow-tooltip />
+            <el-table-column prop="registrationFee" label="挂号费" width="88" />
+            <el-table-column label="操作" width="104">
+              <template #default="{ row }">
+                <el-button
+                  size="small"
+                  :type="String(clinical.manualDoctorProfileId) === String(row.doctorProfileId || row.doctorId) ? 'primary' : 'default'"
+                  :disabled="row.canRegister === false"
+                  @click="clinical.selectManualDoctor(row)"
+                >
+                  {{ String(clinical.manualDoctorProfileId) === String(row.doctorProfileId || row.doctorId) ? '已选择' : '选择' }}
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
         </section>
 
         <AiStreamPanel
@@ -179,11 +230,11 @@ async function logout() {
             <el-button
               data-testid="patient-register-pay"
               type="success"
-              :disabled="!clinical.preConsultationSessionId"
+              :disabled="!clinical.preConsultationSessionId && !clinical.manualDoctorProfileId"
               :loading="clinical.loading"
               @click="clinical.runRegistrationPayment()"
             >
-              按推荐医生挂号
+              {{ selectedManualDoctor ? '按手动医生挂号' : '按推荐医生挂号' }}
             </el-button>
           </div>
 

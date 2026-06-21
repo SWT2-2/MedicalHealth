@@ -30,6 +30,13 @@ class RouteConfigurationTest {
                 new ExpectedRoute("http://auth-service:8101", List.of("/api/auth/**")));
         EXPECTED_REST_ROUTES.put("catalog-service",
                 new ExpectedRoute("http://catalog-service:8102", List.of("/api/catalog/**", "/api/doctor/**")));
+        EXPECTED_REST_ROUTES.put("ai-business-streams",
+                new ExpectedRoute("http://ai-service:8112", List.of(
+                        "/api/triage/consult/stream",
+                        "/api/outpatient/ai-suggestions/stream",
+                        "/api/prescription/check/stream",
+                        "/api/medical-record/generate/stream",
+                        "/api/medical-tech/ai-preliminary-reports/stream")));
         EXPECTED_REST_ROUTES.put("patient-service",
                 new ExpectedRoute("http://patient-service:8103", List.of("/api/patient/**", "/api/triage/**")));
         EXPECTED_REST_ROUTES.put("registration-service",

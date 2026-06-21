@@ -278,16 +278,44 @@ async function logout() {
                 placeholder="录入 Prompt 模板内容"
               />
             </el-form-item>
+            <el-form-item label="编辑说明">
+              <el-input v-model="admin.promptForm.editNote" placeholder="录入本次编辑说明" />
+            </el-form-item>
+            <el-form-item label="回滚原因">
+              <el-input v-model="admin.promptForm.rollbackReason" placeholder="录入回滚原因" />
+            </el-form-item>
           </el-form>
           <el-table :data="admin.promptTemplates" empty-text="暂无 Prompt 模板">
             <el-table-column prop="id" label="id" width="82" />
             <el-table-column prop="title" label="模板" min-width="140" />
             <el-table-column prop="status" label="状态" width="116" />
-            <el-table-column label="操作" width="92">
+            <el-table-column label="操作" width="176">
               <template #default="{ row }">
+                <el-button size="small" @click="admin.selectPromptTemplate(row)">版本</el-button>
                 <el-button size="small" @click="admin.disablePromptTemplate(row.id)">停用</el-button>
               </template>
             </el-table-column>
+          </el-table>
+          <div class="panel-subhead">
+            <strong>版本编辑与回滚</strong>
+            <div class="inline-actions">
+              <el-button size="small" :disabled="!admin.promptTemplateId" @click="admin.patchPromptTemplate()">保存新版本</el-button>
+              <el-button size="small" type="warning" :disabled="!admin.promptTemplateId" @click="admin.rollbackPromptTemplate()">回滚</el-button>
+            </div>
+          </div>
+          <el-select v-model="admin.selectedPromptVersion" class="wide-action" placeholder="选择版本">
+            <el-option
+              v-for="version in admin.promptVersions"
+              :key="String(version.version || version.id)"
+              :label="`${version.version || version.id} / ${version.status || '-'}`"
+              :value="String(version.version || version.id)"
+            />
+          </el-select>
+          <el-table class="mt-8" :data="admin.promptVersions" empty-text="暂无版本记录">
+            <el-table-column prop="version" label="版本" width="80" />
+            <el-table-column prop="status" label="状态" width="104" />
+            <el-table-column prop="title" label="标题" min-width="130" show-overflow-tooltip />
+            <el-table-column prop="versionNote" label="说明" min-width="150" show-overflow-tooltip />
           </el-table>
         </section>
 

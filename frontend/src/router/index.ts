@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import LoginView from '@/views/LoginView.vue'
+import RegisterView from '@/views/RegisterView.vue'
 import WorkspaceView from '@/views/WorkspaceView.vue'
 import PatientPortalView from '@/views/patient/PatientPortalView.vue'
 import DoctorClinicView from '@/views/doctor/DoctorClinicView.vue'
@@ -15,6 +16,7 @@ const router = createRouter({
   routes: [
     { path: '/', redirect: '/workspace' },
     { path: '/login', component: LoginView },
+    { path: '/register', component: RegisterView },
     { path: '/workspace', component: WorkspaceView, meta: { requiresAuth: true } },
     { path: '/patient', component: PatientPortalView, meta: { requiresAuth: true, roles: ['PATIENT'] } },
     { path: '/doctor', component: DoctorClinicView, meta: { requiresAuth: true, roles: ['DOCTOR'] } },

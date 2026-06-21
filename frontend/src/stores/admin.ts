@@ -25,6 +25,8 @@ interface AdminState {
   ragResult?: Record<string, unknown>
   promptTemplates: Record<string, unknown>[]
   promptTemplate?: Record<string, unknown>
+  promptVersions: Record<string, unknown>[]
+  selectedPromptVersion: string
   scheduleSuggestion?: Record<string, unknown>
   scheduleConflict?: Record<string, unknown>
   catalogForm: {
@@ -50,6 +52,8 @@ interface AdminState {
     variables: string
     safetyRules: string
     content: string
+    editNote: string
+    rollbackReason: string
   }
   scheduleForm: {
     totalQuota: number
@@ -107,6 +111,8 @@ export const useAdminStore = defineStore('admin', {
     catalogCounts: { medicines: 0, medicalItems: 0, templates: 0 },
     knowledgeDocuments: [],
     promptTemplates: [],
+    promptVersions: [],
+    selectedPromptVersion: 'v1',
     catalogForm: {
       departmentName: '智慧呼吸门诊',
       triageKeywords: '咳嗽,发热,胸闷',
@@ -130,6 +136,8 @@ export const useAdminStore = defineStore('admin', {
       variables: 'chiefComplaint,symptomDescription,pastHistory',
       safetyRules: 'AI 只提供辅助建议,关键医疗决策必须人工确认',
       content: '请基于患者主诉、症状和病史给出推荐科室、紧急程度和人工复核提示。',
+      editNote: '管理端编辑 Prompt 模板',
+      rollbackReason: '演示版本回滚',
     },
     scheduleForm: {
       totalQuota: 8,
@@ -379,9 +387,68 @@ export const useAdminStore = defineStore('admin', {
           content: this.promptForm.content,
           versionNote: 'frontend admin prompt template',
         })
-        this.promptTemplate = await adminJourneyApi.publishPromptTemplate(this.promptTemplate.id as string | number, 'v1')
-        this.promptTemplates = [this.promptTemplate, ...this.promptTemplates]
+        const published = await adminJourneyApi.publishPromptTemplate(this.promptTemplate.id as string | number, 'v1')
+        this.promptTemplate = published
+        this.promptTemplates = [published, ...this.promptTemplates]
+        await this.loadPromptTemplateVersions(published.id as string | number)
         this.lastAction = 'prompt-template'
+      } finally {
+        this.loading = false
+      }
+    },
+    async selectPromptTemplate(template: Record<string, unknown>) {
+      this.promptTemplate = template
+      const templateId = template.id as string | number | undefined
+      if (templateId) {
+        await this.loadPromptTemplateVersions(templateId)
+      }
+    },
+    async loadPromptTemplateVersions(templateId: string | number = this.promptTemplateId!) {
+      if (!templateId) return []
+      this.promptVersions = await adminJourneyApi.listPromptTemplateVersions(templateId)
+      const firstVersion = this.promptVersions[0]
+      if (firstVersion) {
+        this.selectedPromptVersion = String(firstVersion.version ?? this.selectedPromptVersion)
+      }
+      this.lastAction = 'prompt-versions-load'
+      return this.promptVersions
+    },
+    async patchPromptTemplate() {
+      const templateId = this.promptTemplateId
+      if (!templateId) throw new Error('missing prompt template id')
+      this.loading = true
+      try {
+        const updated = await adminJourneyApi.patchPromptTemplate(templateId, {
+          baseVersion: String(this.promptTemplate?.latestVersion ?? this.promptTemplate?.activeVersion ?? this.selectedPromptVersion),
+          name: this.promptForm.name,
+          variables: this.promptForm.variables.split(',').map((item) => item.trim()).filter(Boolean),
+          outputSchema: { type: 'object', required: ['summary', 'reviewRequired'] },
+          safetyRules: this.promptForm.safetyRules.split(',').map((item) => item.trim()).filter(Boolean),
+          content: this.promptForm.content,
+          editNote: this.promptForm.editNote,
+        })
+        this.promptTemplate = updated
+        this.promptTemplates = upsertRecord(this.promptTemplates, updated)
+        await this.loadPromptTemplateVersions(templateId)
+        this.lastAction = 'prompt-patch'
+      } finally {
+        this.loading = false
+      }
+    },
+    async rollbackPromptTemplate() {
+      const templateId = this.promptTemplateId
+      if (!templateId || !this.selectedPromptVersion) throw new Error('missing prompt template version')
+      this.loading = true
+      try {
+        const updated = await adminJourneyApi.rollbackPromptTemplate(
+          templateId,
+          this.selectedPromptVersion,
+          this.promptForm.rollbackReason,
+        )
+        this.promptTemplate = updated
+        this.promptTemplates = upsertRecord(this.promptTemplates, updated)
+        await this.loadPromptTemplateVersions(templateId)
+        this.lastAction = 'prompt-rollback'
       } finally {
         this.loading = false
       }

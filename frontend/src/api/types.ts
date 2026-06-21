@@ -178,6 +178,23 @@ export interface RecommendedDoctor {
   canRegister?: boolean
 }
 
+export interface DoctorSummary {
+  doctorId?: string | number
+  doctorProfileId?: string | number
+  staffId?: string | number
+  staffNo?: string
+  doctorName: string
+  departmentId?: string | number
+  departmentName?: string
+  title?: string
+  specialty?: string
+  registrationFee?: number
+  consultationCapacity?: number
+  canRegister?: boolean
+  status?: string
+  availableSchedules?: ScheduleSnapshot[]
+}
+
 export interface TriageResult {
   sessionId?: string | number
   departmentId?: string | number

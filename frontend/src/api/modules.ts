@@ -13,6 +13,7 @@ import type {
   AiPreliminaryReport,
   FinalResult,
   ImageAiAnalysis,
+  DoctorSummary,
   MedicalOrder,
   MedicalRecordItem,
   MedicalTechTask,
@@ -352,6 +353,28 @@ export const aiApi = {
       }),
     )
   },
+  createBusinessStream(payload: AiStreamCreatePayload) {
+    const endpoints: Partial<Record<AiScenario, string>> = {
+      TRIAGE: '/api/triage/consult/stream',
+      PRE_CONSULTATION_CHAT: '/api/triage/consult/stream',
+      DIAGNOSTIC_ASSIST: '/api/outpatient/ai-suggestions/stream',
+      ORDER_SUGGESTION: '/api/outpatient/ai-suggestions/stream',
+      PRESCRIPTION_REVIEW: '/api/prescription/check/stream',
+      MEDICAL_RECORD_DRAFT: '/api/medical-record/generate/stream',
+      EXAMINATION_REPORT_ASSIST: '/api/medical-tech/ai-preliminary-reports/stream',
+      LAB_REPORT_ASSIST: '/api/medical-tech/ai-preliminary-reports/stream',
+      IMAGE_ANALYSIS: '/api/medical-tech/ai-preliminary-reports/stream',
+    }
+    return request<AiStreamSession>(
+      { url: endpoints[payload.scenario] ?? '/api/ai/stream-sessions', method: 'post', data: payload },
+      () => ({
+        streamSessionNo: `mock-${Date.now()}`,
+        status: 'OPEN',
+        sseUrl: gatewayUrl('/api/ai/stream-sessions/mock/events'),
+        streamAccessToken: 'mock-stream-token',
+      }),
+    )
+  },
   streamStatus(sessionNo: string) {
     return request<AiStreamSession>(
       { url: `/api/ai/stream-sessions/${sessionNo}`, method: 'get' },
@@ -492,6 +515,27 @@ export const patientJourneyApi = {
         ragHitSummary: '命中呼吸道感染知识片段。',
       }),
     )
+  },
+  listDoctors(departmentId?: string | number) {
+    return request<DoctorSummary[]>(
+      { url: '/api/doctor/list', method: 'get', params: { departmentId } },
+      () => [{
+        doctorId: '1',
+        doctorProfileId: '1',
+        staffId: '301',
+        doctorName: '李医生',
+        departmentId: departmentId ?? '1',
+        departmentName: '呼吸内科',
+        title: '主任医师',
+        specialty: '呼吸道感染',
+        registrationFee: 25,
+        canRegister: true,
+        availableSchedules: [firstSchedule()],
+      }],
+    ).then((items) => normalizeList(items).map((item) => ({
+      ...item,
+      doctorProfileId: item.doctorProfileId ?? item.doctorId,
+    })))
   },
   listSchedules(doctorProfileId?: string | number) {
     return request<ScheduleSnapshot[]>(
@@ -1456,16 +1500,6 @@ export const pharmacyJourneyApi = {
       () => [mockPharmacyReturn('RETURN_REQUESTED')],
     ).then(normalizeList)
   },
-  completeReturn(returnId: string | number) {
-    return request<PharmacyReturn>(
-      {
-        url: `/api/pharmacy/returns/${returnId}/complete`,
-        method: 'post',
-        data: { refundRecordId: pharmacyFallback.refundRecordId, remarks: 'frontend return completed' },
-      },
-      () => ({ ...mockPharmacyReturn('RETURNED'), id: returnId }),
-    )
-  },
 }
 
 const billingFallback = {
@@ -2103,6 +2137,49 @@ export const adminJourneyApi = {
         data: { version, publishNote: 'frontend admin publish', publishedBy: 'admin' },
       },
       () => ({ id: templateId, active: true, status: 'PUBLISHED', activeVersion: version, latestVersion: version }),
+    )
+  },
+  listPromptTemplateVersions(templateId: string | number) {
+    return request<Record<string, unknown>[]>(
+      { url: `/api/ai/prompt-templates/${templateId}/versions`, method: 'get' },
+      () => [{
+        id: `${templateId}-v1`,
+        version: 'v1',
+        title: 'Triage prompt',
+        status: 'PUBLISHED',
+        content: '请基于患者主诉、症状和病史给出推荐科室、紧急程度和人工复核提示。',
+        versionNote: 'frontend fallback version',
+      }],
+    ).then(normalizeList)
+  },
+  patchPromptTemplate(templateId: string | number, payload: Record<string, unknown>) {
+    return request<Record<string, unknown>>(
+      { url: `/api/ai/prompt-templates/${templateId}`, method: 'patch', data: payload },
+      () => ({
+        id: templateId,
+        title: payload.name,
+        status: 'DRAFT',
+        latestVersion: `v${Date.now()}`,
+        content: payload.content,
+        versionNote: payload.editNote,
+      }),
+    )
+  },
+  rollbackPromptTemplate(templateId: string | number, targetVersion: string, reason: string) {
+    return request<Record<string, unknown>>(
+      {
+        url: `/api/ai/prompt-templates/${templateId}/rollback`,
+        method: 'post',
+        data: { targetVersion, reason },
+      },
+      () => ({
+        id: templateId,
+        active: true,
+        status: 'PUBLISHED',
+        activeVersion: targetVersion,
+        latestVersion: targetVersion,
+        rollbackFrom: targetVersion,
+      }),
     )
   },
   disablePromptTemplate(templateId: string | number) {

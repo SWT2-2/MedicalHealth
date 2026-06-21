@@ -85,14 +85,11 @@ export const usePharmacyStore = defineStore('pharmacy', {
         this.returnRecord = await pharmacyJourneyApi.requestReturn(this.selectedOrder.id)
         this.returns = await pharmacyJourneyApi.listReturns(this.selectedOrder.id)
         this.returnRecord = this.returns.find((item) => String(item.id) === String(this.returnRecord?.id)) ?? this.returnRecord
-        if (this.returnRecord?.id) {
-          this.returnRecord = await pharmacyJourneyApi.completeReturn(this.returnRecord.id)
-        }
         this.selectedOrder = {
           ...this.selectedOrder,
           returnStatus: this.returnRecord?.status ?? this.selectedOrder.returnStatus,
         }
-        this.lastAction = 'return'
+        this.lastAction = 'return-requested'
       } finally {
         this.loading = false
       }

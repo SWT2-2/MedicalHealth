@@ -7,6 +7,7 @@ import type {
   AiSuggestionDraft,
   ArchiveResult,
   ChargeBill,
+  DoctorSummary,
   MedicalOrder,
   MedicalTechTask,
   MedicalRecordItem,
@@ -35,7 +36,11 @@ interface ClinicalState {
   patientRegistration?: PatientRegisterResponse
   preConsultation?: PreConsultationSession
   triage?: TriageResult
+  intakeError?: string
   selectedRecommendedDoctor?: RecommendedDoctor
+  manualDepartmentId: string
+  manualDoctorProfileId: string
+  manualDoctors: DoctorSummary[]
   schedules: ScheduleSnapshot[]
   registration?: RegistrationRecord
   registrations: RegistrationRecord[]
@@ -216,6 +221,9 @@ export const useClinicalStore = defineStore('clinical', {
     patientForm: { ...defaultPatient },
     complaintForm: { ...defaultComplaint },
     followUpMessage: '体温 37.8C，咽痛，无胸痛，想尽快确认是否需要检查。',
+    manualDepartmentId: '1',
+    manualDoctorProfileId: '',
+    manualDoctors: [],
     schedules: [],
     registrations: [],
     queue: [],
@@ -257,11 +265,37 @@ export const useClinicalStore = defineStore('clinical', {
   actions: {
     selectRecommendedDoctor(doctor: RecommendedDoctor) {
       this.selectedRecommendedDoctor = doctor
+      this.manualDoctorProfileId = ''
       this.lastAction = 'recommended-doctor-selected'
+    },
+    selectManualDoctor(doctor: DoctorSummary) {
+      const doctorProfileId = doctor.doctorProfileId ?? doctor.doctorId
+      this.manualDoctorProfileId = doctorProfileId === undefined ? '' : String(doctorProfileId)
+      this.selectedRecommendedDoctor = undefined
+      this.lastAction = 'manual-doctor-selected'
+    },
+    async loadManualDoctors(departmentId: string | number = this.manualDepartmentId || this.triage?.departmentId || '1') {
+      this.manualDepartmentId = String(departmentId)
+      this.manualDoctors = await patientJourneyApi.listDoctors(departmentId)
+      const firstAvailable = this.manualDoctors.find((doctor) => doctor.canRegister !== false) ?? this.manualDoctors[0]
+      if (firstAvailable) {
+        this.manualDoctorProfileId = String(firstAvailable.doctorProfileId ?? firstAvailable.doctorId ?? '')
+      }
+      this.lastAction = 'manual-doctors-loaded'
+      return this.manualDoctors
+    },
+    async loadManualSchedules() {
+      if (!this.manualDoctorProfileId) {
+        await this.loadManualDoctors()
+      }
+      this.schedules = await patientJourneyApi.listSchedules(this.manualDoctorProfileId || undefined)
+      this.lastAction = 'manual-schedules-loaded'
+      return this.schedules
     },
     async runPatientIntake() {
       this.loading = true
       try {
+        this.intakeError = undefined
         this.patientRegistration = await patientJourneyApi.register({
           ...this.patientForm,
           idDocumentNo: `ID${Date.now()}`,
@@ -296,6 +330,10 @@ export const useClinicalStore = defineStore('clinical', {
         this.medicalRecordContent.presentIllness = this.complaintForm.symptomDescription
         this.medicalRecordContent.pastHistory = this.complaintForm.medicalHistory
         this.lastAction = 'patient-intake'
+      } catch (err) {
+        this.intakeError = err instanceof Error ? err.message : 'AI 分诊暂不可用，请手动选择科室或医生。'
+        await this.loadManualDoctors(this.triage?.departmentId ?? this.manualDepartmentId)
+        this.lastAction = 'patient-intake-manual-fallback'
       } finally {
         this.loading = false
       }
@@ -306,21 +344,26 @@ export const useClinicalStore = defineStore('clinical', {
         const recommendedDoctor = this.selectedRecommendedDoctor
           ?? this.triage?.recommendedDoctors?.find((doctor) => doctor.canRegister !== false)
           ?? this.triage?.recommendedDoctors?.[0]
+        const manualDoctor = this.manualDoctors.find((doctor) => String(doctor.doctorProfileId ?? doctor.doctorId) === String(this.manualDoctorProfileId))
         const doctorProfileId = recommendedDoctor?.doctorProfileId
+          ?? manualDoctor?.doctorProfileId
+          ?? manualDoctor?.doctorId
+          ?? this.manualDoctorProfileId
         this.schedules = await patientJourneyApi.listSchedules(doctorProfileId)
         const schedule = this.schedules[0]
+        if (!schedule) throw new Error('missing available schedule')
         this.registration = await patientJourneyApi.createRegistration({
           preConsultationSessionId: this.preConsultationSessionId,
           scheduleId: schedule.scheduleId,
-          departmentId: schedule.departmentId ?? this.triage?.departmentId,
-          departmentName: schedule.departmentName ?? this.triage?.departmentName,
-          doctorProfileId: schedule.doctorProfileId ?? recommendedDoctor?.doctorProfileId,
-          doctorStaffId: schedule.staffId ?? recommendedDoctor?.staffId,
-          doctorName: schedule.doctorName ?? recommendedDoctor?.doctorName,
-          doctorTitle: recommendedDoctor?.title ?? '主任医师',
+          departmentId: schedule.departmentId ?? this.triage?.departmentId ?? manualDoctor?.departmentId,
+          departmentName: schedule.departmentName ?? this.triage?.departmentName ?? manualDoctor?.departmentName,
+          doctorProfileId: schedule.doctorProfileId ?? recommendedDoctor?.doctorProfileId ?? manualDoctor?.doctorProfileId ?? manualDoctor?.doctorId,
+          doctorStaffId: schedule.staffId ?? recommendedDoctor?.staffId ?? manualDoctor?.staffId,
+          doctorName: schedule.doctorName ?? recommendedDoctor?.doctorName ?? manualDoctor?.doctorName,
+          doctorTitle: recommendedDoctor?.title ?? manualDoctor?.title ?? '主任医师',
           appointmentDate: schedule.scheduleDate ?? schedule.appointmentDate,
           timeSlot: schedule.timeSlot,
-          registrationFee: schedule.registrationFee ?? recommendedDoctor?.registrationFee ?? 0,
+          registrationFee: schedule.registrationFee ?? recommendedDoctor?.registrationFee ?? manualDoctor?.registrationFee ?? 0,
         })
         if (this.registration.chargeBillId) {
           await patientJourneyApi.payChargeBill(this.registration.chargeBillId)
@@ -695,7 +738,7 @@ export const useClinicalStore = defineStore('clinical', {
         content: '',
       }
       try {
-        const session = await aiApi.createStream({
+        const session = await aiApi.createBusinessStream({
           scenario: payload.scenario,
           businessType: payload.businessType,
           businessId: payload.businessId,

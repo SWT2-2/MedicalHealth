@@ -97,6 +97,32 @@ textarea {
   box-shadow: var(--shadow);
 }
 
+.register-panel {
+  width: min(620px, 100%);
+  padding: 30px;
+  border: 1px solid rgba(219, 226, 234, 0.9);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.form-actions,
+.inline-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mb-12 {
+  margin-bottom: 12px;
+}
+
+.wide-action {
+  width: 100%;
+}
+
 .login-visual {
   position: relative;
   display: flex;

@@ -128,7 +128,7 @@ async function logout() {
           <div class="panel-head">
             <div>
               <span class="section-kicker">Return</span>
-              <h2>退药申请和完成</h2>
+              <h2>退药申请</h2>
             </div>
             <el-button
               data-testid="pharmacy-return-flow"
@@ -137,7 +137,7 @@ async function logout() {
               :loading="pharmacy.loading"
               @click="pharmacy.runReturnFlow()"
             >
-              申请并完成退药
+              申请退药
             </el-button>
           </div>
           <dl class="id-list">
@@ -211,7 +211,7 @@ async function logout() {
             <strong>{{ pharmacy.selectedOrder?.prescriptionNo || '等待支付处方' }}</strong>
             <span>
               <el-icon><Warning /></el-icon>
-              已支付处方进入药房发药队列，退药申请会关联 refundRecordId。
+              已支付处方进入药房发药队列，退药申请关联 refundRecordId 后由退款终态驱动完成。
             </span>
           </div>
         </section>

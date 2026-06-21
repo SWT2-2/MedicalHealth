@@ -13,6 +13,7 @@ import com.neusoft.cloudclinic.pharmacy.dto.PharmacyInventoryResponse;
 import com.neusoft.cloudclinic.pharmacy.dto.PharmacyReturnResponse;
 import com.neusoft.cloudclinic.pharmacy.dto.PrepareDispenseRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.RequestPharmacyReturnRequest;
+import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -100,6 +101,7 @@ public class PharmacyController {
         return Result.success(pharmacyApplicationService.listReturns(currentUser, orderId));
     }
 
+    @Hidden
     @PostMapping("/returns/{returnId}/complete")
     public Result<PharmacyReturnResponse> completeReturn(@PathVariable Long returnId,
             @CurrentUser CurrentUserInfo currentUser,

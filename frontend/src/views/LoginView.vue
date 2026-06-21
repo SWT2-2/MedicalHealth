@@ -98,6 +98,7 @@ async function submit() {
             <el-input v-model="password" :prefix-icon="Lock" type="password" autocomplete="current-password" show-password />
           </el-form-item>
           <el-button :icon="ArrowRight" type="primary" native-type="submit" :loading="loading">进入工作台</el-button>
+          <el-button text type="primary" @click="router.push('/register')">患者首次使用，先注册</el-button>
         </el-form>
       </section>
     </section>
