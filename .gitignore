@@ -1,7 +1,16 @@
 opencode.json
 opencode2.json
+
 .codex/*
 .opencode/*
+.cache/
+.vscode/
+instructions/
+diags/
+prompt.md
+redeliberations/
+problem-diagnosis
+implements
 
 # Build outputs
 target/
