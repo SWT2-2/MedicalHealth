@@ -143,6 +143,34 @@ export interface NotificationPullResponse {
   notifications: NotificationItem[]
 }
 
+export type QualityFeedbackCategory = 'PRAISE' | 'SUGGESTION' | 'COMPLAINT'
+export type QualityFeedbackStatus = 'SUBMITTED' | 'HANDLED'
+
+export interface QualityFeedback {
+  id: string
+  feedbackNo: string
+  patientId?: string | number
+  patientName?: string
+  registrationId?: string | number
+  visitCaseId?: string | number
+  medicalRecordId?: string | number
+  departmentName?: string
+  doctorName?: string
+  rating: number
+  serviceRating: number
+  diagnosisRating: number
+  medicationRating: number
+  waitingRating: number
+  category: QualityFeedbackCategory
+  content: string
+  contactAllowed: boolean
+  status: QualityFeedbackStatus
+  submittedAt: string
+  handledAt?: string
+  handler?: string
+  response?: string
+}
+
 export interface PatientRegisterResponse {
   patientId: string | number
   patientNo?: string

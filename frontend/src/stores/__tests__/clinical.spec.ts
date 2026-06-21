@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useClinicalStore } from '../clinical'
-import { aiApi, authApi, catalogJourneyApi, doctorJourneyApi, patientJourneyApi } from '@/api/modules'
+import { aiApi, authApi, catalogJourneyApi, doctorJourneyApi, patientJourneyApi, qualityFeedbackApi } from '@/api/modules'
 
 vi.mock('@/api/modules', () => ({
   aiApi: {
@@ -92,6 +92,17 @@ vi.mock('@/api/modules', () => ({
     })),
     listTreatmentRecords: vi.fn(async () => []),
     listDispenseOrders: vi.fn(async () => []),
+  },
+  qualityFeedbackApi: {
+    submit: vi.fn(async (payload) => ({
+      id: 'qf1',
+      feedbackNo: 'QF1',
+      status: 'SUBMITTED',
+      submittedAt: '2026-06-21T16:00:00.000Z',
+      ...payload,
+    })),
+    list: vi.fn(async () => []),
+    handle: vi.fn(),
   },
   doctorJourneyApi: {
     saveInitial: vi.fn(async () => ({})),
@@ -209,6 +220,41 @@ describe('clinical store AI stream integration', () => {
     expect(store.registrations).toHaveLength(1)
     expect(store.patientChargeBills).toHaveLength(1)
     expect(store.registration?.id).toBe('reg1')
+    expect(qualityFeedbackApi.list).toHaveBeenCalled()
+  })
+
+  it('submits diagnosis quality feedback with visit context', async () => {
+    const store = useClinicalStore()
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+    store.registration = {
+      id: 'reg1',
+      patientId: 'p1',
+      departmentName: '呼吸内科',
+      doctorName: '李医生',
+    }
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.medicalRecord = { recordId: 'mr1' }
+    store.qualityFeedbackForm.rating = 4
+    store.qualityFeedbackForm.category = 'COMPLAINT'
+    store.qualityFeedbackForm.content = '候诊提醒不够及时，希望优化。'
+
+    await store.submitQualityFeedback()
+
+    expect(qualityFeedbackApi.submit).toHaveBeenCalledWith(expect.objectContaining({
+      patientId: 'p1',
+      patientName: '陈晓',
+      registrationId: 'reg1',
+      visitCaseId: 'v1',
+      medicalRecordId: 'mr1',
+      departmentName: '呼吸内科',
+      doctorName: '李医生',
+      rating: 4,
+      category: 'COMPLAINT',
+      content: '候诊提醒不够及时，希望优化。',
+    }))
+    expect(store.latestQualityFeedback?.feedbackNo).toBe('QF1')
+    expect(store.qualityFeedbacks).toHaveLength(1)
+    expect(store.lastAction).toBe('quality-feedback-submitted')
   })
 
   it('loads patient medical record detail for electronic record viewing', async () => {

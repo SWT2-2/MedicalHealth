@@ -1,5 +1,5 @@
 import { gatewayUrl, request } from './client';
-import type { AuthMeResponse, AiScenario, AiStreamCreatePayload, AiStreamSession, LoginResponse, NotificationItem, AiReviewResult, AiSuggestionDraft, ArchiveResult, AiPreliminaryReport, FinalResult, ImageAiAnalysis, DoctorSummary, MedicalOrder, MedicalRecordItem, MedicalTechTask, DispenseOrder, ChargeBill, InvoiceRecord, PatientRegisterResponse, PaymentRecord, PermissionResponse, PatientLoginResponse, PatientInfoResponse, PreConsultationSession, Prescription, PrescriptionTemplateDetail, PrescriptionTemplateSummary, PharmacyReturn, RefundRecord, QueueTicket, RegistrationRecord, RoleCode, ScheduleSnapshot, SettlementRecord, TreatmentExecutionRecord, TreatmentManualReview, TreatmentTask, TriageResult, VisitCase, VisitOverview, WorkItem, } from './types';
+import type { AuthMeResponse, AiScenario, AiStreamCreatePayload, AiStreamSession, LoginResponse, NotificationItem, AiReviewResult, AiSuggestionDraft, ArchiveResult, AiPreliminaryReport, FinalResult, ImageAiAnalysis, DoctorSummary, MedicalOrder, MedicalRecordItem, MedicalTechTask, DispenseOrder, ChargeBill, InvoiceRecord, PatientRegisterResponse, PaymentRecord, PermissionResponse, PatientLoginResponse, PatientInfoResponse, PreConsultationSession, Prescription, PrescriptionTemplateDetail, PrescriptionTemplateSummary, PharmacyReturn, QualityFeedback, QualityFeedbackCategory, RefundRecord, QueueTicket, RegistrationRecord, RoleCode, ScheduleSnapshot, SettlementRecord, TreatmentExecutionRecord, TreatmentManualReview, TreatmentTask, TriageResult, VisitCase, VisitOverview, WorkItem, } from './types';
 interface NotificationResponse {
     notificationId: number | string;
     cursor: number | string;
@@ -232,6 +232,41 @@ function normalizeList<T>(value: T[] | {
         return value;
     return value.records ?? value.content ?? value.list ?? [];
 }
+type QualityFeedbackPayload = Omit<QualityFeedback, 'id' | 'feedbackNo' | 'status' | 'submittedAt' | 'category'> & {
+    category?: QualityFeedbackCategory;
+};
+const qualityFeedbackRecords: QualityFeedback[] = [];
+function cloneQualityFeedback(record: QualityFeedback): QualityFeedback {
+    return { ...record };
+}
+export const qualityFeedbackApi = {
+    submit(payload: QualityFeedbackPayload) {
+        const now = new Date().toISOString();
+        const record: QualityFeedback = {
+            id: `qf-${Date.now()}`,
+            feedbackNo: `QF${Date.now()}`,
+            status: 'SUBMITTED',
+            submittedAt: now,
+            ...payload,
+            category: payload.category ?? 'SUGGESTION',
+        };
+        qualityFeedbackRecords.unshift(record);
+        return Promise.resolve(cloneQualityFeedback(record));
+    },
+    list() {
+        return Promise.resolve(qualityFeedbackRecords.map(cloneQualityFeedback));
+    },
+    handle(feedbackId: string | number, payload: { response: string; handler?: string }) {
+        const record = qualityFeedbackRecords.find((item) => String(item.id) === String(feedbackId));
+        if (!record)
+            return Promise.reject(new Error('missing quality feedback'));
+        record.status = 'HANDLED';
+        record.response = payload.response;
+        record.handler = payload.handler ?? 'quality-admin';
+        record.handledAt = new Date().toISOString();
+        return Promise.resolve(cloneQualityFeedback(record));
+    },
+};
 type AdminDepartmentPayload = {
     code?: string;
     name?: string;

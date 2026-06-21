@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
-import { adminJourneyApi } from '@/api/modules'
+import { adminJourneyApi, qualityFeedbackApi } from '@/api/modules'
+import type { QualityFeedback } from '@/api/types'
 
 type CatalogRecord = Record<string, unknown>
 
@@ -118,6 +119,9 @@ interface AdminState {
   opsOutbox?: CatalogRecord
   opsInbox?: CatalogRecord
   opsDeadLetters?: CatalogRecord
+  qualityFeedbacks: QualityFeedback[]
+  selectedQualityFeedback?: QualityFeedback
+  qualityFeedbackResponse: string
   lastAction?: string
 }
 
@@ -252,6 +256,8 @@ export const useAdminStore = defineStore('admin', {
       reason: '管理端维护角色权限',
     },
     opsTargets: [],
+    qualityFeedbacks: [],
+    qualityFeedbackResponse: '已纳入诊疗质量改进跟踪。',
   }),
   getters: {
     departmentId: (state) => state.department?.id as string | number | undefined,
@@ -268,6 +274,12 @@ export const useAdminStore = defineStore('admin', {
     promptTemplateId: (state) => state.promptTemplate?.id as string | number | undefined,
     ragHit: (state) => state.ragResult?.hit,
     permissionAffectedCount: (state) => state.permissionMutation?.affectedAccountCount as number | undefined,
+    pendingQualityFeedbackCount: (state) => state.qualityFeedbacks.filter((item) => item.status !== 'HANDLED').length,
+    averageQualityFeedbackRating: (state) => {
+      if (!state.qualityFeedbacks.length) return 0
+      const total = state.qualityFeedbacks.reduce((sum, item) => sum + item.rating, 0)
+      return Number((total / state.qualityFeedbacks.length).toFixed(1))
+    },
   },
   actions: {
     async loadPermissionMaintenance() {
@@ -853,6 +865,37 @@ export const useAdminStore = defineStore('admin', {
         this.opsInbox = inbox
         this.opsDeadLetters = deadLetters
         this.lastAction = 'ops'
+      } finally {
+        this.loading = false
+      }
+    },
+    async loadQualityFeedbacks() {
+      this.loading = true
+      try {
+        this.qualityFeedbacks = await qualityFeedbackApi.list()
+        this.selectedQualityFeedback = this.qualityFeedbacks[0] ?? this.selectedQualityFeedback
+        this.lastAction = 'quality-feedback-load'
+        return this.qualityFeedbacks
+      } finally {
+        this.loading = false
+      }
+    },
+    selectQualityFeedback(row: QualityFeedback) {
+      this.selectedQualityFeedback = row
+      this.qualityFeedbackResponse = row.response ?? this.qualityFeedbackResponse
+      this.lastAction = 'quality-feedback-selected'
+    },
+    async handleQualityFeedback(feedbackId: string | number = this.selectedQualityFeedback?.id ?? '') {
+      if (!feedbackId) throw new Error('missing feedbackId')
+      const response = this.qualityFeedbackResponse.trim() || '已纳入诊疗质量改进跟踪。'
+      this.loading = true
+      try {
+        const updated = await qualityFeedbackApi.handle(feedbackId, { response })
+        this.qualityFeedbacks = upsertRecordByKeys(this.qualityFeedbacks as unknown as CatalogRecord[], updated as unknown as CatalogRecord, ['id']) as unknown as QualityFeedback[]
+        this.selectedQualityFeedback = updated
+        this.qualityFeedbackResponse = updated.response ?? response
+        this.lastAction = 'quality-feedback-handled'
+        return updated
       } finally {
         this.loading = false
       }

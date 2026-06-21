@@ -717,6 +717,86 @@ async function logout() {
             <div><span>deadLetters</span><strong>{{ admin.opsDeadLetters?.stream || '-' }}</strong></div>
           </div>
         </section>
+
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
+              <span class="section-kicker">Quality</span>
+              <h2>诊疗质量反馈</h2>
+            </div>
+            <el-button
+              data-testid="admin-quality-feedback-load"
+              type="primary"
+              :loading="admin.loading"
+              @click="admin.loadQualityFeedbacks()"
+            >
+              查询反馈
+            </el-button>
+          </div>
+          <div class="status-list">
+            <div><span>反馈总数</span><strong data-testid="admin-quality-feedback-count">{{ admin.qualityFeedbacks.length }}</strong></div>
+            <div><span>待处理</span><strong data-testid="admin-quality-feedback-pending">{{ admin.pendingQualityFeedbackCount }}</strong></div>
+            <div><span>平均评分</span><strong>{{ admin.averageQualityFeedbackRating || '-' }}</strong></div>
+          </div>
+          <el-table
+            :data="admin.qualityFeedbacks"
+            empty-text="暂无诊疗质量反馈"
+            class="mt-8"
+            @row-click="admin.selectQualityFeedback"
+          >
+            <el-table-column prop="feedbackNo" label="反馈编号" width="132" />
+            <el-table-column prop="patientName" label="患者" width="96" />
+            <el-table-column prop="doctorName" label="医生" width="96" />
+            <el-table-column prop="rating" label="评分" width="72" />
+            <el-table-column prop="category" label="类型" width="96" />
+            <el-table-column prop="status" label="状态" width="104" />
+            <el-table-column prop="content" label="反馈内容" min-width="180" show-overflow-tooltip />
+            <el-table-column label="操作" width="96">
+              <template #default="{ row }">
+                <el-button text type="primary" @click.stop="admin.selectQualityFeedback(row)">处理</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-descriptions
+            v-if="admin.selectedQualityFeedback"
+            class="mt-8"
+            :column="1"
+            border
+            size="small"
+          >
+            <el-descriptions-item label="就诊">
+              registrationId {{ admin.selectedQualityFeedback.registrationId || '-' }} / visitCaseId {{ admin.selectedQualityFeedback.visitCaseId || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="科室医生">
+              {{ admin.selectedQualityFeedback.departmentName || '-' }} / {{ admin.selectedQualityFeedback.doctorName || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="分项评分">
+              服务 {{ admin.selectedQualityFeedback.serviceRating }} / 诊疗 {{ admin.selectedQualityFeedback.diagnosisRating }} / 用药 {{ admin.selectedQualityFeedback.medicationRating }} / 候诊 {{ admin.selectedQualityFeedback.waitingRating }}
+            </el-descriptions-item>
+            <el-descriptions-item label="反馈内容">
+              {{ admin.selectedQualityFeedback.content }}
+            </el-descriptions-item>
+          </el-descriptions>
+          <el-form label-position="top" class="review-form mt-8">
+            <el-form-item label="处理意见">
+              <el-input
+                v-model="admin.qualityFeedbackResponse"
+                data-testid="admin-quality-feedback-response"
+                type="textarea"
+                :rows="3"
+              />
+            </el-form-item>
+            <el-button
+              data-testid="admin-quality-feedback-handle"
+              type="success"
+              :disabled="!admin.selectedQualityFeedback"
+              :loading="admin.loading"
+              @click="admin.handleQualityFeedback()"
+            >
+              标记已处理
+            </el-button>
+          </el-form>
+        </section>
       </aside>
     </section>
   </main>

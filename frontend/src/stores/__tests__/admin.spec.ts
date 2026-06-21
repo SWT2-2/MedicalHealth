@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAdminStore } from '../admin'
-import { adminJourneyApi } from '@/api/modules'
+import { adminJourneyApi, qualityFeedbackApi } from '@/api/modules'
 
 vi.mock('@/api/modules', () => ({
   adminJourneyApi: {
@@ -33,6 +33,43 @@ vi.mock('@/api/modules', () => ({
     disableMedicalItem: vi.fn(async (itemId) => ({ id: itemId, status: 'DISABLED' })),
     createPrescriptionTemplate: vi.fn(async () => ({ id: 'tpl1', name: '管理端常用退热处方模板', status: 'ENABLED' })),
     disablePrescriptionTemplate: vi.fn(async (templateId) => ({ id: templateId, status: 'DISABLED' })),
+  },
+  qualityFeedbackApi: {
+    list: vi.fn(async () => [{
+      id: 'qf1',
+      feedbackNo: 'QF1',
+      patientName: '陈晓',
+      doctorName: '李医生',
+      rating: 4,
+      serviceRating: 4,
+      diagnosisRating: 5,
+      medicationRating: 4,
+      waitingRating: 3,
+      category: 'SUGGESTION',
+      content: '希望优化候诊提醒。',
+      contactAllowed: true,
+      status: 'SUBMITTED',
+      submittedAt: '2026-06-21T16:00:00.000Z',
+    }]),
+    handle: vi.fn(async (feedbackId, payload) => ({
+      id: feedbackId,
+      feedbackNo: 'QF1',
+      patientName: '陈晓',
+      doctorName: '李医生',
+      rating: 4,
+      serviceRating: 4,
+      diagnosisRating: 5,
+      medicationRating: 4,
+      waitingRating: 3,
+      category: 'SUGGESTION',
+      content: '希望优化候诊提醒。',
+      contactAllowed: true,
+      status: 'HANDLED',
+      submittedAt: '2026-06-21T16:00:00.000Z',
+      handledAt: '2026-06-21T16:10:00.000Z',
+      response: payload.response,
+    })),
+    submit: vi.fn(),
   },
 }))
 
@@ -231,5 +268,26 @@ describe('admin store catalog maintenance', () => {
     })
     expect(store.selectedDoctorDetail).toMatchObject({ doctorProfileId: 'doc1', canRegister: false })
     expect(store.lastAction).toBe('catalog-doctor-disable')
+  })
+
+  it('loads and handles diagnosis quality feedback', async () => {
+    const store = useAdminStore()
+
+    await store.loadQualityFeedbacks()
+
+    expect(qualityFeedbackApi.list).toHaveBeenCalled()
+    expect(store.qualityFeedbacks).toHaveLength(1)
+    expect(store.pendingQualityFeedbackCount).toBe(1)
+    expect(store.averageQualityFeedbackRating).toBe(4)
+
+    store.qualityFeedbackResponse = '已反馈给门诊团队优化候诊提醒。'
+    await store.handleQualityFeedback('qf1')
+
+    expect(qualityFeedbackApi.handle).toHaveBeenCalledWith('qf1', {
+      response: '已反馈给门诊团队优化候诊提醒。',
+    })
+    expect(store.selectedQualityFeedback?.status).toBe('HANDLED')
+    expect(store.pendingQualityFeedbackCount).toBe(0)
+    expect(store.lastAction).toBe('quality-feedback-handled')
   })
 })

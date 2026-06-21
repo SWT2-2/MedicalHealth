@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { aiApi, authApi, catalogJourneyApi, doctorJourneyApi, patientJourneyApi } from '@/api/modules'
+import { aiApi, authApi, catalogJourneyApi, doctorJourneyApi, patientJourneyApi, qualityFeedbackApi } from '@/api/modules'
 import type {
   AiScenario,
   AiStreamSession,
@@ -13,6 +13,8 @@ import type {
   MedicalRecordItem,
   PatientInfoResponse,
   PatientRegisterResponse,
+  QualityFeedback,
+  QualityFeedbackCategory,
   RecommendedDoctor,
   PrescriptionItem,
   PrescriptionTemplateDetail,
@@ -31,6 +33,7 @@ interface ClinicalState {
   loading: boolean
   patientForm: typeof defaultPatient
   complaintForm: typeof defaultComplaint
+  qualityFeedbackForm: typeof defaultQualityFeedback
   followUpMessage: string
   patientProfile?: PatientInfoResponse
   patientRegistration?: PatientRegisterResponse
@@ -65,6 +68,8 @@ interface ClinicalState {
   patientTreatmentRecords: Array<Record<string, unknown>>
   patientDispenseRecords: Array<Record<string, unknown>>
   patientChargeBills: ChargeBill[]
+  qualityFeedbacks: QualityFeedback[]
+  latestQualityFeedback?: QualityFeedback
   doctorMedicalRecords: MedicalRecordItem[]
   selectedDoctorMedicalRecord?: MedicalRecordItem
   doctorPrescriptions: Prescription[]
@@ -121,6 +126,17 @@ const defaultComplaint = {
   symptomDescription: '咳嗽三天，体温 37.8C，咽痛，无胸痛',
   medicalHistory: '无特殊病史',
   visitPurpose: '门诊评估',
+}
+
+const defaultQualityFeedback = {
+  rating: 5,
+  serviceRating: 5,
+  diagnosisRating: 5,
+  medicationRating: 5,
+  waitingRating: 4,
+  category: 'SUGGESTION' as QualityFeedbackCategory,
+  content: '医生解释清楚，线上流程顺畅，希望继续优化候诊提醒。',
+  contactAllowed: true,
 }
 
 function firstId<T extends { id?: string | number; visitCaseId?: string | number }>(item?: T) {
@@ -286,6 +302,7 @@ export const useClinicalStore = defineStore('clinical', {
     loading: false,
     patientForm: { ...defaultPatient },
     complaintForm: { ...defaultComplaint },
+    qualityFeedbackForm: { ...defaultQualityFeedback },
     followUpMessage: '体温 37.8C，咽痛，无胸痛，想尽快确认是否需要检查。',
     manualDepartmentId: '1',
     manualDoctorProfileId: '',
@@ -303,6 +320,7 @@ export const useClinicalStore = defineStore('clinical', {
     patientTreatmentRecords: [],
     patientDispenseRecords: [],
     patientChargeBills: [],
+    qualityFeedbacks: [],
     doctorMedicalRecords: [],
     doctorPrescriptions: [],
     recordSearchKeyword: '',
@@ -530,7 +548,39 @@ export const useClinicalStore = defineStore('clinical', {
         this.patientTreatmentRecords = treatments
         this.patientDispenseRecords = dispenses
         this.patientChargeBills = bills
+        this.qualityFeedbacks = await qualityFeedbackApi.list()
         this.lastAction = 'patient-follow-up'
+      } finally {
+        this.loading = false
+      }
+    },
+    async submitQualityFeedback() {
+      if (!this.qualityFeedbackForm.content.trim()) throw new Error('missing feedback content')
+      this.loading = true
+      try {
+        const record = await qualityFeedbackApi.submit({
+          patientId: this.patientId,
+          patientName: this.patientName,
+          registrationId: this.registrationId,
+          visitCaseId: this.visitCaseId,
+          medicalRecordId: this.medicalRecordId,
+          departmentName: this.registration?.departmentName ?? this.triage?.departmentName,
+          doctorName: this.registration?.doctorName
+            ?? this.selectedRecommendedDoctor?.doctorName
+            ?? this.selectedDoctorDetail?.doctorName,
+          rating: this.qualityFeedbackForm.rating,
+          serviceRating: this.qualityFeedbackForm.serviceRating,
+          diagnosisRating: this.qualityFeedbackForm.diagnosisRating,
+          medicationRating: this.qualityFeedbackForm.medicationRating,
+          waitingRating: this.qualityFeedbackForm.waitingRating,
+          category: this.qualityFeedbackForm.category,
+          content: this.qualityFeedbackForm.content.trim(),
+          contactAllowed: this.qualityFeedbackForm.contactAllowed,
+        })
+        this.latestQualityFeedback = record
+        this.qualityFeedbacks = [record, ...this.qualityFeedbacks.filter((item) => item.id !== record.id)]
+        this.lastAction = 'quality-feedback-submitted'
+        return record
       } finally {
         this.loading = false
       }

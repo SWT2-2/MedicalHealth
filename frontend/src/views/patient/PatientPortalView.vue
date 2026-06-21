@@ -421,6 +421,90 @@ async function logout() {
         <section class="workflow-panel compact-panel">
           <div class="panel-head">
             <div>
+              <span class="section-kicker">Quality Feedback</span>
+              <h2>诊疗质量反馈</h2>
+            </div>
+            <el-button
+              data-testid="patient-quality-feedback-submit"
+              type="primary"
+              :loading="clinical.loading"
+              @click="clinical.submitQualityFeedback()"
+            >
+              提交反馈
+            </el-button>
+          </div>
+          <el-form label-position="top" class="review-form">
+            <el-form-item label="总体满意度">
+              <el-rate
+                v-model="clinical.qualityFeedbackForm.rating"
+                data-testid="patient-quality-rating"
+                show-score
+              />
+            </el-form-item>
+            <el-row :gutter="12">
+              <el-col :span="12">
+                <el-form-item label="服务沟通">
+                  <el-rate v-model="clinical.qualityFeedbackForm.serviceRating" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="诊疗说明">
+                  <el-rate v-model="clinical.qualityFeedbackForm.diagnosisRating" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="用药指导">
+                  <el-rate v-model="clinical.qualityFeedbackForm.medicationRating" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="候诊体验">
+                  <el-rate v-model="clinical.qualityFeedbackForm.waitingRating" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="反馈类型">
+              <el-segmented
+                v-model="clinical.qualityFeedbackForm.category"
+                :options="[
+                  { label: '表扬', value: 'PRAISE' },
+                  { label: '建议', value: 'SUGGESTION' },
+                  { label: '投诉', value: 'COMPLAINT' },
+                ]"
+              />
+            </el-form-item>
+            <el-form-item label="反馈内容">
+              <el-input
+                v-model="clinical.qualityFeedbackForm.content"
+                data-testid="patient-quality-feedback-content"
+                type="textarea"
+                :rows="4"
+              />
+            </el-form-item>
+            <el-checkbox v-model="clinical.qualityFeedbackForm.contactAllowed">
+              允许工作人员就本次反馈回访
+            </el-checkbox>
+          </el-form>
+          <el-alert
+            v-if="clinical.latestQualityFeedback"
+            class="mt-8"
+            type="success"
+            :closable="false"
+            title="反馈已提交"
+            :description="`${clinical.latestQualityFeedback.feedbackNo} / ${clinical.latestQualityFeedback.status}`"
+          />
+          <el-table :data="clinical.qualityFeedbacks" empty-text="暂无诊疗质量反馈" class="mt-8">
+            <el-table-column prop="feedbackNo" label="反馈编号" width="132" />
+            <el-table-column prop="rating" label="评分" width="72" />
+            <el-table-column prop="category" label="类型" width="104" />
+            <el-table-column prop="status" label="状态" width="104" />
+            <el-table-column prop="content" label="内容" min-width="180" show-overflow-tooltip />
+          </el-table>
+        </section>
+
+        <section class="workflow-panel compact-panel">
+          <div class="panel-head">
+            <div>
               <span class="section-kicker">Schedule</span>
               <h2>医生详情与可用排班</h2>
             </div>
