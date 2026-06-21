@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowRight, Lock, Monitor, OfficeBuilding, User } from '@element-plus/icons-vue'
+import { ArrowRight, Check, Connection, Lock, Monitor, OfficeBuilding, User } from '@element-plus/icons-vue'
 import { roleOptions } from '@/api/roles'
 import { useAuthStore } from '@/stores/auth'
 import type { RoleCode } from '@/api/types'
@@ -12,6 +12,12 @@ const role = ref<RoleCode>('DOCTOR')
 const username = ref('doctor_demo')
 const password = ref('demo123456')
 const loading = ref(false)
+const platformSignals = [
+  { label: '门诊协同', value: '7 角色', detail: '患者、医生、医技、处置、药房、收费、管理' },
+  { label: '核心链路', value: '12 服务', detail: 'Gateway、业务域与通知链路统一接入' },
+  { label: '运行状态', value: 'SLA 99.9%', detail: '幂等补偿、审计追踪、异常闭环' },
+]
+const complianceItems = ['RBAC 权限边界', '全链路 TraceId', 'AI 结果留痕', '收费退费可追溯']
 
 function applyRole(value: RoleCode) {
   role.value = value
@@ -42,30 +48,29 @@ async function submit() {
             <span>Outpatient Command Center</span>
           </div>
         </div>
-        <div class="hospital-board">
-          <div class="board-header">
-            <span>今日门诊</span>
-            <strong>128</strong>
+        <div class="login-command-card">
+          <div class="command-card-head">
+            <span>实时运营总览</span>
+            <strong>今日门诊 128</strong>
           </div>
-          <div class="board-grid">
-            <span class="board-cell is-active"></span>
-            <span class="board-cell"></span>
-            <span class="board-cell is-warning"></span>
-            <span class="board-cell"></span>
-            <span class="board-cell is-active"></span>
-            <span class="board-cell is-muted"></span>
-            <span class="board-cell"></span>
-            <span class="board-cell is-active"></span>
+          <div class="command-stat-grid">
+            <div v-for="signal in platformSignals" :key="signal.label" class="command-stat">
+              <span>{{ signal.label }}</span>
+              <strong>{{ signal.value }}</strong>
+              <small>{{ signal.detail }}</small>
+            </div>
+          </div>
+          <div class="command-timeline">
+            <div><span></span><strong>预问诊</strong><small>AI 分诊建议已生成</small></div>
+            <div><span></span><strong>诊疗协同</strong><small>医嘱、处方、检查检验联动</small></div>
+            <div><span></span><strong>财务闭环</strong><small>支付、退款、发票、日结入账</small></div>
           </div>
         </div>
-        <div class="flow-strip">
-          <span>预问诊</span>
-          <i></i>
-          <span>挂号</span>
-          <i></i>
-          <span>接诊</span>
-          <i></i>
-          <span>结算</span>
+        <div class="login-compliance">
+          <span v-for="item in complianceItems" :key="item">
+            <el-icon><Check /></el-icon>
+            {{ item }}
+          </span>
         </div>
       </div>
 
@@ -76,6 +81,11 @@ async function submit() {
             <h1>东软智慧云脑诊疗平台</h1>
             <p>多角色诊疗协同入口</p>
           </div>
+        </div>
+        <div class="login-status-strip">
+          <span><el-icon><Connection /></el-icon> Gateway 在线</span>
+          <span>演示租户 CC-DEMO</span>
+          <span>UTC+08 门诊班次</span>
         </div>
         <div class="role-grid" role="listbox" aria-label="选择角色">
           <button

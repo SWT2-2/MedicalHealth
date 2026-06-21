@@ -17,9 +17,11 @@ import {
   Refresh,
   Search,
   Select,
+  Setting,
   Switch,
   Tickets,
   TrendCharts,
+  WarningFilled,
 } from '@element-plus/icons-vue'
 import AiStreamPanel from '@/components/AiStreamPanel.vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
@@ -158,6 +160,16 @@ const statusCounts = computed(() => [
   { label: '关联金额', value: `¥${money.value}`, icon: Coin, hint: '收费/退款合计' },
   { label: '链路状态', value: workspace.loading ? '同步中' : '就绪', icon: Connection, hint: 'Gateway 数据' },
 ])
+const queueHealth = computed(() => [
+  { label: 'SLA 风险', value: highPriorityItems.value.length ? `${highPriorityItems.value.length} 项` : '正常', type: highPriorityItems.value.length ? 'danger' : 'success' },
+  { label: '通知通道', value: 'WebSocket + 补拉', type: 'success' },
+  { label: '审计链路', value: 'TraceId 已开启', type: 'info' },
+])
+const moduleCards = computed(() => [
+  { key: 'primary' as const, title: '业务队列', description: `${selectedRoleLabel.value}待办、状态、金额和责任方`, icon: DataLine },
+  { key: 'ai' as const, title: 'AI 辅助', description: '场景化流式生成、结果留痕和业务回写', icon: MagicStick },
+  { key: 'notices' as const, title: '通知中心', description: '实时事件、游标补拉、已读写回', icon: Bell },
+])
 
 onMounted(() => {
   void workspace.load(auth.activeRole)
@@ -249,8 +261,36 @@ async function logout() {
         </div>
       </header>
 
+      <section class="workspace-hero">
+        <div>
+          <span class="section-kicker">Command Workspace</span>
+          <h2>{{ meta.title }}总览</h2>
+          <p>{{ meta.subtitle }}。当前视图聚合待办、AI 辅助、通知补拉和跨服务链路状态。</p>
+        </div>
+        <div class="workspace-health">
+          <div v-for="item in queueHealth" :key="item.label">
+            <span>{{ item.label }}</span>
+            <el-tag :type="item.type as 'success' | 'danger' | 'info'" effect="light">{{ item.value }}</el-tag>
+          </div>
+        </div>
+      </section>
+
       <section class="pipeline-strip" aria-label="业务流程">
         <span v-for="step in meta.pipeline" :key="step">{{ step }}</span>
+      </section>
+
+      <section class="workspace-module-grid" aria-label="工作区模块">
+        <button
+          v-for="card in moduleCards"
+          :key="card.key"
+          type="button"
+          :class="{ active: activeModule === card.key }"
+          @click="activeModule = card.key"
+        >
+          <el-icon><component :is="card.icon" /></el-icon>
+          <strong>{{ card.title }}</strong>
+          <span>{{ card.description }}</span>
+        </button>
       </section>
 
       <section class="metric-grid">
@@ -337,6 +377,8 @@ async function logout() {
               </div>
             </dl>
             <div class="button-row">
+              <el-button :icon="WarningFilled" text type="warning">风险标记</el-button>
+              <el-button :icon="Setting" text>处理策略</el-button>
               <el-button
                 v-for="action in meta.actions"
                 :key="action.key"
