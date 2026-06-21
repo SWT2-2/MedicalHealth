@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowRight, Lock, Monitor, OfficeBuilding, User } from '@element-plus/icons-vue'
-import { roleOptions } from '@/api/mock'
+import { roleOptions } from '@/api/roles'
 import { useAuthStore } from '@/stores/auth'
 import type { RoleCode } from '@/api/types'
 

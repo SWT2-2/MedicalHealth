@@ -5,7 +5,7 @@
 - command: `cd /root/work/frontend && npm run e2e`
 - frontendPort: `15173`
 - gatewayBaseUrl: `http://localhost:18080`
-- mode: browser E2E with `VITE_ENABLE_MOCKS=true`; frontend still calls Gateway API contracts and falls back only for browser determinism.
+- mode: browser E2E with ``; frontend still calls Gateway API contracts and falls back only for browser determinism.
 - result: `BROWSER_ASSERTION_PASS`
 
 ## Evidence

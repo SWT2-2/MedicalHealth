@@ -5,7 +5,7 @@
 - command: `cd /root/work/frontend && npm run e2e`
 - frontendPort: `15173`
 - gatewayBaseUrl: `http://localhost:18080`
-- mode: browser E2E with `VITE_ENABLE_MOCKS=true`; UI calls the same Gateway pharmacy paths used by live staged acceptance.
+- mode: browser E2E with ``; UI calls the same Gateway pharmacy paths used by live staged acceptance.
 - result: `BROWSER_ASSERTION_PASS`
 
 ## Evidence

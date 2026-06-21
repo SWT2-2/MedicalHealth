@@ -47,4 +47,4 @@ Run executable strict-live probes with:
 |--------|---------|
 | `STRICT_LIVE_EXCEPTION_PASS` | All executable exception probes matched expected boundaries |
 | `STRICT_LIVE_EXCEPTION_FAIL` | At least one executable probe did not match |
-| `STRICT_LIVE_FAIL` | Gateway unavailable; no downgrade to mock |
+| `STRICT_LIVE_FAIL` | Gateway unavailable; no downgrade to offline material |

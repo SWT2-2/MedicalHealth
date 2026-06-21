@@ -11,7 +11,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnProperty(prefix = "cloudclinic.ai.deepseek", name = "enabled", havingValue = "false", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "cloudclinic.ai.mock", name = "enabled", havingValue = "true")
 public class MockAiModelAdapter implements AiModelAdapter {
 
     private final SpringAiBoundary springAiBoundary;

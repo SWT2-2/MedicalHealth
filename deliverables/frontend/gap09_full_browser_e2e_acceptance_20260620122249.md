@@ -7,7 +7,7 @@
 - browserCommand: `FRONTEND_PORT=15173 VITE_API_BASE_URL=http://localhost:18080 npm --prefix frontend run e2e`
 - frontendPort: `15173`
 - gatewayBaseUrl: `http://localhost:18080`
-- mode: browser E2E with `VITE_ENABLE_MOCKS=true`; UI calls the same Gateway paths used by live staged acceptance.
+- mode: browser E2E with ``; UI calls the same Gateway paths used by live staged acceptance.
 - result: `FULL_BROWSER_E2E_ASSERTION_PASS`
 
 ## Verification

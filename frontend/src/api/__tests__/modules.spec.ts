@@ -18,10 +18,7 @@ describe('patient journey api routes', () => {
 
     await patientJourneyApi.listTreatmentRecords()
 
-    expect(requestMock).toHaveBeenCalledWith(
-      { url: '/api/treatment/tasks/mine', method: 'get' },
-      expect.any(Function),
-    )
+    expect(requestMock).toHaveBeenCalledWith({ url: '/api/treatment/tasks/mine', method: 'get' })
   })
 
   it('loads patient charge bills from the billing service patient endpoint', async () => {
@@ -30,10 +27,7 @@ describe('patient journey api routes', () => {
 
     await patientJourneyApi.listChargeBills()
 
-    expect(requestMock).toHaveBeenCalledWith(
-      { url: '/api/billing/charge-bills', method: 'get' },
-      expect.any(Function),
-    )
+    expect(requestMock).toHaveBeenCalledWith({ url: '/api/billing/charge-bills', method: 'get' })
   })
 
   it('loads patient medical record detail through the compatible detail endpoint', async () => {
@@ -42,10 +36,7 @@ describe('patient journey api routes', () => {
 
     await patientJourneyApi.getMedicalRecord('mr1')
 
-    expect(requestMock).toHaveBeenCalledWith(
-      { url: '/api/medical-record/detail', method: 'get', params: { recordId: 'mr1' } },
-      expect.any(Function),
-    )
+    expect(requestMock).toHaveBeenCalledWith({ url: '/api/medical-record/detail', method: 'get', params: { recordId: 'mr1' } })
   })
 
   it('loads doctor medical record detail from the canonical record endpoint', async () => {
@@ -54,10 +45,7 @@ describe('patient journey api routes', () => {
 
     await doctorJourneyApi.getMedicalRecord('mr1')
 
-    expect(requestMock).toHaveBeenCalledWith(
-      { url: '/api/medical-records/mr1', method: 'get' },
-      expect.any(Function),
-    )
+    expect(requestMock).toHaveBeenCalledWith({ url: '/api/medical-records/mr1', method: 'get' })
   })
 
   it('queries cashier settlement records with date range filters', async () => {
@@ -70,17 +58,14 @@ describe('patient journey api routes', () => {
       status: 'CONFIRMED',
     })
 
-    expect(requestMock).toHaveBeenCalledWith(
-      {
-        url: '/api/billing/settlements',
-        method: 'get',
-        params: {
-          dateFrom: '2026-06-17',
-          dateTo: '2026-06-18',
-          status: 'CONFIRMED',
-        },
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/api/billing/settlements',
+      method: 'get',
+      params: {
+        dateFrom: '2026-06-17',
+        dateTo: '2026-06-18',
+        status: 'CONFIRMED',
       },
-      expect.any(Function),
-    )
+    })
   })
 })

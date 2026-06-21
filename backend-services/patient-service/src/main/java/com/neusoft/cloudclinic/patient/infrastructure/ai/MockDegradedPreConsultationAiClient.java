@@ -2,16 +2,15 @@ package com.neusoft.cloudclinic.patient.infrastructure.ai;
 
 import com.neusoft.cloudclinic.patient.domain.AiCallStatus;
 import com.neusoft.cloudclinic.patient.domain.TriageUrgency;
-import com.neusoft.cloudclinic.patient.dto.PreConsultationMessageResponse;
 import com.neusoft.cloudclinic.patient.dto.RecommendedDoctorSnapshot;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.util.List;
 
 @Component
-@ConditionalOnMissingBean(PreConsultationAiClient.class)
+@ConditionalOnProperty(prefix = "cloudclinic.patient.ai.mock", name = "enabled", havingValue = "true")
 public class MockDegradedPreConsultationAiClient implements PreConsultationAiClient {
 
     @Override

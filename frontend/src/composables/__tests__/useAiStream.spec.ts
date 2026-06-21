@@ -73,7 +73,7 @@ describe('AI stream state machine contract', () => {
     expect(stream.status.value).toBe('completed')
   })
 
-  it('treats mock stream tokens as ordinary SSE sessions when mock mode is disabled', async () => {
+  it('treats stream tokens as ordinary SSE sessions', async () => {
     aiApi.createStream.mockResolvedValueOnce({
       streamSessionNo: 'mock-1',
       status: 'OPEN',

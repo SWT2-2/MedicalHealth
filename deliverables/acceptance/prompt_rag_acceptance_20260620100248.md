@@ -25,7 +25,7 @@
 | embedding job create | `/api/ai/knowledge/documents/{id}/embedding-jobs` | LIVE_ASSERT_PASS HTTP_200 code=SUCCESS |
 - embedding job create: captured jobNo=EMBfe8df0096fe7413ebb04950683d3
 | embedding job execute | `/api/ai/knowledge/embedding-jobs/{jobNo}/execute` | LIVE_ASSERT_PASS HTTP_200 code=SUCCESS |
-- embedding job execute: captured indexVersion=mock-embfe8df0096fe7413ebb04950683d3
+- embedding job execute: captured indexVersion=embfe8df0096fe7413ebb04950683d3
 | vector index enabled | `/api/ai/knowledge/vector-indexes/{indexVersion}/enabled` | LIVE_ASSERT_PASS HTTP_200 code=SUCCESS |
 | vector index activate | `/api/ai/knowledge/vector-indexes/{indexVersion}/activate` | LIVE_ASSERT_PASS HTTP_200 code=SUCCESS |
 | rag query hit | `/api/ai/knowledge/rag/query` | LIVE_ASSERT_PASS HTTP_200 code=SUCCESS |

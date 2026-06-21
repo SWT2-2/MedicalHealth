@@ -23,7 +23,7 @@ import {
 } from '@element-plus/icons-vue'
 import AiStreamPanel from '@/components/AiStreamPanel.vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
-import { roleOptions } from '@/api/mock'
+import { roleOptions } from '@/api/roles'
 import { roleAiScenario } from '@/api/modules'
 import type { RoleCode, WorkItem } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'

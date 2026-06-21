@@ -194,6 +194,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_ai?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?DEEPSEEK_API_KEY is required for ai-service}
     ports: ["${AI_SERVICE_PORT:-8112}:8112"]
 
   notification-service:

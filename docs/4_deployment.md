@@ -171,8 +171,8 @@ DOCKER_CONFIG=/tmp/cloudclinic-docker-config docker compose ps -a
 Offline material generation:
 
 ```bash
-MODE=mock ./scripts/p0_acceptance.sh
-MODE=mock ./scripts/full_flow_acceptance.sh
+MODE=offline ./scripts/p0_acceptance.sh
+MODE=offline ./scripts/full_flow_acceptance.sh
 ./scripts/demo_story.sh
 ```
 
@@ -208,4 +208,4 @@ npm test
 
 - The repository should not track generated `target/`, `dist/`, `build/`, or `node_modules/` output.
 - Verify all Flyway versions are unique per service before a strict live startup. In the current tree, `notification-service` contains two `V1_3_0__*.sql` migrations; this should be resolved or consciously handled before relying on Flyway validation in a clean database deployment.
-- Full-stack startup is resource-heavy because every backend image builds from source. For narrow review, start MySQL, Redis, gateway, and only the services under test, then use mock scripts for offline evidence.
+- Full-stack startup is resource-heavy because every backend image builds from source. For narrow review, start MySQL, Redis, gateway, and only the services under test, then use offline scripts for offline evidence.

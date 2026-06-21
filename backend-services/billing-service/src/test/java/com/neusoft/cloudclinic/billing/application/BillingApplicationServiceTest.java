@@ -134,7 +134,7 @@ class BillingApplicationServiceTest {
         assertThat(bill.getPaidAmount()).isEqualByComparingTo("20.00");
         verify(outboxEventPublisher).publish(eq("PaymentSucceededEvent"), eq("PaymentRecord"), eq(100L),
                 any(), eq("billing.payment.succeeded.v1"), eq("REGISTRATION"), any());
-        verify(outboxDispatcher, times(1)).dispatchNewEvents();
+        verify(outboxDispatcher, never()).dispatchNewEvents();
     }
 
     @Test
@@ -284,7 +284,7 @@ class BillingApplicationServiceTest {
         assertThat(bill.getStatus()).isEqualTo(ChargeBillStatus.PAID);
         verify(outboxEventPublisher).publish(eq("PaymentSucceededEvent"), eq("PaymentRecord"), eq(100L),
                 any(), eq("billing.payment.succeeded.v1"), eq("REGISTRATION"), any());
-        verify(outboxDispatcher).dispatchNewEvents();
+        verify(outboxDispatcher, never()).dispatchNewEvents();
     }
 
     @Test
@@ -305,7 +305,7 @@ class BillingApplicationServiceTest {
         assertThat(response.paymentRecordId()).isEqualTo(100L);
         assertThat(bill.getStatus()).isEqualTo(ChargeBillStatus.PAID);
         verify(paymentRecordRepository).save(any(PaymentRecord.class));
-        verify(outboxDispatcher).dispatchNewEvents();
+        verify(outboxDispatcher, never()).dispatchNewEvents();
     }
 
     @Test
@@ -393,7 +393,7 @@ class BillingApplicationServiceTest {
         assertThat(bill.getStatus()).isEqualTo(ChargeBillStatus.REFUNDED);
         verify(outboxEventPublisher).publish(eq("RefundSucceededEvent"), eq("RefundRecord"), eq(201L),
                 eq(0L), eq("billing.refund.succeeded.v1"), eq("REGISTRATION"), any());
-        verify(outboxDispatcher, times(1)).dispatchNewEvents();
+        verify(outboxDispatcher, never()).dispatchNewEvents();
 
         RefundRecord rejected = refund(202L, 99L, RefundStatus.APPLIED, "1.00");
         ReflectionTestUtils.setField(rejected, "version", 0L);
@@ -402,7 +402,7 @@ class BillingApplicationServiceTest {
                 .isEqualTo(RefundStatus.REJECTED);
         verify(outboxEventPublisher).publish(eq("RefundRejectedEvent"), eq("RefundRecord"), eq(202L),
                 eq(0L), eq("billing.refund.rejected.v1"), eq("REGISTRATION"), any());
-        verify(outboxDispatcher, times(2)).dispatchNewEvents();
+        verify(outboxDispatcher, never()).dispatchNewEvents();
 
         RefundRecord failed = refund(203L, 99L, RefundStatus.FAILED, "1.00");
         ReflectionTestUtils.setField(failed, "version", 0L);
@@ -411,7 +411,7 @@ class BillingApplicationServiceTest {
                 .isEqualTo(RefundStatus.MANUAL_CLOSED);
         verify(outboxEventPublisher).publish(eq("RefundManuallyClosedEvent"), eq("RefundRecord"), eq(203L),
                 eq(0L), eq("billing.refund.manually-closed.v1"), eq("REGISTRATION"), any());
-        verify(outboxDispatcher, times(3)).dispatchNewEvents();
+        verify(outboxDispatcher, never()).dispatchNewEvents();
     }
 
     @Test
@@ -431,7 +431,7 @@ class BillingApplicationServiceTest {
         assertThat(bill.getStatus()).isEqualTo(ChargeBillStatus.PAID);
         verify(outboxEventPublisher).publish(eq("RefundSucceededEvent"), eq("RefundRecord"), eq(201L),
                 eq(0L), eq("billing.refund.succeeded.v1"), eq("REGISTRATION"), any());
-        verify(outboxDispatcher).dispatchNewEvents();
+        verify(outboxDispatcher, never()).dispatchNewEvents();
     }
 
     @Test
@@ -448,7 +448,7 @@ class BillingApplicationServiceTest {
         assertThat(refund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(refund.getOperatorId()).isEqualTo("1002");
         assertThat(bill.getStatus()).isEqualTo(ChargeBillStatus.REFUNDED);
-        verify(outboxDispatcher).dispatchNewEvents();
+        verify(outboxDispatcher, never()).dispatchNewEvents();
     }
 
     @Test
@@ -489,7 +489,7 @@ class BillingApplicationServiceTest {
         assertThat(bill.getStatus()).isEqualTo(ChargeBillStatus.PAID);
         verify(outboxEventPublisher).publish(eq("RefundRejectedEvent"), eq("RefundRecord"), eq(202L),
                 eq(0L), eq("billing.refund.rejected.v1"), eq("REGISTRATION"), any());
-        verify(outboxDispatcher).dispatchNewEvents();
+        verify(outboxDispatcher, never()).dispatchNewEvents();
     }
 
     @Test
@@ -511,7 +511,7 @@ class BillingApplicationServiceTest {
         assertThat(bill.getStatus()).isEqualTo(ChargeBillStatus.PAID);
         verify(outboxEventPublisher).publish(eq("RefundManuallyClosedEvent"), eq("RefundRecord"), eq(203L),
                 eq(0L), eq("billing.refund.manually-closed.v1"), eq("REGISTRATION"), any());
-        verify(outboxDispatcher).dispatchNewEvents();
+        verify(outboxDispatcher, never()).dispatchNewEvents();
     }
 
     @Test

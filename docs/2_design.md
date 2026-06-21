@@ -81,7 +81,7 @@
 
 每个业务服务内部采用 Controller、Application Service、Domain、Repository、Infrastructure、Event Adapter 的分层。Controller 负责 HTTP 边界和 Knife4j 文档；Application Service 负责用例编排和事务边界；Domain 保存实体、值对象、策略和状态机；Repository 只访问本服务数据库；Event Adapter 负责发布与消费跨服务事件。
 
-`ai-service` 内部拆为 Scenario、Prompt、RAG、Model Adapter、Streaming、Record、Mock 七个子模块。业务服务只能依赖 `AiScenarioClient` 或场景化 API，不依赖 `ChatClient`、`ChatModel`、`EmbeddingModel` 或 `VectorStore`。
+`ai-service` 内部拆为 Scenario、Prompt、RAG、Model Adapter、Streaming、Record、Adapter 七个子模块。业务服务只能依赖 `AiScenarioClient` 或场景化 API，不依赖 `ChatClient`、`ChatModel`、`EmbeddingModel` 或 `VectorStore`。
 
 ## 通信、一致性与可靠性
 
@@ -135,7 +135,7 @@
 | `PharmacyReturnRequestedEvent` | 是 | 否 | 是 | 是 | 是 | 可不进入 P0 冒烟脚本，完整交付必做 | 退药申请 API |
 | `PharmacyReturnCompletedEvent` | 是 | 否 | 是 | 是 | 是 | 可不进入 P0 冒烟脚本，完整交付必做 | 退药退款完成 |
 | `CaseArchivedEvent` | 是 | 是 | 否 | 是 | 是 | 不裁剪 | 病案归档 API |
-| `AiHighRiskDetectedEvent` | 是 | 否 | 否 | 是 | 是 | 可使用 mock 场景 | AI 风险识别后只由 `ai-service` 统一派生高风险通知请求；业务服务只消费风险事件更新读模型或人工确认要求，不直接发布同类通知请求 |
+| `AiHighRiskDetectedEvent` | 是 | 否 | 否 | 是 | 是 | 可使用 场景 | AI 风险识别后只由 `ai-service` 统一派生高风险通知请求；业务服务只消费风险事件更新读模型或人工确认要求，不直接发布同类通知请求 |
 | `AiStreamCompletedEvent` | 是 | 是 | 否 | 是 | 否，默认只刷新业务读模型；仅经下方 AI completion 通知子矩阵显式请求时投递 | 不裁剪 | AI 流式 final，业务服务按场景写回草稿/建议 |
 | `PromptTemplatePublishedEvent` | 是 | 否 | 否 | 是 | 否 | 可不进入 P0 冒烟脚本，完整交付必做 | Prompt 模板发布 API |
 | `KnowledgeIndexReadyEvent` | 是 | 否 | 否 | 是 | 否 | P0 可用模拟索引，完整交付必做 | 向量索引启用 API |
@@ -147,7 +147,7 @@
 | `PermissionChangedEvent` | 是 | 是 | 否 | 是 | 否 | 不裁剪 | 角色权限、账号绑定和员工停用 |
 | `NotificationRequestedEvent` | 是 | 是 | 否 | 是 | 是 | 不裁剪 | 显式通知请求；通知服务消费后落表和推送；来源字段必须满足事件来源与动作来源 XOR 校验 |
 
-P0 最小验收必须至少覆盖 `RegistrationCreatedEvent`、`ChargeBillCreatedEvent`、`PaymentSucceededEvent`、`RegistrationPaidEvent`、`VisitCaseCreatedEvent`、`QueueChangedEvent`、`MedicalOrderConfirmedEvent`、`MedicalTechTaskCreatedEvent`、`MedicalTechTaskCompletedEvent`、`TreatmentTaskCreatedEvent`、`TreatmentCompletedEvent`、`PrescriptionConfirmedEvent`、`PrescriptionPaidEvent`、`DispenseCompletedEvent`、`AiStreamCompletedEvent`、`NotificationRequestedEvent`、`CaseArchivedEvent` 和 `PermissionChangedEvent`。其中 `ChargeBillCreatedEvent` 是 P0 必测事件，脚本至少必须断言挂号收费单创建事件；若脚本同时覆盖检查/检验、处置和处方收费单创建，也应按同一事件名和 businessType 断言。医技链路和处置链路都必须进入 P0 最短验收：医生至少确认一个检查或检验医嘱并完成医技任务，同时确认一个处置医嘱并完成处置任务；二者都必须经历收费单创建、模拟支付、支付事实消费、任务创建、任务完成和事件断言。`NotificationRequestedEvent` 的 P0 触发路径必须二选一并使用不同断言口径：若选择 P0 mock 高风险 AI 场景，则触发链路固定为 `AiHighRiskDetectedEvent -> NotificationRequestedEvent(AI_HIGH_RISK)`，脚本断言事件来源三元组 `sourceEventId=AiHighRiskDetectedEvent.eventId/sourceEventType=AiHighRiskDetectedEvent/sourceService=ai-service` 存在，且 `sourceActionId/sourceCommandId` 均为空、`notificationType=AI_HIGH_RISK`、`dedupeKey` 和通知落表；若选择病案检查进入 `READY` 后的可归档提醒，则它是 `medical-record-service` 的非事件业务动作，脚本断言动作来源 `sourceActionId` 或 `sourceCommandId` 至少一个存在、`sourceService=medical-record-service`、`sourceEventId/sourceEventType` 均为空、`notificationType=CASE_ARCHIVE_READY`、`dedupeKey` 和通知落表。病案已归档通知仍由 `notification-service` 消费 `CaseArchivedEvent` 生成，不等同于可归档提醒。契约测试必须额外覆盖三类拒绝用例：缺少任何来源字段、非法 producer/sourceService 与 notificationType 组合、事件来源字段和动作来源字段同时出现。`CaseArchivedEvent` 的 P0 确定触发动作固定为医生确认正式病历、病案检查达到 `READY` 后调用 `POST /api/case-archives/archive`；P0 成功路径必须断言归档成功和 `CaseArchivedEvent`，不得以 blocking 结果替代通过条件。`PermissionChangedEvent` 的 P0 确定触发动作固定为管理员对演示角色执行一次真实权限变更，或完成员工账号绑定/停用导致 `auth-service` 递增 permissionsVersion；只读查询和无变化保存不能算作覆盖。权限变更不是普通通知，P0 不断言 `NotificationRecord`、`NotificationDelivery`、未读数或通知补拉列表，只断言事件出现、`permissionsVersion` 递增、网关和业务服务权限缓存按版本失效，以及旧 token 被拒绝或前端通过 `auth/me`、`permissions`、refresh 成功获得新权限快照。`RefundSucceededEvent` 不属于 P0 最短冒烟事件清单，不要求在 P0 脚本执行退款；但它仍属于医嘱链路最小依赖事件和完整交付必做事件。上述 P0 事件在关键事件表、状态机和 API 副作用中缺任一处都视为设计或实现不合格；其他事件可以不进入最短冒烟脚本，但仍必须在完整交付中遵守统一信封、Outbox/Inbox 和死信治理。
+P0 最小验收必须至少覆盖 `RegistrationCreatedEvent`、`ChargeBillCreatedEvent`、`PaymentSucceededEvent`、`RegistrationPaidEvent`、`VisitCaseCreatedEvent`、`QueueChangedEvent`、`MedicalOrderConfirmedEvent`、`MedicalTechTaskCreatedEvent`、`MedicalTechTaskCompletedEvent`、`TreatmentTaskCreatedEvent`、`TreatmentCompletedEvent`、`PrescriptionConfirmedEvent`、`PrescriptionPaidEvent`、`DispenseCompletedEvent`、`AiStreamCompletedEvent`、`NotificationRequestedEvent`、`CaseArchivedEvent` 和 `PermissionChangedEvent`。其中 `ChargeBillCreatedEvent` 是 P0 必测事件，脚本至少必须断言挂号收费单创建事件；若脚本同时覆盖检查/检验、处置和处方收费单创建，也应按同一事件名和 businessType 断言。医技链路和处置链路都必须进入 P0 最短验收：医生至少确认一个检查或检验医嘱并完成医技任务，同时确认一个处置医嘱并完成处置任务；二者都必须经历收费单创建、模拟支付、支付事实消费、任务创建、任务完成和事件断言。`NotificationRequestedEvent` 的 P0 触发路径必须二选一并使用不同断言口径：若选择 P0 高风险 AI 场景，则触发链路固定为 `AiHighRiskDetectedEvent -> NotificationRequestedEvent(AI_HIGH_RISK)`，脚本断言事件来源三元组 `sourceEventId=AiHighRiskDetectedEvent.eventId/sourceEventType=AiHighRiskDetectedEvent/sourceService=ai-service` 存在，且 `sourceActionId/sourceCommandId` 均为空、`notificationType=AI_HIGH_RISK`、`dedupeKey` 和通知落表；若选择病案检查进入 `READY` 后的可归档提醒，则它是 `medical-record-service` 的非事件业务动作，脚本断言动作来源 `sourceActionId` 或 `sourceCommandId` 至少一个存在、`sourceService=medical-record-service`、`sourceEventId/sourceEventType` 均为空、`notificationType=CASE_ARCHIVE_READY`、`dedupeKey` 和通知落表。病案已归档通知仍由 `notification-service` 消费 `CaseArchivedEvent` 生成，不等同于可归档提醒。契约测试必须额外覆盖三类拒绝用例：缺少任何来源字段、非法 producer/sourceService 与 notificationType 组合、事件来源字段和动作来源字段同时出现。`CaseArchivedEvent` 的 P0 确定触发动作固定为医生确认正式病历、病案检查达到 `READY` 后调用 `POST /api/case-archives/archive`；P0 成功路径必须断言归档成功和 `CaseArchivedEvent`，不得以 blocking 结果替代通过条件。`PermissionChangedEvent` 的 P0 确定触发动作固定为管理员对演示角色执行一次真实权限变更，或完成员工账号绑定/停用导致 `auth-service` 递增 permissionsVersion；只读查询和无变化保存不能算作覆盖。权限变更不是普通通知，P0 不断言 `NotificationRecord`、`NotificationDelivery`、未读数或通知补拉列表，只断言事件出现、`permissionsVersion` 递增、网关和业务服务权限缓存按版本失效，以及旧 token 被拒绝或前端通过 `auth/me`、`permissions`、refresh 成功获得新权限快照。`RefundSucceededEvent` 不属于 P0 最短冒烟事件清单，不要求在 P0 脚本执行退款；但它仍属于医嘱链路最小依赖事件和完整交付必做事件。上述 P0 事件在关键事件表、状态机和 API 副作用中缺任一处都视为设计或实现不合格；其他事件可以不进入最短冒烟脚本，但仍必须在完整交付中遵守统一信封、Outbox/Inbox 和死信治理。
 
 事件通过本地 Outbox 表、消息队列或教学环境中的可靠轮询分发实现。消费者以 `eventId` 和业务幂等键写入 Inbox 去重，重复消费返回已处理结果。事件 payload 必须包含事件 id、发生服务、业务对象 id、业务类型、版本号、操作者、发生时间、traceId 和必要快照。
 
@@ -242,7 +242,7 @@ Knife4j 文档按服务分别暴露，例如 `/auth/doc.html`、`/catalog/doc.ht
 
 `PreConsultationMessage` 是会话消息实体，表达患者输入、系统追问、AI 追问、AI 分诊片段和人工补充。它与 `AiInteractionRecord` 通过 aiRecordId 关联，便于医生读取摘要而不暴露模型原始细节；AI 多轮追问的最终消息必须作为普通会话消息落库，而不是只停留在流式片段或 AI 原始记录中。
 
-`PreConsultationAiChatPolicy` 是预问诊多轮 AI 对话策略接口，封装患者消息写入、AI 追问 sequence 分配、会话摘要刷新、是否允许进入分诊、AI 降级后的手工挂号继续规则。它采用策略接口，是因为非流式、流式、mock AI 和降级实现都要遵守同一业务闭环，而具体模型输出解析方式可以替换。
+`PreConsultationAiChatPolicy` 是预问诊多轮 AI 对话策略接口，封装患者消息写入、AI 追问 sequence 分配、会话摘要刷新、是否允许进入分诊、AI 降级后的手工挂号继续规则。它采用策略接口，是因为非流式、流式、AI 和降级实现都要遵守同一业务闭环，而具体模型输出解析方式可以替换。
 
 `Registration` 是挂号聚合根，承担排班选择、挂号费用引用、支付状态、取消、退号和退费入口。它属于 `registration-service`，不会直接修改处方、病历或支付表；未支付退号需要取消收费单时，只通过 service token 同步调用 `billing-service` 的取消未支付收费单命令，成功后再发布挂号取消事实。
 
@@ -350,7 +350,7 @@ Knife4j 文档按服务分别暴露，例如 `/auth/doc.html`、`/catalog/doc.ht
 
 `SpringAiGateway` 是 `ai-service` 内部适配器，封装 Spring AI 的 `ChatClient`、`ChatModel`、`EmbeddingModel`、`VectorStore`、结构化输出解析和 streaming API。业务服务不能直接访问该适配器。
 
-`SpringAiConfig` 是模型配置对象，承载 provider、model、base URL、key、timeout、temperature、mock profile、stream enabled、RAG enabled、embedding model 和 vector store 配置。配置由 profile 区分真实模型、课程代理、本地模型和模拟实现。
+`SpringAiConfig` 是模型配置对象，承载 provider、model、base URL、key、timeout、temperature、profile、stream enabled、RAG enabled、embedding model 和 vector store 配置。配置由 profile 区分真实模型、课程代理、本地模型和模拟实现。
 
 `PromptTemplateDefinition` 表达 Prompt 场景、变量、安全约束、输出 JSON schema、启停状态和归属。`PromptTemplateVersion` 表达具体版本、发布时间、发布人、发布校验结果和回滚关系。AI 调用记录必须写入模板版本。
 
@@ -362,7 +362,7 @@ Knife4j 文档按服务分别暴露，例如 `/auth/doc.html`、`/catalog/doc.ht
 
 `AiStreamFragment` 是流式片段实体，保存 sequence、eventType、contentDelta、ragRefs、partialJson、timestamp 和 checksum。它让 SSE 断线后可以按 Last-Event-ID 或 sequence 补拉。
 
-`MockChatModelAdapter` 和 `MockStreamingAdapter` 是模拟实现，必须位于 `ai-service` 的 Spring AI 适配边界内。模型不支持真实流式时，模拟适配器把完整结果拆分为一致的流式事件。
+`ChatModelAdapter` 和 `StreamingAdapter` 是模拟实现，必须位于 `ai-service` 的 Spring AI 适配边界内。模型不支持真实流式时，模拟适配器把完整结果拆分为一致的流式事件。
 
 ### AI 排班草案
 
@@ -1098,11 +1098,11 @@ SSE 规则：`sequence` 从 1 递增，SSE `id` 等于 sequence；客户端断�
 
 ## Spring AI 集成设计
 
-`ai-service` 使用 Spring AI 管理模型提供商、Prompt、Embedding、VectorStore 和流式输出。`SpringAiConfig` 从配置中心或 `application.yml` 读取 provider、model、base-url、api-key、timeout、temperature、stream-enabled、rag-enabled、mock-profile、embedding-model、vector-store。业务服务只调用 `ai-service` 的 REST 或 Feign API，不使用裸 HTTP Client 调模型。
+`ai-service` 使用 Spring AI 管理模型提供商、Prompt、Embedding、VectorStore 和流式输出。`SpringAiConfig` 从配置中心或 `application.yml` 读取 provider、model、base-url、api-key、timeout、temperature、stream-enabled、rag-enabled、profile、embedding-model、vector-store。业务服务只调用 `ai-service` 的 REST 或 Feign API，不使用裸 HTTP Client 调模型。
 
 分诊、辅助诊断、医嘱建议、处方审核、病历生成、检查初步报告、检验初步报告、影像分析和排班建议都通过场景化 `AiScenarioService` 组织。每个场景先加载已发布的 Prompt 模板版本，再按配置执行 RAG 检索，随后调用 Spring AI `ChatClient` 或 `ChatModel`，最后进行结构化输出解析和记录落库。
 
-结构化输出优先使用 Spring AI 的结构化输出能力或项目内 JSON schema 校验。解析失败时保留原始文本、parseStatus 和 degraded 标记，前端展示可读文本并允许人工继续。模型超时、限流或不可用时，`MockChatModelAdapter` 生成可演示的降级结果，业务主流程不被 AI 故障阻断。
+结构化输出优先使用 Spring AI 的结构化输出能力或项目内 JSON schema 校验。解析失败时保留原始文本、parseStatus 和 degraded 标记，前端展示可读文本并允许人工继续。模型超时、限流或不可用时，`ChatModelAdapter` 生成可演示的降级结果，业务主流程不被 AI 故障阻断。
 
 RAG 链路由知识文档导入、切分、Embedding、向量索引、检索测试和命中展示组成。`KnowledgeDocument` 保存原始文档，`KnowledgeChunk` 保存片段和元数据，`EmbeddingJob` 负责批处理状态，`VectorIndexMetadata` 记录向量库版本。AI 调用记录保存 knowledgeBaseVersion、chunkRefs、score、promptVersion 和 ragContextSnapshotRef。
 
@@ -1219,12 +1219,12 @@ WebSocket 会话是运行时状态，不作为业务事实。SSE 流式输出按
 
 ### 微服务最小独立部署清单
 
-架构设计以微服务作为实际落地形态，最终交付、最终验收和 P0 可验收档位都必须按需求明确拆分的核心业务服务独立运行。P0 不是模块化单体、合并运行时或“未来可拆分”的替代说法；它只表示在全部核心服务独立部署前提下选择最短业务脚本完成联调验收。为了方便本地开发，可以额外提供单进程 debug profile、内存 broker、mock-ai 或测试替身，但这些只能用于开发调试和自动化测试，不作为交付拓扑、验收拓扑或部署档位。
+架构设计以微服务作为实际落地形态，最终交付、最终验收和 P0 可验收档位都必须按需求明确拆分的核心业务服务独立运行。P0 不是模块化单体、合并运行时或“未来可拆分”的替代说法；它只表示在全部核心服务独立部署前提下选择最短业务脚本完成联调验收。为了方便本地开发，可以额外提供单进程 debug profile、内存 broker、local-ai 或测试替身，但这些只能用于开发调试和自动化测试，不作为交付拓扑、验收拓扑或部署档位。
 
 | 档位 | 独立部署要求 | 允许的开发调试便利 | 阶段能力口径 | 最短端到端演示 |
 |---|---|---|---|---|
-| P0 最小独立微服务可验收 | `api-gateway`、`auth-service`、`catalog-service`、`patient-service`、`registration-service`、`outpatient-service`、`billing-service`、`medical-tech-service`、`treatment-service`、`prescription-service`、`pharmacy-service`、`medical-record-service`、`ai-service`、`notification-service`、`ops-service` 和 `frontend-nginx/Vite` 均独立运行；每个后端服务有独立进程、独立健康检查、独立 API 前缀、独立 Knife4j 分组、独立 schema 或库、独立 Outbox/Inbox 和独立 service token audience；网关路由和服务间 Feign/base-url 指向真实服务实例 | 可使用 RabbitMQ 或 HTTP outbox-poller；可使用 mock-ai profile、模拟向量索引和本地文件存储；可使用脚本一键启动所有独立进程；单进程 debug profile 只允许开发者本机调试，不进入 P0 验收 | 只要求 P0 矩阵中标记为 `FULL_FLOW_REQUIRED` 的业务闭环完整跑通；标记为 `API_AVAILABLE_ONLY` 的能力只做入口、DTO、鉴权、Knife4j、mock 数据或空列表可用性断言；标记为 `NOT_IN_P0_BUT_REQUIRED_IN_FINAL` 的能力不得从最终交付范围删除 | 患者经 `POST /api/patient/login` 登录，`GET /api/patient/info` 取资料，创建预问诊并完成 AI 分诊，挂号后支付，候诊叫号接诊；医生同时确认一个检查或检验医嘱、一个处置医嘱，并按“创建处方草稿 -> `POST /api/prescriptions/{id}/ai-review` 非流式或 mock 流式生成与当前处方版本匹配且 `reviewStatus=READY_FOR_CONFIRM` 的 `PrescriptionAiReviewRecord` -> 确认处方时传入 `aiReviewRecordId`”完成处方；脚本必须断言确认后审核记录进入 `CONFIRMED_BOUND` 或等价绑定态，且未传或传入无效审核记录时确认接口返回 `AI_REVIEW_REQUIRED` 或等价业务错误；医技服务消费支付事实创建并完成医技任务，处置服务消费支付事实创建并完成处置任务；处方支付后药房发药；AI 病历流式生成 final 入草稿；WebSocket 或 REST 补拉可见关键通知；病案检查必须达到 `READY`，随后调用归档接口并断言 `CaseArchivedEvent`；事件断言覆盖 P0 事件清单 |
-| P1 完整演示验收 | P0 全部独立服务继续保持独立运行，RabbitMQ、MinIO 或本地文件服务、可选向量库按 Compose 独立容器运行；所有服务 `/actuator/health` 可由网关或运维脚本检查 | 真实模型、真实向量库、对象存储高可用和注册中心仍可作为增强项；mock profile 不得遮蔽 API、状态机或事件副作用 | 覆盖医技、处置、处方、发药、退款、发票、日结、病案、影像 AI、AI 排班、Prompt/RAG、WebSocket、权限变更和运维死信重放；退款能力至少覆盖一个未开始医技或处置任务的退款成功路径，并断言 `RefundSucceededEvent` 及对应取消事件 | 在 P0 双链路基础上增加退款、发票补打/重打、日结锁定后调整、影像 overlay、Prompt/RAG 管理、AI 排班应用和死信重放演示 |
+| P0 最小独立微服务可验收 | `api-gateway`、`auth-service`、`catalog-service`、`patient-service`、`registration-service`、`outpatient-service`、`billing-service`、`medical-tech-service`、`treatment-service`、`prescription-service`、`pharmacy-service`、`medical-record-service`、`ai-service`、`notification-service`、`ops-service` 和 `frontend-nginx/Vite` 均独立运行；每个后端服务有独立进程、独立健康检查、独立 API 前缀、独立 Knife4j 分组、独立 schema 或库、独立 Outbox/Inbox 和独立 service token audience；网关路由和服务间 Feign/base-url 指向真实服务实例 | 可使用 RabbitMQ 或 HTTP outbox-poller；可使用 local-ai profile、模拟向量索引和本地文件存储；可使用脚本一键启动所有独立进程；单进程 debug profile 只允许开发者本机调试，不进入 P0 验收 | 只要求 P0 矩阵中标记为 `FULL_FLOW_REQUIRED` 的业务闭环完整跑通；标记为 `API_AVAILABLE_ONLY` 的能力只做入口、DTO、鉴权、Knife4j、真实数据或空列表可用性断言；标记为 `NOT_IN_P0_BUT_REQUIRED_IN_FINAL` 的能力不得从最终交付范围删除 | 患者经 `POST /api/patient/login` 登录，`GET /api/patient/info` 取资料，创建预问诊并完成 AI 分诊，挂号后支付，候诊叫号接诊；医生同时确认一个检查或检验医嘱、一个处置医嘱，并按“创建处方草稿 -> `POST /api/prescriptions/{id}/ai-review` 非流式或流式生成与当前处方版本匹配且 `reviewStatus=READY_FOR_CONFIRM` 的 `PrescriptionAiReviewRecord` -> 确认处方时传入 `aiReviewRecordId`”完成处方；脚本必须断言确认后审核记录进入 `CONFIRMED_BOUND` 或等价绑定态，且未传或传入无效审核记录时确认接口返回 `AI_REVIEW_REQUIRED` 或等价业务错误；医技服务消费支付事实创建并完成医技任务，处置服务消费支付事实创建并完成处置任务；处方支付后药房发药；AI 病历流式生成 final 入草稿；WebSocket 或 REST 补拉可见关键通知；病案检查必须达到 `READY`，随后调用归档接口并断言 `CaseArchivedEvent`；事件断言覆盖 P0 事件清单 |
+| P1 完整演示验收 | P0 全部独立服务继续保持独立运行，RabbitMQ、MinIO 或本地文件服务、可选向量库按 Compose 独立容器运行；所有服务 `/actuator/health` 可由网关或运维脚本检查 | 真实模型、真实向量库、对象存储高可用和注册中心仍可作为增强项；profile 不得遮蔽 API、状态机或事件副作用 | 覆盖医技、处置、处方、发药、退款、发票、日结、病案、影像 AI、AI 排班、Prompt/RAG、WebSocket、权限变更和运维死信重放；退款能力至少覆盖一个未开始医技或处置任务的退款成功路径，并断言 `RefundSucceededEvent` 及对应取消事件 | 在 P0 双链路基础上增加退款、发票补打/重打、日结锁定后调整、影像 overlay、Prompt/RAG 管理、AI 排班应用和死信重放演示 |
 | P2 答辩增强 | P1 全部独立，加集中日志、可观测性、RabbitMQ DLQ、MinIO、可选向量库和安全增强 | 仅生产级 mTLS、注册中心、灰度发布和多副本高可用可作为生产增强 | 展示跨服务追踪、死信治理、权限版本刷新、日结调整审计、影像 overlay、RAG 命中审计和 AI 排班应用审计 | 展示从业务操作到事件、通知、读模型、归档资料和运维审计的完整链路 |
 
 P0 最小独立部署时，每个逻辑服务必须使用独立 Controller 包、Application Service 包、Domain 包、Repository 包和 `springdoc` 分组；数据库使用 `his_patient`、`his_registration`、`his_outpatient` 等独立 schema 或独立库；服务间调用必须经过 HTTP/Feign 或事件投递并校验 service token/scope。事件仍写各自 Outbox/Inbox，再由 RabbitMQ 或 HTTP poller 投递，禁止用直接方法调用替代跨服务事件副作用。任何合并为同一 JVM、同一 Node 进程或同一业务运行时的方案都只能命名为本地开发调试 profile，不得进入最终交付包、答辩部署图、验收脚本或 P0 通过条件。
@@ -1236,20 +1236,20 @@ P0 验收矩阵固定如下：
 | 能力 | P0 口径 | P0 触发接口或动作 | P0 断言重点 | 最终交付约束 |
 |---|---|---|---|---|
 | 全服务独立运行 | `FULL_FLOW_REQUIRED` | 启动所有核心后端服务、网关和前端；访问 `/actuator/health` 与网关 `/doc.html` | 独立进程、独立 schema、独立 Knife4j 分组、service token audience、网关 route、Outbox/Inbox 基础表均存在 | 最终交付继续保持独立部署，不允许回退为合并运行时 |
-| 患者登录、资料、预问诊分诊 | `FULL_FLOW_REQUIRED` | `POST /api/patient/login`、`GET /api/patient/info`、预问诊会话和 AI 分诊 | JWT 可用、患者资料可读、AI 分诊记录落库，可用 mock AI | 完整交付保留流式/非流式分诊和患者端历史 |
+| 患者登录、资料、预问诊分诊 | `FULL_FLOW_REQUIRED` | `POST /api/patient/login`、`GET /api/patient/info`、预问诊会话和 AI 分诊 | JWT 可用、患者资料可读、AI 分诊记录落库，可用 AI | 完整交付保留流式/非流式分诊和患者端历史 |
 | 挂号、收费、候诊、接诊 | `FULL_FLOW_REQUIRED` | `POST /api/registrations`、支付、队列叫号/接诊 | 同步创建挂号收费单、支付事件、候诊事件、`VisitCaseCreatedEvent`、队列状态闭合 | 完整交付覆盖退号、退款和人工处理 |
 | 检查或检验链路 | `FULL_FLOW_REQUIRED` | 医嘱确认、支付、医技任务创建、结果保存 | 至少一类检查或检验完成，断言 `MedicalTechTaskCreatedEvent`、`MedicalTechTaskCompletedEvent` | 完整交付覆盖医技取消、结果更正、AI 初步报告、影像附件 |
 | 处置链路 | `FULL_FLOW_REQUIRED` | 处置医嘱确认、支付、任务创建，并按 `accept -> start -> complete` 完成执行 | 断言 `TreatmentTaskCreatedEvent`、`TreatmentCompletedEvent`，并断言完成接口前置为 `IN_PROGRESS` | 完整交付覆盖退款取消、执行记录更正、人工处理闭合 |
 | 处方与药房发药 | `FULL_FLOW_REQUIRED` | 创建处方草稿、`POST /api/prescriptions/{id}/ai-review`、处方确认、支付、`PrescriptionPaidEvent`、药房发药 | P0 必须先生成与当前处方版本匹配的 `PrescriptionAiReviewRecord(reviewStatus=READY_FOR_CONFIRM)`，确认接口必须传入该 `aiReviewRecordId`；断言审核记录版本匹配、确认后审核记录进入 `CONFIRMED_BOUND` 或等价绑定态、未传或传入无效审核记录时确认接口返回 `AI_REVIEW_REQUIRED` 或等价业务错误；默认不启用人工 AI 旁路；药房只消费 `PrescriptionPaidEvent` 建待发药，断言 `DispenseCompletedEvent` | 完整交付覆盖未发药退款、已发药退药、高风险人工说明和解析失败人工旁路配置 |
 | AI 病历草稿与病案归档 | `FULL_FLOW_REQUIRED` | `POST /api/medical-records/drafts/generate`、正式病历保存、归档检查、`POST /api/case-archives/archive` | `AiStreamCompletedEvent(scene=MEDICAL_RECORD_DRAFT)` 写回草稿，归档检查 `READY`，断言 `CaseArchivedEvent` | 完整交付覆盖 blocking、warning、ready、归档后补充 |
-| WebSocket/REST 通知 | `FULL_FLOW_REQUIRED` | mock 高风险 AI 或病案可归档提醒，WebSocket 或 REST 补拉 | `NotificationRequestedEvent` 来源 XOR、通知落表、在线或补拉可见 | 完整交付覆盖在线推送、断线补拉、已读、通知矩阵全部场景 |
+| WebSocket/REST 通知 | `FULL_FLOW_REQUIRED` | 高风险 AI 或病案可归档提醒，WebSocket 或 REST 补拉 | `NotificationRequestedEvent` 来源 XOR、通知落表、在线或补拉可见 | 完整交付覆盖在线推送、断线补拉、已读、通知矩阵全部场景 |
 | 权限变化即时刷新 | `FULL_FLOW_REQUIRED` | 角色权限变更、员工账号绑定成功或停用 | `PermissionChangedEvent`、permissionsVersion 递增、旧 token 拒绝或刷新成功；不生成普通通知 | 完整交付覆盖角色、菜单、操作权限和控制通道 |
-| AI 流式通用能力 | `API_AVAILABLE_ONLY` | `/api/ai/stream-sessions`、SSE、状态、片段补拉、final 查询 | 接口、DTO、token、文档和 mock 流式会话可用；P0 完整流只要求病历草稿场景 | 完整交付覆盖取消、补拉、状态、final 和所有声明流式场景 |
-| Prompt/RAG | `API_AVAILABLE_ONLY` | Prompt 模板列表/发布、知识文档导入或模拟索引、RAG 检索测试 | 入口、Knife4j、权限、DTO、mock 索引或命中记录可用 | `NOT_IN_P0_BUT_REQUIRED_IN_FINAL`，最终必须覆盖模板版本、索引启停、命中引用和 AI 调用记录 |
+| AI 流式通用能力 | `API_AVAILABLE_ONLY` | `/api/ai/stream-sessions`、SSE、状态、片段补拉、final 查询 | 接口、DTO、token、文档和 流式会话可用；P0 完整流只要求病历草稿场景 | 完整交付覆盖取消、补拉、状态、final 和所有声明流式场景 |
+| Prompt/RAG | `API_AVAILABLE_ONLY` | Prompt 模板列表/发布、知识文档导入或模拟索引、RAG 检索测试 | 入口、Knife4j、权限、DTO、本地索引或命中记录可用 | `NOT_IN_P0_BUT_REQUIRED_IN_FINAL`，最终必须覆盖模板版本、索引启停、命中引用和 AI 调用记录 |
 | 医技 AI 初步报告 | `API_AVAILABLE_ONLY` | `POST /api/medical-tech/tasks/{taskId}/ai-preliminary-report` | 非流式或流式入口字段、`reportId/aiRecordId`、流式恢复字段和复核接口可用；不要求 P0 采纳入正式结果 | `NOT_IN_P0_BUT_REQUIRED_IN_FINAL`，最终必须覆盖双模式、final 写回、解析失败和复核采纳 |
-| 影像 AI | `API_AVAILABLE_ONLY` | 影像上传/示例图片、`POST /api/medical-tech/images/{imageId}/analysis` | 入口、overlay DTO、mock 分析、复核接口可用 | `NOT_IN_P0_BUT_REQUIRED_IN_FINAL`，最终必须覆盖 overlay JSON、复核和最终结果关联 |
-| AI 排班 | `API_AVAILABLE_ONLY` | `POST /api/catalog/schedule-suggestions` | 草案生成入口、流式字段、详情恢复和 mock 草案可用 | `NOT_IN_P0_BUT_REQUIRED_IN_FINAL`，最终必须覆盖编辑、冲突校验、应用和 `ScheduleSuggestionAppliedEvent` |
-| 退款、退药、发票、日结 | `API_AVAILABLE_ONLY` | 退款申请、退药申请、手动开票、日结生成入口 | 入口、DTO、鉴权、幂等、空列表或 mock 响应可用；不进入 P0 成功 visit | `NOT_IN_P0_BUT_REQUIRED_IN_FINAL`，最终必须覆盖退款成功、退药唯一建单路径、发票补打/重打、日结锁定与调整 |
+| 影像 AI | `API_AVAILABLE_ONLY` | 影像上传/示例图片、`POST /api/medical-tech/images/{imageId}/analysis` | 入口、overlay DTO、分析、复核接口可用 | `NOT_IN_P0_BUT_REQUIRED_IN_FINAL`，最终必须覆盖 overlay JSON、复核和最终结果关联 |
+| AI 排班 | `API_AVAILABLE_ONLY` | `POST /api/catalog/schedule-suggestions` | 草案生成入口、流式字段、详情恢复和 草案可用 | `NOT_IN_P0_BUT_REQUIRED_IN_FINAL`，最终必须覆盖编辑、冲突校验、应用和 `ScheduleSuggestionAppliedEvent` |
+| 退款、退药、发票、日结 | `API_AVAILABLE_ONLY` | 退款申请、退药申请、手动开票、日结生成入口 | 入口、DTO、鉴权、幂等、空列表或 真实响应可用；不进入 P0 成功 visit | `NOT_IN_P0_BUT_REQUIRED_IN_FINAL`，最终必须覆盖退款成功、退药唯一建单路径、发票补打/重打、日结锁定与调整 |
 | 运维死信 | `API_AVAILABLE_ONLY` | `/api/ops/events/...` 查询、重放或跳过入口 | `ops-service` 独立运行，空死信列表、scope、聚合超时字段可用 | `NOT_IN_P0_BUT_REQUIRED_IN_FINAL`，最终必须覆盖死信、重放、跳过审计和归档 blocking |
 
 最终完整交付验收矩阵固定为完整闭包。它继承 P0 主流程基线且必须持续通过，不能只覆盖增强能力；完整交付验收先断言全服务独立运行、患者登录与预问诊分诊、挂号收费候诊、叫号接诊、检查/检验/处置、处方 AI 审核前置与确认、支付发药、正式病历保存、权限刷新、通知与归档基础闭环，再追加 Prompt/RAG、影像 AI、AI 排班、退款、退药、发票日结和运维死信等增强能力。
@@ -1278,9 +1278,9 @@ P0 验收矩阵固定如下：
 
 ### profile 与环境变量
 
-每个服务至少支持 `dev`、`demo`、`mock-ai`、`prod-like` profile。通用环境变量包括 `SERVER_PORT`、`SPRING_DATASOURCE_URL`、`SPRING_DATASOURCE_USERNAME`、`SPRING_DATASOURCE_PASSWORD`、`JWT_PUBLIC_KEY`、`JWT_PRIVATE_KEY` 或公钥地址、`SERVICE_TOKEN_SECRET`、`MESSAGE_MODE`、`RABBITMQ_HOST`、`REDIS_HOST`、`MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE`。
+每个服务至少支持 `dev`、`demo`、`local-ai`、`prod-like` profile。通用环境变量包括 `SERVER_PORT`、`SPRING_DATASOURCE_URL`、`SPRING_DATASOURCE_USERNAME`、`SPRING_DATASOURCE_PASSWORD`、`JWT_PUBLIC_KEY`、`JWT_PRIVATE_KEY` 或公钥地址、`SERVICE_TOKEN_SECRET`、`MESSAGE_MODE`、`RABBITMQ_HOST`、`REDIS_HOST`、`MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE`。
 
-`ai-service` 额外配置 `SPRING_AI_PROVIDER`、`SPRING_AI_MODEL`、`SPRING_AI_BASE_URL`、`SPRING_AI_API_KEY`、`SPRING_AI_EMBEDDING_MODEL`、`AI_STREAM_ENABLED`、`AI_RAG_ENABLED`、`AI_MOCK_PROFILE`、`VECTOR_STORE_TYPE`。没有真实模型时使用 `mock-ai` profile，但业务服务调用边界仍然是 Spring AI 场景接口。
+`ai-service` 额外配置 `SPRING_AI_PROVIDER`、`SPRING_AI_MODEL`、`SPRING_AI_BASE_URL`、`SPRING_AI_API_KEY`、`SPRING_AI_EMBEDDING_MODEL`、`AI_STREAM_ENABLED`、`AI_RAG_ENABLED`、`AI_PROFILE`、`VECTOR_STORE_TYPE`。没有真实模型时使用 `local-ai` profile，但业务服务调用边界仍然是 Spring AI 场景接口。
 
 ### 数据库与初始化
 
@@ -1294,13 +1294,13 @@ P0 验收矩阵固定如下：
 
 工程实施里程碑按可运行切片推进，但不改变最终微服务独立部署要求。第一阶段起所有最终核心服务都必须至少具备独立可启动骨架、独立健康检查、独立 Knife4j 分组、空 schema 或基础 schema、service token audience 校验、标准错误响应、基础 Outbox/Inbox 或 `/internal/ops` 运维端点、网关 route 和 Feign/base-url 配置；“未接入”只能表示某个业务能力尚未进入当前阶段，不表示服务进程、文档分组、schema、运维入口或服务间鉴权可以缺失。未进入当前阶段的业务接口可以返回 `NOT_IMPLEMENTED_FOR_STAGE` 或 `CAPABILITY_NOT_READY`，但必须返回统一错误结构并出现在对应服务文档中。
 
-每一阶段都必须保持所有核心服务独立进程、独立 schema、独立 Knife4j 分组和 service token 校验；允许 mock 的只能是尚未进入该阶段的下游业务能力或模型内容，不能 mock 已声明阶段的事件副作用、状态机或持久化。
+每一阶段都必须保持所有核心服务独立进程、独立 schema、独立 Knife4j 分组和 service token 校验；允许替代实现的只能是尚未进入该阶段的下游业务能力或模型内容，不能替代已声明阶段的事件副作用、状态机或持久化。
 
-| 阶段 | 服务骨架优先级 | 必须可运行 API | 必须可运行事件/schema/seed | 前端页面 | 允许 mock 边界 |
+| 阶段 | 服务骨架优先级 | 必须可运行 API | 必须可运行事件/schema/seed | 前端页面 | 允许替代边界 |
 |---|---|---|---|---|---|
-| 第一阶段：入口与主链路骨架 | 所有最终核心服务均独立可启动；业务优先实现 `api-gateway`、`auth-service`、`catalog-service`、`patient-service`、`registration-service`、`billing-service`、`outpatient-service`、`ai-service`、`notification-service` | 登录/refresh/me/permissions、患者兼容登录与资料、目录医生和排班查询、预问诊分诊、挂号创建、挂号收费单创建与支付、候诊叫号/接诊、门诊 visit 查询、AI stream 创建/状态/final、通知列表/补拉/已读、`/ws/notifications`、`/ws/session-control`；未进入阶段的业务接口统一返回 `CAPABILITY_NOT_READY` | 所有服务至少有空 schema 或基础 schema、Outbox/Inbox 或运维端点、幂等表或幂等占位、service audience、Knife4j 分组和健康检查；主链路事件至少覆盖 `RegistrationCreatedEvent`、`ChargeBillCreatedEvent`、`PaymentSucceededEvent(REGISTRATION)`、`RegistrationPaidEvent`、`VisitCaseCreatedEvent`、`QueueChangedEvent`、`PermissionChangedEvent` | 登录、患者资料、预问诊、挂号、候诊/医生队列、基础门诊工作台、通知中心、权限刷新验证页 | 医技、处置、处方、药房、病历归档的业务能力可返回 `CAPABILITY_NOT_READY`，但对应服务进程、文档分组、schema、基础运维和网关入口必须存在；AI 可 mock；不得 mock 已接入服务的支付和事件 |
-| 第二阶段：P0 医疗闭环 | 接入 `medical-tech-service`、`treatment-service`、`prescription-service`、`pharmacy-service`、`medical-record-service` | 医嘱确认、医技任务创建/完成、处置任务创建/完成、处方确认/支付读模型、药房待发药/发药、AI 病历草稿生成、正式病历保存、归档检查与归档、病案可归档通知 | 增加各服务业务 schema 和 seed；事件覆盖 `MedicalOrderConfirmedEvent`、`MedicalTechTaskCreatedEvent`、`MedicalTechTaskCompletedEvent`、`TreatmentTaskCreatedEvent`、`TreatmentCompletedEvent`、`PrescriptionConfirmedEvent`、`PrescriptionPaidEvent`、`DispenseCompletedEvent`、`AiStreamCompletedEvent`、`NotificationRequestedEvent`、`CaseArchivedEvent`；P0 READY 数据条件可脚本化构造 | 医嘱、医技任务、处置执行、处方、药房、病历编辑、病案归档页面 | 退款、退药、发票日结、影像 overlay、AI 排班、运维死信可只做接口可用性；不得 mock P0 事件和病案 READY 判定 |
-| 第三阶段：完整交付能力 | 接入并完善 `ops-service`、退款/发票/日结、影像 AI、AI 排班、Prompt/RAG 完整能力 | 运维事件查询/重放/跳过、退款申请/处理、发票开具/补打/重打、日结生成/锁定/调整/导出、影像附件与 AI overlay 复核、Prompt 模板编辑发布、知识文档导入/索引/RAG 检索测试、AI 排班草案生成/编辑/应用 | 完整 schema、索引或 mock 向量 seed、影像示例数据、日结和退款 seed；事件覆盖退款、医技取消、处置人工处理、更正、退药、日结、排班、Prompt/RAG 和运维重放相关事件 | 运维台、退款/发票/日结、影像分析、Prompt/RAG 管理、AI 排班、完整病案资料追踪 | 模型内容可继续 mock，但业务状态、事件、副作用、通知、归档 warning/blocking 和审计必须真实持久化 |
+| 第一阶段：入口与主链路骨架 | 所有最终核心服务均独立可启动；业务优先实现 `api-gateway`、`auth-service`、`catalog-service`、`patient-service`、`registration-service`、`billing-service`、`outpatient-service`、`ai-service`、`notification-service` | 登录/refresh/me/permissions、患者兼容登录与资料、目录医生和排班查询、预问诊分诊、挂号创建、挂号收费单创建与支付、候诊叫号/接诊、门诊 visit 查询、AI stream 创建/状态/final、通知列表/补拉/已读、`/ws/notifications`、`/ws/session-control`；未进入阶段的业务接口统一返回 `CAPABILITY_NOT_READY` | 所有服务至少有空 schema 或基础 schema、Outbox/Inbox 或运维端点、幂等表或幂等占位、service audience、Knife4j 分组和健康检查；主链路事件至少覆盖 `RegistrationCreatedEvent`、`ChargeBillCreatedEvent`、`PaymentSucceededEvent(REGISTRATION)`、`RegistrationPaidEvent`、`VisitCaseCreatedEvent`、`QueueChangedEvent`、`PermissionChangedEvent` | 登录、患者资料、预问诊、挂号、候诊/医生队列、基础门诊工作台、通知中心、权限刷新验证页 | 医技、处置、处方、药房、病历归档的业务能力可返回 `CAPABILITY_NOT_READY`，但对应服务进程、文档分组、schema、基础运维和网关入口必须存在；AI 可使用本地模型实现；不得替代已接入服务的支付和事件 |
+| 第二阶段：P0 医疗闭环 | 接入 `medical-tech-service`、`treatment-service`、`prescription-service`、`pharmacy-service`、`medical-record-service` | 医嘱确认、医技任务创建/完成、处置任务创建/完成、处方确认/支付读模型、药房待发药/发药、AI 病历草稿生成、正式病历保存、归档检查与归档、病案可归档通知 | 增加各服务业务 schema 和 seed；事件覆盖 `MedicalOrderConfirmedEvent`、`MedicalTechTaskCreatedEvent`、`MedicalTechTaskCompletedEvent`、`TreatmentTaskCreatedEvent`、`TreatmentCompletedEvent`、`PrescriptionConfirmedEvent`、`PrescriptionPaidEvent`、`DispenseCompletedEvent`、`AiStreamCompletedEvent`、`NotificationRequestedEvent`、`CaseArchivedEvent`；P0 READY 数据条件可脚本化构造 | 医嘱、医技任务、处置执行、处方、药房、病历编辑、病案归档页面 | 退款、退药、发票日结、影像 overlay、AI 排班、运维死信可只做接口可用性；不得替代 P0 事件和病案 READY 判定 |
+| 第三阶段：完整交付能力 | 接入并完善 `ops-service`、退款/发票/日结、影像 AI、AI 排班、Prompt/RAG 完整能力 | 运维事件查询/重放/跳过、退款申请/处理、发票开具/补打/重打、日结生成/锁定/调整/导出、影像附件与 AI overlay 复核、Prompt 模板编辑发布、知识文档导入/索引/RAG 检索测试、AI 排班草案生成/编辑/应用 | 完整 schema、索引或本地向量 seed、影像示例数据、日结和退款 seed；事件覆盖退款、医技取消、处置人工处理、更正、退药、日结、排班、Prompt/RAG 和运维重放相关事件 | 运维台、退款/发票/日结、影像分析、Prompt/RAG 管理、AI 排班、完整病案资料追踪 | 模型内容可继续使用本地模型实现，但业务状态、事件、副作用、通知、归档 warning/blocking 和审计必须真实持久化 |
 
 服务公共表约定包括 `outbox_event`、`inbox_event`、`idempotency_record`、HTTP poller 模式需要的 `outbox_delivery` 或等价投递明细表，以及可选 `operation_audit`。`outbox_event` 至少包含 `id`、`event_id`、`event_type`、`event_version`、`topic`、`routing_key`、`aggregate_type`、`aggregate_id`、`aggregate_version`、`payload_json`、`headers_json`、`status`、`retry_count`、`next_retry_at`、`published_at`、`created_at`、`updated_at`、`trace_id`。`outbox_delivery` 至少包含 `id`、`event_id`、`subscriber_service`、`handler_name`、`delivery_status`、`attempt_count`、`last_error`、`last_attempt_at`、`next_retry_at`、`delivered_at`、`created_at`、`updated_at`，并以 `event_id + subscriber_service + handler_name` 建唯一约束。`inbox_event` 至少包含 `id`、`event_id`、`event_type`、`handler_name`、`source_service`、`aggregate_id`、`aggregate_version`、`status`、`retry_count`、`last_error`、`processed_at`、`created_at`、`trace_id`。`idempotency_record` 至少包含 `idempotency_key`、`action`、`business_key`、`request_hash`、`response_snapshot`、`status`、`expires_at` 和唯一约束。
 
@@ -1308,9 +1308,9 @@ P0 验收矩阵固定如下：
 
 教学环境若不启用 RabbitMQ，使用 HTTP poller 模式：每个服务的 outbox publisher 从 `NEW` 状态读取待发布事件，抢占投递时置为 `PUBLISHING`，再通过内部 HTTP broker 或直接调用订阅服务的 `/internal/events/{eventType}` 投递，消费者仍写 `inbox_event` 去重。HTTP poller 与 RabbitMQ 的事件信封、幂等键、Inbox 处理、死信表结构保持一致；差异只在传输层。RabbitMQ 模式下 Outbox 发布到 exchange 后状态转 `PUBLISHED`。HTTP poller 模式下必须为每个订阅方或 handler 记录投递结果，建议使用 `outbox_delivery` 或等价明细表保存 `eventId`、`subscriberService`、`handlerName`、`deliveryStatus`、`attemptCount`、`lastError`、`lastAttemptAt`、`deliveredAt` 和 `nextRetryAt`；所有订阅方返回成功后 Outbox 总状态才转 `PUBLISHED`，部分失败时总状态为 `PARTIAL_FAILED` 并只重试失败订阅方，超过阈值后相应明细和总状态进入 `FAILED` 或 `DEAD_LETTERED`。禁止用单一总状态覆盖 handler 级失败原因。
 
-种子数据加载顺序为：`auth-service` 角色权限和演示账号基础；`catalog-service` 科室、员工、医生、药品、检查、检验、处置、处方模板、正式排班；`ai-service` Prompt 模板、知识库文档、Embedding/向量索引或 mock 索引；`patient-service` 演示患者；其余业务服务只加载必要状态枚举、演示空数据或本服务字典。跨服务引用的种子数据只保存上游公开 id 和快照，不直接插入上游表。
+种子数据加载顺序为：`auth-service` 角色权限和演示账号基础；`catalog-service` 科室、员工、医生、药品、检查、检验、处置、处方模板、正式排班；`ai-service` Prompt 模板、知识库文档、Embedding/向量索引或 本地索引；`patient-service` 演示患者；其余业务服务只加载必要状态枚举、演示空数据或本服务字典。跨服务引用的种子数据只保存上游公开 id 和快照，不直接插入上游表。
 
-最小验收脚本按独立微服务边界执行：所有后端服务必须以独立进程启动且 `/actuator/health` 为 `UP`；网关 `/doc.html` 可看到各服务 Knife4j 分组；`auth-service` 登录返回 JWT 并支持 refresh、角色切换、退出和权限读取；`catalog-service` 可查询可挂号排班、正式排班和基础资料快照；`patient-service` 可创建预问诊并触发 mock 或真实 AI 分诊；`registration-service` 可创建挂号、候诊并通过 `/api/registrations/queue/...` 完成叫号/接诊；`billing-service` 创建挂号收费单并发布 `ChargeBillCreatedEvent`，模拟支付并发布 `PaymentSucceededEvent`。医生坐诊后必须同时创建一个检查或检验医嘱、一个处置医嘱和一个处方：医技链路由 `medical-tech-service` 消费支付事实创建任务并完成结果，断言 `MedicalTechTaskCreatedEvent` 和 `MedicalTechTaskCompletedEvent`；处置链路由 `treatment-service` 消费支付事实创建任务后按 `POST /api/treatment/tasks/{taskId}/accept -> POST /api/treatment/tasks/{taskId}/start -> POST /api/treatment/tasks/{taskId}/complete` 完成执行，断言每步状态分别为 `ACCEPTED`、`IN_PROGRESS`、`COMPLETED`，并断言 `TreatmentTaskCreatedEvent` 和 `TreatmentCompletedEvent`；处方链路固定为创建处方草稿、调用 `POST /api/prescriptions/{id}/ai-review`、获得当前处方版本匹配且 `reviewStatus=READY_FOR_CONFIRM` 的 `PrescriptionAiReviewRecord`、确认处方时传入 `aiReviewRecordId`、支付、发药。脚本必须断言审核记录的 `prescriptionVersion` 与当前处方版本一致，确认成功后该审核记录进入 `CONFIRMED_BOUND` 或等价绑定态；还必须执行两个负例：不传 `aiReviewRecordId` 确认处方、传入不存在/非当前版本/已 `SUPERSEDED` 的审核记录确认处方，确认接口均返回 `AI_REVIEW_REQUIRED` 或等价业务错误。处方支付后由 `prescription-service` 消费处方支付事实并发布 `PrescriptionPaidEvent`，`pharmacy-service` 消费该派生事件创建发药记录并完成发药。随后 `medical-record-service` 启动 AI 病历草稿生成并由 `AiStreamCompletedEvent(scene=MEDICAL_RECORD_DRAFT)` 写回草稿，医生保存正式病历，归档检查必须返回 `READY`，再调用 `POST /api/case-archives/archive` 完成归档并断言 `CaseArchivedEvent`。P0 脚本必须通过病案可归档提醒或 mock 高风险 AI 场景触发一次 `NotificationRequestedEvent`：选择 mock 高风险 AI 场景时断言事件来源 XOR，必须有 `sourceEventId/sourceEventType/sourceService=ai-service`、`notificationType=AI_HIGH_RISK`、`dedupeKey` 和通知落表，且 `sourceActionId/sourceCommandId` 为空；选择病案可归档提醒时断言动作来源 XOR，必须有 `sourceActionId` 或 `sourceCommandId`、`sourceService=medical-record-service`、`notificationType=CASE_ARCHIVE_READY`、`dedupeKey` 和通知落表，且 `sourceEventId/sourceEventType` 为空；两条路径都必须通过 WebSocket 或 REST 补拉读到通知，并额外执行缺来源、非法 producer、事件/动作来源冲突三类契约负例。还必须由管理员执行一次真实角色权限变更、员工账号绑定重试成功或员工停用动作，断言 `PermissionChangedEvent`、`permissionsVersion` 递增、网关和业务服务权限缓存失效，以及旧 token 被拒绝或前端成功刷新到新权限快照；不得断言该动作产生普通通知、通知落表、未读数变化或 REST 通知补拉记录。病案 blocking 展示只作为 P1 或 P0 附加负向用例，不作为 P0 成功路径通过条件。P0 矩阵中 `API_AVAILABLE_ONLY` 的 Prompt/RAG、医技 AI 初步报告、影像 AI、AI 排班、退款、退药、发票、日结和运维死信只断言入口、DTO、鉴权、Knife4j、网关 route、mock 或空列表可用；它们的完整业务断言必须放入最终完整交付验收矩阵。失败时优先检查 service token、消息队列、Outbox/Inbox、Prompt/RAG 种子、AI mock profile 和网关 route。
+最小验收脚本按独立微服务边界执行：所有后端服务必须以独立进程启动且 `/actuator/health` 为 `UP`；网关 `/doc.html` 可看到各服务 Knife4j 分组；`auth-service` 登录返回 JWT 并支持 refresh、角色切换、退出和权限读取；`catalog-service` 可查询可挂号排班、正式排班和基础资料快照；`patient-service` 可创建预问诊并触发 真实 AI 分诊；`registration-service` 可创建挂号、候诊并通过 `/api/registrations/queue/...` 完成叫号/接诊；`billing-service` 创建挂号收费单并发布 `ChargeBillCreatedEvent`，模拟支付并发布 `PaymentSucceededEvent`。医生坐诊后必须同时创建一个检查或检验医嘱、一个处置医嘱和一个处方：医技链路由 `medical-tech-service` 消费支付事实创建任务并完成结果，断言 `MedicalTechTaskCreatedEvent` 和 `MedicalTechTaskCompletedEvent`；处置链路由 `treatment-service` 消费支付事实创建任务后按 `POST /api/treatment/tasks/{taskId}/accept -> POST /api/treatment/tasks/{taskId}/start -> POST /api/treatment/tasks/{taskId}/complete` 完成执行，断言每步状态分别为 `ACCEPTED`、`IN_PROGRESS`、`COMPLETED`，并断言 `TreatmentTaskCreatedEvent` 和 `TreatmentCompletedEvent`；处方链路固定为创建处方草稿、调用 `POST /api/prescriptions/{id}/ai-review`、获得当前处方版本匹配且 `reviewStatus=READY_FOR_CONFIRM` 的 `PrescriptionAiReviewRecord`、确认处方时传入 `aiReviewRecordId`、支付、发药。脚本必须断言审核记录的 `prescriptionVersion` 与当前处方版本一致，确认成功后该审核记录进入 `CONFIRMED_BOUND` 或等价绑定态；还必须执行两个负例：不传 `aiReviewRecordId` 确认处方、传入不存在/非当前版本/已 `SUPERSEDED` 的审核记录确认处方，确认接口均返回 `AI_REVIEW_REQUIRED` 或等价业务错误。处方支付后由 `prescription-service` 消费处方支付事实并发布 `PrescriptionPaidEvent`，`pharmacy-service` 消费该派生事件创建发药记录并完成发药。随后 `medical-record-service` 启动 AI 病历草稿生成并由 `AiStreamCompletedEvent(scene=MEDICAL_RECORD_DRAFT)` 写回草稿，医生保存正式病历，归档检查必须返回 `READY`，再调用 `POST /api/case-archives/archive` 完成归档并断言 `CaseArchivedEvent`。P0 脚本必须通过病案可归档提醒或 高风险 AI 场景触发一次 `NotificationRequestedEvent`：选择 高风险 AI 场景时断言事件来源 XOR，必须有 `sourceEventId/sourceEventType/sourceService=ai-service`、`notificationType=AI_HIGH_RISK`、`dedupeKey` 和通知落表，且 `sourceActionId/sourceCommandId` 为空；选择病案可归档提醒时断言动作来源 XOR，必须有 `sourceActionId` 或 `sourceCommandId`、`sourceService=medical-record-service`、`notificationType=CASE_ARCHIVE_READY`、`dedupeKey` 和通知落表，且 `sourceEventId/sourceEventType` 为空；两条路径都必须通过 WebSocket 或 REST 补拉读到通知，并额外执行缺来源、非法 producer、事件/动作来源冲突三类契约负例。还必须由管理员执行一次真实角色权限变更、员工账号绑定重试成功或员工停用动作，断言 `PermissionChangedEvent`、`permissionsVersion` 递增、网关和业务服务权限缓存失效，以及旧 token 被拒绝或前端成功刷新到新权限快照；不得断言该动作产生普通通知、通知落表、未读数变化或 REST 通知补拉记录。病案 blocking 展示只作为 P1 或 P0 附加负向用例，不作为 P0 成功路径通过条件。P0 矩阵中 `API_AVAILABLE_ONLY` 的 Prompt/RAG、医技 AI 初步报告、影像 AI、AI 排班、退款、退药、发票、日结和运维死信只断言入口、DTO、鉴权、Knife4j、网关 route、真实接口或空列表可用；它们的完整业务断言必须放入最终完整交付验收矩阵。失败时优先检查 service token、消息队列、Outbox/Inbox、Prompt/RAG 种子、AI profile 和网关 route。
 
 P0 `READY` 数据条件必须由脚本显式构造，不能依赖随机种子或人工后台修表。最短成功路径只覆盖一个完整就诊 visit，不进入退款、退药、人工处理、医技取消、更正、死信 blocking 或日结调整分支；这些能力保留为 P1/P2 或附加负向用例。P0 允许检查或检验二选一完成，但处置和处方链路必须同时完成。
 
@@ -1324,7 +1324,7 @@ P0 `READY` 数据条件必须由脚本显式构造，不能依赖随机种子或
 | 处方与发药 | 一个处方已确认、已支付，确认前存在当前处方版本匹配且 `reviewStatus=READY_FOR_CONFIRM` 的 `PrescriptionAiReviewRecord`，确认后该审核记录为 `CONFIRMED_BOUND` 或等价绑定态，`Prescription.status=DISPENSED`，`DispenseRecord.status=DISPENSED` | 未经 AI 审核确认的处方、审核记录缺失/无效/版本不匹配、未支付处方、未发药、退药、退款中 | 无 | blocking 通过；P0 默认不允许人工 AI 旁路 |
 | 收费支付 | 挂号、医技、处置、处方收费单均已支付或按 P0 不存在的项目不建单 | `RefundRecord`、退款申请、失败退款人工关闭 | 发票未开具、日结未生成 | 支付 blocking 通过；发票日结不是 P0 READY 前置 |
 | 正式病历 | 医生已保存 `MedicalRecord.status=CONFIRMED`；AI 草稿 final 已写回或医生手工确认正式病历 | 只有 `MedicalRecordDraft`、正式病历 `VOIDED` | AI 生成降级但医生人工确认正式病历 | blocking 通过 |
-| AI 与 RAG | P0 相关 AI 调用有 `AiInteractionRecord`，流式病历有 `AiStreamCompletedEvent` | AI final 死信未处理且正式病历缺失 | mock-ai、AI 降级、RAG 未命中、非阻塞解析失败 | 医生确认后只作为 warning |
+| AI 与 RAG | P0 相关 AI 调用有 `AiInteractionRecord`，流式病历有 `AiStreamCompletedEvent` | AI final 死信未处理且正式病历缺失 | local-ai、AI 降级、RAG 未命中、非阻塞解析失败 | 医生确认后只作为 warning |
 | 通知 | 至少一次 `NotificationRequestedEvent` 成功落表，WebSocket 或 REST 补拉可见 | 通知来源字段非法、通知请求死信 | 通知在线推送失败但 REST 可补拉 | 通知失败不阻塞医疗归档，但 P0 通知断言必须通过 |
 | Outbox | 当前 visit 相关 P0 事件的 `outbox_event.status=PUBLISHED`；HTTP poller 多订阅方下，影响当前 visit 的相关 `outbox_delivery.deliveryStatus` 全部成功或带 `manualSkip=true` 且 `archiveImpact=NON_BLOCKING/BLOCKING_ACCEPTED` | 影响当前 visit 的 `outbox_event.status=FAILED/DEAD_LETTERED`，或相关 `outbox_delivery.deliveryStatus` 失败且未被可编码跳过 | 与当前 visit 无关的死信 | 当前 visit 无 blocking Outbox 或投递明细失败 |
 | Inbox | 当前 visit 相关 P0 消费记录均为 `PROCESSED` 或明确 `SKIPPED_OLD_VERSION`；人工跳过只能通过 `manualSkip/skipReason/archiveImpact/skippedBy/skippedAt` 辅助判定 | 影响当前 visit 的 `FAILED`、`DEAD_LETTERED` 未处理；`archiveImpact=BLOCKING_ACCEPTED` 但缺少归档风险说明 | 与当前 visit 无关的死信 | 当前 visit 无 blocking Inbox 失败 |
@@ -1351,7 +1351,7 @@ Vite 开发代理：`/api`、`/ws` 均代理到 `http://localhost:8080`，其中
 
 ### 启动与健康检查
 
-启动顺序为基础设施、auth、catalog、ai、notification、核心业务服务、gateway、frontend。每个服务提供 `/actuator/health`，网关健康检查聚合下游状态。联调前检查 MySQL schema、消息队列、AI mock profile、Prompt 模板和知识库种子数据是否就绪。
+启动顺序为基础设施、auth、catalog、ai、notification、核心业务服务、gateway、frontend。每个服务提供 `/actuator/health`，网关健康检查聚合下游状态。联调前检查 MySQL schema、消息队列、AI profile、Prompt 模板和知识库种子数据是否就绪。
 
 ## 设计决策
 

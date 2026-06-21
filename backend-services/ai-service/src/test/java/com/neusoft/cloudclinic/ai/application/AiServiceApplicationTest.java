@@ -26,7 +26,9 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
         "spring.datasource.driver-class-name=org.h2.Driver",
         "spring.datasource.username=sa",
         "spring.datasource.password=",
-        "spring.jpa.hibernate.ddl-auto=validate"
+        "spring.jpa.hibernate.ddl-auto=validate",
+        "cloudclinic.ai.deepseek.enabled=false",
+        "cloudclinic.ai.mock.enabled=true"
 })
 class AiServiceApplicationTest {
 

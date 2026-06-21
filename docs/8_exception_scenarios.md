@@ -20,7 +20,7 @@ The script writes a timestamped evidence file under `deliverables/exceptions/` a
 
 | Scenario | Reproduce | Expected behavior |
 |----------|-----------|-------------------|
-| Gateway unavailable | `GET /actuator/health` | Script fails strict-live instead of downgrading to mock |
+| Gateway unavailable | `GET /actuator/health` | Script fails strict-live instead of downgrading to real |
 | Unauthorized current-user API | `GET /api/auth/me` without Bearer token | `401` or `403` |
 | Missing AI stream session | `GET /api/ai/stream-sessions/not-exist/events` | `4xx` or controlled `5xx` boundary |
 | Unauthorized AI write | `POST /api/ai/stream-sessions` without auth/session setup | `401`, `403`, `400`, or `422` |
@@ -60,7 +60,7 @@ These scenarios need tokens and IDs captured from `MODE=live STRICT_LIVE=1 ./scr
 |----------|-----------|-----------------|
 | Duplicate Flyway migration version | `notification-service` has two `V1_3_0__*.sql` files | Resolve migration version collision before clean strict database deployment |
 | Generated output accidentally tracked | `git ls-files` contains `target/`, `dist/`, `build/`, or `node_modules/` | Remove generated files from Git and rebuild locally |
-| Partial service startup | Some `/actuator/health` probes fail | Do not report live pass; use mock scripts only as offline material |
+| Partial service startup | Some `/actuator/health` probes fail | Do not report live pass; use offline scripts only as offline material |
 | Missing service-token secret alignment | Internal service APIs return auth failures | Align `SERVICE_TOKEN_SECRET` and `CLOUDCLINIC_SERVICE_TOKEN_SECRET` across Compose services |
 | Missing JWT secret alignment | Gateway accepts token but service rejects it, or reverse | Align `JWT_SIGNING_SECRET` and `CLOUDCLINIC_JWT_SIGNING_SECRET` across gateway and services |
 
@@ -75,8 +75,8 @@ Generate strict-live exception evidence:
 Generate offline demo material only:
 
 ```bash
-MODE=mock ./scripts/p0_acceptance.sh
-MODE=mock ./scripts/full_flow_acceptance.sh
+MODE=offline ./scripts/p0_acceptance.sh
+MODE=offline ./scripts/full_flow_acceptance.sh
 ./scripts/demo_story.sh
 ```
 
@@ -87,4 +87,4 @@ MODE=live STRICT_LIVE=1 ./scripts/p0_acceptance.sh
 MODE=live ./scripts/full_flow_acceptance.sh
 ```
 
-`MOCK_MATERIAL_GENERATED` is useful for defense walkthroughs. Only `LIVE_E2E_ASSERTION_PASS` or `STRICT_LIVE_EXCEPTION_PASS` should be reported as live automation success.
+`OFFLINE_MATERIAL_GENERATED` is useful for defense walkthroughs. Only `LIVE_E2E_ASSERTION_PASS` or `STRICT_LIVE_EXCEPTION_PASS` should be reported as live automation success.

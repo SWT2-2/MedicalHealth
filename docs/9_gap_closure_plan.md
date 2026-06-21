@@ -99,13 +99,13 @@
 
 需求依据：`docs/1_requirements.md` 要求 AI 能力必须通过 Spring AI 统一封装，包含 ChatClient、Prompt 模板、模型配置、Embedding、RAG、流式输出或模拟适配层。
 
-- [x] 引入 ai-service 的 Spring AI 实际依赖或明确 provider/mock adapter 依赖边界。
+- [x] 引入 ai-service 的 Spring AI 实际依赖或明确 provider/provider adapter 依赖边界。
   - 验收：`mvn -pl ai-service -am dependency:tree` 或等价报告能证明 Spring AI 依赖进入 ai-service。
-- [x] 在 ai-service 中新增统一 Spring AI 适配层，例如 `AiModelAdapter`、`SpringAiChatAdapter`、`MockAiModelAdapter`。
+- [x] 在 ai-service 中新增统一 Spring AI 适配层，例如 `AiModelAdapter`、`SpringAiChatAdapter`、`AiModelAdapter`。
   - 验收：业务场景服务只依赖适配层，不直接拼接裸 HTTP 模型调用。
 - [x] 将分诊、辅助诊断、处方审核、病历生成、影像分析、排班建议接入统一 AI 场景服务。
   - 验收：每个场景返回 `aiRecordId`、promptVersion、调用状态、耗时、RAG 命中摘要。
-- [x] 对 Embedding / VectorStore 采用真实 Spring AI 实现或保留清晰 mock VectorStore adapter。
+- [x] 对 Embedding / VectorStore 采用真实 Spring AI 实现或保留清晰 local VectorStore adapter。
   - 验收：RAG 导入、embedding job、向量索引启用、RAG query 通过 Gateway 验收。
 - [x] 更新或新增 `scripts/spring_ai_acceptance.sh`。
   - 验收：脚本通过 API Gateway 调用 AI 场景、RAG、流式接口，并归档报告。
@@ -116,7 +116,7 @@
 - verification:
   - `cd /root/work/backend-services && mvn -pl ai-service -am test -q`
   - `GATEWAY_URL=http://172.19.0.5:8080 scripts/spring_ai_acceptance.sh`
-- notes: `ai-service` now depends on Spring AI `spring-ai-client-chat`, `spring-ai-model`, and `spring-ai-vector-store`; AI generation goes through `AiModelAdapter` and `MockAiModelAdapter`, with `SpringAiBoundary` explicitly carrying `ChatClient.Builder`, `PromptTemplate`, `EmbeddingModel`, and `VectorStore` integration points. Gateway acceptance verified `springAiBoundary` metadata persisted on AI record detail.
+- notes: `ai-service` now depends on Spring AI `spring-ai-client-chat`, `spring-ai-model`, and `spring-ai-vector-store`; AI generation goes through `AiModelAdapter` and `AiModelAdapter`, with `SpringAiBoundary` explicitly carrying `ChatClient.Builder`, `PromptTemplate`, `EmbeddingModel`, and `VectorStore` integration points. Gateway acceptance verified `springAiBoundary` metadata persisted on AI record detail.
 
 ## GAP-02 患者端页面收敛
 

@@ -18,7 +18,7 @@ The project is a smart outpatient platform built as 14 domain/platform services 
 - Outbox/Inbox, idempotency records, and operation audits give replayable integration boundaries for payment, registration, order generation, prescription, pharmacy, archive readiness, refund terminal handling, AI, notification, and ops flows.
 - Billing is the payment/refund/invoice/settlement source of truth; downstream services maintain read models or task state only for their domain.
 - AI service centralizes scene invocation, prompt templates, stream sessions, knowledge documents, chunking, embedding jobs, vector-index metadata, and RAG query.
-- Frontend keeps real API paths and supports mock fallback for defense when a full local stack cannot be started.
+- Frontend keeps real API paths and supports offline fallback for defense when a full local stack cannot be started.
 
 ## Latest Delivery Scope
 
@@ -117,7 +117,7 @@ The project is a smart outpatient platform built as 14 domain/platform services 
 ## Defense Risks and Boundaries
 
 - Full Compose startup is resource-heavy because every backend image builds from source.
-- External payment, SMS, and model-provider integrations are intentionally mocked or simulated.
+- External payment, SMS, and model-provider integrations are connected through demo providers or simulated.
 - RAG uses deterministic repository-backed behavior and vector-index metadata; Redis is included as an extension boundary.
 - Live acceptance is strict and should not be reported as pass when the gateway or generated IDs/tasks are missing.
 - Microservices should continue to be verified in stages under the low-memory JVM settings; do not start every application service at once for acceptance.

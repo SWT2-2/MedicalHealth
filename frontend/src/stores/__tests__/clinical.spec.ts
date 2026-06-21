@@ -22,6 +22,14 @@ vi.mock('@/api/modules', () => ({
       finalResult: `${sessionNo} final`,
       chunks: [{ sequenceNo: 1, content: `${sessionNo} final`, finalChunk: true }],
     })),
+    createBusinessStream: vi.fn(async (payload) => ({
+      aiRecordId: `${payload.scenario}-record`,
+      streamSessionNo: `${payload.scenario}-session`,
+      status: 'OPEN',
+      sseUrl: `/api/ai/stream-sessions/${payload.scenario}-session/events`,
+      streamAccessToken: 'token',
+      chunks: [{ sequenceNo: 1, content: `${payload.scenario} chunk`, finalChunk: false }],
+    })),
   },
   authApi: {
     login: vi.fn(async () => ({ accessToken: 'token', activeRole: 'PATIENT', roles: ['PATIENT'] })),
@@ -126,7 +134,7 @@ describe('clinical store AI stream integration', () => {
 
     expect(authApi.login).toHaveBeenCalled()
     expect(patientJourneyApi.appendPreConsultationMessage).toHaveBeenCalledWith('pcs1', store.followUpMessage)
-    expect(aiApi.createStream).toHaveBeenCalledWith(expect.objectContaining({
+    expect(aiApi.createBusinessStream).toHaveBeenCalledWith(expect.objectContaining({
       scenario: 'PRE_CONSULTATION_CHAT',
       businessType: 'PRE_CONSULTATION',
       businessId: 'pcs1',
@@ -234,17 +242,17 @@ describe('clinical store AI stream integration', () => {
     expect(doctorJourneyApi.generateMedicalRecordDraft).toHaveBeenCalled()
     expect(doctorJourneyApi.listPrescriptions).toHaveBeenCalled()
     expect(store.doctorPrescriptions[0].aiReview?.riskLevel).toBe('LOW')
-    expect(aiApi.createStream).toHaveBeenCalledWith(expect.objectContaining({
+    expect(aiApi.createBusinessStream).toHaveBeenCalledWith(expect.objectContaining({
       scenario: 'ORDER_SUGGESTION',
       businessType: 'VISIT',
       businessId: 'v1',
     }))
-    expect(aiApi.createStream).toHaveBeenCalledWith(expect.objectContaining({
+    expect(aiApi.createBusinessStream).toHaveBeenCalledWith(expect.objectContaining({
       scenario: 'PRESCRIPTION_REVIEW',
       businessType: 'PRESCRIPTION',
       businessId: 'rx1',
     }))
-    expect(aiApi.createStream).toHaveBeenCalledWith(expect.objectContaining({
+    expect(aiApi.createBusinessStream).toHaveBeenCalledWith(expect.objectContaining({
       scenario: 'MEDICAL_RECORD_DRAFT',
       businessType: 'VISIT',
       businessId: 'v1',

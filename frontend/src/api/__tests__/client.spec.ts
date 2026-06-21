@@ -17,20 +17,19 @@ vi.mock('axios', () => ({
   },
 }))
 
-async function loadClient(mockEnabled = false) {
+async function loadClient() {
   vi.resetModules()
   vi.stubEnv('VITE_API_BASE_URL', 'http://gateway.test')
-  vi.stubEnv('VITE_ENABLE_MOCKS', mockEnabled ? 'true' : 'false')
   return import('../client')
 }
 
-describe('api client live/mock contract', () => {
+describe('api client live contract', () => {
   beforeEach(() => {
     requestMock.mockReset()
   })
 
   it('does not fallback on live 5xx or network failures', async () => {
-    const { request } = await loadClient(false)
+    const { request } = await loadClient()
     requestMock.mockRejectedValueOnce({ response: { status: 500 } })
 
     await expect(request({ url: '/api/test', method: 'get' }, () => ({ ok: true }))).rejects.toMatchObject({
@@ -38,15 +37,19 @@ describe('api client live/mock contract', () => {
     })
   })
 
-  it('uses fallback only when mock mode is explicitly enabled for server failures', async () => {
-    const { request } = await loadClient(true)
+  it('does not execute fallback functions for server failures', async () => {
+    const { request } = await loadClient()
     requestMock.mockRejectedValueOnce({ response: { status: 503 } })
+    const fallback = vi.fn(() => ({ ok: true }))
 
-    await expect(request({ url: '/api/test', method: 'get' }, () => ({ ok: true }))).resolves.toEqual({ ok: true })
+    await expect(request({ url: '/api/test', method: 'get' }, fallback)).rejects.toMatchObject({
+      response: { status: 503 },
+    })
+    expect(fallback).not.toHaveBeenCalled()
   })
 
-  it('keeps client errors live even when mock mode is enabled', async () => {
-    const { request } = await loadClient(true)
+  it('keeps client errors live', async () => {
+    const { request } = await loadClient()
     requestMock.mockRejectedValueOnce({ response: { status: 403 } })
 
     await expect(request({ url: '/api/test', method: 'get' }, () => ({ ok: true }))).rejects.toMatchObject({
@@ -55,7 +58,7 @@ describe('api client live/mock contract', () => {
   })
 
   it('adds auth trace and idempotency headers for writes', async () => {
-    await loadClient(false)
+    await loadClient()
     localStorage.setItem('clinic.accessToken', 'token-1')
     const handler = (globalThis as unknown as { requestInterceptor: (config: any) => any }).requestInterceptor
 
@@ -67,7 +70,7 @@ describe('api client live/mock contract', () => {
   })
 
   it('builds websocket URLs from the gateway base URL', async () => {
-    const { gatewayWebSocketUrl } = await loadClient(false)
+    const { gatewayWebSocketUrl } = await loadClient()
 
     expect(gatewayWebSocketUrl('/ws/notifications?access_token=t')).toBe(
       'ws://gateway.test/ws/notifications?access_token=t',

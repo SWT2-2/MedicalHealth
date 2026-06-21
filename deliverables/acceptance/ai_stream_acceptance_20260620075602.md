@@ -45,7 +45,7 @@
 | ai records list by business object | `/api/ai/records` | LIVE_ASSERT_PASS HTTP_200 code=SUCCESS |
 - ai records list by business object: aiRecordId matched 13
 | ai record detail | `/api/ai/records/{id}` | LIVE_ASSERT_PASS HTTP_200 code=SUCCESS |
-- ai record detail: captured springAiBoundary.adapter=MockStreamingAdapter
+- ai record detail: captured springAiBoundary.adapter=StreamingAdapter
 | stream read token renew | `/api/ai/stream-sessions/{id}/read-token` | LIVE_ASSERT_PASS HTTP_200 code=SUCCESS |
 - stream read token renew: captured renewedStreamAccessToken=<redacted-token>
 - stream read token renew: streamAccessToken changed

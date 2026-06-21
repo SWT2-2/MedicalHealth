@@ -125,7 +125,7 @@ backend-services/
 | `billing-service` | 收费单、模拟支付、退款、发票、补打/重打、日结、差异调整、支付和退款事实唯一来源。 |
 | `pharmacy-service` | 待发药、配药、发药、未发药取消、已发药退药、模拟库存变动。 |
 | `medical-record-service` | AI 病历草稿、正式病历、病案完整性检查、归档、补充资料。 |
-| `ai-service` | Spring AI、Prompt、RAG、Embedding、VectorStore、AI 记录、流式会话、mock 和降级。 |
+| `ai-service` | Spring AI、Prompt、RAG、Embedding、VectorStore、AI 记录、流式会话、模型适配和降级。 |
 | `notification-service` | `/ws/notifications`、通知落表、已读、游标补拉、topic 展开。 |
 | `ops-service` | 聚合各服务 Outbox/Inbox/死信、重放、跳过、归档死信影响查询。 |
 
@@ -373,7 +373,7 @@ P0 最小联调必须断言以下事件出现在 Outbox/Inbox 并成功消费：
 - `scenario`：`TRIAGE`、`PRE_CONSULTATION_CHAT`、`DIAGNOSTIC_ASSIST`、`ORDER_SUGGESTION`、`PRESCRIPTION_REVIEW`、`MEDICAL_RECORD_DRAFT`、`EXAMINATION_REPORT_ASSIST`、`LAB_REPORT_ASSIST`、`IMAGE_ANALYSIS`、`SCHEDULE_SUGGESTION`
 - `prompt`：Prompt 模板、版本、发布、回滚、禁用、变量校验和输出 schema
 - `rag`：知识库、chunk、EmbeddingJob、检索、引用快照
-- `model`：Spring AI `ChatClient`、`ChatModel`、mock adapter、provider 配置
+- `model`：Spring AI `ChatClient`、`ChatModel`、provider adapter、provider 配置
 - `streaming`：`AiStreamSession`、`AiStreamFragment`、SSE、取消、read-token、final-result
 - `record`：`AiInteractionRecord`、风险、解析状态、降级、人工确认状态
 - `notification`：AI 高风险通知请求生成器
@@ -397,7 +397,7 @@ P0 最小联调必须断言以下事件出现在 Outbox/Inbox 并成功消费：
 5. 使用 Spring AI 结构化输出或项目 JSON schema 校验解析结果。
 6. 写 `AiInteractionRecord`，返回 `aiRecordId`、`parsedResult`、`ragRefs`、`riskLevel`、`degraded`。
 
-模型不可用、超时或限流时，允许按场景启用 mock/degraded 结果，但必须记录 `degraded=true`、错误摘要和人工确认要求。
+模型不可用、超时或限流时，允许按场景启用 degraded 结果，但必须记录 `degraded=true`、错误摘要和人工确认要求。
 
 ### 9.4 流式调用
 
@@ -435,7 +435,7 @@ SSE 规则：
 
 ### 9.5 RAG 与知识库
 
-RAG 链路由 `KnowledgeDocument`、`KnowledgeChunk`、`EmbeddingJob`、`VectorIndexMetadata` 和 `VectorStore` 组成。P0 可使用 mock 或 SimpleVectorStore；最终完整交付默认使用 Redis VectorStore，MySQL 保存知识库、chunk、EmbeddingJob 和索引元数据。
+RAG 链路由 `KnowledgeDocument`、`KnowledgeChunk`、`EmbeddingJob`、`VectorIndexMetadata` 和 `VectorStore` 组成。P0 可使用 SimpleVectorStore；最终完整交付默认使用 Redis VectorStore，MySQL 保存知识库、chunk、EmbeddingJob 和索引元数据。
 
 知识库内容包括科室知识、常见病知识、药品说明、处方模板说明、处置项目说明、检查项目说明和检验项目说明。分诊、辅助诊断、处方审核、病历生成、影像说明和排班建议都应记录 RAG 命中引用，便于答辩说明 AI 输出依据。
 
@@ -648,12 +648,12 @@ AI raw 文本、Prompt 输入、RAG 命中和病历内容按最小可见原则�
 
 ### 15.3 Profiles
 
-- `dev`：本地 MySQL/RabbitMQ/Redis，mock AI 可开。
-- `mock-ai`：真实业务状态和事件，模型内容由 mock adapter 生成。
+- `dev`：本地 MySQL/RabbitMQ/Redis，AI 可开。
+- `local-ai`：真实业务状态和事件，模型内容由 provider adapter 生成。
 - `demo`：Docker Compose 完整演示。
 - `prod-like`：关闭 ddl-auto，启用 Flyway，限制调试端点，使用真实模型或课程代理。
 
-每个服务暴露 `/actuator/health`。网关健康检查聚合下游状态。联调前检查 MySQL schema、消息队列、AI mock profile、Prompt 模板和知识库种子是否就绪。
+每个服务暴露 `/actuator/health`。网关健康检查聚合下游状态。联调前检查 MySQL schema、消息队列、AI profile、Prompt 模板和知识库种子是否就绪。
 
 ## 16. 测试与验收
 
@@ -677,7 +677,7 @@ P0 必须完整跑通：
 6. 处方支付后经 `PrescriptionPaidEvent` 创建药房待发药并完成发药。
 7. AI 病历流式 final 写回草稿，医生保存正式病历。
 8. 病案检查达到 `READY`，确认 warning 后归档并断言 `CaseArchivedEvent`。
-9. 通过 mock 高风险 AI 或病案可归档提醒触发 `NotificationRequestedEvent`，验证来源 XOR 和通知落表/补拉。
+9. 通过 高风险 AI 或病案可归档提醒触发 `NotificationRequestedEvent`，验证来源 XOR 和通知落表/补拉。
 10. 执行真实权限变更或员工账号绑定/停用，断言 `PermissionChangedEvent`、`permissionsVersion` 递增和旧 token/权限刷新行为，不生成普通通知。
 11. 验证入口层：`/ws/notifications` WebSocket 经网关成功 upgrade 并能收到或补拉通知；`/ws/session-control` 经网关本地 handler 收到权限刷新控制消息；`/api/ai/stream-sessions/{id}/events` 能持续接收 SSE、断线后用 `Last-Event-ID` 或 fragments 补拉。
 

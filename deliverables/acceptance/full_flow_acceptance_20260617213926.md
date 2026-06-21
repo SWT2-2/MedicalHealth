@@ -14,7 +14,7 @@ MODE=live ./scripts/full_flow_acceptance.sh
 Run offline material generation with:
 
 ```bash
-MODE=mock ./scripts/full_flow_acceptance.sh
+MODE=offline ./scripts/full_flow_acceptance.sh
 ```
 
 ## Service Health Coverage
