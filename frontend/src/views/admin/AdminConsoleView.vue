@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { Connection, Document, Files, Key, OfficeBuilding, Operation, Refresh, Tickets } from '@element-plus/icons-vue'
+import { Check, CircleClose, Connection, Document, EditPen, Files, Key, OfficeBuilding, Operation, Refresh, Search, Tickets, View } from '@element-plus/icons-vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useAdminStore } from '@/stores/admin'
@@ -66,8 +66,16 @@ async function logout() {
               <h2>科室、员工、医生和目录资料</h2>
             </div>
             <el-button
+              :icon="Search"
+              :loading="admin.loading"
+              @click="admin.loadCatalogFoundation()"
+            >
+              加载基础资料
+            </el-button>
+            <el-button
               data-testid="admin-catalog-flow"
               type="primary"
+              :icon="Refresh"
               :loading="admin.loading"
               @click="admin.runCatalogManagement()"
             >
@@ -79,6 +87,8 @@ async function logout() {
             <el-descriptions-item label="staffId"><span data-testid="admin-staff-id">{{ admin.staffId || '-' }}</span></el-descriptions-item>
             <el-descriptions-item label="doctorProfileId"><span data-testid="admin-doctor-profile-id">{{ admin.doctorProfileId || '-' }}</span></el-descriptions-item>
             <el-descriptions-item label="staffStatus">{{ admin.staff?.status || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="doctorStatus">{{ admin.doctor?.status || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="doctorRegisterable">{{ admin.doctor?.canRegister ?? '-' }}</el-descriptions-item>
             <el-descriptions-item label="medicines">{{ admin.catalogCounts.medicines }}</el-descriptions-item>
             <el-descriptions-item label="medicalItems">{{ admin.catalogCounts.medicalItems }}</el-descriptions-item>
             <el-descriptions-item label="medicineId">{{ admin.medicine?.id || '-' }}</el-descriptions-item>
@@ -134,11 +144,240 @@ async function logout() {
           </el-form>
           <el-tabs class="admin-tabs">
             <el-tab-pane label="科室">
+              <el-form label-position="top" class="review-form">
+                <el-row :gutter="12">
+                  <el-col :span="12">
+                    <el-form-item label="科室名称">
+                      <el-input v-model="admin.departmentForm.name" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="分诊关键词">
+                      <el-input v-model="admin.departmentForm.triageKeywords" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="类型">
+                      <el-select v-model="admin.departmentForm.departmentType">
+                        <el-option label="临床" value="CLINICAL" />
+                        <el-option label="医技" value="MEDICAL_TECH" />
+                        <el-option label="行政" value="ADMIN" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="位置">
+                      <el-input v-model="admin.departmentForm.location" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="状态">
+                      <el-select v-model="admin.departmentForm.status">
+                        <el-option label="启用" value="ENABLED" />
+                        <el-option label="停用" value="DISABLED" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="24">
+                    <el-form-item label="说明">
+                      <el-input v-model="admin.departmentForm.description" />
+                    </el-form-item>
+                  </el-col>
+                </el-row>
+                <div class="form-actions">
+                  <el-button type="primary" :icon="Check" :loading="admin.loading" @click="admin.saveDepartment()">保存科室</el-button>
+                </div>
+              </el-form>
               <el-table :data="admin.departments" empty-text="暂无科室数据">
                 <el-table-column prop="id" label="id" width="90" />
                 <el-table-column prop="name" label="名称" min-width="150" />
+                <el-table-column prop="triageKeywords" label="分诊关键词" min-width="160" show-overflow-tooltip />
                 <el-table-column prop="status" label="状态" width="110" />
+                <el-table-column label="操作" width="176">
+                  <template #default="{ row }">
+                    <el-button size="small" :icon="EditPen" @click="admin.editDepartment(row)">编辑</el-button>
+                    <el-button size="small" :icon="CircleClose" @click="admin.disableDepartment(row.id)">停用</el-button>
+                  </template>
+                </el-table-column>
               </el-table>
+            </el-tab-pane>
+            <el-tab-pane label="员工">
+              <el-form label-position="top" class="review-form">
+                <el-row :gutter="12">
+                  <el-col :span="12">
+                    <el-form-item label="姓名">
+                      <el-input v-model="admin.staffForm.name" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="科室">
+                      <el-select v-model="admin.staffForm.departmentId" filterable placeholder="选择科室">
+                        <el-option
+                          v-for="department in admin.departments"
+                          :key="String(department.id)"
+                          :label="`${department.name || department.id}`"
+                          :value="department.id"
+                        />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="角色">
+                      <el-select v-model="admin.staffForm.staffRole">
+                        <el-option label="护士" value="NURSE" />
+                        <el-option label="医技" value="MEDICAL_TECH" />
+                        <el-option label="药房" value="PHARMACY" />
+                        <el-option label="收费员" value="CASHIER" />
+                        <el-option label="管理员" value="ADMIN" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="职称">
+                      <el-input v-model="admin.staffForm.title" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="状态">
+                      <el-select v-model="admin.staffForm.status">
+                        <el-option label="在岗" value="ACTIVE" />
+                        <el-option label="停用" value="DISABLED" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="24">
+                    <el-form-item label="电话">
+                      <el-input v-model="admin.staffForm.phone" />
+                    </el-form-item>
+                  </el-col>
+                </el-row>
+                <div class="form-actions">
+                  <el-button type="primary" :icon="Check" :loading="admin.loading" @click="admin.saveStaff()">保存员工</el-button>
+                </div>
+              </el-form>
+              <el-table :data="admin.staffList" empty-text="暂无员工数据">
+                <el-table-column prop="id" label="id" width="90" />
+                <el-table-column prop="name" label="姓名" min-width="130" />
+                <el-table-column label="角色" width="120">
+                  <template #default="{ row }">{{ row.staffRole || row.staffType || '-' }}</template>
+                </el-table-column>
+                <el-table-column label="科室" min-width="140">
+                  <template #default="{ row }">{{ row.departmentName || row.departmentId || '-' }}</template>
+                </el-table-column>
+                <el-table-column prop="status" label="状态" width="110" />
+                <el-table-column label="操作" width="176">
+                  <template #default="{ row }">
+                    <el-button size="small" :icon="EditPen" @click="admin.editStaff(row)">编辑</el-button>
+                    <el-button size="small" :icon="CircleClose" @click="admin.disableStaff(row.id)">停用</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </el-tab-pane>
+            <el-tab-pane label="医生">
+              <el-form label-position="top" class="review-form">
+                <el-row :gutter="12">
+                  <el-col :span="12">
+                    <el-form-item label="姓名">
+                      <el-input v-model="admin.doctorForm.name" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="科室">
+                      <el-select v-model="admin.doctorForm.departmentId" filterable placeholder="选择科室">
+                        <el-option
+                          v-for="department in admin.departments"
+                          :key="String(department.id)"
+                          :label="`${department.name || department.id}`"
+                          :value="department.id"
+                        />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="职称">
+                      <el-input v-model="admin.doctorForm.title" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="挂号费">
+                      <el-input-number v-model="admin.doctorForm.registrationFee" :min="0" :max="1000" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="接诊量">
+                      <el-input-number v-model="admin.doctorForm.consultationCapacity" :min="1" :max="200" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="专长">
+                      <el-input v-model="admin.doctorForm.specialty" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="电话">
+                      <el-input v-model="admin.doctorForm.phone" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="状态">
+                      <el-select v-model="admin.doctorForm.status">
+                        <el-option label="在岗" value="ACTIVE" />
+                        <el-option label="停用" value="DISABLED" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="可挂号">
+                      <el-switch v-model="admin.doctorForm.canRegister" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="24">
+                    <el-form-item label="简介">
+                      <el-input v-model="admin.doctorForm.introduction" />
+                    </el-form-item>
+                  </el-col>
+                </el-row>
+                <div class="form-actions">
+                  <el-button :icon="Search" :loading="admin.loading" @click="admin.loadDoctors()">查询医生</el-button>
+                  <el-button type="primary" :icon="Check" :loading="admin.loading" @click="admin.saveDoctor()">保存医生</el-button>
+                </div>
+              </el-form>
+              <el-table :data="admin.doctors" empty-text="暂无医生数据">
+                <el-table-column label="doctorProfileId" min-width="132">
+                  <template #default="{ row }">{{ row.doctorProfileId || row.id }}</template>
+                </el-table-column>
+                <el-table-column label="姓名" min-width="120">
+                  <template #default="{ row }">{{ row.name || row.doctorName || '-' }}</template>
+                </el-table-column>
+                <el-table-column label="科室" min-width="130">
+                  <template #default="{ row }">{{ row.departmentName || row.departmentId || '-' }}</template>
+                </el-table-column>
+                <el-table-column prop="specialty" label="专长" min-width="150" show-overflow-tooltip />
+                <el-table-column label="可挂号" width="100">
+                  <template #default="{ row }">
+                    <el-tag :type="row.canRegister === false ? 'info' : 'success'" effect="plain">
+                      {{ row.canRegister === false ? '否' : '是' }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="status" label="状态" width="110" />
+                <el-table-column label="操作" min-width="300">
+                  <template #default="{ row }">
+                    <el-button size="small" :icon="EditPen" @click="admin.editDoctor(row)">编辑</el-button>
+                    <el-button size="small" :icon="View" @click="admin.viewDoctorDetail(row.doctorProfileId || row.id)">详情</el-button>
+                    <el-button size="small" :icon="CircleClose" @click="admin.toggleDoctorRegisterable(row.doctorProfileId || row.id, false)">禁用挂号</el-button>
+                    <el-button size="small" type="warning" :icon="CircleClose" @click="admin.disableDoctor(row.doctorProfileId || row.id)">停用</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <el-descriptions v-if="admin.selectedDoctorDetail" class="mt-8" :column="2" border>
+                <el-descriptions-item label="doctorProfileId">{{ admin.selectedDoctorDetail.doctorProfileId || admin.selectedDoctorDetail.id }}</el-descriptions-item>
+                <el-descriptions-item label="姓名">{{ admin.selectedDoctorDetail.name || admin.selectedDoctorDetail.doctorName || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="科室">{{ admin.selectedDoctorDetail.departmentName || admin.selectedDoctorDetail.departmentId || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="专长">{{ admin.selectedDoctorDetail.specialty || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="可挂号">{{ admin.selectedDoctorDetail.canRegister ?? '-' }}</el-descriptions-item>
+                <el-descriptions-item label="状态">{{ admin.selectedDoctorDetail.status || '-' }}</el-descriptions-item>
+              </el-descriptions>
             </el-tab-pane>
             <el-tab-pane label="药品">
               <el-table :data="admin.medicines" empty-text="暂无药品数据">

@@ -232,6 +232,86 @@ function normalizeList<T>(value: T[] | {
         return value;
     return value.records ?? value.content ?? value.list ?? [];
 }
+type AdminDepartmentPayload = {
+    code?: string;
+    name?: string;
+    departmentType?: string;
+    location?: string;
+    triageEnabled?: boolean;
+    triageKeywords?: string;
+    description?: string;
+    sortOrder?: number;
+    status?: string;
+};
+type AdminStaffPayload = {
+    staffNo?: string;
+    name?: string;
+    staffRole?: string;
+    departmentId?: string | number;
+    title?: string;
+    phone?: string;
+    status?: string;
+    tenant?: string;
+};
+type AdminDoctorPayload = AdminStaffPayload & {
+    specialty?: string;
+    introduction?: string;
+    registrationFee?: number;
+    consultationCapacity?: number;
+    canRegister?: boolean;
+};
+function compactPayload<T extends Record<string, unknown>>(payload: T): T {
+    return Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined && value !== '')) as T;
+}
+function adminDepartmentPayload(payload: AdminDepartmentPayload = {}, fallbackId: string | number = Date.now()) {
+    const aliases = payload as AdminDepartmentPayload & { departmentName?: string };
+    const code = payload.code ?? `ADM${fallbackId}`;
+    const name = payload.name?.trim() || aliases.departmentName?.trim() || `Admin Dept ${code}`;
+    return compactPayload({
+        code,
+        name,
+        departmentType: payload.departmentType ?? 'CLINICAL',
+        location: payload.location ?? 'A1',
+        triageEnabled: payload.triageEnabled ?? true,
+        triageKeywords: payload.triageKeywords?.trim() || 'cough',
+        description: payload.description ?? 'frontend admin',
+        sortOrder: payload.sortOrder ?? 9,
+        status: payload.status ?? 'ENABLED',
+    });
+}
+function adminStaffPayload(departmentId: string | number, payload: AdminStaffPayload = {}, fallbackId: string | number = Date.now()) {
+    const aliases = payload as AdminStaffPayload & { staffName?: string; staffType?: string };
+    const staffNo = payload.staffNo ?? `AST${fallbackId}`;
+    return compactPayload({
+        staffNo,
+        name: payload.name?.trim() || aliases.staffName?.trim() || `Admin Staff ${staffNo}`,
+        staffRole: payload.staffRole ?? aliases.staffType ?? 'NURSE',
+        departmentId: payload.departmentId ?? departmentId,
+        title: payload.title ?? 'Nurse',
+        phone: payload.phone ?? `139${String(Date.now()).slice(-8)}`,
+        status: payload.status ?? 'ACTIVE',
+        tenant: payload.tenant ?? 'default',
+    });
+}
+function adminDoctorPayload(departmentId: string | number, payload: AdminDoctorPayload = {}, fallbackId: string | number = Date.now()) {
+    const aliases = payload as AdminDoctorPayload & { doctorName?: string; staffName?: string };
+    const staffNo = payload.staffNo ?? `ADOC${fallbackId}`;
+    return compactPayload({
+        staffNo,
+        name: payload.name?.trim() || aliases.doctorName?.trim() || aliases.staffName?.trim() || `Admin Doctor ${staffNo}`,
+        staffRole: 'DOCTOR',
+        departmentId: payload.departmentId ?? departmentId,
+        title: payload.title ?? 'Attending',
+        phone: payload.phone ?? `137${String(Date.now()).slice(-8)}`,
+        status: payload.status ?? 'ACTIVE',
+        tenant: payload.tenant ?? 'default',
+        specialty: payload.specialty?.trim() || 'general',
+        introduction: payload.introduction ?? 'frontend admin',
+        registrationFee: payload.registrationFee ?? 18,
+        consultationCapacity: payload.consultationCapacity ?? 8,
+        canRegister: payload.canRegister ?? true,
+    });
+}
 export const patientJourneyApi = {
     register(payload: Record<string, unknown>) {
         return request<PatientRegisterResponse>({ url: '/api/patient/register', method: 'post', data: payload });
@@ -252,7 +332,15 @@ export const patientJourneyApi = {
         return request<DoctorSummary[]>({ url: '/api/doctor/list', method: 'get', params: { departmentId } }).then((items) => normalizeList(items).map((item) => ({
             ...item,
             doctorProfileId: item.doctorProfileId ?? item.doctorId,
+            doctorName: item.doctorName ?? (item as DoctorSummary & { name?: string }).name ?? '',
         })));
+    },
+    getDoctor(doctorProfileId: string | number) {
+        return request<DoctorSummary>({ url: '/api/doctor/detail', method: 'get', params: { doctorProfileId } }).then((item) => ({
+            ...item,
+            doctorProfileId: item.doctorProfileId ?? item.doctorId ?? doctorProfileId,
+            doctorName: item.doctorName ?? (item as DoctorSummary & { name?: string }).name ?? '',
+        }));
     },
     listSchedules(doctorProfileId?: string | number) {
         return request<ScheduleSnapshot[]>({ url: '/api/catalog/schedules/available', method: 'get', params: { doctorProfileId } }).then(normalizeList);
@@ -648,119 +736,79 @@ export const adminJourneyApi = {
     listDepartments() {
         return request<Record<string, unknown>[]>({ url: '/api/catalog/departments', method: 'get' }).then(normalizeList);
     },
-    createDepartment(payload?: {
-        name?: string;
-        triageKeywords?: string;
-    }) {
-        const code = `ADM${Date.now()}`;
-        const name = payload?.name?.trim() || `Admin Dept ${code}`;
+    createDepartment(payload?: AdminDepartmentPayload) {
         return request<Record<string, unknown>>({
             url: '/api/catalog/departments',
             method: 'post',
-            data: {
-                code,
-                name,
-                departmentType: 'CLINICAL',
-                location: 'A1',
-                triageEnabled: true,
-                triageKeywords: payload?.triageKeywords?.trim() || 'cough',
-                description: 'frontend admin',
-                sortOrder: 9,
-                status: 'ENABLED',
-            },
+            data: adminDepartmentPayload(payload),
         });
     },
-    updateDepartment(departmentId: string | number, payload?: {
-        name?: string;
-        triageKeywords?: string;
-    }) {
+    updateDepartment(departmentId: string | number, payload?: AdminDepartmentPayload) {
         return request<Record<string, unknown>>({
             url: `/api/catalog/departments/${departmentId}`,
             method: 'put',
-            data: {
-                code: `ADM${departmentId}`,
-                name: payload?.name?.trim() || `Admin Dept Updated ${departmentId}`,
-                departmentType: 'CLINICAL',
-                location: 'A2',
-                triageEnabled: true,
-                triageKeywords: payload?.triageKeywords?.trim() || 'fever',
-                description: 'frontend admin updated',
-                sortOrder: 10,
-                status: 'ENABLED',
-            },
+            data: adminDepartmentPayload(payload, departmentId),
+        });
+    },
+    disableDepartment(departmentId: string | number, current?: Record<string, unknown>) {
+        return this.updateDepartment(departmentId, {
+            ...(current as AdminDepartmentPayload | undefined),
+            status: 'DISABLED',
         });
     },
     listStaff() {
-        return request<Record<string, unknown>>({ url: '/api/catalog/staff', method: 'get' });
+        return request<Record<string, unknown>>({ url: '/api/catalog/staff', method: 'get' }).then(normalizeList);
     },
-    createStaff(departmentId: string | number, payload?: {
-        name?: string;
-    }) {
-        const staffNo = `AST${Date.now()}`;
-        const name = payload?.name?.trim() || `Admin Staff ${staffNo}`;
+    createStaff(departmentId: string | number, payload?: AdminStaffPayload) {
         return request<Record<string, unknown>>({
             url: '/api/catalog/staff',
             method: 'post',
-            data: {
-                staffNo,
-                name,
-                staffRole: 'NURSE',
-                departmentId,
-                title: 'Nurse',
-                phone: `139${String(Date.now()).slice(-8)}`,
-                status: 'ACTIVE',
-                tenant: 'default',
-            },
+            data: adminStaffPayload(departmentId, payload),
+        });
+    },
+    updateStaff(staffId: string | number, departmentId: string | number, payload?: AdminStaffPayload) {
+        return request<Record<string, unknown>>({
+            url: `/api/catalog/staff/${staffId}`,
+            method: 'put',
+            data: adminStaffPayload(departmentId, payload, staffId),
         });
     },
     disableStaff(staffId: string | number) {
         return request<Record<string, unknown>>({ url: `/api/catalog/staff/${staffId}/disable`, method: 'post', data: { reason: 'frontend admin disable' } });
     },
-    createDoctor(departmentId: string | number, payload?: {
-        name?: string;
-        specialty?: string;
-    }) {
-        const staffNo = `ADOC${Date.now()}`;
-        const name = payload?.name?.trim() || `Admin Doctor ${staffNo}`;
+    listDoctors(departmentId?: string | number) {
+        return request<Record<string, unknown>>({ url: '/api/catalog/doctors', method: 'get', params: { departmentId } }).then(normalizeList);
+    },
+    getDoctor(doctorProfileId: string | number) {
+        return request<Record<string, unknown>>({ url: `/api/catalog/doctors/${doctorProfileId}`, method: 'get' });
+    },
+    createDoctor(departmentId: string | number, payload?: AdminDoctorPayload) {
         return request<Record<string, unknown>>({
             url: '/api/catalog/staff/doctors',
             method: 'post',
-            data: {
-                staffNo,
-                name,
-                staffRole: 'DOCTOR',
-                departmentId,
-                title: 'Attending',
-                phone: `137${String(Date.now()).slice(-8)}`,
-                status: 'ACTIVE',
-                tenant: 'default',
-                specialty: payload?.specialty?.trim() || 'general',
-                introduction: 'frontend admin',
-                registrationFee: 18,
-                consultationCapacity: 8,
-                canRegister: true,
-            },
+            data: adminDoctorPayload(departmentId, payload),
         });
     },
-    updateDoctor(doctorProfileId: string | number, departmentId: string | number) {
+    updateDoctor(doctorProfileId: string | number, departmentId: string | number, payload?: AdminDoctorPayload) {
         return request<Record<string, unknown>>({
             url: `/api/catalog/staff/doctors/${doctorProfileId}`,
             method: 'put',
-            data: {
-                staffNo: `ADOC${doctorProfileId}`,
-                name: `Admin Doctor Updated ${doctorProfileId}`,
-                staffRole: 'DOCTOR',
-                departmentId,
-                title: 'Chief',
-                phone: '13600000000',
-                status: 'ACTIVE',
-                tenant: 'default',
-                specialty: 'general',
-                introduction: 'frontend admin updated',
-                registrationFee: 19,
-                consultationCapacity: 9,
-                canRegister: true,
-            },
+            data: adminDoctorPayload(departmentId, payload, doctorProfileId),
+        });
+    },
+    disableDoctor(doctorProfileId: string | number, current?: Record<string, unknown>) {
+        const departmentId = current?.departmentId as string | number | undefined;
+        return this.updateDoctor(doctorProfileId, departmentId ?? 1, {
+            ...(current as AdminDoctorPayload | undefined),
+            status: 'DISABLED',
+            canRegister: false,
+        });
+    },
+    toggleDoctorRegisterable(doctorProfileId: string | number, canRegister: boolean, current?: Record<string, unknown>) {
+        const departmentId = current?.departmentId as string | number | undefined;
+        return this.updateDoctor(doctorProfileId, departmentId ?? 1, {
+            ...(current as AdminDoctorPayload | undefined),
+            canRegister,
         });
     },
     listCatalogItems() {

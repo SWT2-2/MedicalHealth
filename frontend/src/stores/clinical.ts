@@ -38,6 +38,7 @@ interface ClinicalState {
   triage?: TriageResult
   intakeError?: string
   selectedRecommendedDoctor?: RecommendedDoctor
+  selectedDoctorDetail?: DoctorSummary
   manualDepartmentId: string
   manualDoctorProfileId: string
   manualDoctors: DoctorSummary[]
@@ -373,6 +374,7 @@ export const useClinicalStore = defineStore('clinical', {
   actions: {
     selectRecommendedDoctor(doctor: RecommendedDoctor) {
       this.selectedRecommendedDoctor = doctor
+      this.selectedDoctorDetail = undefined
       this.manualDoctorProfileId = ''
       this.lastAction = 'recommended-doctor-selected'
     },
@@ -380,7 +382,19 @@ export const useClinicalStore = defineStore('clinical', {
       const doctorProfileId = doctor.doctorProfileId ?? doctor.doctorId
       this.manualDoctorProfileId = doctorProfileId === undefined ? '' : String(doctorProfileId)
       this.selectedRecommendedDoctor = undefined
+      this.selectedDoctorDetail = doctor
       this.lastAction = 'manual-doctor-selected'
+    },
+    async viewDoctorDetail(doctor: RecommendedDoctor | DoctorSummary | string | number) {
+      const doctorProfileId = typeof doctor === 'string' || typeof doctor === 'number'
+        ? doctor
+        : doctor.doctorProfileId ?? ('doctorId' in doctor ? doctor.doctorId : undefined)
+      if (!doctorProfileId) throw new Error('missing doctorProfileId')
+      const detail = await patientJourneyApi.getDoctor(doctorProfileId)
+      this.selectedDoctorDetail = detail
+      this.schedules = await patientJourneyApi.listSchedules(detail.doctorProfileId ?? detail.doctorId ?? doctorProfileId)
+      this.lastAction = 'doctor-detail-viewed'
+      return detail
     },
     async loadManualDoctors(departmentId: string | number = this.manualDepartmentId || this.triage?.departmentId || '1') {
       this.manualDepartmentId = String(departmentId)
@@ -388,6 +402,7 @@ export const useClinicalStore = defineStore('clinical', {
       const firstAvailable = this.manualDoctors.find((doctor) => doctor.canRegister !== false) ?? this.manualDoctors[0]
       if (firstAvailable) {
         this.manualDoctorProfileId = String(firstAvailable.doctorProfileId ?? firstAvailable.doctorId ?? '')
+        this.selectedDoctorDetail = firstAvailable
       }
       this.lastAction = 'manual-doctors-loaded'
       return this.manualDoctors

@@ -166,7 +166,7 @@ async function logout() {
             <el-table-column prop="title" label="职称" width="100" />
             <el-table-column prop="specialty" label="专长" min-width="140" show-overflow-tooltip />
             <el-table-column prop="registrationFee" label="挂号费" width="90" />
-            <el-table-column label="操作" width="132">
+            <el-table-column label="操作" width="188">
               <template #default="{ row }">
                 <el-button
                   size="small"
@@ -176,6 +176,7 @@ async function logout() {
                 >
                   {{ String(selectedDoctor?.doctorProfileId) === String(row.doctorProfileId) ? '已选择' : '选择挂号' }}
                 </el-button>
+                <el-button size="small" text type="primary" @click="clinical.viewDoctorDetail(row)">详情</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -204,7 +205,7 @@ async function logout() {
             <el-table-column prop="title" label="职称" width="96" />
             <el-table-column prop="specialty" label="专长" min-width="130" show-overflow-tooltip />
             <el-table-column prop="registrationFee" label="挂号费" width="88" />
-            <el-table-column label="操作" width="104">
+            <el-table-column label="操作" width="168">
               <template #default="{ row }">
                 <el-button
                   size="small"
@@ -214,6 +215,7 @@ async function logout() {
                 >
                   {{ String(clinical.manualDoctorProfileId) === String(row.doctorProfileId || row.doctorId) ? '已选择' : '选择' }}
                 </el-button>
+                <el-button size="small" text type="primary" @click="clinical.viewDoctorDetail(row)">详情</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -420,17 +422,49 @@ async function logout() {
           <div class="panel-head">
             <div>
               <span class="section-kicker">Schedule</span>
-              <h2>可用排班</h2>
+              <h2>医生详情与可用排班</h2>
             </div>
             <el-icon><Calendar /></el-icon>
           </div>
+          <el-descriptions
+            v-if="clinical.selectedDoctorDetail"
+            class="mb-12"
+            :column="1"
+            border
+            size="small"
+          >
+            <el-descriptions-item label="医生">
+              {{ clinical.selectedDoctorDetail.doctorName || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="科室">
+              {{ clinical.selectedDoctorDetail.departmentName || clinical.selectedDoctorDetail.departmentId || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="职称">
+              {{ clinical.selectedDoctorDetail.title || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="专长">
+              {{ clinical.selectedDoctorDetail.specialty || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="挂号费">
+              {{ clinical.selectedDoctorDetail.registrationFee ?? '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="接诊量">
+              {{ clinical.selectedDoctorDetail.consultationCapacity ?? '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="可挂号">
+              {{ clinical.selectedDoctorDetail.canRegister === false ? '否' : '是' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="状态">
+              {{ clinical.selectedDoctorDetail.status || '-' }}
+            </el-descriptions-item>
+          </el-descriptions>
           <div class="status-list">
             <div v-for="schedule in clinical.schedules" :key="String(schedule.scheduleId)">
-              <span>{{ schedule.departmentName }} / {{ schedule.timeSlot }}</span>
-              <strong>scheduleId {{ schedule.scheduleId }}</strong>
+              <span>{{ schedule.scheduleDate || schedule.appointmentDate || '-' }} / {{ schedule.departmentName }} / {{ schedule.timeSlot }}</span>
+              <strong>余号 {{ schedule.remainingQuota ?? '-' }} / 费用 {{ schedule.registrationFee ?? '-' }}</strong>
             </div>
             <div v-if="!clinical.schedules.length">
-              <span>等待分诊后查询</span>
+              <span>等待选择医生或查看详情</span>
               <strong>-</strong>
             </div>
           </div>

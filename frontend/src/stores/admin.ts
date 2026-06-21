@@ -1,31 +1,69 @@
 import { defineStore } from 'pinia'
 import { adminJourneyApi } from '@/api/modules'
 
+type CatalogRecord = Record<string, unknown>
+
+interface DepartmentForm {
+  id?: string | number
+  name: string
+  triageKeywords: string
+  departmentType: string
+  location: string
+  description: string
+  status: string
+}
+
+interface StaffForm {
+  id?: string | number
+  departmentId?: string | number
+  name: string
+  staffRole: string
+  title: string
+  phone: string
+  status: string
+}
+
+interface DoctorForm {
+  doctorProfileId?: string | number
+  departmentId?: string | number
+  name: string
+  title: string
+  phone: string
+  specialty: string
+  introduction: string
+  registrationFee: number
+  consultationCapacity: number
+  canRegister: boolean
+  status: string
+}
+
 interface AdminState {
   loading: boolean
   permissions: string[]
-  roleDefinitions: Record<string, unknown>[]
-  permissionDefinitions: Record<string, unknown>[]
-  permissionMutation?: Record<string, unknown>
-  department?: Record<string, unknown>
-  staff?: Record<string, unknown>
-  doctor?: Record<string, unknown>
-  medicine?: Record<string, unknown>
-  medicalItem?: Record<string, unknown>
-  departments: Record<string, unknown>[]
-  staffList: Record<string, unknown>[]
-  medicines: Record<string, unknown>[]
-  medicalItems: Record<string, unknown>[]
-  prescriptionTemplates: Record<string, unknown>[]
+  roleDefinitions: CatalogRecord[]
+  permissionDefinitions: CatalogRecord[]
+  permissionMutation?: CatalogRecord
+  department?: CatalogRecord
+  staff?: CatalogRecord
+  doctor?: CatalogRecord
+  selectedDoctorDetail?: CatalogRecord
+  medicine?: CatalogRecord
+  medicalItem?: CatalogRecord
+  departments: CatalogRecord[]
+  staffList: CatalogRecord[]
+  doctors: CatalogRecord[]
+  medicines: CatalogRecord[]
+  medicalItems: CatalogRecord[]
+  prescriptionTemplates: CatalogRecord[]
   catalogCounts: { medicines: number; medicalItems: number; templates: number }
-  knowledgeDocuments: Record<string, unknown>[]
-  knowledgeDocument?: Record<string, unknown>
-  embeddingJob?: Record<string, unknown>
-  vectorIndex?: Record<string, unknown>
-  ragResult?: Record<string, unknown>
-  promptTemplates: Record<string, unknown>[]
-  promptTemplate?: Record<string, unknown>
-  promptVersions: Record<string, unknown>[]
+  knowledgeDocuments: CatalogRecord[]
+  knowledgeDocument?: CatalogRecord
+  embeddingJob?: CatalogRecord
+  vectorIndex?: CatalogRecord
+  ragResult?: CatalogRecord
+  promptTemplates: CatalogRecord[]
+  promptTemplate?: CatalogRecord
+  promptVersions: CatalogRecord[]
   selectedPromptVersion: string
   scheduleSuggestion?: Record<string, unknown>
   scheduleConflict?: Record<string, unknown>
@@ -40,6 +78,9 @@ interface AdminState {
     medicalItemName: string
     medicalItemType: string
   }
+  departmentForm: DepartmentForm
+  staffForm: StaffForm
+  doctorForm: DoctorForm
   knowledgeForm: {
     title: string
     scenario: string
@@ -74,9 +115,9 @@ interface AdminState {
     reason: string
   }
   opsTargets: string[]
-  opsOutbox?: Record<string, unknown>
-  opsInbox?: Record<string, unknown>
-  opsDeadLetters?: Record<string, unknown>
+  opsOutbox?: CatalogRecord
+  opsInbox?: CatalogRecord
+  opsDeadLetters?: CatalogRecord
   lastAction?: string
 }
 
@@ -89,12 +130,38 @@ function records(value: unknown): unknown[] {
   return []
 }
 
-function upsertRecord(list: Record<string, unknown>[], record: Record<string, unknown>) {
-  const index = list.findIndex((item) => item.id === record.id)
+function catalogRecordId(record: CatalogRecord | undefined, keys: string[] = ['id']) {
+  return keys.map((key) => record?.[key]).find((value) => value !== undefined && value !== null && value !== '')
+}
+
+function sameCatalogRecord(item: CatalogRecord | undefined, record: CatalogRecord, keys: string[] = ['id']) {
+  const recordId = catalogRecordId(record, keys)
+  const itemId = catalogRecordId(item, keys)
+  return recordId !== undefined && itemId !== undefined && String(recordId) === String(itemId)
+}
+
+function upsertRecordByKeys(list: CatalogRecord[], record: CatalogRecord, keys: string[] = ['id']) {
+  const index = list.findIndex((item) => sameCatalogRecord(item, record, keys))
   if (index < 0) {
     return [record, ...list]
   }
-  return list.map((item) => item.id === record.id ? { ...item, ...record } : item)
+  return list.map((item, itemIndex) => itemIndex === index ? { ...item, ...record } : item)
+}
+
+function upsertRecord(list: CatalogRecord[], record: CatalogRecord) {
+  return upsertRecordByKeys(list, record)
+}
+
+function hasId(value: unknown): value is string | number {
+  return value !== undefined && value !== null && value !== ''
+}
+
+function text(value: unknown, fallback = '') {
+  return typeof value === 'string' ? value : fallback
+}
+
+function numberValue(value: unknown, fallback: number) {
+  return typeof value === 'number' ? value : fallback
 }
 
 export const useAdminStore = defineStore('admin', {
@@ -105,6 +172,7 @@ export const useAdminStore = defineStore('admin', {
     permissionDefinitions: [],
     departments: [],
     staffList: [],
+    doctors: [],
     medicines: [],
     medicalItems: [],
     prescriptionTemplates: [],
@@ -123,6 +191,32 @@ export const useAdminStore = defineStore('admin', {
       medicineTradeName: '智慧退热片',
       medicalItemName: '管理端胸部 CT',
       medicalItemType: 'EXAMINATION',
+    },
+    departmentForm: {
+      name: '智慧呼吸门诊',
+      triageKeywords: '咳嗽,发热,胸闷',
+      departmentType: 'CLINICAL',
+      location: 'A1',
+      description: '管理端维护科室',
+      status: 'ENABLED',
+    },
+    staffForm: {
+      name: '管理端护士',
+      staffRole: 'NURSE',
+      title: 'Nurse',
+      phone: '13900000001',
+      status: 'ACTIVE',
+    },
+    doctorForm: {
+      name: '管理端医生',
+      title: 'Attending',
+      phone: '13700000001',
+      specialty: '呼吸系统常见病',
+      introduction: '管理端维护医生',
+      registrationFee: 18,
+      consultationCapacity: 8,
+      canRegister: true,
+      status: 'ACTIVE',
     },
     knowledgeForm: {
       title: '呼吸道症状分诊知识',
@@ -239,6 +333,263 @@ export const useAdminStore = defineStore('admin', {
         this.loading = false
       }
     },
+    async loadCatalogFoundation() {
+      this.loading = true
+      try {
+        const [departments, staffList, doctors] = await Promise.all([
+          adminJourneyApi.listDepartments(),
+          adminJourneyApi.listStaff(),
+          adminJourneyApi.listDoctors(),
+        ])
+        this.departments = records(departments) as CatalogRecord[]
+        this.staffList = records(staffList) as CatalogRecord[]
+        this.doctors = records(doctors) as CatalogRecord[]
+        this.catalogCounts = {
+          medicines: this.medicines.length,
+          medicalItems: this.medicalItems.length,
+          templates: this.prescriptionTemplates.length,
+        }
+        this.lastAction = 'catalog-foundation-load'
+      } finally {
+        this.loading = false
+      }
+    },
+    editDepartment(row: CatalogRecord) {
+      this.department = row
+      this.departmentForm = {
+        id: row.id as string | number | undefined,
+        name: text(row.name),
+        triageKeywords: text(row.triageKeywords),
+        departmentType: text(row.departmentType, 'CLINICAL'),
+        location: text(row.location, 'A1'),
+        description: text(row.description, '管理端维护科室'),
+        status: text(row.status, 'ENABLED'),
+      }
+    },
+    async saveDepartment() {
+      const name = this.departmentForm.name.trim()
+      if (!name) throw new Error('missing departmentName')
+      this.loading = true
+      try {
+        const payload = {
+          name,
+          triageKeywords: this.departmentForm.triageKeywords,
+          departmentType: this.departmentForm.departmentType,
+          location: this.departmentForm.location,
+          description: this.departmentForm.description,
+          status: this.departmentForm.status,
+        }
+        const saved = hasId(this.departmentForm.id)
+          ? await adminJourneyApi.updateDepartment(this.departmentForm.id, payload)
+          : await adminJourneyApi.createDepartment(payload)
+        this.department = saved
+        this.departmentForm.id = saved.id as string | number | undefined
+        this.departments = upsertRecordByKeys(this.departments, saved, ['id'])
+        this.lastAction = 'catalog-department-save'
+      } finally {
+        this.loading = false
+      }
+    },
+    async disableDepartment(departmentId: string | number) {
+      if (!hasId(departmentId)) throw new Error('missing departmentId')
+      this.loading = true
+      try {
+        const current = this.departments.find((item) => String(item.id) === String(departmentId)) ?? this.department
+        const updated = await adminJourneyApi.disableDepartment(departmentId, current)
+        this.departments = upsertRecordByKeys(this.departments, updated, ['id'])
+        if (String(this.department?.id) === String(departmentId)) {
+          this.department = { ...this.department, ...updated }
+        }
+        if (String(this.departmentForm.id) === String(departmentId)) {
+          this.departmentForm.status = text(updated.status, 'DISABLED')
+        }
+        this.lastAction = 'catalog-department-disable'
+      } finally {
+        this.loading = false
+      }
+    },
+    editStaff(row: CatalogRecord) {
+      this.staff = row
+      this.staffForm = {
+        id: row.id as string | number | undefined,
+        departmentId: row.departmentId as string | number | undefined,
+        name: text(row.name),
+        staffRole: text(row.staffRole ?? row.staffType, 'NURSE'),
+        title: text(row.title, 'Nurse'),
+        phone: text(row.phone),
+        status: text(row.status, 'ACTIVE'),
+      }
+    },
+    async saveStaff() {
+      const name = this.staffForm.name.trim()
+      if (!name) throw new Error('missing staffName')
+      const departmentId = this.staffForm.departmentId ?? this.departmentId
+      if (!hasId(departmentId)) throw new Error('missing departmentId')
+      this.loading = true
+      try {
+        const payload = {
+          name,
+          staffRole: this.staffForm.staffRole,
+          departmentId,
+          title: this.staffForm.title,
+          phone: this.staffForm.phone,
+          status: this.staffForm.status,
+        }
+        const saved = hasId(this.staffForm.id)
+          ? await adminJourneyApi.updateStaff(this.staffForm.id, departmentId, payload)
+          : await adminJourneyApi.createStaff(departmentId, payload)
+        this.staff = saved
+        this.staffForm.id = saved.id as string | number | undefined
+        this.staffForm.departmentId = (saved.departmentId as string | number | undefined) ?? departmentId
+        this.staffList = upsertRecordByKeys(this.staffList, saved, ['id'])
+        this.lastAction = 'catalog-staff-save'
+      } finally {
+        this.loading = false
+      }
+    },
+    async disableStaff(staffId: string | number) {
+      if (!hasId(staffId)) throw new Error('missing staffId')
+      this.loading = true
+      try {
+        const updated = await adminJourneyApi.disableStaff(staffId)
+        this.staffList = upsertRecordByKeys(this.staffList, updated, ['id'])
+        if (String(this.staff?.id) === String(staffId)) {
+          this.staff = { ...this.staff, ...updated }
+        }
+        if (String(this.staffForm.id) === String(staffId)) {
+          this.staffForm.status = text(updated.status, 'DISABLED')
+        }
+        this.lastAction = 'catalog-staff-disable'
+      } finally {
+        this.loading = false
+      }
+    },
+    async loadDoctors(departmentId?: string | number) {
+      const selectedDepartmentId = departmentId ?? this.doctorForm.departmentId ?? this.departmentId
+      this.loading = true
+      try {
+        this.doctors = await adminJourneyApi.listDoctors(selectedDepartmentId)
+        this.lastAction = 'catalog-doctors-load'
+        return this.doctors
+      } finally {
+        this.loading = false
+      }
+    },
+    editDoctor(row: CatalogRecord) {
+      this.doctor = row
+      this.doctorForm = {
+        doctorProfileId: (row.doctorProfileId ?? row.id) as string | number | undefined,
+        departmentId: row.departmentId as string | number | undefined,
+        name: text(row.name ?? row.doctorName),
+        title: text(row.title, 'Attending'),
+        phone: text(row.phone),
+        specialty: text(row.specialty),
+        introduction: text(row.introduction),
+        registrationFee: numberValue(row.registrationFee, 18),
+        consultationCapacity: numberValue(row.consultationCapacity, 8),
+        canRegister: row.canRegister !== false,
+        status: text(row.status, 'ACTIVE'),
+      }
+    },
+    async saveDoctor() {
+      const name = this.doctorForm.name.trim()
+      if (!name) throw new Error('missing doctorName')
+      const departmentId = this.doctorForm.departmentId ?? this.departmentId
+      if (!hasId(departmentId)) throw new Error('missing departmentId')
+      this.loading = true
+      try {
+        const payload = {
+          name,
+          staffRole: 'DOCTOR',
+          departmentId,
+          title: this.doctorForm.title,
+          phone: this.doctorForm.phone,
+          status: this.doctorForm.status,
+          specialty: this.doctorForm.specialty,
+          introduction: this.doctorForm.introduction,
+          registrationFee: this.doctorForm.registrationFee,
+          consultationCapacity: this.doctorForm.consultationCapacity,
+          canRegister: this.doctorForm.canRegister,
+        }
+        const saved = hasId(this.doctorForm.doctorProfileId)
+          ? await adminJourneyApi.updateDoctor(this.doctorForm.doctorProfileId, departmentId, payload)
+          : await adminJourneyApi.createDoctor(departmentId, payload)
+        this.doctor = saved
+        this.doctorForm.doctorProfileId = (saved.doctorProfileId ?? saved.id) as string | number | undefined
+        this.doctorForm.departmentId = (saved.departmentId as string | number | undefined) ?? departmentId
+        this.doctors = upsertRecordByKeys(this.doctors, saved, ['doctorProfileId', 'id'])
+        if (sameCatalogRecord(this.selectedDoctorDetail, saved, ['doctorProfileId', 'id'])) {
+          this.selectedDoctorDetail = { ...this.selectedDoctorDetail, ...saved }
+        }
+        this.lastAction = 'catalog-doctor-save'
+      } finally {
+        this.loading = false
+      }
+    },
+    async viewDoctorDetail(doctorProfileId: string | number) {
+      if (!hasId(doctorProfileId)) throw new Error('missing doctorProfileId')
+      this.loading = true
+      try {
+        const detail = await adminJourneyApi.getDoctor(doctorProfileId)
+        this.selectedDoctorDetail = detail
+        this.doctor = detail
+        this.editDoctor(detail)
+        this.doctors = upsertRecordByKeys(this.doctors, detail, ['doctorProfileId', 'id'])
+        this.lastAction = 'catalog-doctor-detail'
+        return detail
+      } finally {
+        this.loading = false
+      }
+    },
+    async disableDoctor(doctorProfileId: string | number) {
+      if (!hasId(doctorProfileId)) throw new Error('missing doctorProfileId')
+      this.loading = true
+      try {
+        let current = this.doctors.find((item) => String(item.doctorProfileId ?? item.id) === String(doctorProfileId))
+          ?? (String(this.selectedDoctorDetail?.doctorProfileId ?? this.selectedDoctorDetail?.id) === String(doctorProfileId) ? this.selectedDoctorDetail : undefined)
+          ?? (String(this.doctor?.doctorProfileId ?? this.doctor?.id) === String(doctorProfileId) ? this.doctor : undefined)
+        if (!current) {
+          current = await adminJourneyApi.getDoctor(doctorProfileId)
+        }
+        const updated = await adminJourneyApi.disableDoctor(doctorProfileId, current)
+        this.doctors = upsertRecordByKeys(this.doctors, updated, ['doctorProfileId', 'id'])
+        this.doctor = updated
+        this.selectedDoctorDetail = sameCatalogRecord(this.selectedDoctorDetail, updated, ['doctorProfileId', 'id'])
+          ? { ...this.selectedDoctorDetail, ...updated }
+          : updated
+        if (String(this.doctorForm.doctorProfileId) === String(doctorProfileId)) {
+          this.doctorForm.canRegister = false
+          this.doctorForm.status = text(updated.status, 'DISABLED')
+        }
+        this.lastAction = 'catalog-doctor-disable'
+      } finally {
+        this.loading = false
+      }
+    },
+    async toggleDoctorRegisterable(doctorProfileId: string | number, canRegister: boolean) {
+      if (!hasId(doctorProfileId)) throw new Error('missing doctorProfileId')
+      this.loading = true
+      try {
+        let current = this.doctors.find((item) => String(item.doctorProfileId ?? item.id) === String(doctorProfileId))
+          ?? (String(this.selectedDoctorDetail?.doctorProfileId ?? this.selectedDoctorDetail?.id) === String(doctorProfileId) ? this.selectedDoctorDetail : undefined)
+          ?? (String(this.doctor?.doctorProfileId ?? this.doctor?.id) === String(doctorProfileId) ? this.doctor : undefined)
+        if (!current) {
+          current = await adminJourneyApi.getDoctor(doctorProfileId)
+        }
+        const updated = await adminJourneyApi.toggleDoctorRegisterable(doctorProfileId, canRegister, current)
+        this.doctors = upsertRecordByKeys(this.doctors, updated, ['doctorProfileId', 'id'])
+        this.doctor = updated
+        this.selectedDoctorDetail = sameCatalogRecord(this.selectedDoctorDetail, updated, ['doctorProfileId', 'id'])
+          ? { ...this.selectedDoctorDetail, ...updated }
+          : updated
+        if (String(this.doctorForm.doctorProfileId) === String(doctorProfileId)) {
+          this.doctorForm.canRegister = Boolean(updated.canRegister)
+        }
+        this.lastAction = 'catalog-doctor-registerable'
+      } finally {
+        this.loading = false
+      }
+    },
     async runCatalogManagement() {
       this.loading = true
       try {
@@ -265,6 +616,7 @@ export const useAdminStore = defineStore('admin', {
           specialty: this.catalogForm.doctorSpecialty,
         })
         this.doctor = await adminJourneyApi.updateDoctor((this.doctor.doctorProfileId ?? this.doctor.id) as string | number, this.department.id as string | number)
+        this.doctors = upsertRecordByKeys(this.doctors, this.doctor, ['doctorProfileId', 'id'])
         const [medicines, medicalItems, templates] = await adminJourneyApi.listCatalogItems()
         this.medicines = records(medicines) as Record<string, unknown>[]
         this.medicalItems = records(medicalItems) as Record<string, unknown>[]

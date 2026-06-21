@@ -64,6 +64,18 @@ vi.mock('@/api/modules', () => ({
       timeSlot: 'AM',
       registrationFee: 25,
     }]),
+    getDoctor: vi.fn(async (doctorProfileId) => ({
+      doctorProfileId,
+      doctorName: doctorProfileId === 'doc2' ? '王医生' : '李医生',
+      departmentId: 'd1',
+      departmentName: '呼吸内科',
+      title: doctorProfileId === 'doc2' ? '副主任医师' : '主任医师',
+      specialty: '呼吸系统常见病',
+      registrationFee: 25,
+      consultationCapacity: 12,
+      canRegister: true,
+      status: 'ACTIVE',
+    })),
     createRegistration: vi.fn(async (payload) => ({ id: 'reg1', chargeBillId: 'bill1', queueTicketId: 'q1', ...payload })),
     listRegistrations: vi.fn(async () => [{ id: 'reg1', status: 'WAITING', paymentStatus: 'PAID' }]),
     cancelRegistration: vi.fn(async (registrationId) => ({ id: registrationId, status: 'CANCELLED', paymentStatus: 'CANCELLED' })),
@@ -165,6 +177,26 @@ describe('clinical store AI stream integration', () => {
       doctorName: '王医生',
       doctorTitle: '副主任医师',
     }))
+  })
+
+  it('loads doctor detail and available schedules for patient registration choice', async () => {
+    const store = useClinicalStore()
+    await store.runPatientIntake()
+
+    await store.viewDoctorDetail(store.triage!.recommendedDoctors![1])
+
+    expect(patientJourneyApi.getDoctor).toHaveBeenCalledWith('doc2')
+    expect(patientJourneyApi.listSchedules).toHaveBeenCalledWith('doc2')
+    expect(store.selectedDoctorDetail).toMatchObject({
+      doctorProfileId: 'doc2',
+      doctorName: '王医生',
+      specialty: '呼吸系统常见病',
+    })
+    expect(store.schedules[0]).toMatchObject({
+      scheduleId: 'sch-doc2',
+      doctorProfileId: 'doc2',
+    })
+    expect(store.lastAction).toBe('doctor-detail-viewed')
   })
 
   it('loads patient registration history with follow-up records', async () => {

@@ -5,7 +5,7 @@ const screenshotDir = '../deliverables/frontend/screenshots'
 
 async function login(page: import('@playwright/test').Page) {
   await page.goto('/login')
-  await page.getByRole('button', { name: '管理端' }).click()
+  await page.getByRole('button', { name: /admin_demo/ }).click()
   await page.getByRole('button', { name: '进入工作台' }).click()
   await expect(page).toHaveURL(/\/workspace$/)
 }

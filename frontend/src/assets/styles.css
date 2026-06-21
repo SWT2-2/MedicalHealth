@@ -119,6 +119,10 @@ textarea {
   margin-bottom: 12px;
 }
 
+.mt-8 {
+  margin-top: 8px;
+}
+
 .wide-action {
   width: 100%;
 }
