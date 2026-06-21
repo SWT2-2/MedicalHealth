@@ -32,6 +32,7 @@ import com.neusoft.cloudclinic.ai.repository.AiStreamFragmentRepository;
 import com.neusoft.cloudclinic.ai.repository.AiStreamSessionRepository;
 import com.neusoft.cloudclinic.ai.repository.PromptTemplateDefinitionRepository;
 import com.neusoft.cloudclinic.ai.repository.PromptTemplateVersionRepository;
+import com.neusoft.cloudclinic.ai.dto.RagChunkHitResponse;
 import com.neusoft.cloudclinic.ai.dto.RagQueryResponse;
 import com.neusoft.cloudclinic.ai.model.MockAiModelAdapter;
 import com.neusoft.cloudclinic.ai.model.SpringAiBoundary;
@@ -44,6 +45,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -102,6 +104,26 @@ class AiApplicationServiceTest {
         assertThat(response.warnings()).contains("RAG_MISSED");
         assertThat(response.metadata()).containsKey("rag");
         assertThat(response.result()).containsKey("recommendedDepartmentName");
+    }
+
+    @Test
+    void ragHitIsInjectedIntoNonStreamingModelPromptAndResult() {
+        stubRepositories();
+        when(knowledgeApplicationService.query(any(AiScenario.class), any(String.class), any(Integer.class)))
+                .thenReturn(ragHit(AiScenario.TRIAGE, "咳嗽伴低热超过三天时，建议优先呼吸内科评估。"));
+
+        var response = service.invoke(new AiSceneRequest(AiScenario.TRIAGE, "PRE_CONSULTATION",
+                "pc-rag-hit", 1001L, null, Map.of("chiefComplaint", "咳嗽低热三天"), false),
+                "ai-invoke-rag-hit");
+
+        assertThat(response.ragHit()).isTrue();
+        assertThat(response.metadata()).containsEntry("ragContextUsed", true);
+        assertThat(response.metadata().get("renderedPromptChecksumSource").toString())
+                .contains("知识库 RAG 上下文")
+                .contains("咳嗽伴低热超过三天时，建议优先呼吸内科评估。");
+        assertThat(response.result()).containsEntry("ragGrounded", true);
+        assertThat(response.result()).containsKey("ragReferences");
+        assertThat(response.metadata()).containsKeys("rag", "ragHits", "ragContext");
     }
 
     @Test
@@ -199,6 +221,27 @@ class AiApplicationServiceTest {
                 eq(completed.streamSessionId()), eq(0L), eq("ai.stream.completed.v1"), eq("VISIT"),
                 eq("9001"), eq("301"), eq("trace-ai-stream-1"),
                 eq("ai-stream-completed:" + completed.streamSessionNo()), anyMap());
+    }
+
+    @Test
+    void automaticStreamSessionStartsModelWithRagContext() {
+        stubRepositories();
+        ReflectionTestUtils.setField(service, "streamExecutor", (Executor) Runnable::run);
+        when(knowledgeApplicationService.query(any(AiScenario.class), any(String.class), any(Integer.class)))
+                .thenReturn(ragHit(AiScenario.PRESCRIPTION_REVIEW,
+                        "处方审核必须核对患者过敏史、既往用药反应和药物相互作用。"));
+
+        var created = service.createStreamSession(new AiStreamCreateRequest(AiScenario.PRESCRIPTION_REVIEW,
+                "PRESCRIPTION", "rx-rag-hit", 1001L, 301L, Map.of("keyword", "过敏史"),
+                "AUTO", null, null, null), "ai-stream-auto-rag");
+
+        AiInteractionRecord record = records.get(created.aiRecordId());
+        assertThat(record.getStatus()).isEqualTo(AiCallStatus.COMPLETED);
+        Map<String, Object> metadata = readMap(record.getMetadataJson());
+        assertThat(metadata).containsEntry("ragContextUsed", true);
+        assertThat(metadata.get("ragContext").toString())
+                .contains("处方审核必须核对患者过敏史、既往用药反应和药物相互作用。");
+        assertThat(record.getResultJson()).contains("ragReferences");
     }
 
     @Test
@@ -347,6 +390,22 @@ class AiApplicationServiceTest {
         template.setActive(true);
         template.setTemplateBody("mock prompt");
         return template;
+    }
+
+    private RagQueryResponse ragHit(AiScenario scenario, String content) {
+        return new RagQueryResponse(scenario, "咳嗽", true, List.of(),
+                List.of(new RagChunkHitResponse(1L, "KCHKMED000001", 1L, "KDOCMED000001",
+                        "呼吸内科常见知识", content, 980, "medical-knowledge-100-v1")),
+                Map.of("provider", "mock-vector-index", "hitCount", 1));
+    }
+
+    private Map<String, Object> readMap(String json) {
+        try {
+            return new ObjectMapper().readValue(json, new com.fasterxml.jackson.core.type.TypeReference<>() {
+            });
+        } catch (Exception ex) {
+            throw new AssertionError(ex);
+        }
     }
 
     private static <T> ObjectProvider<T> emptyProvider() {

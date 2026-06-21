@@ -31,6 +31,8 @@ import com.neusoft.cloudclinic.ai.dto.PromptTemplatePublishRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateResponse;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateRollbackRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateVersionResponse;
+import com.neusoft.cloudclinic.ai.dto.RagChunkHitResponse;
+import com.neusoft.cloudclinic.ai.dto.RagQueryResponse;
 import com.neusoft.cloudclinic.ai.model.AiModelAdapter;
 import com.neusoft.cloudclinic.ai.model.AiModelRequest;
 import com.neusoft.cloudclinic.ai.model.AiModelResult;
@@ -122,10 +124,11 @@ public class AiApplicationService {
     private AiSceneResponse doInvoke(AiSceneRequest request) {
         PromptTemplateDefinition template = templateFor(request.scenario());
         boolean degraded = Boolean.TRUE.equals(request.forceDegraded());
+        var rag = knowledgeApplicationService.query(request.scenario(), ragKeyword(request), 3);
+        Map<String, Object> ragContext = ragContext(rag);
         AiModelResult modelResult = aiModelAdapter.generate(new AiModelRequest(request.scenario(),
                 template.getTemplateBody(), template.getTemplateVersion(),
-                request.input() == null ? Map.of() : request.input(), degraded));
-        var rag = knowledgeApplicationService.query(request.scenario(), ragKeyword(request), 3);
+                request.input() == null ? Map.of() : request.input(), ragContext, degraded));
 
         AiInteractionRecord record = new AiInteractionRecord();
         record.setRecordNo(nextNo("AIR"));
@@ -144,6 +147,8 @@ public class AiApplicationService {
         Map<String, Object> metadata = new LinkedHashMap<>(modelResult.metadata());
         metadata.put("rag", rag.metadata());
         metadata.put("ragHits", rag.hits());
+        metadata.put("ragContext", ragContext);
+        metadata.put("ragContextUsed", rag.hit());
         record.setWarningJson(write(warnings));
         record.setMetadataJson(write(metadata));
         record.setRagHit(rag.hit());
@@ -404,6 +409,7 @@ public class AiApplicationService {
         var rag = knowledgeApplicationService.query(request.scenario(), ragKeyword(new AiSceneRequest(
                 request.scenario(), request.businessType(), request.businessId(), request.patientId(),
                 request.operatorStaffId(), request.input(), false)), 3);
+        Map<String, Object> ragContext = ragContext(rag);
 
         AiInteractionRecord record = new AiInteractionRecord();
         record.setRecordNo(nextNo("AIR"));
@@ -418,7 +424,8 @@ public class AiApplicationService {
         record.setInputSnapshot(write(request.input() == null ? Map.of() : request.input()));
         record.setResultJson(write(Map.of()));
         record.setWarningJson(write(rag.warnings()));
-        record.setMetadataJson(write(Map.of("rag", rag.metadata(), "ragHits", rag.hits())));
+        record.setMetadataJson(write(Map.of("rag", rag.metadata(), "ragHits", rag.hits(),
+                "ragContext", ragContext, "ragContextUsed", rag.hit())));
         record.setRagHit(rag.hit());
         record.setRagSummary(rag.hit()
                 ? "RAG_HIT: " + rag.hits().size() + " knowledge chunks matched active vector index"
@@ -439,22 +446,23 @@ public class AiApplicationService {
 
         if (!"MANUAL".equalsIgnoreCase(request.streamMode())) {
             startModelStream(session.getSessionNo(), new AiModelRequest(request.scenario(), template.getTemplateBody(),
-                    template.getTemplateVersion(), request.input() == null ? Map.of() : request.input(), false),
-                    rag.warnings(), rag.metadata(), rag.hits());
+                    template.getTemplateVersion(), request.input() == null ? Map.of() : request.input(),
+                    ragContext, false),
+                    rag.warnings(), rag.metadata(), rag.hits(), ragContext);
         }
 
         return toStreamResponse(session);
     }
 
     private void startModelStream(String sessionNo, AiModelRequest modelRequest, List<String> ragWarnings,
-            Map<String, Object> ragMetadata, Object ragHits) {
+            Map<String, Object> ragMetadata, Object ragHits, Map<String, Object> ragContext) {
         streamExecutor.execute(() -> {
             try {
                 AiModelResult modelResult = aiModelAdapter.stream(modelRequest,
                         chunk -> transactionTemplate.executeWithoutResult(status ->
                                 appendChunkInTransaction(sessionNo, chunk, false, null, false)));
                 transactionTemplate.executeWithoutResult(status ->
-                        completeStreamFromModel(sessionNo, modelResult, ragWarnings, ragMetadata, ragHits));
+                        completeStreamFromModel(sessionNo, modelResult, ragWarnings, ragMetadata, ragHits, ragContext));
             } catch (RuntimeException ex) {
                 transactionTemplate.executeWithoutResult(status -> failStream(sessionNo, ex));
             }
@@ -515,7 +523,7 @@ public class AiApplicationService {
     }
 
     private void completeStreamFromModel(String sessionNo, AiModelResult modelResult, List<String> ragWarnings,
-            Map<String, Object> ragMetadata, Object ragHits) {
+            Map<String, Object> ragMetadata, Object ragHits, Map<String, Object> ragContext) {
         AiStreamSession session = requireSession(sessionNo);
         if (session.getStatus() != AiStreamStatus.OPEN) {
             return;
@@ -549,6 +557,8 @@ public class AiApplicationService {
         Map<String, Object> metadata = new LinkedHashMap<>(modelResult.metadata());
         metadata.put("rag", ragMetadata);
         metadata.put("ragHits", ragHits);
+        metadata.put("ragContext", ragContext);
+        metadata.put("ragContextUsed", Boolean.TRUE.equals(ragContext.get("hit")));
         record.setMetadataJson(write(metadata));
         publishAiStreamCompleted(record, session, finalText, finalResult, null);
     }
@@ -866,6 +876,33 @@ public class AiApplicationService {
             explicit = request.input().get("summary");
         }
         return explicit == null ? request.input().toString() : explicit.toString();
+    }
+
+    private Map<String, Object> ragContext(RagQueryResponse rag) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        context.put("scenario", rag.scenario() == null ? null : rag.scenario().name());
+        context.put("keyword", rag.keyword());
+        context.put("hit", rag.hit());
+        context.put("warnings", rag.warnings());
+        context.put("metadata", rag.metadata());
+        context.put("hits", rag.hits().stream().map(this::ragHitContext).toList());
+        context.put("instruction", rag.hit()
+                ? "Use the matched knowledge chunks as grounding context for the generated result."
+                : "No knowledge chunk matched; do not invent RAG evidence.");
+        return context;
+    }
+
+    private Map<String, Object> ragHitContext(RagChunkHitResponse hit) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        context.put("chunkId", hit.chunkId());
+        context.put("chunkNo", hit.chunkNo());
+        context.put("documentId", hit.documentId());
+        context.put("documentNo", hit.documentNo());
+        context.put("documentTitle", hit.documentTitle());
+        context.put("content", hit.content());
+        context.put("score", hit.score());
+        context.put("indexVersion", hit.indexVersion());
+        return context;
     }
 
     private String write(Object value) {

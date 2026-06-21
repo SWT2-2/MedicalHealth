@@ -66,7 +66,7 @@ class AiServiceApplicationTest {
         outboxEventRepository.deleteAll();
         var created = aiApplicationService.createStreamSession(new AiStreamCreateRequest(
                 AiScenario.MEDICAL_RECORD_DRAFT, "VISIT", "80001", 1001L, 301L,
-                Map.of("chiefComplaint", "咳嗽三天"), null, null, null, null), "ai-stream-create-event-test");
+                Map.of("chiefComplaint", "咳嗽三天"), "MANUAL", null, null, null), "ai-stream-create-event-test");
 
         aiApplicationService.appendChunk(created.streamSessionNo(), new AiStreamChunkRequest("主诉：咳嗽三天。", false),
                 "ai-stream-fragment-event-test-1");
@@ -106,7 +106,7 @@ class AiServiceApplicationTest {
         idempotencyRecordRepository.deleteAll();
         AiStreamCreateRequest request = new AiStreamCreateRequest(AiScenario.TRIAGE,
                 "VISIT", "81001", 1001L, 301L, Map.of("chiefComplaint", "发热"),
-                null, null, null, null);
+                "MANUAL", null, null, null);
 
         var first = aiApplicationService.createStreamSession(request, "ai-stream-idem-1");
         var replay = aiApplicationService.createStreamSession(request, "ai-stream-idem-1");
@@ -120,7 +120,7 @@ class AiServiceApplicationTest {
 
         AiStreamCreateRequest conflicting = new AiStreamCreateRequest(AiScenario.TRIAGE,
                 "VISIT", "81002", 1001L, 301L, Map.of("chiefComplaint", "头痛"),
-                null, null, null, null);
+                "MANUAL", null, null, null);
         assertThatThrownBy(() -> aiApplicationService.createStreamSession(conflicting, "ai-stream-idem-1"))
                 .isInstanceOf(BusinessException.class);
     }

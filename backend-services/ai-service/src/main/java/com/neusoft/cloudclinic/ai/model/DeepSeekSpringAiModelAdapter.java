@@ -90,7 +90,9 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
         return renderedPrompt + "\n\n"
                 + "请只返回一个 JSON object，不要 Markdown，不要代码块。"
                 + "JSON 字段必须贴合场景 " + request.scenario().name() + "。"
-                + "输入快照如下：" + safeJson(request.input());
+                + "输入快照如下：" + safeJson(request.input()) + "\n"
+                + "知识库 RAG 上下文如下。若 hit=true，回答必须结合 hits 中的知识片段，并在结果中保留依据摘要；"
+                + "若 hit=false，则说明未命中知识库，不得伪造依据：" + safeJson(request.ragContext());
     }
 
     private AiModelResult resultFromContent(AiModelRequest request, String content) {
@@ -103,6 +105,7 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
         metadata.put("baseUrl", properties.getBaseUrl());
         metadata.put("promptVersion", request.promptVersion());
         metadata.put("scenario", request.scenario().name());
+        metadata.put("ragContextUsed", Boolean.TRUE.equals(request.ragContext().get("hit")));
         return new AiModelResult(result, List.of(), metadata, AiCallMode.SPRING_AI, AiCallStatus.SUCCEEDED);
     }
 

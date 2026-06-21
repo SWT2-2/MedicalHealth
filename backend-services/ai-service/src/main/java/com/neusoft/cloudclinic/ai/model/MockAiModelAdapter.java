@@ -22,7 +22,8 @@ public class MockAiModelAdapter implements AiModelAdapter {
 
     @Override
     public AiModelResult generate(AiModelRequest request) {
-        String renderedPrompt = springAiBoundary.renderPrompt(request.promptTemplate(), request.input());
+        String renderedPrompt = springAiBoundary.renderPrompt(request.promptTemplate(), request.input())
+                + "\n知识库 RAG 上下文：" + request.ragContext();
         Map<String, Object> result = new LinkedHashMap<>();
         switch (request.scenario()) {
             case TRIAGE -> {
@@ -81,6 +82,10 @@ public class MockAiModelAdapter implements AiModelAdapter {
             }
             default -> throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported ai scenario");
         }
+        if (Boolean.TRUE.equals(request.ragContext().get("hit"))) {
+            result.put("ragReferences", request.ragContext().get("hits"));
+            result.put("ragGrounded", true);
+        }
 
         List<String> warnings = new ArrayList<>();
         if (request.degraded()) {
@@ -92,6 +97,7 @@ public class MockAiModelAdapter implements AiModelAdapter {
         metadata.put("renderedPromptChecksumSource", renderedPrompt);
         metadata.put("promptVersion", request.promptVersion());
         metadata.put("scenario", request.scenario().name());
+        metadata.put("ragContextUsed", Boolean.TRUE.equals(request.ragContext().get("hit")));
         return new AiModelResult(result, warnings, metadata,
                 request.degraded() ? com.neusoft.cloudclinic.ai.domain.AiCallMode.DEGRADED
                         : com.neusoft.cloudclinic.ai.domain.AiCallMode.MOCK,
