@@ -71,10 +71,19 @@ interface ClinicalState {
   selectedPrescriptionTemplate?: PrescriptionTemplateDetail
   prescriptionDraftItems: PrescriptionItem[]
   prescriptionDiagnosisSummary: string
+  prescriptionReviewDraftSignature?: string
   medicalRecordContent: ReturnType<typeof contentFromDraft>
   aiStreams: Partial<Record<ClinicalAiStreamKey, ClinicalAiStreamState>>
   activeAiStreamKey?: ClinicalAiStreamKey
   lastAction?: string
+}
+
+type PrescriptionReviewState = 'EMPTY' | 'REVIEWED' | 'STALE'
+
+interface PrescriptionDraftSignatureSource {
+  diagnosisSummary: string
+  templateId?: string | number
+  items: PrescriptionItem[]
 }
 
 type ClinicalAiStreamKey = 'preConsultation' | 'diagnosisSuggestion' | 'prescriptionReview' | 'medicalRecordDraft'
@@ -209,6 +218,40 @@ function contentFromDraft(draft?: MedicalRecordItem) {
   }
 }
 
+function buildPrescriptionDraftSignature(source: PrescriptionDraftSignatureSource): string {
+  return JSON.stringify({
+    diagnosisSummary: source.diagnosisSummary,
+    templateId: source.templateId,
+    items: source.items.map((item) => ({
+      drugId: item.drugId,
+      drugName: item.drugName,
+      dosage: item.dosage,
+      usageMethod: item.usageMethod,
+      frequency: item.frequency,
+      durationDays: item.durationDays,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      remarks: item.remarks,
+    })),
+  })
+}
+
+function prescriptionDraftSignatureFromState(state: ClinicalState) {
+  return buildPrescriptionDraftSignature({
+    diagnosisSummary: state.prescriptionDiagnosisSummary,
+    templateId: state.selectedPrescriptionTemplate?.id,
+    items: state.prescriptionDraftItems,
+  })
+}
+
+function getPrescriptionId(prescription?: Prescription): string | number | undefined {
+  return prescription?.prescriptionId ?? prescription?.id
+}
+
+function getAiReviewId(review?: AiReviewResult): string | number | undefined {
+  return review?.aiReviewId ?? review?.id
+}
+
 const clinicalStreamPollDelayMs = 250
 
 function waitClinicalStreamPoll() {
@@ -242,6 +285,7 @@ export const useClinicalStore = defineStore('clinical', {
     prescriptionTemplates: [],
     prescriptionDraftItems: [],
     prescriptionDiagnosisSummary: '急性上呼吸道感染',
+    prescriptionReviewDraftSignature: undefined,
     medicalRecordContent: contentFromDraft(),
     aiStreams: {},
   }),
@@ -257,10 +301,29 @@ export const useClinicalStore = defineStore('clinical', {
     registrationBillId: (state) => state.registration?.chargeBillId,
     queueTicketId: (state) => state.queueTicket?.id ?? state.registration?.queueTicketId,
     visitCaseId: (state) => firstId(state.visitCase) ?? state.visitOverviews[0]?.visitCaseId ?? state.visitOverviews[0]?.id,
-    prescriptionId: (state) => state.prescription?.prescriptionId ?? state.prescription?.id,
+    prescriptionId: (state) => getPrescriptionId(state.prescription),
     prescriptionBillId: (state) => state.prescription?.chargeBillId,
     medicalRecordId: (state) => state.medicalRecord?.recordId ?? state.medicalRecord?.id,
     archiveStatus: (state) => state.archive?.archiveStatus ?? state.archive?.status,
+    prescriptionDraftSignature: (state) => prescriptionDraftSignatureFromState(state),
+    prescriptionReviewState: (state): PrescriptionReviewState => {
+      if (!state.prescription || !state.aiReview) return 'EMPTY'
+      return state.prescriptionReviewDraftSignature === prescriptionDraftSignatureFromState(state)
+        ? 'REVIEWED'
+        : 'STALE'
+    },
+    isPrescriptionReviewCurrent: (state) => Boolean(
+      state.prescription
+      && state.aiReview
+      && state.prescriptionReviewDraftSignature === prescriptionDraftSignatureFromState(state),
+    ),
+    canConfirmReviewedPrescription: (state) => Boolean(
+      state.prescription
+      && state.aiReview
+      && state.prescriptionReviewDraftSignature === prescriptionDraftSignatureFromState(state)
+      && getPrescriptionId(state.prescription)
+      && getAiReviewId(state.aiReview),
+    ),
   },
   actions: {
     selectRecommendedDoctor(doctor: RecommendedDoctor) {
@@ -623,13 +686,24 @@ export const useClinicalStore = defineStore('clinical', {
     removePrescriptionItem(index: number) {
       this.prescriptionDraftItems.splice(index, 1)
     },
-    async runDoctorPrescriptionRecord() {
+    invalidatePrescriptionReview(reason?: string) {
+      this.prescription = undefined
+      this.aiReview = undefined
+      this.prescriptionReviewDraftSignature = undefined
+      this.lastAction = 'prescription-review-invalidated'
+    },
+    async runDoctorPrescriptionReview() {
       const visitCaseId = this.visitCaseId
       const patientId = this.patientId
       if (!visitCaseId || !patientId) throw new Error('missing visitCaseId or patientId')
+      const capturedSignature = this.prescriptionDraftSignature
       this.loading = true
       try {
-        this.prescription = await doctorJourneyApi.createPrescription({
+        this.prescription = undefined
+        this.aiReview = undefined
+        this.prescriptionReviewDraftSignature = undefined
+        this.lastAction = 'prescription-review-started'
+        const createdPrescription = await doctorJourneyApi.createPrescription({
           visitCaseId,
           registrationId: this.registrationId,
           patientId,
@@ -648,74 +722,61 @@ export const useClinicalStore = defineStore('clinical', {
             remarks: 'use when fever occurs',
           }],
         })
+        const prescriptionId = getPrescriptionId(createdPrescription)
+        if (!prescriptionId) throw new Error('missing prescription')
         await this.startClinicalAiStream('prescriptionReview', {
           title: '处方审核流式响应',
           scenario: 'PRESCRIPTION_REVIEW',
           businessType: 'PRESCRIPTION',
-          businessId: this.prescription.id,
+          businessId: prescriptionId,
           patientId,
           input: {
             diagnosisSummary: this.prescriptionDiagnosisSummary,
             patientContext: this.complaintForm,
-            prescription: this.prescription,
+            prescription: createdPrescription,
           },
         })
-        this.aiReview = await doctorJourneyApi.aiReviewPrescription(this.prescription.id, {
+        if (this.aiStreams.prescriptionReview?.status === 'FAILED') {
+          throw new Error(this.aiStreams.prescriptionReview.error || 'AI 流式会话失败')
+        }
+        const review = await doctorJourneyApi.aiReviewPrescription(prescriptionId, {
           diagnosisSummary: this.prescriptionDiagnosisSummary,
           patientContext: this.complaintForm,
         })
-        this.prescription = await doctorJourneyApi.confirmPrescription(
-          this.prescription.id,
-          this.aiReview.aiReviewId ?? this.aiReview.id,
-        )
-        await this.loadDoctorPrescriptionHistory()
-        const content = { ...this.medicalRecordContent }
-        await this.startClinicalAiStream('medicalRecordDraft', {
-          title: '病历草稿流式响应',
-          scenario: 'MEDICAL_RECORD_DRAFT',
-          businessType: 'VISIT',
-          businessId: visitCaseId,
-          patientId,
-          input: {
-            patientName: this.patientName,
-            preConsultation: this.triage,
-            aiSuggestion: this.aiSuggestion,
-            prescription: this.prescription,
-            content,
-          },
-        })
-        this.medicalRecordDraft = await doctorJourneyApi.generateMedicalRecordDraft({
-          visitCaseId,
-          patientId,
-          patientName: this.patientName,
-          doctorStaffId: this.registration?.doctorStaffId ?? '301',
-          departmentId: this.registration?.departmentId ?? this.triage?.departmentId,
-          sourceSnapshot: JSON.stringify({
-            preConsultation: this.triage,
-            aiSuggestion: this.aiSuggestion,
-            prescription: this.prescription,
-          }),
-          content,
-        })
-        this.medicalRecordContent = {
-          ...this.medicalRecordContent,
-          ...contentFromDraft(this.medicalRecordDraft),
-        }
-        const confirmedContent = this.medicalRecordContent
-        this.medicalRecord = await doctorJourneyApi.saveMedicalRecord({
-          draftId: this.medicalRecordDraft.draftId ?? this.medicalRecordDraft.id,
-          visitCaseId,
-          patientId,
-          patientName: this.patientName,
-          doctorStaffId: this.registration?.doctorStaffId ?? '301',
-          departmentId: this.registration?.departmentId ?? this.triage?.departmentId,
-          content: confirmedContent,
-        })
-        this.archive = await doctorJourneyApi.archiveVisit(visitCaseId)
-        this.lastAction = 'doctor-prescription-record'
+        this.prescription = createdPrescription
+        this.aiReview = review
+        this.prescriptionReviewDraftSignature = capturedSignature
+        this.lastAction = 'prescription-reviewed'
+      } catch (err) {
+        this.prescription = undefined
+        this.aiReview = undefined
+        this.prescriptionReviewDraftSignature = undefined
+        throw err
       } finally {
         this.loading = false
       }
+    },
+    async confirmReviewedPrescription() {
+      const prescriptionId = getPrescriptionId(this.prescription)
+      if (!prescriptionId) throw new Error('missing prescription')
+      const aiReviewId = getAiReviewId(this.aiReview)
+      if (!aiReviewId) throw new Error('missing aiReview')
+      if (this.prescriptionReviewDraftSignature !== this.prescriptionDraftSignature) {
+        throw new Error('prescription review expired')
+      }
+      this.loading = true
+      try {
+        this.prescription = await doctorJourneyApi.confirmPrescription(prescriptionId, aiReviewId)
+        this.aiReview = undefined
+        this.prescriptionReviewDraftSignature = undefined
+        await this.loadDoctorPrescriptionHistory()
+        this.lastAction = 'prescription-confirmed'
+      } finally {
+        this.loading = false
+      }
+    },
+    async runDoctorPrescriptionRecord() {
+      await this.runDoctorPrescriptionReview()
     },
     async startClinicalAiStream(key: ClinicalAiStreamKey, payload: {
       title: string

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Checked,
@@ -34,6 +34,28 @@ const medicalOrderReviewStatus = computed(() => {
   if (clinical.medicalOrders.length) return { label: '已确认医嘱', type: 'success' as const }
   return { label: '等待 AI 建议', type: 'info' as const }
 })
+const prescriptionReviewTag = computed(() => {
+  if (clinical.prescriptionReviewState === 'REVIEWED') {
+    return { label: 'AI 审核完成，待医生确认', type: 'success' as const }
+  }
+  if (clinical.prescriptionReviewState === 'STALE') {
+    return { label: '审核已失效，请重新审核', type: 'danger' as const }
+  }
+  return { label: '待 AI 审核', type: 'info' as const }
+})
+const prescriptionReviewChangedMessage = computed(() => (
+  clinical.prescriptionReviewState === 'STALE' ? '处方草稿已变更，请重新执行 AI 辅助审核。' : undefined
+))
+
+watch(
+  () => clinical.prescriptionDraftSignature,
+  (signature, previous) => {
+    if (!previous || signature === previous) return
+    if ((clinical.prescription || clinical.aiReview) && clinical.prescriptionReviewDraftSignature !== signature) {
+      clinical.invalidatePrescriptionReview('draft-changed')
+    }
+  },
+)
 
 onMounted(() => {
   void clinical.loadPrescriptionTemplates()
@@ -210,15 +232,26 @@ async function logout() {
               <span class="section-kicker">Prescription</span>
               <h2>处方开具与 AI 审核</h2>
             </div>
-            <el-button
-              data-testid="doctor-prescription-record"
-              type="warning"
-              :disabled="!clinical.visitCaseId"
-              :loading="clinical.loading"
-              @click="clinical.runDoctorPrescriptionRecord()"
-            >
-              处方病历归档
-            </el-button>
+            <div class="button-row">
+              <el-button
+                data-testid="doctor-prescription-review"
+                type="warning"
+                :disabled="!clinical.visitCaseId"
+                :loading="clinical.loading"
+                @click="clinical.runDoctorPrescriptionReview()"
+              >
+                AI 辅助审核
+              </el-button>
+              <el-button
+                data-testid="doctor-prescription-confirm"
+                type="success"
+                :disabled="!clinical.canConfirmReviewedPrescription || clinical.loading"
+                :loading="clinical.loading"
+                @click="clinical.confirmReviewedPrescription()"
+              >
+                确认处方
+              </el-button>
+            </div>
           </div>
           <el-form label-position="top" class="inline-form">
             <el-form-item label="处方模板">
@@ -286,10 +319,29 @@ async function logout() {
           </div>
           <dl class="id-list">
             <div><dt>prescriptionId</dt><dd data-testid="doctor-prescription-id">{{ clinical.prescriptionId || '-' }}</dd></div>
-            <div><dt>aiReviewId</dt><dd>{{ clinical.aiReview?.aiReviewId || '-' }}</dd></div>
+            <div><dt>aiReviewId</dt><dd>{{ clinical.aiReview?.aiReviewId || clinical.aiReview?.id || '-' }}</dd></div>
             <div><dt>chargeBillId</dt><dd>{{ clinical.prescriptionBillId || '-' }}</dd></div>
             <div><dt>riskLevel</dt><dd>{{ clinical.aiReview?.riskLevel || '-' }}</dd></div>
           </dl>
+          <div class="panel-subhead">
+            <strong>AI 审核预览</strong>
+            <el-tag :type="prescriptionReviewTag.type" effect="light">
+              {{ prescriptionReviewTag.label }}
+            </el-tag>
+          </div>
+          <el-alert
+            v-if="prescriptionReviewChangedMessage"
+            class="mb-12"
+            type="warning"
+            :closable="false"
+            :title="prescriptionReviewChangedMessage"
+          />
+          <el-descriptions :column="1" border size="small">
+            <el-descriptions-item label="风险等级">{{ clinical.aiReview?.riskLevel || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="用药建议">{{ clinical.aiReview?.medicationSuggestions || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="相互作用">{{ clinical.aiReview?.interactionWarnings || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="原始结果">{{ clinical.aiReview?.rawResult || '-' }}</el-descriptions-item>
+          </el-descriptions>
           <div class="panel-subhead">
             <strong>历史处方与 AI 审核</strong>
             <el-button text type="primary" @click="clinical.loadDoctorPrescriptionHistory()">刷新</el-button>
