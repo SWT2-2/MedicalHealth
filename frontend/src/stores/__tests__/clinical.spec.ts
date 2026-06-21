@@ -125,6 +125,7 @@ vi.mock('@/api/modules', () => ({
 
 describe('clinical store AI stream integration', () => {
   beforeEach(() => {
+    vi.clearAllMocks()
     setActivePinia(createPinia())
   })
 
@@ -227,6 +228,102 @@ describe('clinical store AI stream integration', () => {
     expect(store.registrations[0].paymentStatus).toBe('CANCELLED')
   })
 
+  it('generates a clinical plan with pending orders only', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+
+    await store.runDoctorClinicalPlan()
+
+    expect(store.pendingMedicalOrders).toHaveLength(1)
+    expect(store.pendingMedicalOrders[0].itemName).toBe('血常规')
+    expect(store.medicalOrders).toHaveLength(0)
+    expect(doctorJourneyApi.confirmMedicalOrder).not.toHaveBeenCalled()
+    expect(patientJourneyApi.payChargeBill).not.toHaveBeenCalled()
+    expect(doctorJourneyApi.listMedicalTechResults).not.toHaveBeenCalled()
+  })
+
+  it('confirms pending medical orders without paying for the patient', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.pendingMedicalOrders = [{ orderType: 'LAB_TEST', itemId: 101, itemName: '血常规', quantity: 1 }]
+
+    await store.confirmPendingMedicalOrders()
+
+    expect(doctorJourneyApi.confirmMedicalOrder).toHaveBeenCalledWith('v1', expect.objectContaining({
+      itemName: '血常规',
+    }))
+    expect(store.medicalOrders).toEqual([{ id: 'mo1', chargeBillId: 'cb1' }])
+    expect(store.pendingMedicalOrders).toHaveLength(0)
+    expect(patientJourneyApi.payChargeBill).not.toHaveBeenCalled()
+    expect(doctorJourneyApi.listMedicalTechResults).not.toHaveBeenCalled()
+  })
+
+  it('handles empty pending medical orders as a confirmed empty review', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.pendingMedicalOrders = []
+    store.medicalOrders = [{ id: 'old-mo', itemName: '旧医嘱' }]
+
+    await store.confirmPendingMedicalOrders()
+
+    expect(doctorJourneyApi.confirmMedicalOrder).not.toHaveBeenCalled()
+    expect(store.medicalOrders).toEqual([])
+    expect(store.pendingMedicalOrders).toEqual([])
+    expect(store.lastAction).toBe('medical-orders-confirmed')
+    expect(patientJourneyApi.payChargeBill).not.toHaveBeenCalled()
+  })
+
+  it('confirms prescriptions without paying for the patient', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+
+    await store.runDoctorPrescriptionRecord()
+
+    expect(doctorJourneyApi.confirmPrescription).toHaveBeenCalledWith('rx1', 'ar1')
+    expect(store.prescription?.chargeBillId).toBe('cb2')
+    expect(patientJourneyApi.payChargeBill).not.toHaveBeenCalled()
+  })
+
+  it('pays a patient charge bill only from the patient payment action and refreshes follow-up data', async () => {
+    const store = useClinicalStore()
+    vi.mocked(patientJourneyApi.listChargeBills).mockResolvedValueOnce([
+      { id: 'cb1', status: 'PAID', totalAmount: 25, paidAmount: 25 },
+    ])
+
+    await store.payPatientChargeBill('cb1')
+
+    expect(patientJourneyApi.payChargeBill).toHaveBeenCalledWith('cb1')
+    expect(patientJourneyApi.listChargeBills).toHaveBeenCalled()
+    const payOrder = vi.mocked(patientJourneyApi.payChargeBill).mock.invocationCallOrder[0]
+    const refreshOrder = vi.mocked(patientJourneyApi.listChargeBills).mock.invocationCallOrder[0]
+    expect(payOrder).toBeDefined()
+    expect(refreshOrder).toBeDefined()
+    expect(payOrder!).toBeLessThan(refreshOrder!)
+    expect(store.patientChargeBills).toEqual([{ id: 'cb1', status: 'PAID', totalAmount: 25, paidAmount: 25 }])
+  })
+
+  it('does not refresh patient follow-up when charge bill payment fails', async () => {
+    const store = useClinicalStore()
+    vi.mocked(patientJourneyApi.payChargeBill).mockRejectedValueOnce(new Error('payment failed'))
+
+    await expect(store.payPatientChargeBill('cb1')).rejects.toThrow('payment failed')
+
+    expect(patientJourneyApi.payChargeBill).toHaveBeenCalledWith('cb1')
+    expect(patientJourneyApi.listChargeBills).not.toHaveBeenCalled()
+    expect(store.loading).toBe(false)
+  })
+
+  it('rejects patient charge bill payment when the bill id is missing', async () => {
+    const store = useClinicalStore()
+
+    await expect(store.payPatientChargeBill('')).rejects.toThrow('missing chargeBillId')
+
+    expect(patientJourneyApi.payChargeBill).not.toHaveBeenCalled()
+    expect(patientJourneyApi.listChargeBills).not.toHaveBeenCalled()
+  })
+
   it('starts diagnosis, prescription review, and medical record streams in doctor workflows', async () => {
     const store = useClinicalStore()
     store.visitCase = { id: 'v1', patientId: 'p1' }
@@ -236,8 +333,6 @@ describe('clinical store AI stream integration', () => {
     await store.runDoctorPrescriptionRecord()
 
     expect(doctorJourneyApi.createAiSuggestion).toHaveBeenCalled()
-    expect(doctorJourneyApi.listMedicalTechResults).toHaveBeenCalledWith('v1')
-    expect(store.medicalTechResults[0].finalResult?.conclusion).toBe('指标未见明显异常')
     expect(doctorJourneyApi.aiReviewPrescription).toHaveBeenCalled()
     expect(doctorJourneyApi.generateMedicalRecordDraft).toHaveBeenCalled()
     expect(doctorJourneyApi.listPrescriptions).toHaveBeenCalled()

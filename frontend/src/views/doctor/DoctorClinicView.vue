@@ -29,6 +29,11 @@ const flowSteps = computed(() => [
 
 const currentVisit = computed(() => clinical.visitCase ?? clinical.visitOverviews[0])
 const activeAiStream = computed(() => clinical.activeAiStreamKey ? clinical.aiStreams[clinical.activeAiStreamKey] : undefined)
+const medicalOrderReviewStatus = computed(() => {
+  if (clinical.pendingMedicalOrders.length) return { label: 'AI 建议待复核', type: 'warning' as const }
+  if (clinical.medicalOrders.length) return { label: '已确认医嘱', type: 'success' as const }
+  return { label: '等待 AI 建议', type: 'info' as const }
+})
 
 onMounted(() => {
   void clinical.loadPrescriptionTemplates()
@@ -116,13 +121,28 @@ async function logout() {
             <el-descriptions-item label="patientId">{{ clinical.patientId || currentVisit?.patientId || '-' }}</el-descriptions-item>
             <el-descriptions-item label="预问诊摘要">{{ clinical.triage?.summary || currentVisit?.triageSummary || '-' }}</el-descriptions-item>
             <el-descriptions-item label="AI 建议记录"><span data-testid="doctor-ai-record-id">{{ clinical.aiSuggestion?.aiRecordId || '-' }}</span></el-descriptions-item>
+            <el-descriptions-item label="医嘱状态">
+              <el-tag :type="medicalOrderReviewStatus.type" effect="light">
+                {{ medicalOrderReviewStatus.label }}
+              </el-tag>
+            </el-descriptions-item>
             <el-descriptions-item label="医嘱单号">{{ clinical.medicalOrders[0]?.medicalOrderId || clinical.medicalOrders[0]?.id || '-' }}</el-descriptions-item>
             <el-descriptions-item label="医嘱收费单">{{ clinical.medicalOrders[0]?.chargeBillId || '-' }}</el-descriptions-item>
           </el-descriptions>
 
           <div class="clinical-note">
             <strong>{{ clinical.aiSuggestion?.summary || '等待 AI 辅助诊断建议' }}</strong>
-            <span>{{ clinical.aiSuggestion?.examinationSuggestions?.join('、') || '确认后会生成检查/检验/处置建议，并创建收费单。' }}</span>
+            <span>{{ clinical.aiSuggestion?.examinationSuggestions?.join('、') || 'AI 建议生成后需医生复核，确认后创建正式医嘱与收费单。' }}</span>
+          </div>
+          <div class="status-list mt-8">
+            <div>
+              <span>AI 建议待复核</span>
+              <strong>{{ clinical.pendingMedicalOrders.length }}</strong>
+            </div>
+            <div>
+              <span>已确认医嘱</span>
+              <strong>{{ clinical.medicalOrders.length }}</strong>
+            </div>
           </div>
           <el-table :data="clinical.pendingMedicalOrders" empty-text="等待 AI 建议">
             <el-table-column prop="orderType" label="类型" width="116" />
@@ -147,10 +167,25 @@ async function logout() {
             text
             type="primary"
             :disabled="!clinical.pendingMedicalOrders.length"
+            :loading="clinical.loading"
             @click="clinical.confirmPendingMedicalOrders()"
           >
             复核确认全部建议
           </el-button>
+          <div class="panel-subhead">
+            <strong>已确认医嘱</strong>
+            <el-tag :type="clinical.medicalOrders.length ? 'success' : 'info'" effect="light">
+              {{ clinical.medicalOrders.length ? '已确认' : '待确认' }}
+            </el-tag>
+          </div>
+          <el-table :data="clinical.medicalOrders" empty-text="暂无已确认医嘱">
+            <el-table-column prop="medicalOrderId" label="medicalOrderId" width="138" />
+            <el-table-column prop="orderType" label="类型" width="116" />
+            <el-table-column prop="itemName" label="项目" min-width="150" />
+            <el-table-column prop="quantity" label="数量" width="80" />
+            <el-table-column prop="status" label="状态" width="110" />
+            <el-table-column prop="chargeBillId" label="收费单" width="110" />
+          </el-table>
           <div class="panel-subhead">
             <strong>检查/检验结果回流</strong>
             <el-button text type="primary" :disabled="!clinical.visitCaseId" @click="clinical.loadMedicalTechResults()">刷新</el-button>

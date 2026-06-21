@@ -412,6 +412,18 @@ export const useClinicalStore = defineStore('clinical', {
         this.loading = false
       }
     },
+    async payPatientChargeBill(chargeBillId: string | number) {
+      if (chargeBillId === undefined || chargeBillId === null || chargeBillId === '') {
+        throw new Error('missing chargeBillId')
+      }
+      this.loading = true
+      try {
+        await patientJourneyApi.payChargeBill(chargeBillId)
+        await this.refreshPatientFollowUp()
+      } finally {
+        this.loading = false
+      }
+    },
     async viewPatientMedicalRecord(record: MedicalRecordItem) {
       const recordId = record.recordId ?? record.id
       if (!recordId) throw new Error('missing medical record id')
@@ -492,14 +504,6 @@ export const useClinicalStore = defineStore('clinical', {
         })
         this.pendingMedicalOrders = aiSuggestedMedicalOrders(this.aiSuggestion)
         this.medicalOrders = []
-        for (const order of this.pendingMedicalOrders) {
-          const confirmed = await doctorJourneyApi.confirmMedicalOrder(visitCaseId, order)
-          this.medicalOrders.push(confirmed)
-          if (confirmed.chargeBillId) {
-            await patientJourneyApi.payChargeBill(confirmed.chargeBillId)
-          }
-        }
-        await this.loadMedicalTechResults()
         this.lastAction = 'doctor-clinical-plan'
       } finally {
         this.loading = false
@@ -514,12 +518,9 @@ export const useClinicalStore = defineStore('clinical', {
         for (const order of this.pendingMedicalOrders) {
           const confirmed = await doctorJourneyApi.confirmMedicalOrder(visitCaseId, order)
           confirmedOrders.push(confirmed)
-          if (confirmed.chargeBillId) {
-            await patientJourneyApi.payChargeBill(confirmed.chargeBillId)
-          }
         }
         this.medicalOrders = confirmedOrders
-        await this.loadMedicalTechResults()
+        this.pendingMedicalOrders = []
         this.lastAction = 'medical-orders-confirmed'
       } finally {
         this.loading = false
@@ -667,9 +668,6 @@ export const useClinicalStore = defineStore('clinical', {
           this.prescription.id,
           this.aiReview.aiReviewId ?? this.aiReview.id,
         )
-        if (this.prescription.chargeBillId) {
-          await patientJourneyApi.payChargeBill(this.prescription.chargeBillId)
-        }
         await this.loadDoctorPrescriptionHistory()
         const content = { ...this.medicalRecordContent }
         await this.startClinicalAiStream('medicalRecordDraft', {

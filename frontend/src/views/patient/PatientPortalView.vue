@@ -14,8 +14,10 @@ import {
 } from '@element-plus/icons-vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
 import AiStreamPanel from '@/components/AiStreamPanel.vue'
+import type { ChargeBill } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useClinicalStore } from '@/stores/clinical'
+import { chargeBillStatusLabel, isChargeBillPaid, isChargeBillPayable } from './chargeBillStatus'
 
 const auth = useAuthStore()
 const clinical = useClinicalStore()
@@ -35,6 +37,10 @@ const selectedManualDoctor = computed(() => clinical.manualDoctors.find((doctor)
 }))
 const selectedDoctor = computed(() => clinical.selectedRecommendedDoctor ?? clinical.triage?.recommendedDoctors?.[0] ?? selectedManualDoctor.value)
 const latestRegistration = computed(() => clinical.registration ?? clinical.registrations[0])
+
+async function payChargeBill(row: ChargeBill) {
+  await clinical.payPatientChargeBill(row.id)
+}
 
 async function logout() {
   await auth.logout()
@@ -316,8 +322,28 @@ async function logout() {
                 <el-table-column prop="businessType" label="业务" width="120" />
                 <el-table-column prop="totalAmount" label="应收" width="90" />
                 <el-table-column prop="paidAmount" label="实收" width="90" />
-                <el-table-column prop="status" label="状态" width="100" />
+                <el-table-column label="状态" width="100">
+                  <template #default="{ row }">
+                    <el-tag :type="isChargeBillPaid(row) ? 'success' : isChargeBillPayable(row) ? 'warning' : 'info'" effect="light">
+                      {{ chargeBillStatusLabel(row) }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
                 <el-table-column prop="paidAt" label="支付时间" min-width="150" show-overflow-tooltip />
+                <el-table-column label="操作" width="112">
+                  <template #default="{ row }">
+                    <el-button
+                      v-if="isChargeBillPayable(row)"
+                      text
+                      type="primary"
+                      :loading="clinical.loading"
+                      @click="payChargeBill(row)"
+                    >
+                      模拟支付
+                    </el-button>
+                    <span v-else>-</span>
+                  </template>
+                </el-table-column>
               </el-table>
             </el-tab-pane>
             <el-tab-pane label="处方">
