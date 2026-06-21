@@ -2,7 +2,6 @@
 import { computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  Checked,
   DocumentChecked,
   Files,
   FirstAidKit,
@@ -46,6 +45,12 @@ const prescriptionReviewTag = computed(() => {
 const prescriptionReviewChangedMessage = computed(() => (
   clinical.prescriptionReviewState === 'STALE' ? '处方草稿已变更，请重新执行 AI 辅助审核。' : undefined
 ))
+const medicalRecordWorkflowTag = computed(() => {
+  if (clinical.archiveStatus) return { label: '就诊已归档', type: 'success' as const }
+  if (clinical.medicalRecordId) return { label: '正式病历已保存', type: 'success' as const }
+  if (clinical.medicalRecordDraftId) return { label: '草稿待确认', type: 'warning' as const }
+  return { label: '待生成草稿', type: 'info' as const }
+})
 
 watch(
   () => clinical.prescriptionDraftSignature,
@@ -389,8 +394,49 @@ async function logout() {
               <span class="section-kicker">Medical Record</span>
               <h2>AI 草稿、正式病历与归档</h2>
             </div>
-            <el-icon><Checked /></el-icon>
+            <div class="button-row">
+              <el-button
+                type="primary"
+                text
+                :disabled="!clinical.canGenerateMedicalRecordDraft || clinical.loading"
+                :loading="clinical.loading"
+                @click="clinical.runDoctorMedicalRecordDraft()"
+              >
+                AI 生成病历
+              </el-button>
+              <el-button
+                type="success"
+                text
+                :disabled="!clinical.canSaveConfirmedMedicalRecord || clinical.loading"
+                :loading="clinical.loading"
+                @click="clinical.saveConfirmedMedicalRecord()"
+              >
+                保存正式病历
+              </el-button>
+              <el-button
+                type="warning"
+                text
+                :disabled="!clinical.canArchiveCurrentVisit || clinical.loading"
+                :loading="clinical.loading"
+                @click="clinical.archiveCurrentVisit()"
+              >
+                归档就诊
+              </el-button>
+            </div>
           </div>
+          <div class="panel-subhead">
+            <strong>病历流程</strong>
+            <el-tag :type="medicalRecordWorkflowTag.type" effect="light">
+              {{ medicalRecordWorkflowTag.label }}
+            </el-tag>
+          </div>
+          <el-alert
+            v-if="clinical.prescription && !clinical.medicalRecordPrescription"
+            class="mb-12"
+            type="warning"
+            :closable="false"
+            title="处方尚未确认，确认处方后才能生成病历草稿"
+          />
           <el-form label-position="top" class="inline-form">
             <el-form-item label="主诉">
               <el-input v-model="clinical.medicalRecordContent.chiefComplaint" />
@@ -415,7 +461,7 @@ async function logout() {
           <div class="status-list">
             <div>
               <span>draftId</span>
-              <strong>{{ clinical.medicalRecordDraft?.draftId || '-' }}</strong>
+              <strong>{{ clinical.medicalRecordDraftId || '-' }}</strong>
             </div>
             <div>
               <span>medicalRecordId</span>

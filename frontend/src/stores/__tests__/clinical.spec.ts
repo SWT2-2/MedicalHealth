@@ -99,7 +99,13 @@ vi.mock('@/api/modules', () => ({
     createPrescription: vi.fn(async () => ({ id: 'rx1', patientId: 'p1', items: [] })),
     aiReviewPrescription: vi.fn(async () => ({ aiReviewId: 'ar1', riskLevel: 'LOW' })),
     confirmPrescription: vi.fn(async () => ({ id: 'rx1', chargeBillId: 'cb2' })),
-    generateMedicalRecordDraft: vi.fn(async () => ({ draftId: 'draft1' })),
+    generateMedicalRecordDraft: vi.fn(async () => ({
+      draftId: 'draft1',
+      chiefComplaint: 'AI 草稿主诉',
+      presentIllness: 'AI 草稿现病史',
+      diagnosis: 'AI 草稿诊断',
+      treatmentAdvice: 'AI 草稿治疗意见',
+    })),
     saveMedicalRecord: vi.fn(async () => ({ recordId: 'mr1' })),
     archiveVisit: vi.fn(async () => ({ archiveId: 'arc1', status: 'ARCHIVED' })),
     listPrescriptions: vi.fn(async () => [{
@@ -320,6 +326,7 @@ describe('clinical store AI stream integration', () => {
     expect(patientJourneyApi.payChargeBill).not.toHaveBeenCalled()
     expect(store.prescription?.chargeBillId).toBe('cb2')
     expect(store.prescription?.status).toBe('CONFIRMED')
+    expect(store.confirmedPrescriptionForMedicalRecord).toEqual(store.prescription)
     expect(store.aiReview).toBeUndefined()
     expect(store.prescriptionReviewDraftSignature).toBeUndefined()
     expect(store.canConfirmReviewedPrescription).toBe(false)
@@ -352,6 +359,7 @@ describe('clinical store AI stream integration', () => {
     expect(doctorJourneyApi.archiveVisit).not.toHaveBeenCalled()
     expect(patientJourneyApi.payChargeBill).not.toHaveBeenCalled()
     expect(store.prescription?.chargeBillId).toBe('cb-compatible')
+    expect(store.confirmedPrescriptionForMedicalRecord).toEqual(store.prescription)
     expect(store.canConfirmReviewedPrescription).toBe(false)
   })
 
@@ -507,6 +515,267 @@ describe('clinical store AI stream integration', () => {
     expect(store.canConfirmReviewedPrescription).toBe(false)
     await expect(store.confirmReviewedPrescription()).rejects.toThrow('missing prescription')
     expect(doctorJourneyApi.confirmPrescription).not.toHaveBeenCalled()
+  })
+
+  it('clears the confirmed prescription snapshot when a new prescription review starts', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+    store.confirmedPrescriptionForMedicalRecord = {
+      id: 'confirmed-rx',
+      chargeBillId: 'confirmed-bill',
+      status: 'CONFIRMED',
+      patientId: 'p1',
+    }
+    vi.mocked(doctorJourneyApi.createPrescription).mockRejectedValueOnce(new Error('create failed'))
+
+    await expect(store.runDoctorPrescriptionReview()).rejects.toThrow('create failed')
+
+    expect(store.confirmedPrescriptionForMedicalRecord).toBeUndefined()
+    expect(store.medicalRecordPrescription).toBeUndefined()
+    expect(store.canGenerateMedicalRecordDraft).toBe(false)
+    await expect(store.runDoctorMedicalRecordDraft()).rejects.toThrow('missing confirmedPrescription')
+    expect(aiApi.createBusinessStream).not.toHaveBeenCalledWith(expect.objectContaining({
+      scenario: 'MEDICAL_RECORD_DRAFT',
+    }))
+    expect(doctorJourneyApi.generateMedicalRecordDraft).not.toHaveBeenCalled()
+  })
+
+  it('generates only an AI medical record draft with the confirmed prescription context', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+    store.medicalOrders = [{ id: 'mo1', itemName: '血常规' }]
+    store.medicalTechResults = [{ id: 'mt1', itemName: '血常规', status: 'FINAL_RESULT_CONFIRMED' }]
+    store.confirmedPrescriptionForMedicalRecord = {
+      id: 'rx-confirmed',
+      chargeBillId: 'cb2',
+      status: 'CONFIRMED',
+      patientId: 'p1',
+    }
+    store.medicalRecord = { recordId: 'old-mr' }
+    store.archive = { archiveId: 'old-arc', status: 'ARCHIVED' }
+
+    await store.runDoctorMedicalRecordDraft()
+
+    expect(aiApi.createBusinessStream).toHaveBeenCalledWith(expect.objectContaining({
+      scenario: 'MEDICAL_RECORD_DRAFT',
+      businessType: 'VISIT',
+      businessId: 'v1',
+      input: expect.objectContaining({
+        prescription: expect.objectContaining({ id: 'rx-confirmed', chargeBillId: 'cb2' }),
+        medicalOrders: store.medicalOrders,
+        medicalTechResults: store.medicalTechResults,
+      }),
+    }))
+    expect(doctorJourneyApi.generateMedicalRecordDraft).toHaveBeenCalled()
+    const draftPayload = vi.mocked(doctorJourneyApi.generateMedicalRecordDraft).mock.calls[0][0]
+    const sourceSnapshot = JSON.parse(String(draftPayload.sourceSnapshot))
+    expect(sourceSnapshot.prescription).toEqual(expect.objectContaining({ id: 'rx-confirmed', chargeBillId: 'cb2' }))
+    expect(sourceSnapshot.medicalOrders).toEqual(store.medicalOrders)
+    expect(sourceSnapshot.medicalTechResults).toEqual(store.medicalTechResults)
+    expect(doctorJourneyApi.saveMedicalRecord).not.toHaveBeenCalled()
+    expect(doctorJourneyApi.archiveVisit).not.toHaveBeenCalled()
+    expect(doctorJourneyApi.createPrescription).not.toHaveBeenCalled()
+    expect(doctorJourneyApi.aiReviewPrescription).not.toHaveBeenCalled()
+    expect(doctorJourneyApi.confirmPrescription).not.toHaveBeenCalled()
+    expect(patientJourneyApi.payChargeBill).not.toHaveBeenCalled()
+    expect(store.medicalRecordDraft?.draftId).toBe('draft1')
+    expect(store.medicalRecordContent.diagnosis).toBe('AI 草稿诊断')
+    expect(store.medicalRecord).toBeUndefined()
+    expect(store.archive).toBeUndefined()
+  })
+
+  it('rejects medical record draft generation when prescription is not confirmed', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+
+    await store.runDoctorPrescriptionReview()
+    vi.clearAllMocks()
+
+    await expect(store.runDoctorMedicalRecordDraft()).rejects.toThrow('missing confirmedPrescription')
+
+    expect(aiApi.createBusinessStream).not.toHaveBeenCalledWith(expect.objectContaining({
+      scenario: 'MEDICAL_RECORD_DRAFT',
+    }))
+    expect(doctorJourneyApi.generateMedicalRecordDraft).not.toHaveBeenCalled()
+  })
+
+  it('rejects medical record draft generation when visit case or patient is missing', async () => {
+    const store = useClinicalStore()
+    store.confirmedPrescriptionForMedicalRecord = {
+      id: 'rx-confirmed',
+      chargeBillId: 'cb2',
+      status: 'CONFIRMED',
+      patientId: 'p1',
+    }
+
+    await expect(store.runDoctorMedicalRecordDraft()).rejects.toThrow('missing visitCaseId or patientId')
+
+    expect(aiApi.createBusinessStream).not.toHaveBeenCalledWith(expect.objectContaining({
+      scenario: 'MEDICAL_RECORD_DRAFT',
+    }))
+    expect(doctorJourneyApi.generateMedicalRecordDraft).not.toHaveBeenCalled()
+  })
+
+  it('recognizes confirmed prescriptions for medical record generation by compatible backend fields', () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+
+    store.prescription = { id: 'rx-status', status: 'CONFIRMED', patientId: 'p1' }
+    expect(store.medicalRecordPrescription?.id).toBe('rx-status')
+    expect(store.canGenerateMedicalRecordDraft).toBe(true)
+
+    store.prescription = { id: 'rx-review', confirmedAiReviewId: 'ar1', patientId: 'p1' }
+    expect(store.medicalRecordPrescription?.id).toBe('rx-review')
+    expect(store.canGenerateMedicalRecordDraft).toBe(true)
+
+    store.prescription = { id: 'rx-bill', chargeBillId: 'cb1', patientId: 'p1' }
+    expect(store.medicalRecordPrescription?.id).toBe('rx-bill')
+    expect(store.canGenerateMedicalRecordDraft).toBe(true)
+
+    store.prescription = { id: 'rx-draft', patientId: 'p1' }
+    expect(store.medicalRecordPrescription).toBeUndefined()
+    expect(store.canGenerateMedicalRecordDraft).toBe(false)
+  })
+
+  it('uses the prescription confirmed by the doctor for medical record generation', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+    store.prescription = { id: 'rx1', patientId: 'p1' }
+    store.aiReview = { aiReviewId: 'ar1', riskLevel: 'LOW' }
+    store.prescriptionReviewDraftSignature = store.prescriptionDraftSignature
+    vi.mocked(doctorJourneyApi.confirmPrescription).mockResolvedValueOnce({
+      id: 'rx1',
+      chargeBillId: 'cb2',
+      status: 'CONFIRMED',
+    })
+
+    await store.confirmReviewedPrescription()
+    vi.clearAllMocks()
+
+    await store.runDoctorMedicalRecordDraft()
+
+    expect(aiApi.createBusinessStream).toHaveBeenCalledWith(expect.objectContaining({
+      scenario: 'MEDICAL_RECORD_DRAFT',
+      input: expect.objectContaining({
+        prescription: expect.objectContaining({ id: 'rx1', chargeBillId: 'cb2', status: 'CONFIRMED' }),
+      }),
+    }))
+    const draftPayload = vi.mocked(doctorJourneyApi.generateMedicalRecordDraft).mock.calls[0][0]
+    const sourceSnapshot = JSON.parse(String(draftPayload.sourceSnapshot))
+    expect(sourceSnapshot.prescription).toEqual(expect.objectContaining({ id: 'rx1', chargeBillId: 'cb2', status: 'CONFIRMED' }))
+  })
+
+  it('saves the confirmed medical record with the doctor edited content', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+    store.medicalRecordDraft = { draftId: 'draft1' }
+    store.medicalRecordContent.diagnosis = '医生编辑后的诊断'
+
+    await store.saveConfirmedMedicalRecord()
+
+    expect(doctorJourneyApi.saveMedicalRecord).toHaveBeenCalledWith(expect.objectContaining({
+      draftId: 'draft1',
+      visitCaseId: 'v1',
+      patientId: 'p1',
+      content: expect.objectContaining({
+        diagnosis: '医生编辑后的诊断',
+      }),
+    }))
+    expect(doctorJourneyApi.archiveVisit).not.toHaveBeenCalled()
+    expect(store.medicalRecord?.recordId).toBe('mr1')
+    expect(store.archive).toBeUndefined()
+  })
+
+  it('archives the current visit only after a formal medical record exists', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.medicalRecord = { recordId: 'mr1' }
+
+    await store.archiveCurrentVisit()
+
+    expect(doctorJourneyApi.archiveVisit).toHaveBeenCalledWith('v1')
+    expect(doctorJourneyApi.generateMedicalRecordDraft).not.toHaveBeenCalled()
+    expect(doctorJourneyApi.saveMedicalRecord).not.toHaveBeenCalled()
+    expect(store.archive?.archiveId).toBe('arc1')
+    expect(store.lastAction).toBe('visit-archived')
+  })
+
+  it('rejects saving a medical record when the draft is missing', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+
+    await expect(store.saveConfirmedMedicalRecord()).rejects.toThrow('missing medicalRecordDraft')
+
+    expect(doctorJourneyApi.saveMedicalRecord).not.toHaveBeenCalled()
+  })
+
+  it('rejects saving a medical record when visit case or patient is missing', async () => {
+    const store = useClinicalStore()
+    store.medicalRecordDraft = { draftId: 'draft1' }
+
+    await expect(store.saveConfirmedMedicalRecord()).rejects.toThrow('missing visitCaseId or patientId')
+
+    expect(doctorJourneyApi.saveMedicalRecord).not.toHaveBeenCalled()
+  })
+
+  it('rejects archiving when the formal medical record is missing', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+
+    await expect(store.archiveCurrentVisit()).rejects.toThrow('missing medicalRecord')
+
+    expect(doctorJourneyApi.archiveVisit).not.toHaveBeenCalled()
+  })
+
+  it('does not write a medical record draft when the medical record stream fails', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+    store.confirmedPrescriptionForMedicalRecord = {
+      id: 'rx-confirmed',
+      chargeBillId: 'cb2',
+      status: 'CONFIRMED',
+      patientId: 'p1',
+    }
+    vi.mocked(aiApi.createBusinessStream).mockRejectedValueOnce(new Error('record stream down'))
+
+    await expect(store.runDoctorMedicalRecordDraft()).rejects.toThrow('record stream down')
+
+    expect(doctorJourneyApi.generateMedicalRecordDraft).not.toHaveBeenCalled()
+    expect(store.medicalRecordDraft).toBeUndefined()
+    expect(store.loading).toBe(false)
+  })
+
+  it('preserves the current medical record form when draft generation fails', async () => {
+    const store = useClinicalStore()
+    store.visitCase = { id: 'v1', patientId: 'p1' }
+    store.patientProfile = { patientId: 'p1', realName: '陈晓' }
+    store.confirmedPrescriptionForMedicalRecord = {
+      id: 'rx-confirmed',
+      chargeBillId: 'cb2',
+      status: 'CONFIRMED',
+      patientId: 'p1',
+    }
+    store.medicalRecordContent.diagnosis = '医生当前编辑诊断'
+    store.medicalRecordContent.treatmentAdvice = '医生当前编辑医嘱'
+    vi.mocked(doctorJourneyApi.generateMedicalRecordDraft).mockRejectedValueOnce(new Error('draft failed'))
+
+    await expect(store.runDoctorMedicalRecordDraft()).rejects.toThrow('draft failed')
+
+    expect(doctorJourneyApi.generateMedicalRecordDraft).toHaveBeenCalled()
+    expect(store.medicalRecordDraft).toBeUndefined()
+    expect(store.medicalRecordContent.diagnosis).toBe('医生当前编辑诊断')
+    expect(store.medicalRecordContent.treatmentAdvice).toBe('医生当前编辑医嘱')
+    expect(store.medicalRecord).toBeUndefined()
+    expect(store.archive).toBeUndefined()
+    expect(store.loading).toBe(false)
   })
 
   it('pays a patient charge bill only from the patient payment action and refreshes follow-up data', async () => {

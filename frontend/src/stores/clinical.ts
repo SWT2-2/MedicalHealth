@@ -53,6 +53,7 @@ interface ClinicalState {
   pendingMedicalOrders: MedicalOrder[]
   medicalTechResults: MedicalTechTask[]
   prescription?: Prescription
+  confirmedPrescriptionForMedicalRecord?: Prescription
   aiReview?: AiReviewResult
   medicalRecordDraft?: MedicalRecordItem
   medicalRecord?: MedicalRecordItem
@@ -72,11 +73,13 @@ interface ClinicalState {
   prescriptionDraftItems: PrescriptionItem[]
   prescriptionDiagnosisSummary: string
   prescriptionReviewDraftSignature?: string
-  medicalRecordContent: ReturnType<typeof contentFromDraft>
+  medicalRecordContent: MedicalRecordContent
   aiStreams: Partial<Record<ClinicalAiStreamKey, ClinicalAiStreamState>>
   activeAiStreamKey?: ClinicalAiStreamKey
   lastAction?: string
 }
+
+type MedicalRecordContent = ReturnType<typeof contentFromDraft>
 
 type PrescriptionReviewState = 'EMPTY' | 'REVIEWED' | 'STALE'
 
@@ -252,6 +255,25 @@ function getAiReviewId(review?: AiReviewResult): string | number | undefined {
   return review?.aiReviewId ?? review?.id
 }
 
+function getMedicalRecordDraftId(record?: MedicalRecordItem): string | number | undefined {
+  return record?.draftId ?? record?.id
+}
+
+function getMedicalRecordId(record?: MedicalRecordItem): string | number | undefined {
+  return record?.recordId ?? record?.id
+}
+
+function isConfirmedPrescription(prescription?: Prescription): boolean {
+  return Boolean(
+    prescription
+    && (
+      prescription.status === 'CONFIRMED'
+      || prescription.confirmedAiReviewId
+      || prescription.chargeBillId
+    ),
+  )
+}
+
 const clinicalStreamPollDelayMs = 250
 
 function waitClinicalStreamPoll() {
@@ -274,6 +296,7 @@ export const useClinicalStore = defineStore('clinical', {
     medicalOrders: [],
     pendingMedicalOrders: [],
     medicalTechResults: [],
+    confirmedPrescriptionForMedicalRecord: undefined,
     patientPrescriptions: [],
     patientMedicalRecords: [],
     patientTreatmentRecords: [],
@@ -303,8 +326,30 @@ export const useClinicalStore = defineStore('clinical', {
     visitCaseId: (state) => firstId(state.visitCase) ?? state.visitOverviews[0]?.visitCaseId ?? state.visitOverviews[0]?.id,
     prescriptionId: (state) => getPrescriptionId(state.prescription),
     prescriptionBillId: (state) => state.prescription?.chargeBillId,
-    medicalRecordId: (state) => state.medicalRecord?.recordId ?? state.medicalRecord?.id,
+    medicalRecordDraftId: (state) => getMedicalRecordDraftId(state.medicalRecordDraft),
+    medicalRecordId: (state) => getMedicalRecordId(state.medicalRecord),
     archiveStatus: (state) => state.archive?.archiveStatus ?? state.archive?.status,
+    medicalRecordPrescription: (state) => state.confirmedPrescriptionForMedicalRecord
+      ?? (isConfirmedPrescription(state.prescription) ? state.prescription : undefined),
+    canGenerateMedicalRecordDraft: (state) => Boolean(
+      (firstId(state.visitCase) ?? state.visitOverviews[0]?.visitCaseId ?? state.visitOverviews[0]?.id)
+      && (
+        state.patientProfile?.patientId
+        ?? state.patientRegistration?.patientId
+        ?? state.registration?.patientId
+        ?? state.visitCase?.patientId
+        ?? state.visitOverviews[0]?.patientId
+      )
+      && (
+        state.confirmedPrescriptionForMedicalRecord
+        ?? (isConfirmedPrescription(state.prescription) ? state.prescription : undefined)
+      ),
+    ),
+    canSaveConfirmedMedicalRecord: (state) => Boolean(getMedicalRecordDraftId(state.medicalRecordDraft)),
+    canArchiveCurrentVisit: (state) => Boolean(
+      (firstId(state.visitCase) ?? state.visitOverviews[0]?.visitCaseId ?? state.visitOverviews[0]?.id)
+      && getMedicalRecordId(state.medicalRecord),
+    ),
     prescriptionDraftSignature: (state) => prescriptionDraftSignatureFromState(state),
     prescriptionReviewState: (state): PrescriptionReviewState => {
       if (!state.prescription || !state.aiReview) return 'EMPTY'
@@ -688,6 +733,7 @@ export const useClinicalStore = defineStore('clinical', {
     },
     invalidatePrescriptionReview(reason?: string) {
       this.prescription = undefined
+      this.confirmedPrescriptionForMedicalRecord = undefined
       this.aiReview = undefined
       this.prescriptionReviewDraftSignature = undefined
       this.lastAction = 'prescription-review-invalidated'
@@ -700,6 +746,7 @@ export const useClinicalStore = defineStore('clinical', {
       this.loading = true
       try {
         this.prescription = undefined
+        this.confirmedPrescriptionForMedicalRecord = undefined
         this.aiReview = undefined
         this.prescriptionReviewDraftSignature = undefined
         this.lastAction = 'prescription-review-started'
@@ -749,6 +796,7 @@ export const useClinicalStore = defineStore('clinical', {
         this.lastAction = 'prescription-reviewed'
       } catch (err) {
         this.prescription = undefined
+        this.confirmedPrescriptionForMedicalRecord = undefined
         this.aiReview = undefined
         this.prescriptionReviewDraftSignature = undefined
         throw err
@@ -767,6 +815,7 @@ export const useClinicalStore = defineStore('clinical', {
       this.loading = true
       try {
         this.prescription = await doctorJourneyApi.confirmPrescription(prescriptionId, aiReviewId)
+        this.confirmedPrescriptionForMedicalRecord = this.prescription
         this.aiReview = undefined
         this.prescriptionReviewDraftSignature = undefined
         await this.loadDoctorPrescriptionHistory()
@@ -777,6 +826,93 @@ export const useClinicalStore = defineStore('clinical', {
     },
     async runDoctorPrescriptionRecord() {
       await this.runDoctorPrescriptionReview()
+    },
+    async runDoctorMedicalRecordDraft() {
+      const visitCaseId = this.visitCaseId
+      const patientId = this.patientId
+      if (!visitCaseId || !patientId) throw new Error('missing visitCaseId or patientId')
+      const confirmedPrescription = this.medicalRecordPrescription
+      if (!confirmedPrescription) throw new Error('missing confirmedPrescription')
+      const content = { ...this.medicalRecordContent }
+      this.loading = true
+      try {
+        await this.startClinicalAiStream('medicalRecordDraft', {
+          title: '病历草稿流式响应',
+          scenario: 'MEDICAL_RECORD_DRAFT',
+          businessType: 'VISIT',
+          businessId: visitCaseId,
+          patientId,
+          input: {
+            patientName: this.patientName,
+            preConsultation: this.triage,
+            aiSuggestion: this.aiSuggestion,
+            medicalOrders: this.medicalOrders,
+            medicalTechResults: this.medicalTechResults,
+            prescription: confirmedPrescription,
+            content,
+          },
+        })
+        if (this.aiStreams.medicalRecordDraft?.status === 'FAILED') {
+          throw new Error(this.aiStreams.medicalRecordDraft.error || 'AI 流式会话失败')
+        }
+        const draft = await doctorJourneyApi.generateMedicalRecordDraft({
+          visitCaseId,
+          patientId,
+          patientName: this.patientName,
+          doctorStaffId: this.registration?.doctorStaffId ?? '301',
+          departmentId: this.registration?.departmentId ?? this.triage?.departmentId,
+          sourceSnapshot: JSON.stringify({
+            preConsultation: this.triage,
+            aiSuggestion: this.aiSuggestion,
+            medicalOrders: this.medicalOrders,
+            medicalTechResults: this.medicalTechResults,
+            prescription: confirmedPrescription,
+          }),
+          content,
+        })
+        this.medicalRecordDraft = draft
+        this.medicalRecordContent = contentFromDraft(draft)
+        this.medicalRecord = undefined
+        this.archive = undefined
+        this.lastAction = 'medical-record-draft'
+      } finally {
+        this.loading = false
+      }
+    },
+    async saveConfirmedMedicalRecord() {
+      const draftId = this.medicalRecordDraftId
+      if (!draftId) throw new Error('missing medicalRecordDraft')
+      const visitCaseId = this.visitCaseId
+      const patientId = this.patientId
+      if (!visitCaseId || !patientId) throw new Error('missing visitCaseId or patientId')
+      this.loading = true
+      try {
+        this.medicalRecord = await doctorJourneyApi.saveMedicalRecord({
+          draftId,
+          visitCaseId,
+          patientId,
+          patientName: this.patientName,
+          doctorStaffId: this.registration?.doctorStaffId ?? '301',
+          departmentId: this.registration?.departmentId ?? this.triage?.departmentId,
+          content: { ...this.medicalRecordContent },
+        })
+        this.archive = undefined
+        this.lastAction = 'medical-record-saved'
+      } finally {
+        this.loading = false
+      }
+    },
+    async archiveCurrentVisit() {
+      const visitCaseId = this.visitCaseId
+      if (!visitCaseId) throw new Error('missing visitCaseId')
+      if (!this.medicalRecordId) throw new Error('missing medicalRecord')
+      this.loading = true
+      try {
+        this.archive = await doctorJourneyApi.archiveVisit(visitCaseId)
+        this.lastAction = 'visit-archived'
+      } finally {
+        this.loading = false
+      }
     },
     async startClinicalAiStream(key: ClinicalAiStreamKey, payload: {
       title: string
