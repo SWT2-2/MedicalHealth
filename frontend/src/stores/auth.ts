@@ -35,6 +35,10 @@ function normalizeSession(payload: Partial<AuthSession> & Record<string, unknown
       name: String(rawUser.name || rawUser.accountName || rawUser.nickname || rawUser.username || '未命名用户'),
       phone: rawUser.phone ? String(rawUser.phone) : undefined,
       avatar: rawUser.avatar ? String(rawUser.avatar) : undefined,
+      patientId: rawUser.patientId ? String(rawUser.patientId) : undefined,
+      staffId: rawUser.staffId ? String(rawUser.staffId) : undefined,
+      departmentId: rawUser.departmentId ? String(rawUser.departmentId) : undefined,
+      profileId: rawUser.profileId ? String(rawUser.profileId) : undefined,
     },
     roles,
     permissions: ((payload.permissions || rawUser.permissions || []) as string[]).map(String),
@@ -145,6 +149,25 @@ export const useAuthStore = defineStore('auth', {
         }
       }
     },
+    async hydrateCurrentUser() {
+      if (!this.session) return
+      try {
+        const result = await apiRequest<Record<string, unknown>>({ method: 'get', url: apiPaths.me })
+        const session = normalizeSession({
+          ...result,
+          accessToken: this.session.accessToken,
+          refreshToken: this.session.refreshToken,
+          permissions: this.session.permissions,
+        })
+        this.session.user = session.user
+        this.session.department = session.department
+        this.session.tenant = session.tenant
+        this.session.roles = session.roles.length ? session.roles : this.session.roles
+        this.activeRole = session.activeRole || this.activeRole
+      } catch {
+        // Login already succeeded; context hydration can be retried by restoreSession.
+      }
+    },
     async login(credentials: LoginCredentials) {
       this.loginSubmitting = true
       this.error = ''
@@ -152,9 +175,10 @@ export const useAuthStore = defineStore('auth', {
         const path = credentials.loginType === 'PATIENT' ? apiPaths.patientLogin : apiPaths.staffLogin
         const payload = credentials.loginType === 'PATIENT'
           ? { username: credentials.account, password: credentials.password, captcha: credentials.captcha, tenant: credentials.tenantId }
-          : { username: credentials.account, password: credentials.password, captcha: credentials.captcha, tenant: credentials.tenantId }
+          : { username: credentials.account, password: credentials.password, captcha: credentials.captcha, tenant: credentials.tenantId, loginType: credentials.loginType }
         const result = await apiRequest<Record<string, unknown>>({ method: 'post', url: path, data: payload })
         this.applySession(normalizeSession(result), credentials.remember)
+        await this.hydrateCurrentUser()
         await this.hydratePermissions()
       } catch (error) {
         this.error = error instanceof Error ? error.message : '登录失败'

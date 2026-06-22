@@ -260,9 +260,10 @@ public class RegistrationApplicationService {
     @Transactional(readOnly = true)
     public List<QueueTicketResponse> listQueue(CurrentUserInfo currentUser, Long doctorProfileId,
             LocalDate appointmentDate) {
-        requireQueueListAccess(currentUser, doctorProfileId);
+        Long resolvedDoctorProfileId = resolveQueueDoctorProfileId(currentUser, doctorProfileId);
+        requireQueueListAccess(currentUser, resolvedDoctorProfileId);
         List<QueueTicket> tickets = queueTicketRepository.findByDoctorProfileIdAndAppointmentDateOrderByQueueNoAsc(
-                        doctorProfileId, appointmentDate == null ? LocalDate.now() : appointmentDate)
+                        resolvedDoctorProfileId, appointmentDate == null ? LocalDate.now() : appointmentDate)
                 .stream().toList();
         tickets.forEach(ticket -> requireQueueTicketAccess(currentUser, ticket));
         return tickets.stream().map(this::toQueueTicketResponse).toList();
@@ -271,11 +272,12 @@ public class RegistrationApplicationService {
     @Transactional
     public QueueTicketResponse callNext(CurrentUserInfo currentUser, Long doctorProfileId, LocalDate appointmentDate,
             String idempotencyKey) {
+        Long resolvedDoctorProfileId = resolveQueueDoctorProfileId(currentUser, doctorProfileId);
         String businessDate = String.valueOf(appointmentDate == null ? LocalDate.now() : appointmentDate);
         return idempotencyService.execute(idempotencyKey, "QUEUE_CALL_NEXT",
-                "doctor:" + doctorProfileId + ":date:" + businessDate + ":operator:" + idempotencyPrincipal(currentUser),
-                Map.of("doctorProfileId", doctorProfileId, "appointmentDate", businessDate),
-                QueueTicketResponse.class, () -> callNextTicket(currentUser, doctorProfileId, appointmentDate));
+                "doctor:" + resolvedDoctorProfileId + ":date:" + businessDate + ":operator:" + idempotencyPrincipal(currentUser),
+                Map.of("doctorProfileId", resolvedDoctorProfileId, "appointmentDate", businessDate),
+                QueueTicketResponse.class, () -> callNextTicket(currentUser, resolvedDoctorProfileId, appointmentDate));
     }
 
     private QueueTicketResponse callNextTicket(CurrentUserInfo currentUser, Long doctorProfileId,
@@ -457,6 +459,16 @@ public class RegistrationApplicationService {
         if (!isCashierOrAdmin(currentUser)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
+    }
+
+    private Long resolveQueueDoctorProfileId(CurrentUserInfo currentUser, Long doctorProfileId) {
+        if (doctorProfileId != null) {
+            return doctorProfileId;
+        }
+        if (currentUser != null && "DOCTOR".equals(currentUser.getActiveRole()) && currentUser.getProfileId() != null) {
+            return currentUser.getProfileId();
+        }
+        throw new BusinessException(ErrorCode.VALIDATION_FAILED, "doctorProfileId is required");
     }
 
     private boolean isCashierOrAdmin(CurrentUserInfo currentUser) {

@@ -29,14 +29,14 @@ public class QueueController {
 
     @GetMapping
     public Result<List<QueueTicketResponse>> list(@CurrentUser CurrentUserInfo currentUser,
-            @RequestParam Long doctorProfileId,
+            @RequestParam(required = false) Long doctorProfileId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate appointmentDate) {
         return Result.success(registrationApplicationService.listQueue(currentUser, doctorProfileId, appointmentDate));
     }
 
     @PostMapping("/call-next")
     public Result<QueueTicketResponse> callNext(@CurrentUser CurrentUserInfo currentUser,
-            @RequestParam Long doctorProfileId,
+            @RequestParam(required = false) Long doctorProfileId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate appointmentDate) {
         return Result.success(registrationApplicationService.callNext(currentUser, doctorProfileId, appointmentDate,

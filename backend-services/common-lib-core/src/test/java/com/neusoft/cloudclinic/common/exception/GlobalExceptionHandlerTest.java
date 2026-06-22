@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -184,6 +185,24 @@ class GlobalExceptionHandlerTest {
             Result<Void> body = response.getBody();
             assertThat(body.getCode()).isEqualTo("VALIDATION_FAILED");
             assertThat(body.getMessage()).isEqualTo("请求体无法解析");
+        }
+    }
+
+    @Nested
+    @DisplayName("handleMissingServletRequestParameter")
+    class HandleMissingServletRequestParameter {
+
+        @Test
+        @DisplayName("返回 VALIDATION_FAILED，message 指出缺失参数")
+        void returnsValidationFailed() {
+            MissingServletRequestParameterException ex =
+                    new MissingServletRequestParameterException("doctorProfileId", "Long");
+            ResponseEntity<Result<Void>> response = handler.handleMissingServletRequestParameter(ex);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            Result<Void> body = response.getBody();
+            assertThat(body.getCode()).isEqualTo("VALIDATION_FAILED");
+            assertThat(body.getMessage()).isEqualTo("doctorProfileId is required");
         }
     }
 

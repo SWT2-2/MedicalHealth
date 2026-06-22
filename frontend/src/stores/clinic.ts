@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ElMessage } from 'element-plus'
 import type { FlowStep, MedicalOrder, PatientProfile, PrescriptionItem, QueueTicket, TriageResult } from '../types'
 import { apiPaths, apiRequest } from '../services/api'
+import { useAuthStore } from './auth'
 
 const emptyPatient: PatientProfile = {
   id: '',
@@ -128,11 +129,16 @@ export const useClinicStore = defineStore('clinic', {
     async initialize() {
       this.loading = true
       this.error = ''
+      const auth = useAuthStore()
+      const doctorProfileId = auth.activeRole === 'DOCTOR' ? auth.session?.user.profileId : undefined
+      const queueRequest = doctorProfileId
+        ? apiRequest<QueueTicket[]>({ method: 'get', url: apiPaths.queue, params: { doctorProfileId } })
+        : Promise.resolve([] as QueueTicket[])
       try {
         const [patient, overview, queue, bills, pharmacy, medicalTech, treatment] = await Promise.allSettled([
           apiRequest<Partial<PatientProfile>>({ method: 'get', url: apiPaths.patientProfile }),
           apiRequest<Record<string, unknown>>({ method: 'get', url: apiPaths.doctorVisitOverviews }),
-          apiRequest<QueueTicket[]>({ method: 'get', url: apiPaths.queue }),
+          queueRequest,
           apiRequest<unknown[]>({ method: 'get', url: apiPaths.chargeBills }),
           apiRequest<unknown[]>({ method: 'get', url: apiPaths.pharmacyQueue }),
           apiRequest<unknown[]>({ method: 'get', url: apiPaths.medicalTechMine }),
@@ -248,7 +254,16 @@ export const useClinicStore = defineStore('clinic', {
     async callNext() {
       this.setAction('callNext', true)
       try {
-        const next = await apiRequest<QueueTicket>({ method: 'post', url: '/api/registrations/queue/call-next' })
+        const doctorProfileId = useAuthStore().session?.user.profileId
+        if (!doctorProfileId) {
+          ElMessage.warning('当前医生账号未绑定医生档案，无法叫号')
+          return
+        }
+        const next = await apiRequest<QueueTicket>({
+          method: 'post',
+          url: '/api/registrations/queue/call-next',
+          params: { doctorProfileId },
+        })
         this.activeTicket = next
         await this.initialize()
         ElMessage.success('已呼叫下一位患者')

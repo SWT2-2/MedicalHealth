@@ -61,6 +61,20 @@ class QueueControllerTest {
     }
 
     @Test
+    void listAllowsDoctorProfileIdToBeResolvedByService() throws Exception {
+        when(registrationApplicationService.listQueue(CurrentUserResolverConfig.DOCTOR_USER, null, null))
+                .thenReturn(List.of(ticket(QueueTicketStatus.WAITING)));
+
+        mockMvc.perform(get("/api/registrations/queue")
+                        .header("Authorization", CurrentUserResolverConfig.DOCTOR_TOKEN)
+                        .header("Idempotency-Key", "idem-queue"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(901));
+
+        verify(registrationApplicationService).listQueue(CurrentUserResolverConfig.DOCTOR_USER, null, null);
+    }
+
+    @Test
     void callNextBindsCurrentUser() throws Exception {
         LocalDate date = LocalDate.of(2026, 6, 17);
         when(registrationApplicationService.callNext(CurrentUserResolverConfig.DOCTOR_USER, 21L, date, "idem-queue"))
@@ -73,6 +87,20 @@ class QueueControllerTest {
                 .andExpect(jsonPath("$.data.status").value("CALLED"));
 
         verify(registrationApplicationService).callNext(CurrentUserResolverConfig.DOCTOR_USER, 21L, date, "idem-queue");
+    }
+
+    @Test
+    void callNextAllowsDoctorProfileIdToBeResolvedByService() throws Exception {
+        when(registrationApplicationService.callNext(CurrentUserResolverConfig.DOCTOR_USER, null, null, "idem-queue"))
+                .thenReturn(ticket(QueueTicketStatus.CALLED));
+
+        mockMvc.perform(post("/api/registrations/queue/call-next")
+                        .header("Authorization", CurrentUserResolverConfig.DOCTOR_TOKEN)
+                        .header("Idempotency-Key", "idem-queue"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CALLED"));
+
+        verify(registrationApplicationService).callNext(CurrentUserResolverConfig.DOCTOR_USER, null, null, "idem-queue");
     }
 
     @Test

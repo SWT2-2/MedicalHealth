@@ -23,6 +23,10 @@ export interface AuthUser {
   name: string
   phone?: string
   avatar?: string
+  patientId?: string
+  staffId?: string
+  departmentId?: string
+  profileId?: string
 }
 
 export interface LoginCredentials {
