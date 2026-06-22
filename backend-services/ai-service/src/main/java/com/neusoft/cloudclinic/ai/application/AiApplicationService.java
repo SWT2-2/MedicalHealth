@@ -424,8 +424,13 @@ public class AiApplicationService {
         record.setInputSnapshot(write(request.input() == null ? Map.of() : request.input()));
         record.setResultJson(write(Map.of()));
         record.setWarningJson(write(rag.warnings()));
-        record.setMetadataJson(write(Map.of("rag", rag.metadata(), "ragHits", rag.hits(),
-                "ragContext", ragContext, "ragContextUsed", rag.hit())));
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("springAiBoundary", springAiBoundaryMetadata());
+        metadata.put("rag", rag.metadata());
+        metadata.put("ragHits", rag.hits());
+        metadata.put("ragContext", ragContext);
+        metadata.put("ragContextUsed", rag.hit());
+        record.setMetadataJson(write(metadata));
         record.setRagHit(rag.hit());
         record.setRagSummary(rag.hit()
                 ? "RAG_HIT: " + rag.hits().size() + " knowledge chunks matched active vector index"
@@ -762,6 +767,17 @@ public class AiApplicationService {
         return new AiSceneResponse(record.getId(), record.getRecordNo(), record.getScenario(), record.getStatus(),
                 record.getMode(), record.getPromptVersion(), record.isRagHit(), readMap(record.getResultJson()),
                 readList(record.getWarningJson()), readMap(record.getMetadataJson()));
+    }
+
+    private Map<String, Object> springAiBoundaryMetadata() {
+        String adapterName = aiModelAdapter.getClass().getSimpleName();
+        if (adapterName == null || adapterName.isBlank()) {
+            adapterName = aiModelAdapter.getClass().getName();
+        }
+        return Map.of(
+                "adapter", adapterName,
+                "streamContract", "Spring AI adapter-backed stream session",
+                "promptTemplate", org.springframework.ai.chat.prompt.PromptTemplate.class.getName());
     }
 
     private AiRecordSummaryResponse toRecordSummaryResponse(AiInteractionRecord record) {

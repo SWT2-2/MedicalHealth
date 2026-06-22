@@ -16,6 +16,12 @@ DOCTOR_USERNAME="${DOCTOR_USERNAME:-doctor_demo}"
 DOCTOR_PASSWORD="${DOCTOR_PASSWORD:-password}"
 ADMIN_USERNAME="${ADMIN_USERNAME:-admin_demo}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-password}"
+EXAM_DOCTOR_USERNAME="${EXAM_DOCTOR_USERNAME:-exam_doctor_demo}"
+EXAM_DOCTOR_PASSWORD="${EXAM_DOCTOR_PASSWORD:-password}"
+TREATMENT_USERNAME="${TREATMENT_USERNAME:-treatment_demo}"
+TREATMENT_PASSWORD="${TREATMENT_PASSWORD:-password}"
+PHARMACY_USERNAME="${PHARMACY_USERNAME:-pharmacy_demo}"
+PHARMACY_PASSWORD="${PHARMACY_PASSWORD:-password}"
 
 mkdir -p "$OUT_DIR"
 
@@ -71,6 +77,24 @@ try {
   const body = JSON.parse(fs.readFileSync(process.argv[2], 'utf8') || '{}');
   const data = Array.isArray(body.data) ? body.data : [];
   if (data.length && data[0] && data[0].id !== undefined && data[0].id !== null) out = String(data[0].id);
+} catch (_) {}
+process.stdout.write(out);
+NODE
+}
+
+json_find_id() {
+  local file="$1"
+  local field="$2"
+  local expected="$3"
+  node - "$file" "$field" "$expected" <<'NODE'
+const fs = require('fs');
+const [file, field, expected] = process.argv.slice(2);
+let out = '';
+try {
+  const body = JSON.parse(fs.readFileSync(file, 'utf8') || '{}');
+  const rows = Array.isArray(body.data) ? body.data : [];
+  const row = rows.find((item) => item && String(item[field]) === String(expected));
+  if (row?.id !== undefined && row?.id !== null) out = String(row.id);
 } catch (_) {}
 process.stdout.write(out);
 NODE
@@ -228,6 +252,24 @@ run_live() {
   admin_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
   require_value "admin login" "accessToken" "$admin_token" || true
 
+  request POST /api/auth/login "{\"username\":\"$EXAM_DOCTOR_USERNAME\",\"password\":\"$EXAM_DOCTOR_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"EXAM_DOCTOR\"}"
+  assert_success "exam doctor login" "/api/auth/login" || true
+  local exam_doctor_token
+  exam_doctor_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "exam doctor login" "accessToken" "$exam_doctor_token" || true
+
+  request POST /api/auth/login "{\"username\":\"$TREATMENT_USERNAME\",\"password\":\"$TREATMENT_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"TREATMENT\"}"
+  assert_success "treatment login" "/api/auth/login" || true
+  local treatment_token
+  treatment_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "treatment login" "accessToken" "$treatment_token" || true
+
+  request POST /api/auth/login "{\"username\":\"$PHARMACY_USERNAME\",\"password\":\"$PHARMACY_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"PHARMACY\"}"
+  assert_success "pharmacy login" "/api/auth/login" || true
+  local pharmacy_token
+  pharmacy_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "pharmacy login" "accessToken" "$pharmacy_token" || true
+
   request POST /api/patient/pre-consultations "{\"chiefComplaint\":\"cough and fever\",\"symptomDescription\":\"cough for two days with low fever\",\"medicalHistory\":\"none\",\"visitPurpose\":\"outpatient assessment\"}" "$patient_token"
   assert_success "pre consultation create" "/api/patient/pre-consultations" || true
   local session_id
@@ -294,8 +336,8 @@ run_live() {
     visit_case_id="$(json_value "$LAST_BODY_FILE" data.id)"
     require_value "visit case lookup" "visitCaseId" "$visit_case_id" || true
   fi
+  local examination_bill_id treatment_bill_id
   if [[ -n "${visit_case_id:-}" ]]; then
-    local examination_bill_id treatment_bill_id
     request PUT "/api/outpatient/visit-cases/$visit_case_id/initial-consultation" "{\"chiefComplaint\":\"cough and fever\",\"presentIllness\":\"cough for two days with low fever\",\"physicalExam\":\"throat congestion\"}" "$doctor_token"
     assert_success "doctor initial consultation" "/api/outpatient/visit-cases/{id}/initial-consultation" || true
     request POST "/api/outpatient/visit-cases/$visit_case_id/diagnoses" "{\"diagnosisCode\":\"J06.900\",\"diagnosisName\":\"acute upper respiratory infection\",\"primaryDiagnosis\":true}" "$doctor_token"
@@ -318,38 +360,38 @@ run_live() {
     fi
   fi
 
-  request GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$doctor_token"
+  request GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$exam_doctor_token"
   assert_success "medical tech task lookup" "/api/medical-tech/tasks?taskType=EXAMINATION" || true
   local medical_task_id
-  medical_task_id="$(json_first_id "$LAST_BODY_FILE")"
+  medical_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "${examination_bill_id:-}")"
   if [[ -n "$medical_task_id" ]]; then
-    request POST "/api/medical-tech/tasks/$medical_task_id/accept" "" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$medical_task_id/accept" "" "$exam_doctor_token"
     assert_success "medical tech accept" "/api/medical-tech/tasks/{id}/accept" || true
-    request POST "/api/medical-tech/tasks/$medical_task_id/start" "" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$medical_task_id/start" "" "$exam_doctor_token"
     assert_success "medical tech start" "/api/medical-tech/tasks/{id}/start" || true
-    request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":true,\"extraInput\":{\"acceptance\":\"p0\"}}" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":true,\"extraInput\":{\"acceptance\":\"p0\"}}" "$exam_doctor_token"
     assert_success "medical tech AI preliminary" "/api/medical-tech/tasks/{id}/ai-preliminary-reports/generate" || true
-    request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"Acceptance examination completed\"}" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"Acceptance examination completed\"}" "$exam_doctor_token"
     assert_success "medical tech complete" "/api/medical-tech/tasks/{id}/complete" || true
-    request POST "/api/medical-tech/tasks/$medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"follow clinical assessment\"}" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"follow clinical assessment\"}" "$exam_doctor_token"
     assert_success "medical tech final result" "/api/medical-tech/tasks/{id}/final-result" || true
   else
     record "medical tech task lookup" "/api/medical-tech/tasks?taskType=EXAMINATION" "LIVE_ASSERT_FAIL no generated task found; outbox/payment event consumption prerequisite missing"
     STEP_FAILURES=$((STEP_FAILURES + 1))
   fi
 
-  request GET "/api/treatment/tasks?taskType=TREATMENT" "" "$doctor_token"
+  request GET "/api/treatment/tasks?taskType=TREATMENT" "" "$treatment_token"
   assert_success "treatment task lookup" "/api/treatment/tasks?taskType=TREATMENT" || true
   local treatment_task_id
-  treatment_task_id="$(json_first_id "$LAST_BODY_FILE")"
+  treatment_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "${treatment_bill_id:-}")"
   if [[ -n "$treatment_task_id" ]]; then
-    request POST "/api/treatment/tasks/$treatment_task_id/accept" "" "$doctor_token"
+    request POST "/api/treatment/tasks/$treatment_task_id/accept" "" "$treatment_token"
     assert_success "treatment accept" "/api/treatment/tasks/{id}/accept" || true
-    request POST "/api/treatment/tasks/$treatment_task_id/start" "" "$doctor_token"
+    request POST "/api/treatment/tasks/$treatment_task_id/start" "" "$treatment_token"
     assert_success "treatment start" "/api/treatment/tasks/{id}/start" || true
-    request POST "/api/treatment/tasks/$treatment_task_id/execution-records" "{\"executionContent\":\"Nebulization executed\",\"materialsUsed\":\"single-use nebulizer\"}" "$doctor_token"
+    request POST "/api/treatment/tasks/$treatment_task_id/execution-records" "{\"executionContent\":\"Nebulization executed\",\"materialsUsed\":\"single-use nebulizer\"}" "$treatment_token"
     assert_success "treatment execution record" "/api/treatment/tasks/{id}/execution-records" || true
-    request POST "/api/treatment/tasks/$treatment_task_id/complete" "{\"executionSummary\":\"Nebulization completed\",\"materialsUsed\":\"single-use nebulizer\"}" "$doctor_token"
+    request POST "/api/treatment/tasks/$treatment_task_id/complete" "{\"executionSummary\":\"Nebulization completed\",\"materialsUsed\":\"single-use nebulizer\"}" "$treatment_token"
     assert_success "treatment complete" "/api/treatment/tasks/{id}/complete" || true
   else
     record "treatment task lookup" "/api/treatment/tasks?taskType=TREATMENT" "LIVE_ASSERT_FAIL no generated task found; order-payment event prerequisite missing"
@@ -377,14 +419,14 @@ run_live() {
     assert_success "prescription payment" "/api/billing/charge-bills/{id}/pay" || true
   fi
 
-  request GET /api/pharmacy/dispense-orders "" "$doctor_token"
+  request GET /api/pharmacy/dispense-orders "" "$pharmacy_token"
   assert_success "pharmacy order lookup" "/api/pharmacy/dispense-orders" || true
   local dispense_order_id
-  dispense_order_id="$(json_first_id "$LAST_BODY_FILE")"
+  dispense_order_id="$(json_find_id "$LAST_BODY_FILE" prescriptionId "${prescription_id:-}")"
   if [[ -n "$dispense_order_id" ]]; then
-    request POST "/api/pharmacy/dispense-orders/$dispense_order_id/prepare" "{\"remarks\":\"acceptance prepare\"}" "$doctor_token"
+    request POST "/api/pharmacy/dispense-orders/$dispense_order_id/prepare" "{\"remarks\":\"acceptance prepare\"}" "$pharmacy_token"
     assert_success "pharmacy prepare" "/api/pharmacy/dispense-orders/{id}/prepare" || true
-    request POST "/api/pharmacy/dispense-orders/$dispense_order_id/dispense" "{\"remarks\":\"acceptance dispense\"}" "$doctor_token"
+    request POST "/api/pharmacy/dispense-orders/$dispense_order_id/dispense" "{\"remarks\":\"acceptance dispense\"}" "$pharmacy_token"
     assert_success "pharmacy dispense" "/api/pharmacy/dispense-orders/{id}/dispense" || true
   else
     record "pharmacy order lookup" "/api/pharmacy/dispense-orders" "LIVE_ASSERT_FAIL no dispense order found; PrescriptionPaidEvent consumption prerequisite missing"

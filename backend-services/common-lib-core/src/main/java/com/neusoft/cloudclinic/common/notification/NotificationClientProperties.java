@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "cloudclinic.notification")
 public class NotificationClientProperties {
 
-    private String baseUrl = "http://notification-service:8111";
+    private String baseUrl = "http://notification-service:8113";
 
     public String getBaseUrl() {
         return baseUrl;

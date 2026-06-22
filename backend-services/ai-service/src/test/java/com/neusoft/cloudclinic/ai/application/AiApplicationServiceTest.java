@@ -216,7 +216,10 @@ class AiApplicationServiceTest {
         assertThat(service.records(AiScenario.MEDICAL_RECORD_DRAFT, "VISIT", "9001", 10))
                 .extracting("aiRecordId")
                 .contains(completed.aiRecordId());
-        assertThat(records.get(completed.aiRecordId()).getStatus()).isEqualTo(AiCallStatus.COMPLETED);
+        AiInteractionRecord record = records.get(completed.aiRecordId());
+        assertThat(record.getStatus()).isEqualTo(AiCallStatus.COMPLETED);
+        assertThat(readMap(record.getMetadataJson())).containsKey("springAiBoundary");
+        assertThat(readMap(record.getMetadataJson()).get("springAiBoundary").toString()).contains("adapter");
         verify(outboxEventPublisher).publish(eq("AiStreamCompletedEvent"), eq("AiStreamSession"),
                 eq(completed.streamSessionId()), eq(0L), eq("ai.stream.completed.v1"), eq("VISIT"),
                 eq("9001"), eq("301"), eq("trace-ai-stream-1"),
@@ -238,6 +241,7 @@ class AiApplicationServiceTest {
         AiInteractionRecord record = records.get(created.aiRecordId());
         assertThat(record.getStatus()).isEqualTo(AiCallStatus.COMPLETED);
         Map<String, Object> metadata = readMap(record.getMetadataJson());
+        assertThat(metadata).containsKey("springAiBoundary");
         assertThat(metadata).containsEntry("ragContextUsed", true);
         assertThat(metadata.get("ragContext").toString())
                 .contains("处方审核必须核对患者过敏史、既往用药反应和药物相互作用。");

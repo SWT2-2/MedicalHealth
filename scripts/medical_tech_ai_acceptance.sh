@@ -14,6 +14,8 @@ DOCTOR_USERNAME="${DOCTOR_USERNAME:-doctor_demo}"
 DOCTOR_PASSWORD="${DOCTOR_PASSWORD:-password}"
 ADMIN_USERNAME="${ADMIN_USERNAME:-admin_demo}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-password}"
+EXAM_DOCTOR_USERNAME="${EXAM_DOCTOR_USERNAME:-exam_doctor_demo}"
+EXAM_DOCTOR_PASSWORD="${EXAM_DOCTOR_PASSWORD:-password}"
 
 mkdir -p "$OUT_DIR"
 
@@ -194,6 +196,11 @@ login_all() {
   doctor_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
   require_value "doctor login" "doctorToken" "$doctor_token" || true
 
+  request POST /api/auth/login "{\"username\":\"$EXAM_DOCTOR_USERNAME\",\"password\":\"$EXAM_DOCTOR_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"EXAM_DOCTOR\"}"
+  assert_success "exam doctor login" "/api/auth/login" || true
+  medical_tech_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "exam doctor login" "medicalTechToken" "$medical_tech_token" || true
+
   request POST /api/auth/login "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"ADMIN\"}"
   assert_success "admin login" "/api/auth/login" || true
   admin_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
@@ -288,7 +295,7 @@ wait_for_medical_task() {
   local attempt
   medical_task_id=""
   for attempt in $(seq 1 12); do
-    request GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$doctor_token"
+    request GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$medical_tech_token"
     if [[ "$LAST_STATUS" =~ ^2 && "$(json_value "$LAST_BODY_FILE" code)" == "SUCCESS" ]]; then
       medical_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "$charge_bill_id")"
       if [[ -n "$medical_task_id" ]]; then
@@ -322,14 +329,14 @@ run_acceptance() {
   require_value "examination order payment" "paymentRecordId" "$payment_record_id" || true
 
   wait_for_medical_task "$examination_bill_id" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/accept" "" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/accept" "" "$medical_tech_token"
   assert_success "medical tech accept" "/api/medical-tech/tasks/{id}/accept" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/start" "" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/start" "" "$medical_tech_token"
   assert_success "medical tech start" "/api/medical-tech/tasks/{id}/start" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"Image captured and ready for AI review\"}" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"Image captured and ready for AI review\"}" "$medical_tech_token"
   assert_success "medical tech complete" "/api/medical-tech/tasks/{id}/complete" || true
 
-  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":false,\"extraInput\":{\"imageId\":\"img-$TS\",\"finding\":\"chest CT acceptance\"}}" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":false,\"extraInput\":{\"imageId\":\"img-$TS\",\"finding\":\"chest CT acceptance\"}}" "$medical_tech_token"
   assert_success "ai preliminary report generate" "/api/medical-tech/tasks/{id}/ai-preliminary-reports/generate" || true
   report_id="$(json_value "$LAST_BODY_FILE" data.id)"
   report_ai_record_id="$(json_value "$LAST_BODY_FILE" data.aiRecordId)"
@@ -338,12 +345,12 @@ run_acceptance() {
   require_value "ai preliminary report generate" "aiRecordId" "$report_ai_record_id" || true
   assert_equals "ai preliminary report generate" "status" "$report_status" "READY_FOR_REVIEW" || true
 
-  request POST "/api/medical-tech/ai-preliminary-reports/$report_id/review" "{\"action\":\"ADOPT\",\"reviewComment\":\"AI report adopted after medical tech review\"}" "$doctor_token"
+  request POST "/api/medical-tech/ai-preliminary-reports/$report_id/review" "{\"action\":\"ADOPT\",\"reviewComment\":\"AI report adopted after medical tech review\"}" "$medical_tech_token"
   assert_success "ai preliminary report review" "/api/medical-tech/ai-preliminary-reports/{id}/review" || true
   reviewed_report_status="$(json_value "$LAST_BODY_FILE" data.status)"
   assert_equals "ai preliminary report review" "status" "$reviewed_report_status" "ADOPTED" || true
 
-  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"forceDegraded\":false,\"extraInput\":{\"imageId\":\"img-$TS\",\"imageWidth\":1024,\"imageHeight\":768}}" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"forceDegraded\":false,\"extraInput\":{\"imageId\":\"img-$TS\",\"imageWidth\":1024,\"imageHeight\":768}}" "$medical_tech_token"
   assert_success "image analysis generate" "/api/medical-tech/tasks/{id}/image-analysis" || true
   analysis_id="$(json_value "$LAST_BODY_FILE" data.id)"
   analysis_ai_record_id="$(json_value "$LAST_BODY_FILE" data.aiRecordId)"
@@ -355,12 +362,12 @@ run_acceptance() {
   assert_contains "image analysis generate" "overlayJson" "$overlay_json" "checksum" || true
   assert_contains "image analysis generate" "overlayJson" "$overlay_json" "boxes" || true
 
-  request POST "/api/medical-tech/image-analysis/$analysis_id/review" "{\"action\":\"MODIFY\",\"modifiedFindingText\":\"Medical tech reviewed finding: no obvious acute lesion\",\"reviewComment\":\"Overlay checked and accepted\",\"version\":0}" "$doctor_token"
+  request POST "/api/medical-tech/image-analysis/$analysis_id/review" "{\"action\":\"MODIFY\",\"modifiedFindingText\":\"Medical tech reviewed finding: no obvious acute lesion\",\"reviewComment\":\"Overlay checked and accepted\",\"version\":0}" "$medical_tech_token"
   assert_success "image analysis review" "/api/medical-tech/image-analysis/{id}/review" || true
   analysis_review_status="$(json_value "$LAST_BODY_FILE" data.reviewStatus)"
   assert_equals "image analysis review" "reviewStatus" "$analysis_review_status" "MODIFIED_ADOPTED" || true
 
-  request POST "/api/medical-tech/tasks/$medical_task_id/final-result" "{\"resultContent\":\"Chest CT: no obvious acute lesion. AI preliminary report and image overlay reviewed.\",\"conclusion\":\"No obvious acute abnormality\"}" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/final-result" "{\"resultContent\":\"Chest CT: no obvious acute lesion. AI preliminary report and image overlay reviewed.\",\"conclusion\":\"No obvious acute abnormality\"}" "$medical_tech_token"
   assert_success "medical tech final result" "/api/medical-tech/tasks/{id}/final-result" || true
   final_result_id="$(json_value "$LAST_BODY_FILE" data.id)"
   require_value "medical tech final result" "finalResultId" "$final_result_id" || true

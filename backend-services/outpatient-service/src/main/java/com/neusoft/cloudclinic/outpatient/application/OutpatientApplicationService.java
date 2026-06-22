@@ -214,12 +214,13 @@ public class OutpatientApplicationService {
         order.setInstructions(request.instructions());
         order.setConfirmedByStaffId(currentUser == null ? null : currentUser.getStaffId());
         medicalOrderRepository.save(order);
+        Long billingBusinessId = billingBusinessId(visitCase.getId(), order.getId());
         var bill = billingServiceClient.createOrderBill(new CreateChargeBillCommand(
-                billingBusinessType(order.getOrderType()), order.getId(), visitCase.getPatientId(),
+                billingBusinessType(order.getOrderType()), billingBusinessId, visitCase.getPatientId(),
                 orderAmount(order.getOrderType()), order.getItemName(), order.getId(), visitCase.getId(),
                 visitCase.getRegistrationId(), order.getItemId(), visitCase.getDoctorStaffId(),
                 visitCase.getDoctorProfileId(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
-                "medical-order:" + order.getId()), UUID.randomUUID().toString());
+                "medical-order:" + visitCase.getId() + ":" + order.getId()), UUID.randomUUID().toString());
         order.setChargeBillId(bill.chargeBillId());
         visitCase.setStatus(VisitCaseStatus.ORDER_CONFIRMED);
         publishMedicalOrderConfirmed(visitCase, order);
@@ -233,6 +234,14 @@ public class OutpatientApplicationService {
             case TREATMENT -> "TREATMENT";
             case PRESCRIPTION -> "PRESCRIPTION";
         };
+    }
+
+    private Long billingBusinessId(Long visitCaseId, Long orderId) {
+        try {
+            return Math.addExact(Math.multiplyExact(visitCaseId, 1_000_000L), orderId);
+        } catch (ArithmeticException e) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "medical order billing business id overflow");
+        }
     }
 
     private BigDecimal orderAmount(MedicalOrderType orderType) {

@@ -16,6 +16,10 @@ DOCTOR_PROFILE_ID="${DOCTOR_PROFILE_ID:-1}"
 DOCTOR_DEPARTMENT_ID="${DOCTOR_DEPARTMENT_ID:-1}"
 ADMIN_USERNAME="${ADMIN_USERNAME:-admin_demo}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-password}"
+PHARMACY_USERNAME="${PHARMACY_USERNAME:-pharmacy_demo}"
+PHARMACY_PASSWORD="${PHARMACY_PASSWORD:-password}"
+CASHIER_USERNAME="${CASHIER_USERNAME:-cashier_demo}"
+CASHIER_PASSWORD="${CASHIER_PASSWORD:-password}"
 
 mkdir -p "$OUT_DIR"
 
@@ -252,6 +256,16 @@ assert_success "admin login" "/api/auth/login" || true
 admin_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
 require_value "admin login" "adminToken" "$admin_token" || true
 
+request POST /api/auth/login "{\"username\":\"$PHARMACY_USERNAME\",\"password\":\"$PHARMACY_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"PHARMACY\"}"
+assert_success "pharmacy login" "/api/auth/login" || true
+pharmacy_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+require_value "pharmacy login" "pharmacyToken" "$pharmacy_token" || true
+
+request POST /api/auth/login "{\"username\":\"$CASHIER_USERNAME\",\"password\":\"$CASHIER_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"CASHIER\"}"
+assert_success "cashier login" "/api/auth/login" || true
+cashier_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+require_value "cashier login" "cashierToken" "$cashier_token" || true
+
 request POST /api/patient/pre-consultations "{\"chiefComplaint\":\"finance acceptance cough\",\"symptomDescription\":\"cough with fever for finance flow\",\"medicalHistory\":\"none\",\"visitPurpose\":\"billing pharmacy acceptance\"}" "$patient_token"
 assert_success "pre consultation create" "/api/patient/pre-consultations" || true
 session_id="$(json_value "$LAST_BODY_FILE" data.sessionId)"
@@ -324,32 +338,32 @@ assert_success "prescription payment" "/api/billing/charge-bills/{id}/pay" || tr
 prescription_payment_record_id="$(json_value "$LAST_BODY_FILE" data.paymentRecordId)"
 stop_if_missing "prescription payment" "paymentRecordId" "$prescription_payment_record_id"
 
-dispense_order_id="$(poll_dispense_order "$doctor_token" "$prescription_id" || true)"
+dispense_order_id="$(poll_dispense_order "$pharmacy_token" "$prescription_id" || true)"
 stop_if_missing "pharmacy order lookup" "dispenseOrderId" "$dispense_order_id"
 
-request POST "/api/pharmacy/dispense-orders/$dispense_order_id/prepare" "{\"remarks\":\"finance acceptance prepare\"}" "$doctor_token" "finance-dispense-prepare-$TS"
+request POST "/api/pharmacy/dispense-orders/$dispense_order_id/prepare" "{\"remarks\":\"finance acceptance prepare\"}" "$pharmacy_token" "finance-dispense-prepare-$TS"
 assert_success "pharmacy prepare" "/api/pharmacy/dispense-orders/{id}/prepare" || true
 prepare_status="$(json_value "$LAST_BODY_FILE" data.status)"
 assert_equals "pharmacy prepare" "status" "$prepare_status" "PREPARED" || true
 
-request POST "/api/pharmacy/dispense-orders/$dispense_order_id/dispense" "{\"remarks\":\"finance acceptance dispense\"}" "$doctor_token" "finance-dispense-complete-$TS"
+request POST "/api/pharmacy/dispense-orders/$dispense_order_id/dispense" "{\"remarks\":\"finance acceptance dispense\"}" "$pharmacy_token" "finance-dispense-complete-$TS"
 assert_success "pharmacy dispense" "/api/pharmacy/dispense-orders/{id}/dispense" || true
 dispense_status="$(json_value "$LAST_BODY_FILE" data.status)"
 assert_equals "pharmacy dispense" "status" "$dispense_status" "DISPENSED" || true
 
-request POST "/api/billing/charge-bills/$prescription_bill_id/invoices" "{\"operatorId\":\"finance-acceptance\"}" "$admin_token" "finance-invoice-issue-$TS"
+request POST "/api/billing/charge-bills/$prescription_bill_id/invoices" "{\"operatorId\":\"finance-acceptance\"}" "$cashier_token" "finance-invoice-issue-$TS"
 assert_success "invoice issue" "/api/billing/charge-bills/{id}/invoices" || true
 invoice_id="$(json_value "$LAST_BODY_FILE" data.id)"
 invoice_status="$(json_value "$LAST_BODY_FILE" data.status)"
 stop_if_missing "invoice issue" "invoiceId" "$invoice_id"
 assert_equals "invoice issue" "status" "$invoice_status" "ISSUED" || true
 
-request POST "/api/billing/invoices/$invoice_id/reprint" "" "$admin_token" "finance-invoice-reprint-$TS"
+request POST "/api/billing/invoices/$invoice_id/reprint" "" "$cashier_token" "finance-invoice-reprint-$TS"
 assert_success "invoice reprint" "/api/billing/invoices/{id}/reprint" || true
 printed_count="$(json_value "$LAST_BODY_FILE" data.printedCount)"
 assert_min_int "invoice reprint" "printedCount" "$printed_count" 1 || true
 
-request POST "/api/pharmacy/dispense-orders/$dispense_order_id/returns" "{\"reason\":\"finance acceptance return after dispense\"}" "$doctor_token" "finance-pharmacy-return-$TS"
+request POST "/api/pharmacy/dispense-orders/$dispense_order_id/returns" "{\"reason\":\"finance acceptance return after dispense\"}" "$pharmacy_token" "finance-pharmacy-return-$TS"
 assert_success "pharmacy return request" "/api/pharmacy/dispense-orders/{id}/returns" || true
 return_record_id="$(json_value "$LAST_BODY_FILE" data.id)"
 refund_record_id="$(json_value "$LAST_BODY_FILE" data.refundRecordId)"
@@ -358,18 +372,18 @@ stop_if_missing "pharmacy return request" "returnRecordId" "$return_record_id"
 stop_if_missing "pharmacy return request" "refundRecordId" "$refund_record_id"
 assert_equals "pharmacy return request" "status" "$return_status" "RETURN_REQUESTED" || true
 
-request POST "/api/billing/refunds/$refund_record_id/approve" "{\"operatorId\":\"finance-acceptance\"}" "$admin_token" "finance-refund-approve-$TS"
+request POST "/api/billing/refunds/$refund_record_id/approve" "{\"operatorId\":\"finance-acceptance\"}" "$cashier_token" "finance-refund-approve-$TS"
 assert_success "refund approve" "/api/billing/refunds/{id}/approve" || true
 refund_status="$(json_value "$LAST_BODY_FILE" data.status)"
 assert_equals "refund approve" "status" "$refund_status" "SUCCEEDED" || true
 
-request GET "/api/pharmacy/dispense-orders/$dispense_order_id/returns" "" "$doctor_token"
+request GET "/api/pharmacy/dispense-orders/$dispense_order_id/returns" "" "$pharmacy_token"
 assert_success "pharmacy return list" "/api/pharmacy/dispense-orders/{id}/returns" || true
 return_status_after_refund="$(json_value "$LAST_BODY_FILE" data.0.status)"
 assert_equals "pharmacy return list" "status" "$return_status_after_refund" "RETURNED" || true
 
 settlement_date="$(today_utc)"
-request POST /api/billing/settlements "{\"settlementDate\":\"$settlement_date\"}" "$admin_token" "finance-settlement-create-$TS"
+request POST /api/billing/settlements "{\"settlementDate\":\"$settlement_date\"}" "$cashier_token" "finance-settlement-create-$TS"
 assert_success "settlement create" "/api/billing/settlements" || true
 settlement_id="$(json_value "$LAST_BODY_FILE" data.id)"
 payment_count="$(json_value "$LAST_BODY_FILE" data.paymentCount)"
@@ -380,25 +394,25 @@ assert_min_int "settlement create" "paymentCount" "$payment_count" 1 || true
 assert_min_int "settlement create" "refundCount" "$refund_count" 1 || true
 assert_min_int "settlement create" "invoiceCount" "$invoice_count" 1 || true
 
-request POST "/api/billing/settlements/$settlement_id/adjustments/confirm" "{\"adjustmentAmount\":0.00,\"reason\":\"finance acceptance balanced\"}" "$admin_token" "finance-settlement-adjustment-$TS"
+request POST "/api/billing/settlements/$settlement_id/adjustments/confirm" "{\"adjustmentAmount\":0.00,\"reason\":\"finance acceptance balanced\"}" "$cashier_token" "finance-settlement-adjustment-$TS"
 assert_success "settlement adjustment confirm" "/api/billing/settlements/{id}/adjustments/confirm" || true
 adjustment_reason="$(json_value "$LAST_BODY_FILE" data.adjustmentReason)"
 assert_equals "settlement adjustment confirm" "adjustmentReason" "$adjustment_reason" "finance acceptance balanced" || true
 
-request POST "/api/billing/settlements/$settlement_id/confirm" "{\"operatorId\":\"finance-acceptance\"}" "$admin_token" "finance-settlement-confirm-$TS"
+request POST "/api/billing/settlements/$settlement_id/confirm" "{\"operatorId\":\"finance-acceptance\"}" "$cashier_token" "finance-settlement-confirm-$TS"
 confirm_result=0
 assert_success_or_state_conflict "settlement confirm" "/api/billing/settlements/{id}/confirm" || confirm_result=$?
 if [[ "$confirm_result" -eq 0 ]]; then
   settlement_status="$(json_value "$LAST_BODY_FILE" data.status)"
   assert_equals "settlement confirm" "status" "$settlement_status" "CONFIRMED" || true
 elif [[ "$confirm_result" -eq 2 ]]; then
-  request GET "/api/billing/settlements/$settlement_id" "" "$admin_token"
+  request GET "/api/billing/settlements/$settlement_id" "" "$cashier_token"
   assert_success "settlement confirm already terminal detail" "/api/billing/settlements/{id}" || true
   settlement_status="$(json_value "$LAST_BODY_FILE" data.status)"
   assert_equals "settlement confirm already terminal detail" "status" "$settlement_status" "CONFIRMED" || true
 fi
 
-request POST "/api/billing/settlements/$settlement_id/export" "{\"exportFormat\":\"CSV\"}" "$admin_token" "finance-settlement-export-$TS"
+request POST "/api/billing/settlements/$settlement_id/export" "{\"exportFormat\":\"CSV\"}" "$cashier_token" "finance-settlement-export-$TS"
 assert_success "settlement export" "/api/billing/settlements/{id}/export" || true
 export_count="$(json_value "$LAST_BODY_FILE" data.exportCount)"
 export_format="$(json_value "$LAST_BODY_FILE" data.exportFormat)"
