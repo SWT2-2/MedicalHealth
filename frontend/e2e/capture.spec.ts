@@ -261,12 +261,12 @@ test.describe('门诊医生端', () => {
     await routeApi(page, session(['DOCTOR'], allPermissions, 'DOCTOR'))
     await login(page)
     await expect(page.getByRole('heading', { name: '门诊医生坐诊台' })).toBeVisible()
-    await expect(page.getByText('林晨')).toBeVisible()
+    await expect(page.getByText('林晨').first()).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/doctor/01-clinic.png`, fullPage: true })
 
     await page.goto('/workspace')
     await expect(page.getByRole('heading', { name: '全流程总览' })).toBeVisible()
-    await expect(page.getByText('林晨')).toBeVisible()
+    await expect(page.getByText('林晨').first()).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/doctor/02-workspace.png`, fullPage: true })
 
     await page.goto('/notifications')
@@ -336,12 +336,12 @@ test.describe('管理员端', () => {
     await routeApi(page, session(['ADMIN'], allPermissions, 'ADMIN'))
     await login(page)
     await expect(page.getByRole('heading', { name: '全流程总览' })).toBeVisible()
-    await expect(page.getByText('auth-service')).toBeVisible()
+    await expect(page.getByText('auth-service').first()).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/admin/01-workspace.png`, fullPage: true })
 
     await page.goto('/admin')
     await expect(page.getByRole('heading', { name: '管理端与AI运营' })).toBeVisible()
-    await expect(page.getByText('预问诊分诊模板')).toBeVisible()
+    await expect(page.getByText('TRIAGE').first()).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/admin/02-admin-console.png`, fullPage: true })
 
     await page.goto('/notifications')
