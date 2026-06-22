@@ -191,6 +191,11 @@ async function clearStorage(page: Page) {
   })
 }
 
+async function waitForNotifications(page: Page) {
+  await expect(page.getByRole('heading', { name: '实时通知与AI流式' })).toBeVisible()
+  await expect(page.getByText('检验结果已回流')).toBeVisible()
+}
+
 test.describe('公共页面', () => {
   test('登录、建档与身份选择', async ({ page }) => {
     await routeApi(page)
@@ -236,17 +241,17 @@ test.describe('患者端', () => {
   test('患者门户桌面与移动端', async ({ page }) => {
     await routeApi(page, session(['PATIENT'], ['patient:portal', 'notifications:view'], 'PATIENT'))
     await login(page, 'patient')
-    await expect(page.getByRole('heading', { name: /请补充本次就诊诉求/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /林晨.*请补充本次就诊诉求/ })).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/patient/01-portal-desktop.png`, fullPage: true })
 
     await page.goto('/notifications')
-    await expect(page.getByRole('heading', { name: '实时通知与AI流式' })).toBeVisible()
+    await waitForNotifications(page)
     await page.screenshot({ path: `${screenshotDir}/patient/02-notifications.png`, fullPage: true })
 
     await page.setViewportSize({ width: 390, height: 844 })
     await clearStorage(page)
     await login(page, 'patient')
-    await expect(page.getByRole('heading', { name: /请补充本次就诊诉求/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /林晨.*请补充本次就诊诉求/ })).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/patient/03-portal-mobile.png`, fullPage: true })
   })
 })
@@ -256,14 +261,16 @@ test.describe('门诊医生端', () => {
     await routeApi(page, session(['DOCTOR'], allPermissions, 'DOCTOR'))
     await login(page)
     await expect(page.getByRole('heading', { name: '门诊医生坐诊台' })).toBeVisible()
+    await expect(page.getByText('林晨')).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/doctor/01-clinic.png`, fullPage: true })
 
     await page.goto('/workspace')
     await expect(page.getByRole('heading', { name: '全流程总览' })).toBeVisible()
+    await expect(page.getByText('林晨')).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/doctor/02-workspace.png`, fullPage: true })
 
     await page.goto('/notifications')
-    await expect(page.getByRole('heading', { name: '实时通知与AI流式' })).toBeVisible()
+    await waitForNotifications(page)
     await page.screenshot({ path: `${screenshotDir}/doctor/03-notifications.png`, fullPage: true })
   })
 })
@@ -273,10 +280,11 @@ test.describe('检查检验端', () => {
     await routeApi(page, session(['MEDICAL_TECH'], allPermissions, 'MEDICAL_TECH'))
     await login(page)
     await expect(page.getByRole('heading', { name: '检查检验工作台' })).toBeVisible()
+    await expect(page.getByText('MT202606220001')).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/medical_tech/01-desk.png`, fullPage: true })
 
     await page.goto('/notifications')
-    await expect(page.getByRole('heading', { name: '实时通知与AI流式' })).toBeVisible()
+    await waitForNotifications(page)
     await page.screenshot({ path: `${screenshotDir}/medical_tech/02-notifications.png`, fullPage: true })
   })
 })
@@ -286,10 +294,11 @@ test.describe('处置执行端', () => {
     await routeApi(page, session(['TREATMENT'], allPermissions, 'TREATMENT'))
     await login(page)
     await expect(page.getByRole('heading', { name: '门诊处置执行' })).toBeVisible()
+    await expect(page.getByText('TT202606220001')).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/treatment/01-desk.png`, fullPage: true })
 
     await page.goto('/notifications')
-    await expect(page.getByRole('heading', { name: '实时通知与AI流式' })).toBeVisible()
+    await waitForNotifications(page)
     await page.screenshot({ path: `${screenshotDir}/treatment/02-notifications.png`, fullPage: true })
   })
 })
@@ -299,10 +308,11 @@ test.describe('药房端', () => {
     await routeApi(page, session(['PHARMACY'], allPermissions, 'PHARMACY'))
     await login(page)
     await expect(page.getByRole('heading', { name: '药房发药工作台' })).toBeVisible()
+    await expect(page.getByText('DO202606220001')).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/pharmacy/01-desk.png`, fullPage: true })
 
     await page.goto('/notifications')
-    await expect(page.getByRole('heading', { name: '实时通知与AI流式' })).toBeVisible()
+    await waitForNotifications(page)
     await page.screenshot({ path: `${screenshotDir}/pharmacy/02-notifications.png`, fullPage: true })
   })
 })
@@ -312,10 +322,11 @@ test.describe('收费端', () => {
     await routeApi(page, session(['CASHIER'], allPermissions, 'CASHIER'))
     await login(page)
     await expect(page.getByRole('heading', { name: '收费与日结' })).toBeVisible()
+    await expect(page.getByText('BILL202606220001')).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/cashier/01-desk.png`, fullPage: true })
 
     await page.goto('/notifications')
-    await expect(page.getByRole('heading', { name: '实时通知与AI流式' })).toBeVisible()
+    await waitForNotifications(page)
     await page.screenshot({ path: `${screenshotDir}/cashier/02-notifications.png`, fullPage: true })
   })
 })
@@ -325,14 +336,16 @@ test.describe('管理员端', () => {
     await routeApi(page, session(['ADMIN'], allPermissions, 'ADMIN'))
     await login(page)
     await expect(page.getByRole('heading', { name: '全流程总览' })).toBeVisible()
+    await expect(page.getByText('auth-service')).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/admin/01-workspace.png`, fullPage: true })
 
     await page.goto('/admin')
     await expect(page.getByRole('heading', { name: '管理端与AI运营' })).toBeVisible()
+    await expect(page.getByText('预问诊分诊模板')).toBeVisible()
     await page.screenshot({ path: `${screenshotDir}/admin/02-admin-console.png`, fullPage: true })
 
     await page.goto('/notifications')
-    await expect(page.getByRole('heading', { name: '实时通知与AI流式' })).toBeVisible()
+    await waitForNotifications(page)
     await page.screenshot({ path: `${screenshotDir}/admin/03-notifications.png`, fullPage: true })
   })
 })
