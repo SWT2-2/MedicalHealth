@@ -74,7 +74,7 @@ spring:
               predicates:
                 - Path=/api/ops/**
             - id: notification-websocket
-              uri: ws://notification-service:8113/ws/notifications
+              uri: ws://notification-service:8113
               predicates:
                 - Path=/ws/notifications
               metadata:

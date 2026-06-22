@@ -19,6 +19,12 @@ DOCTOR_USERNAME="${DOCTOR_USERNAME:-doctor_demo}"
 DOCTOR_PASSWORD="${DOCTOR_PASSWORD:-password}"
 ADMIN_USERNAME="${ADMIN_USERNAME:-admin_demo}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-password}"
+EXAM_DOCTOR_USERNAME="${EXAM_DOCTOR_USERNAME:-exam_doctor_demo}"
+EXAM_DOCTOR_PASSWORD="${EXAM_DOCTOR_PASSWORD:-password}"
+TREATMENT_USERNAME="${TREATMENT_USERNAME:-treatment_demo}"
+TREATMENT_PASSWORD="${TREATMENT_PASSWORD:-password}"
+PHARMACY_USERNAME="${PHARMACY_USERNAME:-pharmacy_demo}"
+PHARMACY_PASSWORD="${PHARMACY_PASSWORD:-password}"
 
 mkdir -p "$OUT_DIR"
 
@@ -188,7 +194,7 @@ require_or_stop() {
 
 save_state() {
   {
-    for name in patient_token doctor_token admin_token admin_refresh_token patient_id session_id \
+    for name in patient_id session_id \
       department_id doctor_profile_id doctor_staff_id schedule_id appointment_date registration_id \
       registration_bill_id queue_ticket_id visit_case_id paid_bill_id refund_approve_id refund_reject_id \
       refund_failed_id invoice_id settlement_id medical_task_id medical_report_id treatment_task_id \
@@ -248,6 +254,7 @@ login_all() {
   admin_refresh_token="$(json_value "$LAST_BODY_FILE" data.refreshToken)"
   require_or_stop "admin login" "accessToken" "$admin_token"
   require_or_stop "admin login" "refreshToken" "$admin_refresh_token"
+  login_role_tokens
 }
 
 login_staff_only() {
@@ -261,6 +268,24 @@ login_staff_only() {
   assert_success "admin login" "/api/auth/login" || true
   admin_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
   require_or_stop "admin login" "accessToken" "$admin_token"
+  login_role_tokens
+}
+
+login_role_tokens() {
+  request POST /api/auth/login "{\"username\":\"$EXAM_DOCTOR_USERNAME\",\"password\":\"$EXAM_DOCTOR_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"EXAM_DOCTOR\"}"
+  assert_success "exam doctor login" "/api/auth/login" || true
+  exam_doctor_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_or_stop "exam doctor login" "accessToken" "$exam_doctor_token"
+
+  request POST /api/auth/login "{\"username\":\"$TREATMENT_USERNAME\",\"password\":\"$TREATMENT_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"TREATMENT\"}"
+  assert_success "treatment login" "/api/auth/login" || true
+  treatment_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_or_stop "treatment login" "accessToken" "$treatment_token"
+
+  request POST /api/auth/login "{\"username\":\"$PHARMACY_USERNAME\",\"password\":\"$PHARMACY_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"PHARMACY\"}"
+  assert_success "pharmacy login" "/api/auth/login" || true
+  pharmacy_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_or_stop "pharmacy login" "accessToken" "$pharmacy_token"
 }
 
 create_visit() {
@@ -589,58 +614,58 @@ run_clinical() {
   request POST "/api/billing/charge-bills/$treatment_bill_id/pay" "{\"paymentMethod\":\"MOCK\",\"operatorSource\":\"remaining\",\"traceId\":\"clinical-treatment-$TS\"}" "$patient_token"
   assert_success "clinical treatment bill pay" "/api/billing/charge-bills/{id}/pay" || true
 
-  request GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$doctor_token"
+  request GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$exam_doctor_token"
   assert_success "medical tech tasks by type" "/api/medical-tech/tasks" || true
   medical_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "$examination_bill_id")"
   require_or_stop "medical tech tasks by type" "medicalTaskId" "$medical_task_id"
-  request GET "/api/medical-tech/tasks/$medical_task_id" "" "$doctor_token"
+  request GET "/api/medical-tech/tasks/$medical_task_id" "" "$exam_doctor_token"
   assert_success "medical tech task detail" "/api/medical-tech/tasks/{id}" || true
   request GET /api/medical-tech/tasks/mine "" "$patient_token"
   assert_success "medical tech tasks mine" "/api/medical-tech/tasks/mine" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/sample-collect" "" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/sample-collect" "" "$exam_doctor_token"
   allow_success_or_conflict "medical tech sample collect" "/api/medical-tech/tasks/{id}/sample-collect" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/accept" "" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/accept" "" "$exam_doctor_token"
   assert_success "medical tech accept" "/api/medical-tech/tasks/{id}/accept" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/start" "" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/start" "" "$exam_doctor_token"
   assert_success "medical tech start" "/api/medical-tech/tasks/{id}/start" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports" "{\"reportContent\":\"manual preliminary report\",\"source\":\"remaining\"}" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports" "{\"reportContent\":\"manual preliminary report\",\"source\":\"remaining\"}" "$exam_doctor_token"
   assert_success "medical tech ai report create" "/api/medical-tech/tasks/{id}/ai-preliminary-reports" || true
   medical_report_id="$(json_value "$LAST_BODY_FILE" data.id)"
   require_value "medical tech ai report create" "reportId" "$medical_report_id" || true
   if [[ -n "${medical_report_id:-}" ]]; then
-    request POST "/api/medical-tech/ai-preliminary-reports/$medical_report_id/review" "{\"approved\":true,\"reviewComment\":\"remaining approved\"}" "$doctor_token"
+    request POST "/api/medical-tech/ai-preliminary-reports/$medical_report_id/review" "{\"approved\":true,\"reviewComment\":\"remaining approved\"}" "$exam_doctor_token"
     assert_success "medical tech ai report review" "/api/medical-tech/ai-preliminary-reports/{id}/review" || true
   fi
-  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"clinical\"}}" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"clinical\"}}" "$exam_doctor_token"
   assert_success "medical tech ai report generate" "/api/medical-tech/tasks/{id}/ai-preliminary-reports/generate" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"image\"}}" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"image\"}}" "$exam_doctor_token"
   assert_success "medical tech image analysis" "/api/medical-tech/tasks/{id}/image-analysis" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"remaining examination completed\"}" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"remaining examination completed\"}" "$exam_doctor_token"
   assert_success "medical tech complete" "/api/medical-tech/tasks/{id}/complete" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"remaining normal\"}" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"remaining normal\"}" "$exam_doctor_token"
   assert_success "medical tech final result" "/api/medical-tech/tasks/{id}/final-result" || true
 
-  request GET "/api/treatment/tasks?taskType=TREATMENT" "" "$doctor_token"
+  request GET "/api/treatment/tasks?taskType=TREATMENT" "" "$treatment_token"
   assert_success "treatment tasks by type" "/api/treatment/tasks" || true
   treatment_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "$treatment_bill_id")"
   require_or_stop "treatment tasks by type" "treatmentTaskId" "$treatment_task_id"
-  request GET "/api/treatment/tasks/$treatment_task_id" "" "$doctor_token"
+  request GET "/api/treatment/tasks/$treatment_task_id" "" "$treatment_token"
   assert_success "treatment task detail" "/api/treatment/tasks/{id}" || true
   request GET /api/treatment/tasks/mine "" "$patient_token"
   assert_success "treatment tasks mine" "/api/treatment/tasks/mine" || true
-  request POST "/api/treatment/tasks/$treatment_task_id/accept" "" "$doctor_token"
+  request POST "/api/treatment/tasks/$treatment_task_id/accept" "" "$treatment_token"
   assert_success "treatment accept" "/api/treatment/tasks/{id}/accept" || true
-  request POST "/api/treatment/tasks/$treatment_task_id/start" "" "$doctor_token"
+  request POST "/api/treatment/tasks/$treatment_task_id/start" "" "$treatment_token"
   assert_success "treatment start" "/api/treatment/tasks/{id}/start" || true
-  request POST "/api/treatment/tasks/$treatment_task_id/execution-records" "{\"executionContent\":\"remaining treatment execution\",\"materialsUsed\":\"nebulizer\"}" "$doctor_token"
+  request POST "/api/treatment/tasks/$treatment_task_id/execution-records" "{\"executionContent\":\"remaining treatment execution\",\"materialsUsed\":\"nebulizer\"}" "$treatment_token"
   assert_success "treatment execution record create" "/api/treatment/tasks/{id}/execution-records" || true
   treatment_record_id="$(json_value "$LAST_BODY_FILE" data.id)"
-  request GET "/api/treatment/tasks/$treatment_task_id/execution-records" "" "$doctor_token"
+  request GET "/api/treatment/tasks/$treatment_task_id/execution-records" "" "$treatment_token"
   assert_success "treatment execution records list" "/api/treatment/tasks/{id}/execution-records" || true
-  request POST "/api/treatment/tasks/$treatment_task_id/complete" "{\"executionSummary\":\"remaining treatment completed\",\"materialsUsed\":\"nebulizer\"}" "$doctor_token"
+  request POST "/api/treatment/tasks/$treatment_task_id/complete" "{\"executionSummary\":\"remaining treatment completed\",\"materialsUsed\":\"nebulizer\"}" "$treatment_token"
   assert_success "treatment complete" "/api/treatment/tasks/{id}/complete" || true
   if [[ -n "${treatment_record_id:-}" ]]; then
-    request POST "/api/treatment/execution-records/$treatment_record_id/correct" "{\"executionContent\":\"remaining corrected execution\",\"materialsUsed\":\"nebulizer\",\"reason\":\"remaining correction\"}" "$doctor_token"
+    request POST "/api/treatment/execution-records/$treatment_record_id/correct" "{\"executionContent\":\"remaining corrected execution\",\"materialsUsed\":\"nebulizer\",\"reason\":\"remaining correction\"}" "$treatment_token"
     assert_success "treatment execution record correct" "/api/treatment/execution-records/{id}/correct" || true
   fi
 
@@ -650,17 +675,17 @@ run_clinical() {
   review_bill_id="$(json_value "$LAST_BODY_FILE" data.chargeBillId)"
   request POST "/api/billing/charge-bills/$review_bill_id/pay" "{\"paymentMethod\":\"MOCK\",\"operatorSource\":\"remaining\",\"traceId\":\"clinical-review-$TS\"}" "$patient_token"
   assert_success "clinical treatment review bill pay" "/api/billing/charge-bills/{id}/pay" || true
-  request GET "/api/treatment/tasks?taskType=TREATMENT" "" "$doctor_token"
+  request GET "/api/treatment/tasks?taskType=TREATMENT" "" "$treatment_token"
   assert_success "treatment review task lookup" "/api/treatment/tasks" || true
   review_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "$review_bill_id")"
   require_or_stop "treatment review task lookup" "reviewTaskId" "$review_task_id"
-  request POST "/api/treatment/tasks/$review_task_id/accept" "" "$doctor_token"
+  request POST "/api/treatment/tasks/$review_task_id/accept" "" "$treatment_token"
   assert_success "treatment review accept" "/api/treatment/tasks/{id}/accept" || true
-  request POST "/api/treatment/tasks/$review_task_id/start" "" "$doctor_token"
+  request POST "/api/treatment/tasks/$review_task_id/start" "" "$treatment_token"
   assert_success "treatment review start" "/api/treatment/tasks/{id}/start" || true
-  request POST "/api/treatment/tasks/$review_task_id/manual-reviews/resolve" "{\"resolution\":\"manual close\",\"reason\":\"remaining manual review\",\"financialReference\":\"N/A\",\"allowArchive\":true}" "$doctor_token"
+  request POST "/api/treatment/tasks/$review_task_id/manual-reviews/resolve" "{\"resolution\":\"manual close\",\"reason\":\"remaining manual review\",\"financialReference\":\"N/A\",\"allowArchive\":true}" "$treatment_token"
   assert_success "treatment manual review resolve" "/api/treatment/tasks/{id}/manual-reviews/resolve" || true
-  request GET "/api/treatment/tasks/$review_task_id/manual-reviews" "" "$doctor_token"
+  request GET "/api/treatment/tasks/$review_task_id/manual-reviews" "" "$treatment_token"
   assert_success "treatment manual reviews list" "/api/treatment/tasks/{id}/manual-reviews" || true
   save_state
 }
@@ -669,9 +694,9 @@ run_clinical_ai_retry() {
   load_state
   login_staff_only
   require_or_stop "clinical ai retry state" "medicalTaskId" "${medical_task_id:-}"
-  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"clinical-retry\"}}" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"clinical-retry\"}}" "$exam_doctor_token"
   assert_success "medical tech ai report generate retry" "/api/medical-tech/tasks/{id}/ai-preliminary-reports/generate" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"image-retry\"}}" "$doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"image-retry\"}}" "$exam_doctor_token"
   assert_success "medical tech image analysis retry" "/api/medical-tech/tasks/{id}/image-analysis" || true
   save_state
 }
@@ -716,7 +741,7 @@ run_prescription_pharmacy() {
   local attempt
   dispense_order_id=""
   for attempt in 1 2 3 4 5; do
-    request GET /api/pharmacy/dispense-orders "" "$doctor_token"
+    request GET /api/pharmacy/dispense-orders "" "$pharmacy_token"
     assert_success "pharmacy dispense orders lookup attempt $attempt" "/api/pharmacy/dispense-orders" || true
     dispense_order_id="$(json_find_id "$LAST_BODY_FILE" prescriptionId "$prescription_id")"
     if [[ -n "$dispense_order_id" ]]; then
@@ -725,26 +750,26 @@ run_prescription_pharmacy() {
     sleep 1
   done
   require_or_stop "pharmacy dispense orders lookup" "dispenseOrderId" "$dispense_order_id"
-  request GET /api/pharmacy/queue "" "$doctor_token"
+  request GET /api/pharmacy/queue "" "$pharmacy_token"
   assert_success "pharmacy queue alias" "/api/pharmacy/queue" || true
-  request GET "/api/pharmacy/dispense-orders?status=WAITING" "" "$doctor_token"
+  request GET "/api/pharmacy/dispense-orders?status=WAITING" "" "$pharmacy_token"
   assert_success "pharmacy queue status filter" "/api/pharmacy/dispense-orders?status=WAITING" || true
-  request GET "/api/pharmacy/dispense-orders/$dispense_order_id" "" "$doctor_token"
+  request GET "/api/pharmacy/dispense-orders/$dispense_order_id" "" "$pharmacy_token"
   assert_success "pharmacy dispense detail" "/api/pharmacy/dispense-orders/{id}" || true
   request GET /api/pharmacy/dispense-orders/mine "" "$patient_token"
   assert_success "pharmacy dispense mine" "/api/pharmacy/dispense-orders/mine" || true
-  request POST "/api/pharmacy/dispense-orders/$dispense_order_id/prepare" "{\"remarks\":\"remaining prepared\"}" "$doctor_token"
+  request POST "/api/pharmacy/dispense-orders/$dispense_order_id/prepare" "{\"remarks\":\"remaining prepared\"}" "$pharmacy_token"
   assert_success "pharmacy prepare" "/api/pharmacy/dispense-orders/{id}/prepare" || true
-  request POST "/api/pharmacy/dispense-orders/$dispense_order_id/dispense" "{\"remarks\":\"remaining dispensed\"}" "$doctor_token"
+  request POST "/api/pharmacy/dispense-orders/$dispense_order_id/dispense" "{\"remarks\":\"remaining dispensed\"}" "$pharmacy_token"
   assert_success "pharmacy dispense complete" "/api/pharmacy/dispense-orders/{id}/dispense" || true
-  request POST "/api/pharmacy/dispense-orders/$dispense_order_id/returns" "{\"reason\":\"remaining return request\"}" "$patient_token"
+  request POST "/api/pharmacy/dispense-orders/$dispense_order_id/returns" "{\"reason\":\"remaining return request\"}" "$pharmacy_token"
   assert_success "pharmacy return request" "/api/pharmacy/dispense-orders/{id}/returns" || true
   pharmacy_return_id="$(json_value "$LAST_BODY_FILE" data.id)"
   require_value "pharmacy return request" "returnId" "$pharmacy_return_id" || true
-  request GET "/api/pharmacy/dispense-orders/$dispense_order_id/returns" "" "$patient_token"
+  request GET "/api/pharmacy/dispense-orders/$dispense_order_id/returns" "" "$pharmacy_token"
   assert_success "pharmacy returns list" "/api/pharmacy/dispense-orders/{id}/returns" || true
   if [[ -n "${pharmacy_return_id:-}" ]]; then
-    request POST "/api/pharmacy/returns/$pharmacy_return_id/complete" "{\"remarks\":\"public endpoint is terminal-event driven\"}" "$doctor_token"
+    request POST "/api/pharmacy/returns/$pharmacy_return_id/complete" "{\"remarks\":\"public endpoint is terminal-event driven\"}" "$pharmacy_token"
     allow_success_or_conflict "pharmacy return complete endpoint" "/api/pharmacy/returns/{id}/complete" || true
   fi
 

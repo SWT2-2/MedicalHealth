@@ -18,6 +18,12 @@ DOCTOR_USERNAME="${DOCTOR_USERNAME:-doctor_demo}"
 DOCTOR_PASSWORD="${DOCTOR_PASSWORD:-password}"
 ADMIN_USERNAME="${ADMIN_USERNAME:-admin_demo}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-password}"
+EXAM_DOCTOR_USERNAME="${EXAM_DOCTOR_USERNAME:-exam_doctor_demo}"
+EXAM_DOCTOR_PASSWORD="${EXAM_DOCTOR_PASSWORD:-password}"
+TREATMENT_USERNAME="${TREATMENT_USERNAME:-treatment_demo}"
+TREATMENT_PASSWORD="${TREATMENT_PASSWORD:-password}"
+PHARMACY_USERNAME="${PHARMACY_USERNAME:-pharmacy_demo}"
+PHARMACY_PASSWORD="${PHARMACY_PASSWORD:-password}"
 
 mkdir -p "$OUT_DIR"
 
@@ -149,7 +155,7 @@ require_value() {
 
 save_record_ai_state() {
   {
-    for name in patient_token doctor_token admin_token patient_id session_id schedule_id department_id \
+    for name in patient_id session_id schedule_id department_id \
       department_name doctor_profile_id doctor_staff_id doctor_name appointment_date time_slot registration_fee \
       registration_id registration_bill_id queue_ticket_id visit_case_id archive_examination_bill_id \
       archive_medical_task_id archive_treatment_bill_id archive_treatment_task_id archive_prescription_id \
@@ -170,7 +176,7 @@ load_record_ai_state() {
   append "- record-ai state: loaded $STATE_FILE"
   require_value "record-ai state" "visitCaseId" "${visit_case_id:-}" || true
   require_value "record-ai state" "patientId" "${patient_id:-}" || true
-  require_value "record-ai state" "doctorToken" "${doctor_token:-}" || true
+  login_existing_accounts
   return 0
 }
 
@@ -307,6 +313,58 @@ login_all() {
   assert_success "admin login" "/api/auth/login" || true
   admin_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
   require_value "admin login" "accessToken" "$admin_token" || true
+
+  request POST /api/auth/login "{\"username\":\"$EXAM_DOCTOR_USERNAME\",\"password\":\"$EXAM_DOCTOR_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"EXAM_DOCTOR\"}"
+  assert_success "exam doctor login" "/api/auth/login" || true
+  exam_doctor_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "exam doctor login" "accessToken" "$exam_doctor_token" || true
+
+  request POST /api/auth/login "{\"username\":\"$TREATMENT_USERNAME\",\"password\":\"$TREATMENT_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"TREATMENT\"}"
+  assert_success "treatment login" "/api/auth/login" || true
+  treatment_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "treatment login" "accessToken" "$treatment_token" || true
+
+  request POST /api/auth/login "{\"username\":\"$PHARMACY_USERNAME\",\"password\":\"$PHARMACY_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"PHARMACY\"}"
+  assert_success "pharmacy login" "/api/auth/login" || true
+  pharmacy_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "pharmacy login" "accessToken" "$pharmacy_token" || true
+}
+
+login_existing_accounts() {
+  request POST /api/patient/login "{\"username\":\"$PATIENT_PHONE\",\"password\":\"$PATIENT_PASSWORD\"}"
+  assert_success "patient login refresh" "/api/patient/login" || true
+  patient_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  local refreshed_patient_id
+  refreshed_patient_id="$(json_value "$LAST_BODY_FILE" data.patientId)"
+  if [[ -n "$refreshed_patient_id" ]]; then
+    patient_id="$refreshed_patient_id"
+  fi
+  require_value "patient login refresh" "accessToken" "$patient_token" || true
+
+  request POST /api/auth/login "{\"username\":\"$DOCTOR_USERNAME\",\"password\":\"$DOCTOR_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"DOCTOR\"}"
+  assert_success "doctor login refresh" "/api/auth/login" || true
+  doctor_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "doctor login refresh" "accessToken" "$doctor_token" || true
+
+  request POST /api/auth/login "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"ADMIN\"}"
+  assert_success "admin login refresh" "/api/auth/login" || true
+  admin_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "admin login refresh" "accessToken" "$admin_token" || true
+
+  request POST /api/auth/login "{\"username\":\"$EXAM_DOCTOR_USERNAME\",\"password\":\"$EXAM_DOCTOR_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"EXAM_DOCTOR\"}"
+  assert_success "exam doctor login refresh" "/api/auth/login" || true
+  exam_doctor_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "exam doctor login refresh" "accessToken" "$exam_doctor_token" || true
+
+  request POST /api/auth/login "{\"username\":\"$TREATMENT_USERNAME\",\"password\":\"$TREATMENT_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"TREATMENT\"}"
+  assert_success "treatment login refresh" "/api/auth/login" || true
+  treatment_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "treatment login refresh" "accessToken" "$treatment_token" || true
+
+  request POST /api/auth/login "{\"username\":\"$PHARMACY_USERNAME\",\"password\":\"$PHARMACY_PASSWORD\",\"loginType\":\"STAFF\",\"activeRole\":\"PHARMACY\"}"
+  assert_success "pharmacy login refresh" "/api/auth/login" || true
+  pharmacy_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
+  require_value "pharmacy login refresh" "accessToken" "$pharmacy_token" || true
 }
 
 create_visit_context() {
@@ -410,13 +468,13 @@ run_core_rx_pharmacy() {
   request POST "/api/billing/charge-bills/$prescription_bill_id/pay" "{\"paymentMethod\":\"MOCK\",\"operatorSource\":\"acceptance\",\"traceId\":\"rx-$TS\"}" "$patient_token"
   assert_success "prescription payment" "/api/billing/charge-bills/{id}/pay" || true
 
-  wait_for_success "pharmacy order lookup" "/api/pharmacy/dispense-orders" 10 GET /api/pharmacy/dispense-orders "" "$doctor_token" || true
+  wait_for_success "pharmacy order lookup" "/api/pharmacy/dispense-orders" 10 GET /api/pharmacy/dispense-orders "" "$pharmacy_token" || true
   dispense_order_id="$(json_find_id "$LAST_BODY_FILE" prescriptionId "$prescription_id")"
   require_value "pharmacy order lookup" "dispenseOrderIdForPrescription" "$dispense_order_id" || true
   if [[ -n "${dispense_order_id:-}" ]]; then
-    request POST "/api/pharmacy/dispense-orders/$dispense_order_id/prepare" "{\"remarks\":\"acceptance prepare\"}" "$doctor_token"
+    request POST "/api/pharmacy/dispense-orders/$dispense_order_id/prepare" "{\"remarks\":\"acceptance prepare\"}" "$pharmacy_token"
     assert_success "pharmacy prepare" "/api/pharmacy/dispense-orders/{id}/prepare" || true
-    request POST "/api/pharmacy/dispense-orders/$dispense_order_id/dispense" "{\"remarks\":\"acceptance dispense\"}" "$doctor_token"
+    request POST "/api/pharmacy/dispense-orders/$dispense_order_id/dispense" "{\"remarks\":\"acceptance dispense\"}" "$pharmacy_token"
     assert_success "pharmacy dispense" "/api/pharmacy/dispense-orders/{id}/dispense" || true
   fi
 }
@@ -439,31 +497,31 @@ run_medtech_treatment() {
   request POST "/api/billing/charge-bills/$treatment_bill_id/pay" "{\"paymentMethod\":\"MOCK\",\"operatorSource\":\"acceptance\",\"traceId\":\"treat-$TS\"}" "$patient_token"
   assert_success "medical order treatment payment" "/api/billing/charge-bills/{id}/pay" || true
 
-  wait_for_success "medical tech task lookup" "/api/medical-tech/tasks?taskType=EXAMINATION" 10 GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$doctor_token" || true
+  wait_for_success "medical tech task lookup" "/api/medical-tech/tasks?taskType=EXAMINATION" 10 GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$exam_doctor_token" || true
   medical_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "$examination_bill_id")"
   require_value "medical tech task lookup" "medicalTaskIdForChargeBill" "$medical_task_id" || true
   if [[ -n "${medical_task_id:-}" ]]; then
-    request POST "/api/medical-tech/tasks/$medical_task_id/accept" "" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$medical_task_id/accept" "" "$exam_doctor_token"
     assert_success "medical tech accept" "/api/medical-tech/tasks/{id}/accept" || true
-    request POST "/api/medical-tech/tasks/$medical_task_id/start" "" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$medical_task_id/start" "" "$exam_doctor_token"
     assert_success "medical tech start" "/api/medical-tech/tasks/{id}/start" || true
-    request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"Acceptance examination completed\"}" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"Acceptance examination completed\"}" "$exam_doctor_token"
     assert_success "medical tech complete" "/api/medical-tech/tasks/{id}/complete" || true
-    request POST "/api/medical-tech/tasks/$medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"follow clinical assessment\"}" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"follow clinical assessment\"}" "$exam_doctor_token"
     assert_success "medical tech final result" "/api/medical-tech/tasks/{id}/final-result" || true
   fi
 
-  wait_for_success "treatment task lookup" "/api/treatment/tasks?taskType=TREATMENT" 10 GET "/api/treatment/tasks?taskType=TREATMENT" "" "$doctor_token" || true
+  wait_for_success "treatment task lookup" "/api/treatment/tasks?taskType=TREATMENT" 10 GET "/api/treatment/tasks?taskType=TREATMENT" "" "$treatment_token" || true
   treatment_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "$treatment_bill_id")"
   require_value "treatment task lookup" "treatmentTaskIdForChargeBill" "$treatment_task_id" || true
   if [[ -n "${treatment_task_id:-}" ]]; then
-    request POST "/api/treatment/tasks/$treatment_task_id/accept" "" "$doctor_token"
+    request POST "/api/treatment/tasks/$treatment_task_id/accept" "" "$treatment_token"
     assert_success "treatment accept" "/api/treatment/tasks/{id}/accept" || true
-    request POST "/api/treatment/tasks/$treatment_task_id/start" "" "$doctor_token"
+    request POST "/api/treatment/tasks/$treatment_task_id/start" "" "$treatment_token"
     assert_success "treatment start" "/api/treatment/tasks/{id}/start" || true
-    request POST "/api/treatment/tasks/$treatment_task_id/execution-records" "{\"executionContent\":\"Nebulization executed\",\"materialsUsed\":\"single-use nebulizer\"}" "$doctor_token"
+    request POST "/api/treatment/tasks/$treatment_task_id/execution-records" "{\"executionContent\":\"Nebulization executed\",\"materialsUsed\":\"single-use nebulizer\"}" "$treatment_token"
     assert_success "treatment execution record" "/api/treatment/tasks/{id}/execution-records" || true
-    request POST "/api/treatment/tasks/$treatment_task_id/complete" "{\"executionSummary\":\"Nebulization completed\",\"materialsUsed\":\"single-use nebulizer\"}" "$doctor_token"
+    request POST "/api/treatment/tasks/$treatment_task_id/complete" "{\"executionSummary\":\"Nebulization completed\",\"materialsUsed\":\"single-use nebulizer\"}" "$treatment_token"
     assert_success "treatment complete" "/api/treatment/tasks/{id}/complete" || true
   fi
 }
@@ -483,17 +541,17 @@ run_record_ai_clinical_prereq() {
   request POST "/api/billing/charge-bills/$archive_examination_bill_id/pay" "{\"paymentMethod\":\"MOCK\",\"operatorSource\":\"acceptance\",\"traceId\":\"archive-exam-$TS\"}" "$patient_token"
   assert_success "archive prerequisite examination payment" "/api/billing/charge-bills/{id}/pay" || true
 
-  wait_for_success "archive prerequisite medical tech task lookup" "/api/medical-tech/tasks?taskType=EXAMINATION" 10 GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$doctor_token" || true
+  wait_for_success "archive prerequisite medical tech task lookup" "/api/medical-tech/tasks?taskType=EXAMINATION" 10 GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$exam_doctor_token" || true
   archive_medical_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "$archive_examination_bill_id")"
   require_value "archive prerequisite medical tech task lookup" "medicalTaskIdForChargeBill" "$archive_medical_task_id" || true
   if [[ -n "${archive_medical_task_id:-}" ]]; then
-    request POST "/api/medical-tech/tasks/$archive_medical_task_id/accept" "" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$archive_medical_task_id/accept" "" "$exam_doctor_token"
     assert_success "archive prerequisite medical tech accept" "/api/medical-tech/tasks/{id}/accept" || true
-    request POST "/api/medical-tech/tasks/$archive_medical_task_id/start" "" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$archive_medical_task_id/start" "" "$exam_doctor_token"
     assert_success "archive prerequisite medical tech start" "/api/medical-tech/tasks/{id}/start" || true
-    request POST "/api/medical-tech/tasks/$archive_medical_task_id/complete" "{\"executionSummary\":\"Archive prerequisite examination completed\"}" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$archive_medical_task_id/complete" "{\"executionSummary\":\"Archive prerequisite examination completed\"}" "$exam_doctor_token"
     assert_success "archive prerequisite medical tech complete" "/api/medical-tech/tasks/{id}/complete" || true
-    request POST "/api/medical-tech/tasks/$archive_medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"archive prerequisite result confirmed\"}" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$archive_medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"archive prerequisite result confirmed\"}" "$exam_doctor_token"
     assert_success "archive prerequisite medical tech final result" "/api/medical-tech/tasks/{id}/final-result" || true
   fi
 
@@ -504,48 +562,48 @@ run_record_ai_clinical_prereq() {
   request POST "/api/billing/charge-bills/$archive_treatment_bill_id/pay" "{\"paymentMethod\":\"MOCK\",\"operatorSource\":\"acceptance\",\"traceId\":\"archive-treat-$TS\"}" "$patient_token"
   assert_success "archive prerequisite treatment payment" "/api/billing/charge-bills/{id}/pay" || true
 
-  wait_for_success "archive prerequisite treatment task lookup" "/api/treatment/tasks?taskType=TREATMENT" 10 GET "/api/treatment/tasks?taskType=TREATMENT" "" "$doctor_token" || true
+  wait_for_success "archive prerequisite treatment task lookup" "/api/treatment/tasks?taskType=TREATMENT" 10 GET "/api/treatment/tasks?taskType=TREATMENT" "" "$treatment_token" || true
   archive_treatment_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "$archive_treatment_bill_id")"
   require_value "archive prerequisite treatment task lookup" "treatmentTaskIdForChargeBill" "$archive_treatment_task_id" || true
   if [[ -n "${archive_treatment_task_id:-}" ]]; then
-    request POST "/api/treatment/tasks/$archive_treatment_task_id/accept" "" "$doctor_token"
+    request POST "/api/treatment/tasks/$archive_treatment_task_id/accept" "" "$treatment_token"
     assert_success "archive prerequisite treatment accept" "/api/treatment/tasks/{id}/accept" || true
-    request POST "/api/treatment/tasks/$archive_treatment_task_id/start" "" "$doctor_token"
+    request POST "/api/treatment/tasks/$archive_treatment_task_id/start" "" "$treatment_token"
     assert_success "archive prerequisite treatment start" "/api/treatment/tasks/{id}/start" || true
-    request POST "/api/treatment/tasks/$archive_treatment_task_id/execution-records" "{\"executionContent\":\"Nebulization executed for archive prerequisite\",\"materialsUsed\":\"single-use nebulizer\"}" "$doctor_token"
+    request POST "/api/treatment/tasks/$archive_treatment_task_id/execution-records" "{\"executionContent\":\"Nebulization executed for archive prerequisite\",\"materialsUsed\":\"single-use nebulizer\"}" "$treatment_token"
     assert_success "archive prerequisite treatment execution record" "/api/treatment/tasks/{id}/execution-records" || true
-    request POST "/api/treatment/tasks/$archive_treatment_task_id/complete" "{\"executionSummary\":\"Nebulization completed for archive prerequisite\",\"materialsUsed\":\"single-use nebulizer\"}" "$doctor_token"
+    request POST "/api/treatment/tasks/$archive_treatment_task_id/complete" "{\"executionSummary\":\"Nebulization completed for archive prerequisite\",\"materialsUsed\":\"single-use nebulizer\"}" "$treatment_token"
     assert_success "archive prerequisite treatment complete" "/api/treatment/tasks/{id}/complete" || true
   fi
   save_record_ai_state
 }
 
 run_record_ai_clinical_finish() {
-  wait_for_success "archive prerequisite medical tech task lookup" "/api/medical-tech/tasks?taskType=EXAMINATION" 10 GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$doctor_token" || true
+  wait_for_success "archive prerequisite medical tech task lookup" "/api/medical-tech/tasks?taskType=EXAMINATION" 10 GET "/api/medical-tech/tasks?taskType=EXAMINATION" "" "$exam_doctor_token" || true
   archive_medical_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "$archive_examination_bill_id")"
   require_value "archive prerequisite medical tech task lookup" "medicalTaskIdForChargeBill" "$archive_medical_task_id" || true
   if [[ -n "${archive_medical_task_id:-}" ]]; then
-    request POST "/api/medical-tech/tasks/$archive_medical_task_id/accept" "" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$archive_medical_task_id/accept" "" "$exam_doctor_token"
     assert_success "archive prerequisite medical tech accept" "/api/medical-tech/tasks/{id}/accept" || true
-    request POST "/api/medical-tech/tasks/$archive_medical_task_id/start" "" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$archive_medical_task_id/start" "" "$exam_doctor_token"
     assert_success "archive prerequisite medical tech start" "/api/medical-tech/tasks/{id}/start" || true
-    request POST "/api/medical-tech/tasks/$archive_medical_task_id/complete" "{\"executionSummary\":\"Archive prerequisite examination completed\"}" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$archive_medical_task_id/complete" "{\"executionSummary\":\"Archive prerequisite examination completed\"}" "$exam_doctor_token"
     assert_success "archive prerequisite medical tech complete" "/api/medical-tech/tasks/{id}/complete" || true
-    request POST "/api/medical-tech/tasks/$archive_medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"archive prerequisite result confirmed\"}" "$doctor_token"
+    request POST "/api/medical-tech/tasks/$archive_medical_task_id/final-result" "{\"resultContent\":\"No obvious abnormality\",\"conclusion\":\"archive prerequisite result confirmed\"}" "$exam_doctor_token"
     assert_success "archive prerequisite medical tech final result" "/api/medical-tech/tasks/{id}/final-result" || true
   fi
 
-  wait_for_success "archive prerequisite treatment task lookup" "/api/treatment/tasks?taskType=TREATMENT" 10 GET "/api/treatment/tasks?taskType=TREATMENT" "" "$doctor_token" || true
+  wait_for_success "archive prerequisite treatment task lookup" "/api/treatment/tasks?taskType=TREATMENT" 10 GET "/api/treatment/tasks?taskType=TREATMENT" "" "$treatment_token" || true
   archive_treatment_task_id="$(json_find_id "$LAST_BODY_FILE" chargeBillId "$archive_treatment_bill_id")"
   require_value "archive prerequisite treatment task lookup" "treatmentTaskIdForChargeBill" "$archive_treatment_task_id" || true
   if [[ -n "${archive_treatment_task_id:-}" ]]; then
-    request POST "/api/treatment/tasks/$archive_treatment_task_id/accept" "" "$doctor_token"
+    request POST "/api/treatment/tasks/$archive_treatment_task_id/accept" "" "$treatment_token"
     assert_success "archive prerequisite treatment accept" "/api/treatment/tasks/{id}/accept" || true
-    request POST "/api/treatment/tasks/$archive_treatment_task_id/start" "" "$doctor_token"
+    request POST "/api/treatment/tasks/$archive_treatment_task_id/start" "" "$treatment_token"
     assert_success "archive prerequisite treatment start" "/api/treatment/tasks/{id}/start" || true
-    request POST "/api/treatment/tasks/$archive_treatment_task_id/execution-records" "{\"executionContent\":\"Nebulization executed for archive prerequisite\",\"materialsUsed\":\"single-use nebulizer\"}" "$doctor_token"
+    request POST "/api/treatment/tasks/$archive_treatment_task_id/execution-records" "{\"executionContent\":\"Nebulization executed for archive prerequisite\",\"materialsUsed\":\"single-use nebulizer\"}" "$treatment_token"
     assert_success "archive prerequisite treatment execution record" "/api/treatment/tasks/{id}/execution-records" || true
-    request POST "/api/treatment/tasks/$archive_treatment_task_id/complete" "{\"executionSummary\":\"Nebulization completed for archive prerequisite\",\"materialsUsed\":\"single-use nebulizer\"}" "$doctor_token"
+    request POST "/api/treatment/tasks/$archive_treatment_task_id/complete" "{\"executionSummary\":\"Nebulization completed for archive prerequisite\",\"materialsUsed\":\"single-use nebulizer\"}" "$treatment_token"
     assert_success "archive prerequisite treatment complete" "/api/treatment/tasks/{id}/complete" || true
   fi
   save_record_ai_state
@@ -553,7 +611,7 @@ run_record_ai_clinical_finish() {
 
 run_record_ai_rx_prereq() {
   wait_for_endpoint "prescription service readiness" "/api/prescriptions/mine" 20 "$patient_token" || true
-  wait_for_endpoint "pharmacy service readiness" "/api/pharmacy/dispense-orders" 20 "$doctor_token" || true
+  wait_for_endpoint "pharmacy service readiness" "/api/pharmacy/dispense-orders" 20 "$pharmacy_token" || true
 
   request POST /api/prescriptions "{\"visitCaseId\":$visit_case_id,\"registrationId\":$registration_id,\"patientId\":$patient_id,\"departmentId\":$department_id,\"diagnosisSummary\":\"acute upper respiratory infection\",\"items\":[{\"drugId\":2,\"drugName\":\"Ibuprofen Tablet\",\"dosage\":\"0.2g\",\"usageMethod\":\"oral\",\"frequency\":\"three times daily\",\"durationDays\":3,\"quantity\":1,\"unitPrice\":12.00,\"remarks\":\"archive prerequisite dispensing\"}]}" "$doctor_token"
   assert_success "archive prerequisite prescription create" "/api/prescriptions" || true
@@ -573,13 +631,13 @@ run_record_ai_rx_prereq() {
   request POST "/api/billing/charge-bills/$archive_prescription_bill_id/pay" "{\"paymentMethod\":\"MOCK\",\"operatorSource\":\"acceptance\",\"traceId\":\"archive-rx-$TS\"}" "$patient_token"
   assert_success "archive prerequisite prescription payment" "/api/billing/charge-bills/{id}/pay" || true
 
-  wait_for_success "archive prerequisite pharmacy order lookup" "/api/pharmacy/dispense-orders" 10 GET /api/pharmacy/dispense-orders "" "$doctor_token" || true
+  wait_for_success "archive prerequisite pharmacy order lookup" "/api/pharmacy/dispense-orders" 10 GET /api/pharmacy/dispense-orders "" "$pharmacy_token" || true
   archive_dispense_order_id="$(json_find_id "$LAST_BODY_FILE" prescriptionId "$archive_prescription_id")"
   require_value "archive prerequisite pharmacy order lookup" "dispenseOrderIdForPrescription" "$archive_dispense_order_id" || true
   if [[ -n "${archive_dispense_order_id:-}" ]]; then
-    request POST "/api/pharmacy/dispense-orders/$archive_dispense_order_id/prepare" "{\"remarks\":\"archive prerequisite prepare\"}" "$doctor_token"
+    request POST "/api/pharmacy/dispense-orders/$archive_dispense_order_id/prepare" "{\"remarks\":\"archive prerequisite prepare\"}" "$pharmacy_token"
     assert_success "archive prerequisite pharmacy prepare" "/api/pharmacy/dispense-orders/{id}/prepare" || true
-    request POST "/api/pharmacy/dispense-orders/$archive_dispense_order_id/dispense" "{\"remarks\":\"archive prerequisite dispense\"}" "$doctor_token"
+    request POST "/api/pharmacy/dispense-orders/$archive_dispense_order_id/dispense" "{\"remarks\":\"archive prerequisite dispense\"}" "$pharmacy_token"
     assert_success "archive prerequisite pharmacy dispense" "/api/pharmacy/dispense-orders/{id}/dispense" || true
   fi
   save_record_ai_state
@@ -677,6 +735,9 @@ init_log
 patient_token=""
 doctor_token=""
 admin_token=""
+exam_doctor_token=""
+treatment_token=""
+pharmacy_token=""
 patient_id=""
 session_id=""
 schedule_id=""

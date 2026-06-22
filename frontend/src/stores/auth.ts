@@ -98,6 +98,11 @@ function expandPermissions(permissions: string[], roles: Role[]) {
       permissionFallbackByRole[role].forEach((permission) => expanded.add(permission))
     }
   })
+  if (roles.includes('EXAM_DOCTOR') || roles.includes('LAB_DOCTOR')) {
+    if (expanded.has('menu.medical-tech') || expanded.has('medical-tech:task')) {
+      permissionFallbackByRole.MEDICAL_TECH.forEach((permission) => expanded.add(permission))
+    }
+  }
   return Array.from(expanded)
 }
 

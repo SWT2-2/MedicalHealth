@@ -85,7 +85,7 @@ class RouteConfigurationTest {
         EXPECTED_REST_ROUTES.forEach((id, expected) -> assertRoute(propertyRoutes.get(id), expected));
 
         RouteDefinition websocketRoute = propertyRoutes.get("notification-websocket");
-        assertThat(websocketRoute.getUri()).isEqualTo(URI.create("ws://notification-service:8113/ws/notifications"));
+        assertThat(websocketRoute.getUri()).isEqualTo(URI.create("ws://notification-service:8113"));
         assertPathPredicate(websocketRoute, List.of("/ws/notifications"));
 
         StepVerifier.create(routeDefinitionLocator.getRouteDefinitions().collectList())
