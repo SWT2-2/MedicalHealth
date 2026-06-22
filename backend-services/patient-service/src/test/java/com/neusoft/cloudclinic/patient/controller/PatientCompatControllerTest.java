@@ -11,12 +11,14 @@ import com.neusoft.cloudclinic.patient.domain.AccountBindingStatus;
 import com.neusoft.cloudclinic.patient.domain.PatientStatus;
 import com.neusoft.cloudclinic.patient.domain.ProfileStatus;
 import com.neusoft.cloudclinic.patient.dto.PatientInfoResponse;
+import com.neusoft.cloudclinic.patient.dto.PatientLoginRequest;
 import com.neusoft.cloudclinic.patient.dto.PatientLoginResponse;
 import com.neusoft.cloudclinic.patient.dto.PatientRegisterResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -32,6 +34,7 @@ import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -94,9 +97,14 @@ class PatientCompatControllerTest {
 
         mockMvc.perform(post("/api/patient/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"13800000001\",\"password\":\"pass\"}"))
+                        .content("{\"username\":\"13800000001\",\"password\":\"pass\",\"captcha\":\"7K4D\",\"tenant\":\"default\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.accessToken").isNotEmpty());
+
+        ArgumentCaptor<PatientLoginRequest> requestCaptor = ArgumentCaptor.forClass(PatientLoginRequest.class);
+        verify(patientLoginApplicationService).login(requestCaptor.capture());
+        assertThat(requestCaptor.getValue().captcha()).isEqualTo("7K4D");
+        assertThat(requestCaptor.getValue().tenant()).isEqualTo("default");
     }
 
     @Test

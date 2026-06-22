@@ -83,7 +83,8 @@ class AuthControllerTest {
                                   "password": "pass",
                                   "loginType": "STAFF",
                                   "activeRole": "DOCTOR",
-                                  "tenant": "default"
+                                  "tenant": "default",
+                                  "captcha": "7K4D"
                                 }
                                 """)))
                 .andExpect(status().isOk())
@@ -96,6 +97,7 @@ class AuthControllerTest {
         assertThat(requestCaptor.getValue().getLoginType()).isEqualTo("STAFF");
         assertThat(requestCaptor.getValue().getActiveRole()).isEqualTo("DOCTOR");
         assertThat(requestCaptor.getValue().getTenant()).isEqualTo("default");
+        assertThat(requestCaptor.getValue().getCaptcha()).isEqualTo("7K4D");
         mockMvc.perform(get("/api/auth/login"))
                 .andExpect(status().isInternalServerError())
                 .andExpect(result -> assertThat(result.getResolvedException())

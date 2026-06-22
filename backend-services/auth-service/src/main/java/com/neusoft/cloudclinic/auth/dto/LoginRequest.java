@@ -16,6 +16,8 @@ public class LoginRequest {
 
     private String tenant;
 
+    private String captcha;
+
     public String getUsername() {
         return username;
     }
@@ -54,5 +56,13 @@ public class LoginRequest {
 
     public void setTenant(String tenant) {
         this.tenant = tenant;
+    }
+
+    public String getCaptcha() {
+        return captcha;
+    }
+
+    public void setCaptcha(String captcha) {
+        this.captcha = captcha;
     }
 }
