@@ -1,14 +1,34 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ChatDotRound, CreditCard, DocumentChecked, VideoPlay } from '@element-plus/icons-vue'
+import { ChatDotRound, CreditCard, DocumentChecked, Tickets, VideoPlay } from '@element-plus/icons-vue'
 import PanelHeader from '../components/PanelHeader.vue'
 import { useClinicStore } from '../stores/clinic'
+import { useRegistrationQueueStore } from '../stores/registrationQueue'
 
 const clinic = useClinicStore()
+const registrationQueue = useRegistrationQueueStore()
 const patientName = computed(() => clinic.patient.name || '就诊人')
 const firstQueueNo = computed(() => clinic.queue[0]?.no || '-')
 const examinationPayment = computed(() => clinic.orders.find((item) => item.type !== 'TREATMENT')?.payment || '-')
 const hasTriage = computed(() => Boolean(clinic.triage.recordId || clinic.triage.department))
+
+async function loadRecommendedSchedules() {
+  await registrationQueue.loadSchedules({
+    departmentId: clinic.triage.department ? undefined : undefined,
+  })
+}
+
+async function createRegistration() {
+  const row = await registrationQueue.createRegistration(clinic.patient.id)
+  if (row) {
+    clinic.registration.id = row.id
+    clinic.registration.chargeBillId = row.chargeBillId || clinic.registration.chargeBillId
+    clinic.registration.payment = row.paymentStatus || 'UNPAID'
+    clinic.registration.department = row.departmentName || clinic.triage.department
+    clinic.registration.doctor = row.doctorName || clinic.triage.recommendedDoctor
+    clinic.registration.time = `${row.appointmentDate || ''} ${row.timeSlot || ''}`.trim()
+  }
+}
 </script>
 
 <template>
@@ -48,6 +68,11 @@ const hasTriage = computed(() => Boolean(clinic.triage.recordId || clinic.triage
           <span>已挂号</span>
           <strong>{{ clinic.registration.doctor || '暂无挂号记录' }}</strong>
           <p>{{ clinic.registration.time || '-' }} / {{ firstQueueNo }}</p>
+        </section>
+        <section class="mobile-card">
+          <span>下一步</span>
+          <strong>{{ clinic.registration.chargeBillId ? '完成缴费进入候诊' : '选择推荐排班' }}</strong>
+          <p>{{ clinic.registration.chargeBillId || registrationQueue.selectedSchedule?.scheduleId || '-' }}</p>
         </section>
       </div>
     </section>
@@ -89,8 +114,56 @@ const hasTriage = computed(() => Boolean(clinic.triage.recordId || clinic.triage
       </section>
 
       <section class="work-card span-5">
+        <PanelHeader eyebrow="线上挂号" title="推荐排班与挂号">
+          <div class="button-row">
+            <el-button
+              :icon="Tickets"
+              :loading="registrationQueue.loading"
+              :disabled="registrationQueue.loading"
+              @click="loadRecommendedSchedules"
+            >
+              查询排班
+            </el-button>
+            <el-button
+              type="primary"
+              :loading="registrationQueue.actionLoading.create"
+              :disabled="registrationQueue.actionLoading.create || !registrationQueue.selectedSchedule"
+              @click="createRegistration"
+            >
+              确认挂号
+            </el-button>
+          </div>
+        </PanelHeader>
+        <el-select v-model="registrationQueue.selectedScheduleId" class="full-select" placeholder="选择可挂号排班">
+          <el-option
+            v-for="item in registrationQueue.schedules"
+            :key="item.scheduleId"
+            :label="`${item.departmentName} / ${item.doctorName} / ${item.scheduleDate} ${item.timeSlot} / 余${item.remainingQuota}`"
+            :value="item.scheduleId"
+          />
+        </el-select>
+        <div v-if="registrationQueue.selectedSchedule" class="registration-confirm mt">
+          <div><span>科室</span><strong>{{ registrationQueue.selectedSchedule.departmentName }}</strong></div>
+          <div><span>医生</span><strong>{{ registrationQueue.selectedSchedule.doctorName }}</strong></div>
+          <div><span>号源</span><strong>{{ registrationQueue.selectedSchedule.remainingQuota }}</strong></div>
+          <div><span>挂号费</span><strong>{{ registrationQueue.selectedSchedule.registrationFee }} 元</strong></div>
+        </div>
+        <div v-else class="empty-panel compact mt">
+          <strong>暂无排班</strong>
+          <span>先提交分诊，再查询推荐科室可用排班。</span>
+        </div>
+      </section>
+
+      <section class="work-card span-5">
         <PanelHeader eyebrow="费用状态" title="费用与状态">
-          <el-button :icon="CreditCard">查看缴费单</el-button>
+          <el-button
+            :icon="CreditCard"
+            :loading="clinic.actionLoading.charge"
+            :disabled="clinic.actionLoading.charge || !clinic.registration.chargeBillId"
+            @click="clinic.confirmCharge"
+          >
+            模拟支付
+          </el-button>
         </PanelHeader>
         <div class="status-stack">
           <div><span>挂号费</span><strong>{{ clinic.registration.payment }}</strong></div>

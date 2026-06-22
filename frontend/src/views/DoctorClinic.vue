@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, DocumentAdd, MagicStick, Phone, WarnTriangleFilled } from '@element-plus/icons-vue'
+import { Check, DocumentAdd, MagicStick, Notebook, Phone, WarnTriangleFilled } from '@element-plus/icons-vue'
 import PanelHeader from '../components/PanelHeader.vue'
 import { useClinicStore } from '../stores/clinic'
+import { useVisitEncounterStore } from '../stores/visitEncounter'
 
 const clinic = useClinicStore()
+const encounter = useVisitEncounterStore()
 
 const visitBadges = computed(() => [
   { label: '过敏史', value: clinic.patient.allergy || '未登记', tone: clinic.patient.allergy ? 'danger' : 'success' },
@@ -13,6 +15,48 @@ const visitBadges = computed(() => [
   { label: 'AI风险', value: clinic.prescription.risk || '-', tone: clinic.prescription.risk === 'HIGH' ? 'danger' : 'warning' },
 ])
 const patientInitial = computed(() => (clinic.patient.name || '患').slice(0, 1))
+
+async function saveDiagnosis() {
+  await encounter.saveDiagnosis(clinic.visitCaseId)
+  if (!clinic.diagnosis) clinic.diagnosis = encounter.diagnosisName
+}
+
+async function createPrescriptionFromTemplate() {
+  const prescription = await encounter.createPrescription(clinic.visitCaseId, clinic.patient.id)
+  if (prescription) {
+    clinic.prescription.id = String(prescription.prescriptionId || prescription.id || encounter.prescriptionId)
+    clinic.prescription.template = clinic.prescription.template || '成人急性呼吸道感染方案'
+    clinic.prescription.status = String(prescription.status || 'DRAFT')
+    clinic.prescription.items = [...encounter.prescriptionDraft.items]
+  }
+}
+
+async function reviewCurrentPrescription() {
+  const review = await encounter.reviewPrescription(clinic.prescription.id)
+  if (review) {
+    clinic.prescription.aiReviewId = encounter.aiReviewId
+    clinic.prescription.risk = String(review.riskLevel || review.risk || 'LOW')
+  }
+}
+
+async function confirmCurrentPrescription() {
+  const prescription = await encounter.confirmPrescription(clinic.prescription.id, clinic.prescription.aiReviewId || encounter.aiReviewId)
+  if (prescription) clinic.prescription.status = String(prescription.status || 'CONFIRMED')
+}
+
+async function generateRecordDraft() {
+  const draft = await encounter.generateMedicalRecord(clinic.visitCaseId, clinic.patient.id, clinic.patient.name)
+  if (draft) {
+    clinic.archive.recordId = String(draft.draftId || draft.id || clinic.archive.recordId || '')
+  }
+}
+
+async function saveRecord() {
+  const record = await encounter.saveMedicalRecord(clinic.visitCaseId, clinic.patient.id, clinic.patient.name)
+  if (record) {
+    clinic.archive.recordId = String(record.medicalRecordId || record.recordId || record.id || clinic.archive.recordId || '')
+  }
+}
 </script>
 
 <template>
@@ -100,7 +144,7 @@ const patientInitial = computed(() => (clinic.patient.name || '患').slice(0, 1)
         </el-button>
       </PanelHeader>
       <div class="diagnosis-card">
-        <strong>{{ clinic.diagnosis || '暂无诊断' }}</strong>
+        <el-input v-model="encounter.diagnosisName" placeholder="诊断结论" />
         <p>{{ clinic.aiSuggestion.note || '生成后展示诊断依据、医嘱与处置建议。' }}</p>
         <div class="tag-row">
           <el-tag v-for="item in clinic.aiSuggestion.differential" :key="item" type="info">{{ item }}</el-tag>
@@ -120,28 +164,54 @@ const patientInitial = computed(() => (clinic.patient.name || '患').slice(0, 1)
         <strong>暂无医嘱</strong>
         <span>录入或生成建议后再确认医嘱。</span>
       </div>
-      <el-button
-        class="mt"
-        :icon="DocumentAdd"
-        :loading="clinic.actionLoading.confirmOrders"
-        :disabled="clinic.actionLoading.confirmOrders || !clinic.visitCaseId || !clinic.orders.length"
-        @click="clinic.confirmOrders"
-      >
-        确认医嘱并生成费用
-      </el-button>
+      <div class="doctor-action-grid mt">
+        <el-select v-model="encounter.medicalOrderDraft.orderType" class="full-select">
+          <el-option label="检查" value="EXAMINATION" />
+          <el-option label="检验" value="LAB_TEST" />
+          <el-option label="处置" value="TREATMENT" />
+        </el-select>
+        <el-input v-model="encounter.medicalOrderDraft.itemName" placeholder="医嘱项目" />
+        <el-button
+          :icon="Check"
+          :loading="encounter.actionLoading.diagnosis"
+          :disabled="encounter.actionLoading.diagnosis || !clinic.visitCaseId"
+          @click="saveDiagnosis"
+        >
+          保存诊断
+        </el-button>
+        <el-button
+          :icon="DocumentAdd"
+          type="primary"
+          :loading="encounter.actionLoading.order || clinic.actionLoading.confirmOrders"
+          :disabled="(encounter.actionLoading.order || clinic.actionLoading.confirmOrders) || !clinic.visitCaseId"
+          @click="encounter.confirmMedicalOrder(clinic.visitCaseId)"
+        >
+          确认医嘱并生成费用
+        </el-button>
+      </div>
     </section>
 
     <section class="work-card span-6">
       <PanelHeader eyebrow="处方审核" title="处方模板与AI审核">
-        <el-button
-          :icon="WarnTriangleFilled"
-          type="warning"
-          :loading="clinic.actionLoading.reviewPrescription"
-          :disabled="clinic.actionLoading.reviewPrescription || !clinic.prescription.id"
-          @click="clinic.reviewPrescription"
-        >
-          AI辅助审核
-        </el-button>
+        <div class="button-row">
+          <el-button
+            :icon="DocumentAdd"
+            :loading="encounter.actionLoading.prescription"
+            :disabled="encounter.actionLoading.prescription || !clinic.visitCaseId || !clinic.patient.id"
+            @click="createPrescriptionFromTemplate"
+          >
+            套用模板开方
+          </el-button>
+          <el-button
+            :icon="WarnTriangleFilled"
+            type="warning"
+            :loading="encounter.actionLoading.review || clinic.actionLoading.reviewPrescription"
+            :disabled="(encounter.actionLoading.review || clinic.actionLoading.reviewPrescription) || !clinic.prescription.id"
+            @click="reviewCurrentPrescription"
+          >
+            AI辅助审核
+          </el-button>
+        </div>
       </PanelHeader>
       <div class="rx-template rx-template-polished">
         <div>
@@ -167,19 +237,45 @@ const patientInitial = computed(() => (clinic.patient.name || '患').slice(0, 1)
         <strong>暂无处方药品</strong>
         <span>处方保存后可发起审核。</span>
       </div>
+      <el-button
+        class="mt"
+        type="success"
+        :loading="encounter.actionLoading.confirmPrescription"
+        :disabled="encounter.actionLoading.confirmPrescription || !clinic.prescription.id || !(clinic.prescription.aiReviewId || encounter.aiReviewId)"
+        @click="confirmCurrentPrescription"
+      >
+        医生确认处方
+      </el-button>
       <el-alert title="确认处方前必须绑定当前处方版本的 AI 审核记录，医生保留最终确认权。" type="warning" :closable="false" />
     </section>
 
     <section class="work-card span-12">
       <PanelHeader eyebrow="Case Archive" title="病案、病历与归档">
-        <el-button
-          type="success"
-          :loading="clinic.actionLoading.archive"
-          :disabled="clinic.actionLoading.archive || !clinic.visitCaseId"
-          @click="clinic.archiveCase"
-        >
-          确认归档
-        </el-button>
+        <div class="button-row">
+          <el-button
+            :icon="Notebook"
+            :loading="encounter.actionLoading.medicalRecord"
+            :disabled="encounter.actionLoading.medicalRecord || !clinic.visitCaseId"
+            @click="generateRecordDraft"
+          >
+            AI生成病历
+          </el-button>
+          <el-button
+            :loading="encounter.actionLoading.saveRecord"
+            :disabled="encounter.actionLoading.saveRecord || !clinic.visitCaseId"
+            @click="saveRecord"
+          >
+            保存正式病历
+          </el-button>
+          <el-button
+            type="success"
+            :loading="clinic.actionLoading.archive"
+            :disabled="clinic.actionLoading.archive || !clinic.visitCaseId"
+            @click="clinic.archiveCase"
+          >
+            确认归档
+          </el-button>
+        </div>
       </PanelHeader>
       <div class="archive-grid">
         <article><span>病历草稿</span><strong>{{ clinic.archive.recordId || '-' }}</strong><p>{{ clinic.initialConsultation || '暂无初诊记录。' }}</p></article>

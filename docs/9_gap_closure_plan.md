@@ -1,6 +1,7 @@
 # 功能缺口收敛计划
 
 - createdAt: 2026-06-20
+- latestAudit: `docs/10_requirements_gap_audit_20260622.md`
 - sourceRequirement: `docs/1_requirements.md`
 - comparisonBasis:
   - `docs/1_requirements.md`

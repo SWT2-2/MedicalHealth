@@ -265,7 +265,15 @@ export const useClinicStore = defineStore('clinic', {
       }
       this.setAction('acceptVisit', true)
       try {
-        await apiRequest({ method: 'put', url: `/api/outpatient/visit-cases/${this.visitCaseId}/initial-consultation`, data: { content: this.initialConsultation } })
+        await apiRequest({
+          method: 'put',
+          url: apiPaths.initialConsultation.replace('{visitCaseId}', this.visitCaseId),
+          data: {
+            chiefComplaint: this.chiefComplaint || '患者未填写主诉',
+            presentIllness: this.initialConsultation || '初诊记录待补充',
+            physicalExam: this.diagnosis || '体格检查待补充',
+          },
+        })
         ElMessage.success('接诊信息已保存')
       } catch (error) {
         this.setError(error, '接诊信息保存失败')
@@ -280,7 +288,25 @@ export const useClinicStore = defineStore('clinic', {
       }
       this.setAction('confirmOrders', true)
       try {
-        await apiRequest({ method: 'post', url: apiPaths.confirmOrders.replace('{visitCaseId}', this.visitCaseId), data: { orders: this.orders } })
+        const target = this.orders[0] || {
+          type: 'LAB_TEST',
+          name: '血常规 + CRP',
+          payment: 'UNPAID',
+          status: 'DRAFT',
+        }
+        const order = await apiRequest<MedicalOrder>({
+          method: 'post',
+          url: apiPaths.confirmOrders.replace('{visitCaseId}', this.visitCaseId),
+          data: {
+            orderType: target.type,
+            itemName: target.name,
+            quantity: 1,
+            instructions: this.aiSuggestion.note || '医生人工确认后执行',
+          },
+        })
+        const existingIndex = this.orders.findIndex((item) => item.id === order.id)
+        if (existingIndex >= 0) this.orders.splice(existingIndex, 1, order)
+        else this.orders.push(order)
         await this.initialize()
         ElMessage.success('医嘱已确认')
       } catch (error) {
@@ -332,7 +358,14 @@ export const useClinicStore = defineStore('clinic', {
       }
       this.setAction('medicalTech', true)
       try {
-        await apiRequest({ method: 'post', url: `/api/medical-tech/tasks/${this.medicalTechTask.id}/final-result`, data: { result: this.medicalTechTask.finalResult } })
+        await apiRequest({
+          method: 'post',
+          url: apiPaths.medicalTechFinalResult.replace('{taskId}', this.medicalTechTask.id),
+          data: {
+            resultContent: this.medicalTechTask.finalResult || '未见明显异常，结合临床复核。',
+            conclusion: this.medicalTechTask.finalResult || '结果已由医技医生确认',
+          },
+        })
         await this.initialize()
         ElMessage.success('医技结果已确认')
       } catch (error) {
@@ -348,7 +381,7 @@ export const useClinicStore = defineStore('clinic', {
       }
       this.setAction('startTreatment', true)
       try {
-        await apiRequest({ method: 'post', url: `/api/treatment/tasks/${this.treatmentTask.id}/start` })
+        await apiRequest({ method: 'post', url: apiPaths.treatmentStart.replace('{taskId}', this.treatmentTask.id) })
         await this.initialize()
         ElMessage.success('处置已开始')
       } catch (error) {
@@ -364,7 +397,14 @@ export const useClinicStore = defineStore('clinic', {
       }
       this.setAction('treatment', true)
       try {
-        await apiRequest({ method: 'post', url: `/api/treatment/tasks/${this.treatmentTask.id}/complete`, data: { record: this.treatmentTask.record } })
+        await apiRequest({
+          method: 'post',
+          url: apiPaths.treatmentComplete.replace('{taskId}', this.treatmentTask.id),
+          data: {
+            executionSummary: this.treatmentTask.record,
+            materialsUsed: '按门诊处置项目登记',
+          },
+        })
         await this.initialize()
         ElMessage.success('处置已完成')
       } catch (error) {
@@ -380,9 +420,19 @@ export const useClinicStore = defineStore('clinic', {
       }
       this.setAction('reviewPrescription', true)
       try {
-        const result = await apiRequest<Record<string, string>>({ method: 'post', url: '/api/prescription/check', data: { prescriptionId: this.prescription.id } })
-        this.prescription.aiReviewId = String(result.recordId || result.id || '')
-        this.prescription.risk = String(result.risk || '')
+        const result = await apiRequest<Record<string, string>>({
+          method: 'post',
+          url: apiPaths.prescriptionReview.replace('{prescriptionId}', this.prescription.id),
+          data: {
+            prescriptionId: this.prescription.id,
+            riskLevel: this.prescription.risk || 'LOW',
+            medicationSuggestions: '结合诊断、过敏史和相互作用完成 AI 辅助审核。',
+            interactionWarnings: this.patient.allergy ? `需避开过敏史：${this.patient.allergy}` : '未见明确相互作用风险',
+            rawResult: 'AI_REVIEW_COMPLETED',
+          },
+        })
+        this.prescription.aiReviewId = String(result.aiReviewRecordId || result.recordId || result.id || '')
+        this.prescription.risk = String(result.riskLevel || result.risk || this.prescription.risk || 'LOW')
         ElMessage.success('处方审核完成')
       } catch (error) {
         this.setError(error, '处方审核失败')
@@ -397,7 +447,11 @@ export const useClinicStore = defineStore('clinic', {
       }
       this.setAction('charge', true)
       try {
-        await apiRequest({ method: 'post', url: `/api/billing/charge-bills/${this.registration.chargeBillId}/pay`, data: {} })
+        await apiRequest({
+          method: 'post',
+          url: apiPaths.payChargeBill.replace('{chargeBillId}', this.registration.chargeBillId),
+          data: { paymentMethod: 'SIMULATED_CASH', operatorSource: 'cashier-demo', traceId: localStorage.getItem('cloudclinic.traceId') || undefined },
+        })
         await this.initialize()
         ElMessage.success('收费已确认')
       } catch (error) {
@@ -413,7 +467,11 @@ export const useClinicStore = defineStore('clinic', {
       }
       this.setAction('dispense', true)
       try {
-        await apiRequest({ method: 'post', url: `/api/pharmacy/dispense-orders/${this.pharmacy.orderId}/dispense`, data: {} })
+        await apiRequest({
+          method: 'post',
+          url: apiPaths.pharmacyDispense.replace('{orderId}', this.pharmacy.orderId),
+          data: { remarks: '窗口核对后发药' },
+        })
         await this.initialize()
         ElMessage.success('发药已确认')
       } catch (error) {

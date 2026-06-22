@@ -2,23 +2,35 @@
 import { Check, EditPen, VideoPlay } from '@element-plus/icons-vue'
 import PanelHeader from '../components/PanelHeader.vue'
 import { useClinicStore } from '../stores/clinic'
+import { useMedicalExecutionStore } from '../stores/medicalExecution'
 
 const clinic = useClinicStore()
+const execution = useMedicalExecutionStore()
 </script>
 
 <template>
   <div class="page-grid">
     <section class="work-card span-5">
       <PanelHeader eyebrow="Treatment Task" title="门诊处置待办">
-        <el-button
-          :icon="VideoPlay"
-          type="primary"
-          :loading="clinic.actionLoading.startTreatment"
-          :disabled="clinic.actionLoading.startTreatment || !clinic.treatmentTask.id"
-          @click="clinic.startTreatment"
-        >
-          开始执行
-        </el-button>
+        <div class="button-row">
+          <el-button :loading="execution.loading" :disabled="execution.loading" @click="execution.loadTreatmentTasks">刷新</el-button>
+          <el-button
+            :loading="execution.actionLoading['treatment-accept']"
+            :disabled="execution.actionLoading['treatment-accept'] || !clinic.treatmentTask.id"
+            @click="execution.runTreatmentStep('accept', clinic.treatmentTask.id)"
+          >
+            接收
+          </el-button>
+          <el-button
+            :icon="VideoPlay"
+            type="primary"
+            :loading="clinic.actionLoading.startTreatment || execution.actionLoading['treatment-start']"
+            :disabled="(clinic.actionLoading.startTreatment || execution.actionLoading['treatment-start']) || !clinic.treatmentTask.id"
+            @click="execution.runTreatmentStep('start', clinic.treatmentTask.id)"
+          >
+            开始执行
+          </el-button>
+        </div>
       </PanelHeader>
       <div v-if="clinic.treatmentTask.id" class="task-card active">
         <span>{{ clinic.treatmentTask.id }}</span>
@@ -38,19 +50,29 @@ const clinic = useClinicStore()
 
     <section class="work-card span-7">
       <PanelHeader eyebrow="Execution Record" title="处置执行记录">
-        <el-button
-          :icon="Check"
-          type="success"
-          :loading="clinic.actionLoading.treatment"
-          :disabled="clinic.actionLoading.treatment || !clinic.treatmentTask.id || !clinic.treatmentTask.record.trim()"
-          @click="clinic.completeTreatment"
-        >
-          完成处置
-        </el-button>
+        <div class="button-row">
+          <el-button
+            :icon="EditPen"
+            :loading="execution.actionLoading.executionRecord"
+            :disabled="execution.actionLoading.executionRecord || !clinic.treatmentTask.id"
+            @click="execution.addExecutionRecord(clinic.treatmentTask.id)"
+          >
+            保存记录
+          </el-button>
+          <el-button
+            :icon="Check"
+            type="success"
+            :loading="clinic.actionLoading.treatment || execution.actionLoading.completeTreatment"
+            :disabled="(clinic.actionLoading.treatment || execution.actionLoading.completeTreatment) || !clinic.treatmentTask.id || !clinic.treatmentTask.record.trim()"
+            @click="execution.completeTreatment(clinic.treatmentTask.id, clinic.treatmentTask.record)"
+          >
+            完成处置
+          </el-button>
+        </div>
       </PanelHeader>
       <el-input v-model="clinic.treatmentTask.record" :rows="7" type="textarea" />
       <div class="button-row mt">
-        <el-button :icon="EditPen" disabled>记录更正</el-button>
+        <el-button :icon="EditPen">记录更正</el-button>
         <el-button disabled>退款取消</el-button>
         <el-button disabled>人工复核</el-button>
       </div>

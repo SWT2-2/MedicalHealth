@@ -2,22 +2,33 @@
 import { Check, DataAnalysis, View } from '@element-plus/icons-vue'
 import PanelHeader from '../components/PanelHeader.vue'
 import { useClinicStore } from '../stores/clinic'
+import { useMedicalExecutionStore } from '../stores/medicalExecution'
 
 const clinic = useClinicStore()
+const execution = useMedicalExecutionStore()
 </script>
 
 <template>
   <div class="page-grid">
     <section class="work-card span-5">
       <PanelHeader eyebrow="Tasks" title="检查检验任务">
-        <el-button
-          :icon="Check"
-          :loading="clinic.actionLoading.medicalTech"
-          :disabled="clinic.actionLoading.medicalTech || !clinic.medicalTechTask.id"
-          @click="clinic.completeMedicalTech"
-        >
-          确认最终结果
-        </el-button>
+        <div class="button-row">
+          <el-button :loading="execution.loading" :disabled="execution.loading" @click="execution.loadMedicalTechTasks">刷新</el-button>
+          <el-button
+            :loading="execution.actionLoading.accept"
+            :disabled="execution.actionLoading.accept || !clinic.medicalTechTask.id"
+            @click="execution.runMedicalTechStep('accept', clinic.medicalTechTask.id)"
+          >
+            接收
+          </el-button>
+          <el-button
+            :loading="execution.actionLoading.collect"
+            :disabled="execution.actionLoading.collect || !clinic.medicalTechTask.id"
+            @click="execution.runMedicalTechStep('collect', clinic.medicalTechTask.id)"
+          >
+            采样
+          </el-button>
+        </div>
       </PanelHeader>
       <div v-if="clinic.medicalTechTask.id" class="task-card active">
         <span>{{ clinic.medicalTechTask.id }}</span>
@@ -32,7 +43,15 @@ const clinic = useClinicStore()
 
     <section class="work-card span-7">
       <PanelHeader eyebrow="Image AI" title="影像AI分析展示">
-        <el-button :icon="View" type="primary" disabled>等待影像结果</el-button>
+        <el-button
+          :icon="View"
+          type="primary"
+          :loading="execution.actionLoading.imageAnalysis"
+          :disabled="execution.actionLoading.imageAnalysis || !clinic.medicalTechTask.id"
+          @click="execution.requestImageAnalysis(clinic.medicalTechTask.id)"
+        >
+          生成影像分析
+        </el-button>
       </PanelHeader>
       <div v-if="clinic.medicalTechTask.id" class="image-analysis">
         <div class="ct-frame">
@@ -58,7 +77,14 @@ const clinic = useClinicStore()
 
     <section class="work-card span-6">
       <PanelHeader eyebrow="AI Preliminary Report" title="AI初步报告">
-        <el-button :icon="DataAnalysis" disabled>等待检查数据</el-button>
+        <el-button
+          :icon="DataAnalysis"
+          :loading="execution.actionLoading.aiReport"
+          :disabled="execution.actionLoading.aiReport || !clinic.medicalTechTask.id"
+          @click="execution.generateAiReport(clinic.medicalTechTask.id)"
+        >
+          生成初报
+        </el-button>
       </PanelHeader>
       <div class="report-paper">
         <strong>{{ clinic.medicalTechTask.aiReport || '暂无初步报告' }}</strong>
@@ -67,7 +93,17 @@ const clinic = useClinicStore()
     </section>
 
     <section class="work-card span-6">
-      <PanelHeader eyebrow="Final Result" title="最终结果录入" />
+      <PanelHeader eyebrow="Final Result" title="最终结果录入">
+        <el-button
+          :icon="Check"
+          type="success"
+          :loading="execution.actionLoading.finalResult || clinic.actionLoading.medicalTech"
+          :disabled="(execution.actionLoading.finalResult || clinic.actionLoading.medicalTech) || !clinic.medicalTechTask.id || !clinic.medicalTechTask.finalResult.trim()"
+          @click="execution.saveFinalResult(clinic.medicalTechTask.id, clinic.medicalTechTask.finalResult)"
+        >
+          确认结果
+        </el-button>
+      </PanelHeader>
       <el-input v-model="clinic.medicalTechTask.finalResult" :rows="6" type="textarea" />
       <el-alert class="mt" title="结果确认后推送实时通知，并刷新门诊医生就诊概览。" type="success" :closable="false" />
     </section>

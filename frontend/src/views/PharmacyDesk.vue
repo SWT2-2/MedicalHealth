@@ -3,8 +3,10 @@ import { computed } from 'vue'
 import { Box, RefreshLeft } from '@element-plus/icons-vue'
 import PanelHeader from '../components/PanelHeader.vue'
 import { useClinicStore } from '../stores/clinic'
+import { usePharmacyStore } from '../stores/pharmacy'
 
 const clinic = useClinicStore()
+const pharmacy = usePharmacyStore()
 
 const lineSteps = computed(() => [
   { label: '审方', done: Boolean(clinic.prescription.status) },
@@ -19,15 +21,25 @@ const lineSteps = computed(() => [
   <div class="page-grid">
     <section class="work-card span-5">
       <PanelHeader eyebrow="发药队列" title="待发药队列">
-        <el-button
-          :icon="Box"
-          type="success"
-          :loading="clinic.actionLoading.dispense"
-          :disabled="clinic.actionLoading.dispense || !clinic.pharmacy.orderId"
-          @click="clinic.dispense"
-        >
-          确认发药
-        </el-button>
+        <div class="button-row">
+          <el-button :loading="pharmacy.loading" :disabled="pharmacy.loading" @click="pharmacy.loadQueue">刷新</el-button>
+          <el-button
+            :loading="pharmacy.actionLoading.prepare"
+            :disabled="pharmacy.actionLoading.prepare || !clinic.pharmacy.orderId"
+            @click="pharmacy.prepare(clinic.pharmacy.orderId)"
+          >
+            配药
+          </el-button>
+          <el-button
+            :icon="Box"
+            type="success"
+            :loading="clinic.actionLoading.dispense || pharmacy.actionLoading.dispense"
+            :disabled="(clinic.actionLoading.dispense || pharmacy.actionLoading.dispense) || !clinic.pharmacy.orderId"
+            @click="pharmacy.dispense(clinic.pharmacy.orderId)"
+          >
+            确认发药
+          </el-button>
+        </div>
       </PanelHeader>
       <div v-if="clinic.pharmacy.orderId" class="task-card active">
         <span>{{ clinic.pharmacy.orderId }}</span>
@@ -43,7 +55,24 @@ const lineSteps = computed(() => [
 
     <section class="work-card span-7">
       <PanelHeader eyebrow="处方库存" title="处方明细与库存">
-        <el-button :icon="RefreshLeft" disabled>申请退药</el-button>
+        <div class="button-row">
+          <el-button :loading="pharmacy.actionLoading.inventory" :disabled="pharmacy.actionLoading.inventory" @click="pharmacy.createInventory">维护药库</el-button>
+          <el-button
+            :icon="RefreshLeft"
+            :loading="pharmacy.actionLoading.return"
+            :disabled="pharmacy.actionLoading.return || !clinic.pharmacy.orderId"
+            @click="pharmacy.requestReturn(clinic.pharmacy.orderId)"
+          >
+            申请退药
+          </el-button>
+          <el-button
+            :loading="pharmacy.actionLoading.completeReturn"
+            :disabled="pharmacy.actionLoading.completeReturn || !pharmacy.selectedReturnId"
+            @click="pharmacy.completeReturn()"
+          >
+            完成退药
+          </el-button>
+        </div>
       </PanelHeader>
       <el-table :data="clinic.prescription.items" size="small" class="clean-table">
         <el-table-column prop="name" label="药品" />
@@ -59,6 +88,12 @@ const lineSteps = computed(() => [
       <div v-if="!clinic.prescription.items.length" class="empty-panel compact mt">
         <strong>暂无处方明细</strong>
         <span>处方支付后将展示药品、剂量与库存校验结果。</span>
+      </div>
+      <div v-if="pharmacy.inventory.length" class="inventory-strip mt">
+        <article v-for="item in pharmacy.inventory.slice(0, 3)" :key="String(item.id || item.inventoryId || item.drugName)">
+          <span>{{ item.drugName }}</span>
+          <strong>{{ item.stockQuantity || 0 }} {{ item.unit || '' }}</strong>
+        </article>
       </div>
     </section>
 

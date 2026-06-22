@@ -1,0 +1,287 @@
+x-backend-env: &backend-env
+  MYSQL_USERNAME: root
+  MYSQL_PASSWORD: root
+  JWT_SIGNING_SECRET: cloudclinic-jwt-signing-secret-must-be-at-least-32-bytes
+  CLOUDCLINIC_JWT_SIGNING_SECRET: cloudclinic-jwt-signing-secret-must-be-at-least-32-bytes
+  SERVICE_TOKEN_SECRET: cloudclinic-service-token-secret-must-be-at-least-32-bytes
+  CLOUDCLINIC_SERVICE_TOKEN_SECRET: cloudclinic-service-token-secret-must-be-at-least-32-bytes
+  SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "3"
+  SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "0"
+  SPRING_DATASOURCE_HIKARI_IDLE_TIMEOUT: "30000"
+  SERVER_TOMCAT_THREADS_MAX: "24"
+  SERVER_TOMCAT_THREADS_MIN_SPARE: "2"
+  JAVA_OPTS: -Xms64m -Xmx384m -XX:MaxMetaspaceSize=192m -XX:+ExitOnOutOfMemoryError
+
+x-backend-deploy: &backend-deploy
+  replicas: 1
+  restart_policy:
+    condition: on-failure
+    delay: 10s
+  update_config:
+    order: start-first
+    failure_action: rollback
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+    command: ["mysqld", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+    ports:
+      - target: 3306
+        published: 13306
+        protocol: tcp
+        mode: host
+    networks:
+      - cloudclinic
+    deploy:
+      placement:
+        constraints:
+          - node.hostname == service1
+      restart_policy:
+        condition: on-failure
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - target: 6379
+        published: 16379
+        protocol: tcp
+        mode: host
+    networks:
+      - cloudclinic
+    deploy:
+      placement:
+        constraints:
+          - node.hostname == service1
+      restart_policy:
+        condition: on-failure
+
+  auth-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/auth-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_auth?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service2
+
+  catalog-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/catalog-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_catalog?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+      AUTH_SERVICE_BASE_URL: http://auth-service:8101
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service2
+
+  patient-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/patient-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_patient?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+      CLOUDCLINIC_PATIENT_AUTH_BASE_URL: http://auth-service:8101
+      CLOUDCLINIC_PATIENT_CATALOG_BASE_URL: http://catalog-service:8102
+      CLOUDCLINIC_PATIENT_AI_BASE_URL: http://ai-service:8112
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service2
+
+  registration-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/registration-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_registration?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+      CLOUDCLINIC_REGISTRATION_BILLING_BASE_URL: http://billing-service:8109
+      CLOUDCLINIC_REGISTRATION_PATIENT_BASE_URL: http://patient-service:8103
+      CLOUDCLINIC_REGISTRATION_OUTPATIENT_BASE_URL: http://outpatient-service:8105
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service2
+
+  outpatient-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/outpatient-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_outpatient?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+      CLOUDCLINIC_OUTPATIENT_BILLING_BASE_URL: http://billing-service:8109
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service3
+
+  medical-tech-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/medical-tech-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_medical_tech?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service3
+
+  treatment-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/treatment-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_treatment?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service3
+
+  prescription-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/prescription-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_prescription?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service3
+
+  billing-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/billing-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_billing?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+      CLOUDCLINIC_BILLING_REGISTRATION_BASE_URL: http://registration-service:8104
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service2
+
+  pharmacy-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/pharmacy-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_pharmacy?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service2
+
+  medical-record-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/medical-record-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_medical_record?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service3
+
+  ai-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/ai-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_ai?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/
+    secrets:
+      - source: deepseek_api_key
+        target: DEEPSEEK_API_KEY
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service3
+
+  notification-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/notification-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_notification?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service1
+
+  ops-service:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/ops-service:20260622
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_ops?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.hostname == service1
+
+  api-gateway:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/api-gateway:20260622
+    environment:
+      <<: *backend-env
+    ports:
+      - target: 8080
+        published: 18080
+        protocol: tcp
+        mode: ingress
+    networks: [cloudclinic]
+    deploy:
+      <<: *backend-deploy
+      placement:
+        constraints:
+          - node.role == manager
+
+  frontend:
+    image: ${CLOUDCLINIC_IMAGE_PREFIX:-}cloudclinic/frontend:20260622
+    ports:
+      - target: 80
+        published: 15173
+        protocol: tcp
+        mode: ingress
+    networks: [cloudclinic]
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+
+networks:
+  cloudclinic:
+    driver: overlay
+    attachable: true
+
+volumes:
+  mysql-data:
+
+secrets:
+  deepseek_api_key:
+    external: true
