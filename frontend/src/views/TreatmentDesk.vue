@@ -1,11 +1,27 @@
 <script setup lang="ts">
 import { Check, EditPen, VideoPlay } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
 import PanelHeader from '../components/PanelHeader.vue'
+import { useAuthStore } from '../stores/auth'
 import { useClinicStore } from '../stores/clinic'
 import { useMedicalExecutionStore } from '../stores/medicalExecution'
 
+const router = useRouter()
+const auth = useAuthStore()
 const clinic = useClinicStore()
 const execution = useMedicalExecutionStore()
+
+const correctionAllowedStatuses = ['COMPLETED']
+const manualReviewAllowedStatuses = ['IN_PROGRESS', 'COMPLETED']
+
+function openRefundDesk() {
+  if (auth.hasPermission('billing:cashier')) {
+    router.push('/cashier')
+    return
+  }
+  ElMessage.warning('退费取消由收费岗处理，请切换到收费员身份')
+}
 </script>
 
 <template>
@@ -55,7 +71,7 @@ const execution = useMedicalExecutionStore()
             :icon="EditPen"
             :loading="execution.actionLoading.executionRecord"
             :disabled="execution.actionLoading.executionRecord || !clinic.treatmentTask.id"
-            @click="execution.addExecutionRecord(clinic.treatmentTask.id)"
+            @click="execution.addExecutionRecord(clinic.treatmentTask.id, clinic.treatmentTask.record)"
           >
             保存记录
           </el-button>
@@ -72,9 +88,22 @@ const execution = useMedicalExecutionStore()
       </PanelHeader>
       <el-input v-model="clinic.treatmentTask.record" :rows="7" type="textarea" />
       <div class="button-row mt">
-        <el-button :icon="EditPen">记录更正</el-button>
-        <el-button disabled>退款取消</el-button>
-        <el-button disabled>人工复核</el-button>
+        <el-button
+          :icon="EditPen"
+          :loading="execution.actionLoading.correctExecutionRecord"
+          :disabled="execution.actionLoading.correctExecutionRecord || !clinic.treatmentTask.id || !clinic.treatmentTask.record.trim() || !correctionAllowedStatuses.includes(clinic.treatmentTask.status)"
+          @click="execution.correctExecutionRecord(clinic.treatmentTask.id, clinic.treatmentTask.record)"
+        >
+          记录更正
+        </el-button>
+        <el-button @click="openRefundDesk">退款取消</el-button>
+        <el-button
+          :loading="execution.actionLoading.manualReview"
+          :disabled="execution.actionLoading.manualReview || !clinic.treatmentTask.id || !manualReviewAllowedStatuses.includes(clinic.treatmentTask.status)"
+          @click="execution.resolveManualReview(clinic.treatmentTask.id)"
+        >
+          人工复核
+        </el-button>
       </div>
     </section>
 

@@ -74,7 +74,14 @@ async function saveRecord() {
         </el-button>
       </PanelHeader>
       <div class="queue-list">
-        <button v-for="ticket in clinic.queue" :key="ticket.id" :class="{ active: clinic.activeTicket?.id === ticket.id }">
+        <button
+          v-for="ticket in clinic.queue"
+          :key="ticket.id"
+          type="button"
+          :class="{ active: clinic.activeTicket?.id === ticket.id }"
+          :disabled="clinic.actionLoading.callQueueTicket || clinic.actionLoading.acceptQueueTicket"
+          @click="clinic.handleQueueTicket(ticket)"
+        >
           <strong>{{ ticket.no }}</strong>
           <span>{{ ticket.patient }}</span>
           <el-tag size="small" effect="plain">{{ ticket.status }}</el-tag>

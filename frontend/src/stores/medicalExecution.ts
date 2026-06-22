@@ -175,10 +175,14 @@ export const useMedicalExecutionStore = defineStore('medicalExecution', {
         this.setAction(`treatment-${step}`, false)
       }
     },
-    async addExecutionRecord(taskId?: string) {
+    async addExecutionRecord(taskId?: string, executionContent = '已完成门诊处置，患者耐受良好。') {
       const id = taskId || this.selectedTreatmentTaskId
       if (!id) {
         ElMessage.warning('暂无处置任务')
+        return null
+      }
+      if (!executionContent.trim()) {
+        ElMessage.warning('请先填写处置执行记录')
         return null
       }
       this.setAction('executionRecord', true)
@@ -186,7 +190,7 @@ export const useMedicalExecutionStore = defineStore('medicalExecution', {
         const record = await apiRequest<Record<string, unknown>>({
           method: 'post',
           url: apiPaths.treatmentExecutionRecords.replace('{taskId}', id),
-          data: { executionContent: '已完成门诊处置，患者耐受良好。', materialsUsed: '一次性雾化管路或敷料按项目记录' },
+          data: { executionContent, materialsUsed: '一次性雾化管路或敷料按项目记录' },
         })
         this.executionRecordId = idOf(record, 'recordId', 'id')
         ElMessage.success('处置执行记录已保存')
@@ -197,6 +201,97 @@ export const useMedicalExecutionStore = defineStore('medicalExecution', {
         return null
       } finally {
         this.setAction('executionRecord', false)
+      }
+    },
+    async loadExecutionRecords(taskId?: string) {
+      const id = taskId || this.selectedTreatmentTaskId
+      if (!id) {
+        ElMessage.warning('暂无处置任务')
+        return []
+      }
+      try {
+        const records = await apiRequest<Array<Record<string, unknown>>>({
+          method: 'get',
+          url: apiPaths.treatmentExecutionRecords.replace('{taskId}', id),
+        })
+        const active = records.find((record) => String(record.recordStatus || record.status || '') === 'CONFIRMED') || records[0]
+        if (active) this.executionRecordId = idOf(active, 'recordId', 'id')
+        return records
+      } catch (error) {
+        this.error = error instanceof Error ? error.message : '处置记录加载失败'
+        ElMessage.error(this.error)
+        return []
+      }
+    },
+    async correctExecutionRecord(taskId?: string, executionContent = '处置记录已复核更正。') {
+      const id = taskId || this.selectedTreatmentTaskId
+      if (!id) {
+        ElMessage.warning('暂无处置任务')
+        return null
+      }
+      if (!executionContent.trim()) {
+        ElMessage.warning('请先填写更正后的处置记录')
+        return null
+      }
+      this.setAction('correctExecutionRecord', true)
+      try {
+        let recordId = this.executionRecordId
+        if (!recordId) {
+          const records = await this.loadExecutionRecords(id)
+          const active = records.find((record) => String(record.recordStatus || record.status || '') === 'CONFIRMED') || records[0]
+          recordId = active ? idOf(active, 'recordId', 'id') : ''
+        }
+        if (!recordId) {
+          ElMessage.warning('请先保存处置执行记录')
+          return null
+        }
+        const record = await apiRequest<Record<string, unknown>>({
+          method: 'post',
+          url: apiPaths.treatmentExecutionRecordCorrect.replace('{recordId}', recordId),
+          data: {
+            executionContent,
+            materialsUsed: '按更正后的处置记录登记',
+            reason: '执行人员复核后更正记录内容',
+          },
+        })
+        this.executionRecordId = idOf(record, 'recordId', 'id')
+        ElMessage.success('处置记录已更正')
+        return record
+      } catch (error) {
+        this.error = error instanceof Error ? error.message : '处置记录更正失败'
+        ElMessage.error(this.error)
+        return null
+      } finally {
+        this.setAction('correctExecutionRecord', false)
+      }
+    },
+    async resolveManualReview(taskId?: string) {
+      const id = taskId || this.selectedTreatmentTaskId
+      if (!id) {
+        ElMessage.warning('暂无处置任务')
+        return null
+      }
+      this.setAction('manualReview', true)
+      try {
+        const review = await apiRequest<Record<string, unknown>>({
+          method: 'post',
+          url: apiPaths.treatmentManualReviewResolve.replace('{taskId}', id),
+          data: {
+            resolution: 'MANUAL_REVIEW_PASSED',
+            reason: '处置执行记录、费用状态与患者反馈已人工复核闭合',
+            financialReference: 'treatment-desk',
+            allowArchive: true,
+          },
+        })
+        await this.loadTreatmentTasks()
+        ElMessage.success('处置人工复核已闭合')
+        return review
+      } catch (error) {
+        this.error = error instanceof Error ? error.message : '人工复核闭合失败'
+        ElMessage.error(this.error)
+        return null
+      } finally {
+        this.setAction('manualReview', false)
       }
     },
     async completeTreatment(taskId?: string, summary = '处置完成，患者无明显不适。') {

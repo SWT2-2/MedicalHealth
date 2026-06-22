@@ -14,7 +14,15 @@ const ops = useOpsStore()
   <div class="page-grid">
     <section class="work-card span-6">
       <PanelHeader eyebrow="模板治理" title="Prompt模板与版本">
-        <el-button :icon="MagicStick" type="primary" disabled>发布模板</el-button>
+        <el-button
+          :icon="MagicStick"
+          type="primary"
+          :loading="ai.actionLoading.publishTemplate"
+          :disabled="ai.actionLoading.publishTemplate || !ai.promptTemplates.some((item) => item.latestVersion)"
+          @click="ai.publishLatestPromptTemplate()"
+        >
+          发布模板
+        </el-button>
       </PanelHeader>
       <el-table v-loading="ai.loading" :data="ai.promptTemplates" size="small" class="clean-table">
         <el-table-column prop="scenario" label="场景" />
@@ -104,7 +112,14 @@ const ops = useOpsStore()
 
     <section class="work-card span-5">
       <PanelHeader eyebrow="Ops" title="Outbox / Inbox 运维">
-        <el-button :icon="Connection" disabled>事件操作</el-button>
+        <el-button
+          :icon="Connection"
+          :loading="ops.actionLoading.events"
+          :disabled="ops.actionLoading.events"
+          @click="ops.refreshEventStreams"
+        >
+          事件操作
+        </el-button>
       </PanelHeader>
       <div class="status-stack">
         <div><span>outbox_event</span><strong>{{ ops.outbox.degraded ? 'DEGRADED' : ops.outbox.services.length ? 'OK' : '-' }}</strong></div>

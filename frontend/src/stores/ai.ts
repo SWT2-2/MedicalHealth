@@ -117,6 +117,37 @@ export const useAiStore = defineStore('ai', {
       const result = await apiRequest<unknown>({ method: 'get', url: apiPaths.promptTemplates })
       this.promptTemplates = toArray<Record<string, unknown>>(result).map(normalizeTemplate)
     },
+    async publishLatestPromptTemplate(templateId?: string) {
+      const target = templateId
+        ? this.promptTemplates.find((item) => item.id === templateId)
+        : this.promptTemplates.find((item) => item.latestVersion && item.latestVersion !== item.activeVersion)
+          || this.promptTemplates.find((item) => item.latestVersion)
+      if (!target?.id || !target.latestVersion) {
+        ElMessage.warning('暂无可发布的 Prompt 模板版本')
+        return null
+      }
+      this.setAction('publishTemplate', true)
+      try {
+        const result = await apiRequest<Record<string, unknown>>({
+          method: 'post',
+          url: apiPaths.promptTemplatePublish.replace('{templateId}', target.id),
+          data: {
+            version: target.latestVersion,
+            publishNote: '管理端审核后发布最新 Prompt 模板版本',
+            publishedBy: 'admin-console',
+          },
+        })
+        await this.loadPromptTemplates()
+        ElMessage.success('Prompt 模板已发布')
+        return result
+      } catch (error) {
+        this.error = error instanceof Error ? error.message : 'Prompt 模板发布失败'
+        ElMessage.error(this.error)
+        return null
+      } finally {
+        this.setAction('publishTemplate', false)
+      }
+    },
     async loadStream(sessionNo?: string) {
       const targetSessionNo = sessionNo || this.streamSessionNo
       if (!targetSessionNo) {

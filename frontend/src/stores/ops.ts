@@ -102,5 +102,28 @@ export const useOpsStore = defineStore('ops', {
         this.setAction('refresh', false)
       }
     },
+    async refreshEventStreams() {
+      this.setAction('events', true)
+      try {
+        const [outbox, inbox, deadLetters] = await Promise.allSettled([
+          apiRequest<Record<string, unknown>>({ method: 'get', url: apiPaths.opsOutbox }),
+          apiRequest<Record<string, unknown>>({ method: 'get', url: apiPaths.opsInbox }),
+          apiRequest<Record<string, unknown>>({ method: 'get', url: apiPaths.opsDeadLetters }),
+        ])
+        if (outbox.status === 'fulfilled') this.outbox = normalizeAggregate(outbox.value, 'OUTBOX')
+        if (inbox.status === 'fulfilled') this.inbox = normalizeAggregate(inbox.value, 'INBOX')
+        if (deadLetters.status === 'fulfilled') this.deadLetters = normalizeAggregate(deadLetters.value, 'DEAD_LETTER')
+        const rejected = [outbox, inbox, deadLetters].find((item) => item.status === 'rejected')
+        if (rejected?.status === 'rejected') {
+          this.error = rejected.reason instanceof Error ? rejected.reason.message : '事件流操作失败'
+          ElMessage.error(this.error)
+          return null
+        }
+        ElMessage.success('事件流状态已刷新')
+        return { outbox: this.outbox, inbox: this.inbox, deadLetters: this.deadLetters }
+      } finally {
+        this.setAction('events', false)
+      }
+    },
   },
 })

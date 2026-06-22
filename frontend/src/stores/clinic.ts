@@ -22,6 +22,24 @@ const emptyTriage: TriageResult = {
   ragHits: [],
 }
 
+function idOf(raw: Record<string, unknown>, ...keys: string[]) {
+  const value = keys.map((key) => raw[key]).find((item) => item !== undefined && item !== null && item !== '')
+  return value === undefined || value === null ? '' : String(value)
+}
+
+function normalizeQueueTicket(raw: Record<string, unknown>): QueueTicket {
+  const id = idOf(raw, 'id', 'ticketId', 'queueTicketId')
+  const queueNo = raw.queueNo || raw.no || id
+  return {
+    id,
+    no: String(raw.no || raw.ticketNo || (queueNo ? `Q${String(queueNo).padStart(3, '0')}` : '-')),
+    patient: String(raw.patient || raw.patientName || (raw.patientId ? `患者 ${raw.patientId}` : '待接诊患者')),
+    department: String(raw.department || raw.departmentName || ''),
+    status: String(raw.status || ''),
+    eta: String(raw.eta || raw.appointmentDate || ''),
+  }
+}
+
 export const useClinicStore = defineStore('clinic', {
   state: () => ({
     loading: false,
@@ -169,8 +187,10 @@ export const useClinicStore = defineStore('clinic', {
           this.applyOverview(overview.value)
         }
         if (queue.status === 'fulfilled') {
-          this.queue = Array.isArray(queue.value) ? queue.value : []
-          this.activeTicket = this.queue.find((item) => ['CALLED', 'ACCEPTED'].includes(item.status)) || null
+          this.queue = Array.isArray(queue.value)
+            ? queue.value.map((item) => normalizeQueueTicket(item as unknown as Record<string, unknown>))
+            : []
+          this.activeTicket = this.queue.find((item) => ['CALLED', 'IN_CONSULTATION', 'ACCEPTED'].includes(item.status)) || null
         }
         if (bills.status === 'fulfilled') {
           this.applyBills(bills.value)
@@ -282,13 +302,42 @@ export const useClinicStore = defineStore('clinic', {
           url: '/api/registrations/queue/call-next',
           params: { doctorProfileId },
         })
-        this.activeTicket = next
+        this.activeTicket = normalizeQueueTicket(next as unknown as Record<string, unknown>)
         await this.initialize()
         ElMessage.success('已呼叫下一位患者')
       } catch (error) {
         this.setError(error, '叫号失败')
       } finally {
         this.setAction('callNext', false)
+      }
+    },
+    async handleQueueTicket(ticket: QueueTicket) {
+      if (!ticket.id) {
+        ElMessage.warning('候诊票据缺少编号')
+        return
+      }
+      if (['IN_CONSULTATION', 'ACCEPTED', 'DONE', 'COMPLETED'].includes(ticket.status)) {
+        this.activeTicket = ticket
+        ElMessage.success('已切换当前候诊记录')
+        return
+      }
+      const shouldAccept = ticket.status === 'CALLED'
+      const action = shouldAccept ? 'acceptQueueTicket' : 'callQueueTicket'
+      const path = shouldAccept ? apiPaths.queueAccept : apiPaths.queueCall
+      this.setAction(action, true)
+      try {
+        const result = await apiRequest<Record<string, unknown>>({
+          method: 'post',
+          url: path.replace('{ticketId}', ticket.id),
+          data: {},
+        })
+        this.activeTicket = normalizeQueueTicket(result)
+        await this.initialize()
+        ElMessage.success(shouldAccept ? '患者已接诊' : '已呼叫该患者')
+      } catch (error) {
+        this.setError(error, shouldAccept ? '接诊失败' : '呼叫失败')
+      } finally {
+        this.setAction(action, false)
       }
     },
     async acceptVisit() {

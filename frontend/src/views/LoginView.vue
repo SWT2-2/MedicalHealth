@@ -132,7 +132,7 @@ async function submitPatientRegister() {
         <el-form-item label="验证码">
           <div class="captcha-row">
             <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
-            <button type="button" class="captcha-box">7K4D</button>
+            <span class="captcha-box" aria-label="当前验证码">7K4D</span>
           </div>
         </el-form-item>
         <div class="login-options">
