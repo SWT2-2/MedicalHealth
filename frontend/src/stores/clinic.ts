@@ -131,23 +131,41 @@ export const useClinicStore = defineStore('clinic', {
       this.error = ''
       const auth = useAuthStore()
       const doctorProfileId = auth.activeRole === 'DOCTOR' ? auth.session?.user.profileId : undefined
+      const canReadPatient = auth.activeRole === 'PATIENT' && auth.hasPermission('patient:portal')
+      const canReadDoctor = auth.activeRole === 'DOCTOR' && auth.hasPermission('outpatient:visit')
+      const canReadBilling = auth.activeRole === 'CASHIER' && auth.hasPermission('billing:cashier')
+      const canReadPharmacy = auth.activeRole === 'PHARMACY' && auth.hasPermission('pharmacy:dispense')
+      const canReadMedicalTech = auth.hasPermission('medical-tech:task')
+      const canReadTreatment = auth.activeRole === 'TREATMENT' && auth.hasPermission('treatment:task')
       const queueRequest = doctorProfileId
         ? apiRequest<QueueTicket[]>({ method: 'get', url: apiPaths.queue, params: { doctorProfileId } })
         : Promise.resolve([] as QueueTicket[])
       try {
         const [patient, overview, queue, bills, pharmacy, medicalTech, treatment] = await Promise.allSettled([
-          apiRequest<Partial<PatientProfile>>({ method: 'get', url: apiPaths.patientProfile }),
-          apiRequest<Record<string, unknown>>({ method: 'get', url: apiPaths.doctorVisitOverviews }),
+          canReadPatient
+            ? apiRequest<Partial<PatientProfile>>({ method: 'get', url: apiPaths.patientProfile })
+            : Promise.resolve(null),
+          canReadDoctor
+            ? apiRequest<Record<string, unknown>>({ method: 'get', url: apiPaths.doctorVisitOverviews })
+            : Promise.resolve(null),
           queueRequest,
-          apiRequest<unknown[]>({ method: 'get', url: apiPaths.chargeBills }),
-          apiRequest<unknown[]>({ method: 'get', url: apiPaths.pharmacyQueue }),
-          apiRequest<unknown[]>({ method: 'get', url: apiPaths.medicalTechMine }),
-          apiRequest<unknown[]>({ method: 'get', url: apiPaths.treatmentMine }),
+          canReadBilling
+            ? apiRequest<unknown[]>({ method: 'get', url: apiPaths.chargeBills })
+            : Promise.resolve([]),
+          canReadPharmacy
+            ? apiRequest<unknown[]>({ method: 'get', url: apiPaths.pharmacyQueue })
+            : Promise.resolve([]),
+          canReadMedicalTech
+            ? apiRequest<unknown[]>({ method: 'get', url: apiPaths.medicalTechMine })
+            : Promise.resolve([]),
+          canReadTreatment
+            ? apiRequest<unknown[]>({ method: 'get', url: apiPaths.treatmentMine })
+            : Promise.resolve([]),
         ])
-        if (patient.status === 'fulfilled') {
+        if (patient.status === 'fulfilled' && patient.value) {
           this.patient = { ...emptyPatient, ...patient.value }
         }
-        if (overview.status === 'fulfilled') {
+        if (overview.status === 'fulfilled' && overview.value) {
           this.applyOverview(overview.value)
         }
         if (queue.status === 'fulfilled') {
