@@ -6,6 +6,8 @@ const roleLabels: Record<Role, string> = {
   PATIENT: '患者',
   DOCTOR: '门诊医生',
   MEDICAL_TECH: '检查检验医生',
+  EXAM_DOCTOR: '检查医生',
+  LAB_DOCTOR: '检验医生',
   TREATMENT: '处置执行人员',
   PHARMACY: '药房人员',
   CASHIER: '挂号收费员',
@@ -16,10 +18,16 @@ const roleLanding: Record<Role, string> = {
   PATIENT: '/patient',
   DOCTOR: '/doctor',
   MEDICAL_TECH: '/medical-tech',
+  EXAM_DOCTOR: '/medical-tech',
+  LAB_DOCTOR: '/medical-tech',
   TREATMENT: '/treatment',
   PHARMACY: '/pharmacy',
   CASHIER: '/cashier',
   ADMIN: '/workspace',
+}
+
+const compatibleRoles: Partial<Record<Role, Role[]>> = {
+  MEDICAL_TECH: ['MEDICAL_TECH', 'EXAM_DOCTOR', 'LAB_DOCTOR'],
 }
 
 function normalizeSession(payload: Partial<AuthSession> & Record<string, unknown>): AuthSession & { activeRole?: Role } {
@@ -62,6 +70,8 @@ const permissionFallbackByRole: Record<Role, string[]> = {
   PATIENT: ['menu.patient', 'patient:portal', 'notifications:view'],
   DOCTOR: ['menu.doctor', 'workspace:view', 'outpatient:visit', 'notifications:view'],
   MEDICAL_TECH: ['menu.medical-tech', 'medical-tech:task', 'notifications:view'],
+  EXAM_DOCTOR: ['menu.medical-tech', 'medical-tech:task', 'notifications:view'],
+  LAB_DOCTOR: ['menu.medical-tech', 'medical-tech:task', 'notifications:view'],
   TREATMENT: ['menu.treatment', 'treatment:task', 'notifications:view'],
   PHARMACY: ['menu.pharmacy', 'pharmacy:dispense', 'notifications:view'],
   CASHIER: ['menu.cashier', 'billing:cashier', 'notifications:view'],
@@ -91,6 +101,10 @@ function expandPermissions(permissions: string[], roles: Role[]) {
   return Array.from(expanded)
 }
 
+function acceptedRoles(role: Role) {
+  return compatibleRoles[role] || [role]
+}
+
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     bootstrapped: false,
@@ -114,7 +128,11 @@ export const useAuthStore = defineStore('auth', {
   actions: {
     hasRole(role?: Role | 'ALL') {
       if (!role || role === 'ALL') return true
-      return this.roles.includes(role)
+      return acceptedRoles(role).some((acceptedRole) => this.roles.includes(acceptedRole))
+    },
+    isActiveRoleAllowed(role?: Role | 'ALL') {
+      if (!role || role === 'ALL') return true
+      return Boolean(this.activeRole && acceptedRoles(role).includes(this.activeRole))
     },
     hasPermission(permission?: string) {
       if (!permission) return true

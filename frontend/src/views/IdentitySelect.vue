@@ -13,6 +13,8 @@ const icons: Record<Role, unknown> = {
   PATIENT: FirstAidKit,
   DOCTOR: Service,
   MEDICAL_TECH: DataAnalysis,
+  EXAM_DOCTOR: DataAnalysis,
+  LAB_DOCTOR: DataAnalysis,
   TREATMENT: Operation,
   PHARMACY: FirstAidKit,
   CASHIER: CreditCard,

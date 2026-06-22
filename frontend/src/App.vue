@@ -24,6 +24,7 @@ import { useAiStore } from './stores/ai'
 import { useClinicStore } from './stores/clinic'
 import { useNotificationStore } from './stores/notifications'
 import { useOpsStore } from './stores/ops'
+import type { Role } from './types'
 
 const route = useRoute()
 const router = useRouter()
@@ -103,7 +104,7 @@ const commandResults = computed(() => {
 })
 
 function canOpen(item: { role: string; permission?: string }) {
-  const roleAllowed = item.role === 'ALL' || auth.activeRole === item.role
+  const roleAllowed = auth.isActiveRoleAllowed(item.role as Role | 'ALL')
   return roleAllowed && auth.hasPermission(item.permission)
 }
 

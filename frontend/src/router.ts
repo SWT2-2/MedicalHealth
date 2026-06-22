@@ -136,7 +136,7 @@ router.beforeEach(async (to) => {
   if (to.meta.role && to.meta.role !== 'ALL' && !auth.hasRole(to.meta.role)) {
     return '/403'
   }
-  if (to.meta.role && to.meta.role !== 'ALL' && auth.activeRole && auth.activeRole !== to.meta.role) {
+  if (to.meta.role && to.meta.role !== 'ALL' && !auth.isActiveRoleAllowed(to.meta.role)) {
     return '/403'
   }
   if (to.meta.permission && !auth.hasPermission(to.meta.permission)) {
