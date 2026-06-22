@@ -125,6 +125,7 @@ class AuthApplicationServiceTest {
         request.setPassword("password");
         request.setLoginType("STAFF");
         request.setActiveRole("ADMIN");
+        request.setTenant("default");
 
         when(userAccountRepository.findByUsername("doctor_demo")).thenReturn(Optional.of(account));
         when(passwordEncoder.matches("password", "hash")).thenReturn(true);
@@ -140,6 +141,25 @@ class AuthApplicationServiceTest {
         assertThat(account.getDefaultRole()).isEqualTo("DOCTOR");
         verify(jwtTokenProvider).generateAccessToken(eq(1L), eq("ADMIN"), any(), any(), any(), any(), any(), any(),
                 anyLong(), anyLong());
+    }
+
+    @Test
+    void loginRejectsTenantMismatch() {
+        UserAccount account = activeAccount();
+        LoginRequest request = new LoginRequest();
+        request.setUsername("doctor_demo");
+        request.setPassword("password");
+        request.setLoginType("STAFF");
+        request.setTenant("other");
+
+        when(userAccountRepository.findByUsername("doctor_demo")).thenReturn(Optional.of(account));
+        when(passwordEncoder.matches("password", "hash")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.login(request))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+        verify(refreshTokenRepository, never()).save(any(RefreshToken.class));
     }
 
     @Test

@@ -17,7 +17,7 @@ const loginForm = reactive<LoginCredentials>({
   password: '',
   captcha: '',
   remember: true,
-  tenantId: 'MAIN',
+  tenantId: 'default',
 })
 const registerVisible = ref(false)
 const registerSubmitting = ref(false)
@@ -33,7 +33,7 @@ const registerForm = reactive({
 })
 
 const tenants = [
-  { id: 'MAIN', name: '云诊疗总院' },
+  { id: 'default', name: '云诊疗总院' },
   { id: 'EAST', name: '东院区' },
   { id: 'WEST', name: '西院区' },
 ]

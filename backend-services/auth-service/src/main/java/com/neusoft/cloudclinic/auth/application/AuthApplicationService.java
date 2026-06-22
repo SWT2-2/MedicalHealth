@@ -105,6 +105,7 @@ public class AuthApplicationService {
             throw new BusinessException(ErrorCode.AUTH_REQUIRED);
         }
         ensureActive(account);
+        validateLoginTenant(account, request);
         String activeRole = resolveLoginRole(account, request);
         ensureRoleEnabled(activeRole);
         RefreshToken refreshToken = createRefreshToken(account);
@@ -460,11 +461,25 @@ public class AuthApplicationService {
         throw new BusinessException(ErrorCode.VALIDATION_FAILED, "loginType must be STAFF or PATIENT");
     }
 
+    private void validateLoginTenant(UserAccount account, LoginRequest request) {
+        String requestedTenant = normalizeTenant(request.getTenant());
+        if (requestedTenant != null && !Objects.equals(account.getTenant(), requestedTenant)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+    }
+
     private String normalize(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }
         return value.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private String normalizeTenant(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
     }
 
     private void ensureRoleEnabled(String roleCode) {

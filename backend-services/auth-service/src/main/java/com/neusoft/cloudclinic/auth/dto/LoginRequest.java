@@ -14,6 +14,8 @@ public class LoginRequest {
 
     private String activeRole;
 
+    private String tenant;
+
     public String getUsername() {
         return username;
     }
@@ -44,5 +46,13 @@ public class LoginRequest {
 
     public void setActiveRole(String activeRole) {
         this.activeRole = activeRole;
+    }
+
+    public String getTenant() {
+        return tenant;
+    }
+
+    public void setTenant(String tenant) {
+        this.tenant = tenant;
     }
 }
