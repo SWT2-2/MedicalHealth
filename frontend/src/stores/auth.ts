@@ -54,6 +54,39 @@ function normalizeSession(payload: Partial<AuthSession> & Record<string, unknown
   }
 }
 
+const permissionFallbackByRole: Record<Role, string[]> = {
+  PATIENT: ['menu.patient', 'patient:portal', 'notifications:view'],
+  DOCTOR: ['menu.doctor', 'workspace:view', 'outpatient:visit', 'notifications:view'],
+  MEDICAL_TECH: ['menu.medical-tech', 'medical-tech:task', 'notifications:view'],
+  TREATMENT: ['menu.treatment', 'treatment:task', 'notifications:view'],
+  PHARMACY: ['menu.pharmacy', 'pharmacy:dispense', 'notifications:view'],
+  CASHIER: ['menu.cashier', 'billing:cashier', 'notifications:view'],
+  ADMIN: ['menu.admin', 'workspace:view', 'admin:ops', 'notifications:view'],
+}
+
+const permissionAliases: Record<string, string[]> = {
+  'menu.patient': ['patient:portal'],
+  'menu.doctor': ['workspace:view', 'outpatient:visit', 'notifications:view'],
+  'menu.medical-tech': ['medical-tech:task'],
+  'menu.treatment': ['treatment:task'],
+  'menu.pharmacy': ['pharmacy:dispense'],
+  'menu.cashier': ['billing:cashier'],
+  'menu.admin': ['workspace:view', 'admin:ops', 'notifications:view'],
+}
+
+function expandPermissions(permissions: string[], roles: Role[]) {
+  const expanded = new Set(permissions)
+  permissions.forEach((permission) => {
+    permissionAliases[permission]?.forEach((alias) => expanded.add(alias))
+  })
+  roles.forEach((role) => {
+    if (expanded.has(`menu.${role.toLowerCase().replace('_', '-')}`)) {
+      permissionFallbackByRole[role].forEach((permission) => expanded.add(permission))
+    }
+  })
+  return Array.from(expanded)
+}
+
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     bootstrapped: false,
@@ -99,16 +132,30 @@ export const useAuthStore = defineStore('auth', {
       tokenStorage.writeTokens(session, remember)
       localStorage.setItem('cloudclinic.traceId', this.traceId)
     },
+    async hydratePermissions() {
+      if (!this.session) return
+      try {
+        const result = await apiRequest<{ activeRole?: Role; permissions?: string[] }>({ method: 'get', url: apiPaths.permissions })
+        this.session.permissions = expandPermissions((result.permissions || []).map(String), this.session.roles)
+        if (result.activeRole && this.session.roles.includes(result.activeRole)) this.activeRole = result.activeRole
+      } catch {
+        this.session.permissions = expandPermissions(this.session.permissions, this.session.roles)
+        if (!this.session.permissions.length && this.activeRole) {
+          this.session.permissions = [...permissionFallbackByRole[this.activeRole]]
+        }
+      }
+    },
     async login(credentials: LoginCredentials) {
       this.loginSubmitting = true
       this.error = ''
       try {
         const path = credentials.loginType === 'PATIENT' ? apiPaths.patientLogin : apiPaths.staffLogin
         const payload = credentials.loginType === 'PATIENT'
-          ? { phone: credentials.account, password: credentials.password, captcha: credentials.captcha, tenant: credentials.tenantId }
+          ? { username: credentials.account, password: credentials.password, captcha: credentials.captcha, tenant: credentials.tenantId }
           : { username: credentials.account, password: credentials.password, captcha: credentials.captcha, tenant: credentials.tenantId }
         const result = await apiRequest<Record<string, unknown>>({ method: 'post', url: path, data: payload })
         this.applySession(normalizeSession(result), credentials.remember)
+        await this.hydratePermissions()
       } catch (error) {
         this.error = error instanceof Error ? error.message : '登录失败'
         throw error
@@ -130,6 +177,7 @@ export const useAuthStore = defineStore('auth', {
         const session = normalizeSession({ ...result, accessToken: token, refreshToken: tokenStorage.readRefreshToken() || undefined })
         this.session = session
         this.activeRole = session.activeRole || (session.roles.length === 1 ? session.roles[0] : null)
+        await this.hydratePermissions()
       } catch {
         this.clearSession()
       } finally {
@@ -141,7 +189,7 @@ export const useAuthStore = defineStore('auth', {
       if (!this.roles.includes(role)) {
         throw new Error('当前账号无此工作身份')
       }
-      const result = await apiRequest<Partial<AuthSession>>({ method: 'post', url: apiPaths.switchRole, data: { activeRole: role } })
+      const result = await apiRequest<Partial<AuthSession>>({ method: 'post', url: apiPaths.switchRole, data: { targetRole: role } })
       if (result.accessToken && this.session) {
         this.session.accessToken = result.accessToken
         tokenStorage.writeTokens({ accessToken: result.accessToken, refreshToken: this.session.refreshToken }, Boolean(localStorage.getItem('cloudclinic.refreshToken')))
@@ -150,6 +198,7 @@ export const useAuthStore = defineStore('auth', {
       if (result.department && this.session) this.session.department = result.department
       if (result.tenant && this.session) this.session.tenant = result.tenant
       this.activeRole = role
+      await this.hydratePermissions()
     },
     async logout() {
       try {

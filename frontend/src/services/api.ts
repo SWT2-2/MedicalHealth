@@ -142,6 +142,7 @@ export const apiPaths = {
   staffLogin: '/api/auth/login',
   patientLogin: '/api/patient/login',
   me: '/api/auth/me',
+  permissions: '/api/auth/permissions',
   refresh: '/api/auth/refresh',
   logout: '/api/auth/logout',
   switchRole: '/api/auth/switch-role',
