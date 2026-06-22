@@ -1,23 +1,33 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Check, DocumentAdd, MagicStick, Phone, WarnTriangleFilled } from '@element-plus/icons-vue'
 import PanelHeader from '../components/PanelHeader.vue'
 import { useClinicStore } from '../stores/clinic'
 
 const clinic = useClinicStore()
 
-const visitBadges = [
-  { label: '过敏史', value: '头孢类', tone: 'danger' },
-  { label: '预问诊', value: '已绑定', tone: 'success' },
-  { label: '费用', value: '已支付', tone: 'success' },
-  { label: 'AI风险', value: '中', tone: 'warning' },
-]
+const visitBadges = computed(() => [
+  { label: '过敏史', value: clinic.patient.allergy || '未登记', tone: clinic.patient.allergy ? 'danger' : 'success' },
+  { label: '预问诊', value: clinic.triage.recordId ? '已绑定' : '未绑定', tone: clinic.triage.recordId ? 'success' : 'warning' },
+  { label: '费用', value: clinic.registration.payment || '-', tone: clinic.registration.payment === 'PAID' ? 'success' : 'warning' },
+  { label: 'AI风险', value: clinic.prescription.risk || '-', tone: clinic.prescription.risk === 'HIGH' ? 'danger' : 'warning' },
+])
+const patientInitial = computed(() => (clinic.patient.name || '患').slice(0, 1))
 </script>
 
 <template>
   <div class="page-grid">
     <section class="work-card span-4">
-      <PanelHeader eyebrow="Queue" title="候诊队列">
-        <el-button :icon="Phone" type="primary" @click="clinic.callNext">叫下一位</el-button>
+      <PanelHeader eyebrow="候诊队列" title="候诊队列">
+        <el-button
+          :icon="Phone"
+          type="primary"
+          :loading="clinic.actionLoading.callNext"
+          :disabled="clinic.actionLoading.callNext"
+          @click="clinic.callNext"
+        >
+          叫下一位
+        </el-button>
       </PanelHeader>
       <div class="queue-list">
         <button v-for="ticket in clinic.queue" :key="ticket.id" :class="{ active: clinic.activeTicket?.id === ticket.id }">
@@ -26,17 +36,28 @@ const visitBadges = [
           <el-tag size="small" effect="plain">{{ ticket.status }}</el-tag>
         </button>
       </div>
+      <div v-if="!clinic.queue.length" class="empty-panel compact">
+        <strong>候诊队列为空</strong>
+        <span>当前医生暂无待呼叫患者。</span>
+      </div>
     </section>
 
     <section class="work-card span-8 doctor-hero-card">
-      <PanelHeader eyebrow="Visit Case" title="坐诊工作台">
-        <el-button :icon="Check" @click="clinic.acceptVisit">接诊</el-button>
+      <PanelHeader eyebrow="就诊记录" title="坐诊工作台">
+        <el-button
+          :icon="Check"
+          :loading="clinic.actionLoading.acceptVisit"
+          :disabled="clinic.actionLoading.acceptVisit || !clinic.visitCaseId"
+          @click="clinic.acceptVisit"
+        >
+          保存接诊
+        </el-button>
       </PanelHeader>
-      <div class="patient-strip">
-        <div class="patient-avatar">{{ clinic.patient.name.slice(0, 1) }}</div>
+      <div v-if="clinic.hasCase" class="patient-strip">
+        <div class="patient-avatar">{{ patientInitial }}</div>
         <div class="patient-strip-main">
-          <strong>{{ clinic.patient.name }} · {{ clinic.patient.gender }} · {{ clinic.patient.age }}岁</strong>
-          <span>{{ clinic.visitCaseId }} / {{ clinic.registration.department }} / {{ clinic.registration.time }}</span>
+          <strong>{{ clinic.patient.name || '未命名患者' }} · {{ clinic.patient.gender || '-' }} · {{ clinic.patient.age || '-' }}岁</strong>
+          <span>{{ clinic.visitCaseId || '-' }} / {{ clinic.registration.department || '-' }} / {{ clinic.registration.time || '-' }}</span>
         </div>
         <div class="visit-badges">
           <span v-for="badge in visitBadges" :key="badge.label" :class="['visit-badge', badge.tone]">
@@ -44,31 +65,43 @@ const visitBadges = [
           </span>
         </div>
       </div>
+      <div v-else class="empty-panel">
+        <strong>暂无接诊对象</strong>
+        <span>呼叫或选择候诊患者后，将在此处展示就诊记录。</span>
+      </div>
       <div class="clinic-two-col">
         <div>
           <el-descriptions :column="2" border>
             <el-descriptions-item label="患者">{{ clinic.patient.name }}</el-descriptions-item>
             <el-descriptions-item label="过敏史">{{ clinic.patient.allergy }}</el-descriptions-item>
-            <el-descriptions-item label="VisitCase">{{ clinic.visitCaseId }}</el-descriptions-item>
+            <el-descriptions-item label="就诊记录">{{ clinic.visitCaseId }}</el-descriptions-item>
             <el-descriptions-item label="分诊">{{ clinic.triage.department }}</el-descriptions-item>
           </el-descriptions>
           <el-input v-model="clinic.initialConsultation" class="mt" :rows="4" type="textarea" />
         </div>
         <div class="ai-advice-box">
           <span>AI 预问诊摘要</span>
-          <p>{{ clinic.chiefComplaint }}</p>
-          <small>{{ clinic.triage.ragHits.join(' / ') }}</small>
+          <p>{{ clinic.chiefComplaint || '暂无预问诊摘要' }}</p>
+          <small>{{ clinic.triage.ragHits.join(' / ') || '-' }}</small>
         </div>
       </div>
     </section>
 
     <section class="work-card span-6">
-      <PanelHeader eyebrow="AI Diagnosis" title="辅助诊断与医嘱建议">
-        <el-button :icon="MagicStick" type="primary">生成建议</el-button>
+      <PanelHeader eyebrow="辅助诊断" title="辅助诊断与医嘱建议">
+        <el-button
+          :icon="MagicStick"
+          type="primary"
+          :loading="clinic.actionLoading.aiSuggestion"
+          :disabled="clinic.actionLoading.aiSuggestion || !clinic.visitCaseId"
+          @click="clinic.generateAiSuggestion"
+        >
+          生成建议
+        </el-button>
       </PanelHeader>
       <div class="diagnosis-card">
-        <strong>{{ clinic.diagnosis }}</strong>
-        <p>{{ clinic.aiSuggestion.note }}</p>
+        <strong>{{ clinic.diagnosis || '暂无诊断' }}</strong>
+        <p>{{ clinic.aiSuggestion.note || '生成后展示诊断依据、医嘱与处置建议。' }}</p>
         <div class="tag-row">
           <el-tag v-for="item in clinic.aiSuggestion.differential" :key="item" type="info">{{ item }}</el-tag>
         </div>
@@ -83,12 +116,32 @@ const visitBadges = [
         </el-table-column>
         <el-table-column prop="status" label="状态" width="170" />
       </el-table>
-      <el-button class="mt" :icon="DocumentAdd" @click="clinic.confirmOrders">确认医嘱并生成费用</el-button>
+      <div v-if="!clinic.orders.length" class="empty-panel compact mt">
+        <strong>暂无医嘱</strong>
+        <span>录入或生成建议后再确认医嘱。</span>
+      </div>
+      <el-button
+        class="mt"
+        :icon="DocumentAdd"
+        :loading="clinic.actionLoading.confirmOrders"
+        :disabled="clinic.actionLoading.confirmOrders || !clinic.visitCaseId || !clinic.orders.length"
+        @click="clinic.confirmOrders"
+      >
+        确认医嘱并生成费用
+      </el-button>
     </section>
 
     <section class="work-card span-6">
-      <PanelHeader eyebrow="Prescription" title="处方模板与AI审核">
-        <el-button :icon="WarnTriangleFilled" type="warning" @click="clinic.reviewPrescription">AI辅助审核</el-button>
+      <PanelHeader eyebrow="处方审核" title="处方模板与AI审核">
+        <el-button
+          :icon="WarnTriangleFilled"
+          type="warning"
+          :loading="clinic.actionLoading.reviewPrescription"
+          :disabled="clinic.actionLoading.reviewPrescription || !clinic.prescription.id"
+          @click="clinic.reviewPrescription"
+        >
+          AI辅助审核
+        </el-button>
       </PanelHeader>
       <div class="rx-template rx-template-polished">
         <div>
@@ -110,18 +163,29 @@ const visitBadges = [
           <span>{{ item.dose }} · {{ item.frequency }}</span>
         </article>
       </div>
+      <div v-if="!clinic.prescription.items.length" class="empty-panel compact">
+        <strong>暂无处方药品</strong>
+        <span>处方保存后可发起审核。</span>
+      </div>
       <el-alert title="确认处方前必须绑定当前处方版本的 AI 审核记录，医生保留最终确认权。" type="warning" :closable="false" />
     </section>
 
     <section class="work-card span-12">
       <PanelHeader eyebrow="Case Archive" title="病案、病历与归档">
-        <el-button type="success" @click="clinic.archiveCase">确认归档</el-button>
+        <el-button
+          type="success"
+          :loading="clinic.actionLoading.archive"
+          :disabled="clinic.actionLoading.archive || !clinic.visitCaseId"
+          @click="clinic.archiveCase"
+        >
+          确认归档
+        </el-button>
       </PanelHeader>
       <div class="archive-grid">
-        <article><span>AI病历草稿</span><strong>{{ clinic.archive.recordId }}</strong><p>主诉、现病史、检查检验摘要、处置与用药建议已回填。</p></article>
-        <article><span>完整性检查</span><strong>{{ clinic.archive.readiness }}</strong><p>{{ clinic.archive.warnings.join('；') }}</p></article>
-        <article><span>归档状态</span><strong>{{ clinic.archive.status }}</strong><p>挂号、初诊、医技、处置、处方、收费、发药均关联到本次 VisitCase。</p></article>
-        <article><span>通知状态</span><strong>WS_DELIVERED</strong><p>检查结果、处方风险与病案可归档通知均可补拉。</p></article>
+        <article><span>病历草稿</span><strong>{{ clinic.archive.recordId || '-' }}</strong><p>{{ clinic.initialConsultation || '暂无初诊记录。' }}</p></article>
+        <article><span>完整性检查</span><strong>{{ clinic.archive.readiness || '-' }}</strong><p>{{ clinic.archive.warnings.join('；') || '暂无检查结果。' }}</p></article>
+        <article><span>归档状态</span><strong>{{ clinic.archive.status || '-' }}</strong><p>{{ clinic.visitCaseId ? '归档将关联本次就诊记录。' : '暂无可归档记录。' }}</p></article>
+        <article><span>通知状态</span><strong>{{ clinic.error ? 'ERROR' : 'READY' }}</strong><p>{{ clinic.error || '关键节点完成后会产生通知。' }}</p></article>
       </div>
     </section>
   </div>

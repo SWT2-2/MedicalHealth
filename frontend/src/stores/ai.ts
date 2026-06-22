@@ -1,37 +1,176 @@
 import { defineStore } from 'pinia'
+import { ElMessage } from 'element-plus'
+import { apiPaths, apiRequest } from '../services/api'
+import type { AiRecordItem, AiStreamFragment, PromptTemplateItem } from '../types'
+
+function toArray<T>(value: unknown): T[] {
+  if (Array.isArray(value)) return value as T[]
+  if (value && typeof value === 'object') {
+    const source = value as Record<string, unknown>
+    for (const key of ['records', 'content', 'items', 'list']) {
+      if (Array.isArray(source[key])) return source[key] as T[]
+    }
+  }
+  return []
+}
+
+function normalizeRecord(raw: Record<string, unknown>): AiRecordItem {
+  return {
+    id: String(raw.aiRecordNo || raw.recordNo || raw.aiRecordId || raw.id || ''),
+    scene: String(raw.scene || ''),
+    businessObjectType: String(raw.businessObjectType || ''),
+    businessObjectId: String(raw.businessObjectId || ''),
+    promptVersion: String(raw.promptVersion || raw.templateVersion || ''),
+    mode: String(raw.mode || ''),
+    status: String(raw.status || ''),
+    ragHit: Boolean(raw.ragHit),
+    completedAt: String(raw.completedAt || raw.updatedAt || ''),
+    streamSessionNo: raw.streamSessionNo ? String(raw.streamSessionNo) : undefined,
+  }
+}
+
+function normalizeTemplate(raw: Record<string, unknown>): PromptTemplateItem {
+  return {
+    id: String(raw.id || raw.templateId || ''),
+    scenario: String(raw.scenario || ''),
+    templateVersion: String(raw.templateVersion || ''),
+    title: String(raw.title || ''),
+    active: Boolean(raw.active),
+    status: String(raw.status || ''),
+    activeVersion: String(raw.activeVersion || ''),
+    latestVersion: String(raw.latestVersion || ''),
+    owner: String(raw.owner || ''),
+    updatedAt: String(raw.updatedAt || ''),
+    versionNote: String(raw.versionNote || ''),
+  }
+}
+
+function normalizeFragment(raw: Record<string, unknown>): AiStreamFragment {
+  return {
+    sequenceNo: Number(raw.sequenceNo || 0),
+    eventType: String(raw.eventType || 'message'),
+    content: String(raw.content || ''),
+    finalChunk: Boolean(raw.finalChunk),
+    checksum: raw.checksum ? String(raw.checksum) : undefined,
+  }
+}
 
 export const useAiStore = defineStore('ai', {
   state: () => ({
-    streamSessionNo: 'AIS-20260622-0008',
-    streamAccessToken: 'stream-demo-token',
-    status: 'COMPLETED',
-    degraded: false,
-    ragHit: true,
-    promptVersion: 'triage.v4.2 / record.v3.1 / rx-review.v5.0',
-    fragments: [
-      '已读取预问诊主诉、过敏史与本次初诊记录。',
-      'RAG 命中：上呼吸道感染鉴别、头孢过敏替代用药、门诊雾化处置说明。',
-      '生成建议：优先排除急性细菌感染，检查血常规与 CRP，处方需避开头孢类药物。',
-    ],
-    records: [
-      { id: 'AI-TRIAGE-8842', scene: 'TRIAGE', status: 'SUCCESS', latency: '1.8s', rag: 3 },
-      { id: 'AI-DX-1208', scene: 'DIAGNOSIS_ORDER', status: 'SUCCESS', latency: '2.4s', rag: 4 },
-      { id: 'AI-RX-3391', scene: 'PRESCRIPTION_REVIEW', status: 'HIGH_RISK', latency: '1.1s', rag: 2 },
-      { id: 'AI-MR-7750', scene: 'MEDICAL_RECORD_DRAFT', status: 'SUCCESS', latency: '3.7s', rag: 5 },
-    ],
+    initialized: false,
+    loading: false,
+    error: '',
+    actionLoading: {} as Record<string, boolean>,
+    records: [] as AiRecordItem[],
+    promptTemplates: [] as PromptTemplateItem[],
+    streamSessionNo: '',
+    streamState: '',
+    streamAccessToken: '',
+    nextSequence: 0,
+    terminalState: '',
+    finalResult: '',
+    failureReason: '',
+    fragmentItems: [] as AiStreamFragment[],
   }),
-  actions: {
-    restartStream() {
-      this.status = 'STREAMING'
-      this.fragments = ['正在建立 SSE 读取令牌...', '已连接 /api/ai/stream-sessions/{sessionNo}/events']
-      window.setTimeout(() => {
-        this.fragments.push('流式片段已补齐，最终结果写回业务草稿。')
-        this.status = 'COMPLETED'
-      }, 900)
+  getters: {
+    status: (state) => {
+      if (state.error) return '状态异常'
+      if (state.streamState) return state.streamState
+      return '未建立流式会话'
     },
-    toggleDegraded() {
-      this.degraded = !this.degraded
-      this.status = this.degraded ? 'DEGRADED_COMPLETED' : 'COMPLETED'
+    degraded: (state) => Boolean(state.error || ['FAILED', 'CANCELLED'].includes(state.streamState || state.terminalState)),
+    promptVersion: (state) => state.records[0]?.promptVersion || state.promptTemplates.find((item) => item.active)?.activeVersion || '-',
+    ragHit: (state) => Boolean(state.records[0]?.ragHit),
+    fragments: (state) => state.fragmentItems.map((item) => `${item.sequenceNo} ${item.eventType} ${item.content}`),
+    latestRecord: (state) => state.records[0] || null,
+  },
+  actions: {
+    setAction(key: string, value: boolean) {
+      this.actionLoading[key] = value
+    },
+    async initialize() {
+      if (this.initialized || this.loading) return
+      this.loading = true
+      this.error = ''
+      try {
+        const [records, templates] = await Promise.allSettled([
+          this.loadRecords(),
+          this.loadPromptTemplates(),
+        ])
+        if (records.status === 'rejected') this.error = records.reason instanceof Error ? records.reason.message : 'AI记录加载失败'
+        if (templates.status === 'rejected' && !this.error) this.error = templates.reason instanceof Error ? templates.reason.message : 'Prompt模板加载失败'
+        this.initialized = true
+      } finally {
+        this.loading = false
+      }
+    },
+    async loadRecords() {
+      const result = await apiRequest<unknown>({ method: 'get', url: apiPaths.aiRecords, params: { size: 20 } })
+      this.records = toArray<Record<string, unknown>>(result).map(normalizeRecord)
+      const sessionNo = this.records.find((item) => item.streamSessionNo)?.streamSessionNo
+      if (sessionNo && !this.streamSessionNo) {
+        this.streamSessionNo = sessionNo
+        await this.loadStream(sessionNo)
+      }
+    },
+    async loadPromptTemplates() {
+      const result = await apiRequest<unknown>({ method: 'get', url: apiPaths.promptTemplates })
+      this.promptTemplates = toArray<Record<string, unknown>>(result).map(normalizeTemplate)
+    },
+    async loadStream(sessionNo?: string) {
+      const targetSessionNo = sessionNo || this.streamSessionNo
+      if (!targetSessionNo) {
+        this.error = '暂无可同步的流式会话'
+        this.fragmentItems = []
+        return
+      }
+      this.error = ''
+      const [session, fragments] = await Promise.all([
+        apiRequest<Record<string, unknown>>({ method: 'get', url: apiPaths.streamSession.replace('{sessionNo}', targetSessionNo) }),
+        apiRequest<Record<string, unknown>>({ method: 'get', url: apiPaths.streamFragments.replace('{sessionNo}', targetSessionNo), params: { includePayload: true } }),
+      ])
+      this.streamSessionNo = String(session.streamSessionNo || targetSessionNo)
+      this.streamState = String(session.status || '')
+      this.streamAccessToken = String(session.streamAccessToken || '')
+      this.nextSequence = Number(fragments.nextSequence || session.nextSequence || 0)
+      this.terminalState = String(fragments.terminalStatus || '')
+      this.finalResult = String(session.finalResult || '')
+      this.failureReason = String(session.failureReason || '')
+      this.fragmentItems = toArray<Record<string, unknown>>((fragments as { fragments?: unknown }).fragments).map(normalizeFragment)
+    },
+    async syncStream() {
+      if (!this.streamSessionNo) {
+        ElMessage.warning('暂无可同步的流式会话')
+        return
+      }
+      this.setAction('stream', true)
+      try {
+        await this.loadStream(this.streamSessionNo)
+        ElMessage.success('流式状态已刷新')
+      } catch (error) {
+        this.error = error instanceof Error ? error.message : '流式状态刷新失败'
+        ElMessage.error(this.error)
+      } finally {
+        this.setAction('stream', false)
+      }
+    },
+    async renewReadToken() {
+      if (!this.streamSessionNo) {
+        ElMessage.warning('暂无可续期的流式会话')
+        return
+      }
+      this.setAction('readToken', true)
+      try {
+        const session = await apiRequest<Record<string, unknown>>({ method: 'post', url: apiPaths.streamReadToken.replace('{sessionNo}', this.streamSessionNo), data: {} })
+        this.streamAccessToken = String(session.streamAccessToken || '')
+        this.streamState = String(session.status || this.streamState)
+        ElMessage.success('读取令牌已续期')
+      } catch (error) {
+        this.error = error instanceof Error ? error.message : '读取令牌续期失败'
+        ElMessage.error(this.error)
+      } finally {
+        this.setAction('readToken', false)
+      }
     },
   },
 })

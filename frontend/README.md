@@ -1,29 +1,24 @@
 # 智慧云脑诊疗平台前端
 
-Vue 3 + TypeScript + Vite + Element Plus 单页应用，覆盖患者端、门诊医生、检查检验、处置、药房、收费员、管理端、通知与 AI 流式工作台。
+Vue 3 + TypeScript + Vite + Element Plus 单页应用，覆盖统一登录、患者门户、门诊医生、检查检验、处置、药房、收费员、管理端、通知与 AI 流式工作台。
 
 ## 启动
 
-默认使用演示读模型，不要求后端网关启动：
+前端依赖后端网关提供真实 RESTful API 和 WebSocket 通道。请先启动 `backend-services` 中的 `api-gateway`，默认地址为 `http://localhost:8080`。
 
 ```bash
 npm install
 npm run dev
 ```
 
-浏览器访问 Vite 输出的地址，通常是 `http://localhost:5173`。
+`vite.config.ts` 已配置 `/api -> http://localhost:8080` 和 `/ws -> ws://localhost:8080` 代理。生产环境可通过 `VITE_API_BASE_URL` 指定网关地址。
 
-## 真实网关联调
+## 认证会话
 
-后端 `api-gateway` 启动在 `8080` 后，关闭演示模式即可让 Axios 请求真实 `/api` 路径：
-
-```bash
-$env:VITE_DEMO_MODE="false"
-$env:VITE_API_BASE_URL=""
-npm run dev
-```
-
-`vite.config.ts` 已配置 `/api -> http://localhost:8080` 和 `/ws -> ws://localhost:8080` 代理。
+- 员工登录调用 `POST /api/auth/login`，患者登录调用 `POST /api/patient/login`。
+- 登录成功后保存后端返回的 `accessToken`、`refreshToken`、`user`、`roles`、`permissions`、`department`、`tenant`。
+- 应用启动时通过 `GET /api/auth/me` 恢复会话。
+- 访问令牌过期后调用 `POST /api/auth/refresh` 续期，续期失败会清理本地会话并返回统一登录页。
 
 ## 验证
 
@@ -36,11 +31,13 @@ npm run screenshots
 
 ## 页面范围
 
-- `/patient`：预问诊、智能分诊、挂号、费用、处方、取药、电子病历。
-- `/doctor`：候诊叫号、接诊、AI 辅助诊断、医嘱确认、处方模板、AI 审核、病案归档。
-- `/medical-tech`：检查检验任务、AI 初步报告、影像 AI 分析、最终结果回流。
-- `/treatment`：处置任务、执行记录、更正、人工复核。
-- `/pharmacy`：待发药、自动配药状态、发药、退药入口。
-- `/cashier`：收费单、模拟支付、发票、退款、日结。
-- `/admin`：基础资料、Prompt 模板、RAG 知识库、AI 排班、Ops。
-- `/notifications`：WebSocket 通知、REST 补拉、AI SSE 流式状态。
+- `/login`：统一身份登录。
+- `/identity`：多角色账号的工作身份选择。
+- `/patient`：患者预问诊、分诊、费用、处方、取药、电子病历。
+- `/doctor`：候诊叫号、接诊、AI 辅助诊断、医嘱确认、处方审核、病案归档。
+- `/medical-tech`：检查检验任务、影像分析、初步报告、最终结果回流。
+- `/treatment`：处置任务、执行记录、完成确认。
+- `/pharmacy`：待发药队列、处方明细、发药确认。
+- `/cashier`：收费单、支付确认、发票、退款、日结状态。
+- `/admin`：Prompt 模板、AI 记录、Outbox / Inbox 聚合状态。
+- `/notifications`：WebSocket 通知、REST 补拉、AI 流式片段状态。

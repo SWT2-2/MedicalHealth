@@ -7,6 +7,49 @@ export type Role =
   | 'CASHIER'
   | 'ADMIN'
 
+export interface TenantInfo {
+  id: string
+  name: string
+}
+
+export interface DepartmentInfo {
+  id: string
+  name: string
+}
+
+export interface AuthUser {
+  id: string
+  account: string
+  name: string
+  phone?: string
+  avatar?: string
+}
+
+export interface LoginCredentials {
+  loginType: 'STAFF' | 'PATIENT'
+  account: string
+  password: string
+  captcha: string
+  remember: boolean
+  tenantId: string
+}
+
+export interface AuthSession {
+  accessToken: string
+  refreshToken?: string
+  user: AuthUser
+  roles: Role[]
+  permissions: string[]
+  department?: DepartmentInfo | null
+  tenant?: TenantInfo | null
+}
+
+export interface ApiErrorState {
+  status?: number
+  code?: string
+  message: string
+}
+
 export interface FlowStep {
   key: string
   label: string
@@ -25,7 +68,7 @@ export interface PatientProfile {
 export interface TriageResult {
   recordId: string
   department: string
-  urgency: 'LOW' | 'MEDIUM' | 'HIGH'
+  urgency: '' | 'LOW' | 'MEDIUM' | 'HIGH'
   reason: string
   recommendedDoctor: string
   ragHits: string[]
@@ -57,6 +100,7 @@ export interface PrescriptionItem {
 
 export interface NotificationItem {
   id: string
+  cursor?: number
   type: string
   title: string
   content: string
@@ -64,4 +108,53 @@ export interface NotificationItem {
   time: string
   unread: boolean
   severity: 'info' | 'success' | 'warning' | 'danger'
+}
+
+export interface AiRecordItem {
+  id: string
+  scene: string
+  businessObjectType: string
+  businessObjectId: string
+  promptVersion: string
+  mode: string
+  status: string
+  ragHit: boolean
+  completedAt: string
+  streamSessionNo?: string
+}
+
+export interface PromptTemplateItem {
+  id: string
+  scenario: string
+  templateVersion: string
+  title: string
+  active: boolean
+  status: string
+  activeVersion: string
+  latestVersion: string
+  owner: string
+  updatedAt: string
+  versionNote: string
+}
+
+export interface AiStreamFragment {
+  sequenceNo: number
+  eventType: string
+  content: string
+  finalChunk: boolean
+  checksum?: string
+}
+
+export interface OpsServiceEventResult {
+  serviceName: string
+  stream: string
+  status: 'OK' | 'DEGRADED' | 'DISABLED'
+  message: string
+  data?: unknown
+}
+
+export interface OpsAggregate {
+  stream: string
+  degraded: boolean
+  services: OpsServiceEventResult[]
 }

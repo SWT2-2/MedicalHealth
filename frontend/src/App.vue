@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeftBold,
@@ -20,24 +20,38 @@ import {
   UserFilled,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from './stores/auth'
+import { useAiStore } from './stores/ai'
+import { useClinicStore } from './stores/clinic'
 import { useNotificationStore } from './stores/notifications'
+import { useOpsStore } from './stores/ops'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const clinic = useClinicStore()
+const ai = useAiStore()
 const notifications = useNotificationStore()
+const ops = useOpsStore()
 const shellMounted = ref(false)
 const sidebarCollapsed = ref(false)
 const userMenuOpen = ref(false)
 const commandQuery = ref('')
+const dataBootKey = ref('')
 
 onMounted(() => {
   requestAnimationFrame(() => {
     shellMounted.value = true
   })
+  window.addEventListener('auth:expired', handleAuthExpired)
 })
 
-const isLogin = computed(() => route.name === 'login')
+onUnmounted(() => {
+  window.removeEventListener('auth:expired', handleAuthExpired)
+  notifications.closeChannel()
+})
+
+const isChromeFree = computed(() => ['login', 'identity', 'unauthorized', 'forbidden', 'not-found', 'server-error'].includes(String(route.name)))
+const isPatientShell = computed(() => Boolean(route.meta.patientShell))
 const roleViewLabels: Record<string, string> = {
   ALL: '全院总览',
   PATIENT: '患者视图',
@@ -57,27 +71,27 @@ const navGroups = [
     key: 'flow',
     label: '业务闭环',
     items: [
-      { path: '/workspace', label: '全流程总览', role: 'ALL', icon: HomeFilled, hint: 'VisitCase' },
-      { path: '/patient', label: '患者移动端', role: 'PATIENT', icon: FirstAidKit, hint: '预问诊' },
-      { path: '/doctor', label: '门诊医生', role: 'DOCTOR', icon: Service, hint: '坐诊' },
+      { path: '/workspace', label: '全流程总览', role: 'ALL', icon: HomeFilled, hint: '就诊闭环', permission: 'workspace:view' },
+      { path: '/patient', label: '患者门户', role: 'PATIENT', icon: FirstAidKit, hint: '预问诊', permission: 'patient:portal' },
+      { path: '/doctor', label: '门诊医生', role: 'DOCTOR', icon: Service, hint: '坐诊', permission: 'outpatient:visit' },
     ],
   },
   {
     key: 'execution',
     label: '执行岗位',
     items: [
-      { path: '/medical-tech', label: '检查检验', role: 'MEDICAL_TECH', icon: DataAnalysis, hint: '医技' },
-      { path: '/treatment', label: '处置执行', role: 'TREATMENT', icon: Operation, hint: '治疗' },
-      { path: '/pharmacy', label: '药房发药', role: 'PHARMACY', icon: FirstAidKit, hint: '发药' },
-      { path: '/cashier', label: '收费日结', role: 'CASHIER', icon: CreditCard, hint: '费用' },
+      { path: '/medical-tech', label: '检查检验', role: 'MEDICAL_TECH', icon: DataAnalysis, hint: '医技', permission: 'medical-tech:task' },
+      { path: '/treatment', label: '处置执行', role: 'TREATMENT', icon: Operation, hint: '治疗', permission: 'treatment:task' },
+      { path: '/pharmacy', label: '药房发药', role: 'PHARMACY', icon: FirstAidKit, hint: '发药', permission: 'pharmacy:dispense' },
+      { path: '/cashier', label: '收费日结', role: 'CASHIER', icon: CreditCard, hint: '费用', permission: 'billing:cashier' },
     ],
   },
   {
     key: 'ops',
     label: '治理运营',
     items: [
-      { path: '/admin', label: '管理与AI运营', role: 'ADMIN', icon: OfficeBuilding, hint: 'RAG' },
-      { path: '/notifications', label: '通知与AI流式', role: 'ALL', icon: ChatLineSquare, hint: '实时' },
+      { path: '/admin', label: '管理与AI运营', role: 'ADMIN', icon: OfficeBuilding, hint: 'RAG', permission: 'admin:ops' },
+      { path: '/notifications', label: '通知与AI流式', role: 'ALL', icon: ChatLineSquare, hint: '实时', permission: 'notifications:view' },
     ],
   },
 ]
@@ -85,28 +99,74 @@ const allNavItems = computed(() => navGroups.flatMap((group) => group.items))
 const commandResults = computed(() => {
   const query = commandQuery.value.trim().toLowerCase()
   if (!query) return []
-  return allNavItems.value.filter((item) => `${item.label}${item.hint}`.toLowerCase().includes(query)).slice(0, 5)
+  return allNavItems.value.filter((item) => canOpen(item) && `${item.label}${item.hint}`.toLowerCase().includes(query)).slice(0, 5)
 })
 
-function canOpen(role: string) {
-  return role === 'ALL' || auth.activeRole === role || auth.activeRole === 'ADMIN'
+function canOpen(item: { role: string; permission?: string }) {
+  const roleAllowed = item.role === 'ALL' || auth.activeRole === item.role
+  return roleAllowed && auth.hasPermission(item.permission)
 }
 
-function openPath(path: string, role: string) {
-  if (!canOpen(role)) return
+function openPath(path: string, item: { role: string; permission?: string }) {
+  if (!canOpen(item)) return
   commandQuery.value = ''
   router.push(path)
 }
 
 function logout() {
   userMenuOpen.value = false
-  auth.logout()
-  router.push('/login')
+  notifications.closeChannel()
+  auth.logout().finally(() => router.push('/login'))
 }
+
+function handleAuthExpired() {
+  notifications.closeChannel()
+  auth.clearSession()
+  router.push({ path: '/login', query: { reason: 'expired' } })
+}
+
+function bootstrapAuthenticatedData() {
+  if (!auth.session?.accessToken || !auth.activeRole) return
+  const key = `${auth.session.accessToken}:${auth.activeRole}`
+  if (dataBootKey.value === key) return
+  dataBootKey.value = key
+  void clinic.initialize()
+  if (auth.hasPermission('notifications:view')) {
+    void notifications.loadNotifications()
+    notifications.connectChannel()
+  }
+  if (auth.hasPermission('outpatient:visit') || auth.hasPermission('admin:ops') || auth.hasPermission('workspace:view')) {
+    void ai.initialize()
+  }
+  if (auth.hasPermission('admin:ops') || auth.hasPermission('workspace:view')) {
+    void ops.initialize()
+  }
+}
+
+watch(
+  () => [auth.session?.accessToken, auth.activeRole, auth.permissions.join(',')],
+  bootstrapAuthenticatedData,
+  { immediate: true },
+)
 </script>
 
 <template>
-  <RouterView v-if="isLogin" />
+  <RouterView v-if="isChromeFree" />
+  <div v-else-if="isPatientShell" class="patient-shell-page">
+    <header class="patient-shell-header">
+      <div>
+        <strong>智慧云脑诊疗平台</strong>
+        <span>{{ auth.session?.tenant?.name || '患者门户' }}</span>
+      </div>
+      <div class="button-row">
+        <el-button v-if="auth.hasPermission('notifications:view')" text @click="router.push('/notifications')">通知</el-button>
+        <el-button text @click="logout">退出</el-button>
+      </div>
+    </header>
+    <main class="patient-shell-main">
+      <RouterView />
+    </main>
+  </div>
   <div v-else :class="['app-shell', { 'sidebar-collapsed': sidebarCollapsed, 'is-mounted': shellMounted }]">
     <aside class="sidebar">
       <div class="brand-block">
@@ -115,7 +175,7 @@ function logout() {
         </div>
         <div class="brand-copy">
           <strong>智慧云脑诊疗平台</strong>
-          <span>Outpatient AI Console</span>
+          <span>门诊智能工作台</span>
         </div>
       </div>
 
@@ -125,9 +185,10 @@ function logout() {
           <RouterLink
             v-for="item in group.items"
             :key="item.path"
-            :class="['nav-link', { disabled: !canOpen(item.role) }]"
+            v-show="canOpen(item)"
+            :class="['nav-link', { disabled: !canOpen(item) }]"
             :title="sidebarCollapsed ? item.label : undefined"
-            :to="canOpen(item.role) ? item.path : route.fullPath"
+            :to="canOpen(item) ? item.path : route.fullPath"
           >
             <el-icon><component :is="item.icon" /></el-icon>
             <span class="nav-text">{{ item.label }}</span>
@@ -143,8 +204,8 @@ function logout() {
       <div class="sidebar-status">
         <span class="pulse-dot" />
         <div>
-          <strong>Gateway 8080</strong>
-          <span>{{ auth.demoMode ? '演示数据联动' : '真实网关联调' }}</span>
+          <strong>网关 8080</strong>
+          <span>{{ auth.serviceModeLabel }}</span>
         </div>
       </div>
     </aside>
@@ -153,7 +214,7 @@ function logout() {
       <header class="topbar">
         <div class="topbar-title">
           <nav class="topbar-breadcrumb">
-            <button @click="router.push('/workspace')">CloudClinic</button>
+            <button @click="router.push('/workspace')">智慧门诊</button>
             <span>/</span>
             <strong>{{ route.meta.title || '智慧门诊工作台' }}</strong>
           </nav>
@@ -165,7 +226,7 @@ function logout() {
             <input v-model="commandQuery" placeholder="搜索页面、岗位或流程" />
             <kbd>⌘K</kbd>
             <div v-if="commandResults.length" class="command-menu">
-              <button v-for="item in commandResults" :key="item.path" @click="openPath(item.path, item.role)">
+              <button v-for="item in commandResults" :key="item.path" @click="openPath(item.path, item)">
                 <el-icon><component :is="item.icon" /></el-icon>
                 <span>{{ item.label }}</span>
                 <small>{{ item.hint }}</small>
@@ -196,8 +257,8 @@ function logout() {
                     <small>{{ auth.activeRoleLabel }}</small>
                   </div>
                 </div>
-                <button @click="router.push('/admin'); userMenuOpen = false">角色与权限</button>
-                <button @click="router.push('/notifications'); userMenuOpen = false">通知游标</button>
+                <button v-if="auth.hasMultipleRoles" @click="router.push('/identity'); userMenuOpen = false">切换工作身份</button>
+                <button v-if="auth.hasPermission('notifications:view')" @click="router.push('/notifications'); userMenuOpen = false">通知中心</button>
                 <button class="danger" @click="logout">
                   <el-icon><SwitchButton /></el-icon>
                   退出登录

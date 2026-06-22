@@ -1,28 +1,49 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Box, RefreshLeft } from '@element-plus/icons-vue'
 import PanelHeader from '../components/PanelHeader.vue'
 import { useClinicStore } from '../stores/clinic'
 
 const clinic = useClinicStore()
+
+const lineSteps = computed(() => [
+  { label: '审方', done: Boolean(clinic.prescription.status) },
+  { label: '打印标签', done: ['PREPARING', 'READY', 'DISPENSED'].includes(clinic.pharmacy.status) },
+  { label: '配药', done: ['READY', 'DISPENSED'].includes(clinic.pharmacy.status) },
+  { label: '药师核对', done: ['READY', 'DISPENSED'].includes(clinic.pharmacy.status) },
+  { label: '窗口发药', done: clinic.pharmacy.status === 'DISPENSED' },
+])
 </script>
 
 <template>
   <div class="page-grid">
     <section class="work-card span-5">
-      <PanelHeader eyebrow="Dispense Queue" title="待发药队列">
-        <el-button :icon="Box" type="success" @click="clinic.dispense">确认发药</el-button>
+      <PanelHeader eyebrow="发药队列" title="待发药队列">
+        <el-button
+          :icon="Box"
+          type="success"
+          :loading="clinic.actionLoading.dispense"
+          :disabled="clinic.actionLoading.dispense || !clinic.pharmacy.orderId"
+          @click="clinic.dispense"
+        >
+          确认发药
+        </el-button>
       </PanelHeader>
-      <div class="task-card active">
+      <div v-if="clinic.pharmacy.orderId" class="task-card active">
         <span>{{ clinic.pharmacy.orderId }}</span>
-        <strong>{{ clinic.patient.name }} / {{ clinic.prescription.id }}</strong>
-        <p>{{ clinic.pharmacy.status }} · {{ clinic.pharmacy.prepareLine }}</p>
+        <strong>{{ clinic.patient.name || '未命名患者' }} · {{ clinic.prescription.id || '-' }}</strong>
+        <p>{{ clinic.pharmacy.status || '-' }} · {{ clinic.pharmacy.prepareLine || '-' }}</p>
       </div>
-      <el-alert title="药房只消费 PrescriptionPaidEvent 建单，避免支付事件双源触发。" type="info" :closable="false" />
+      <div v-else class="empty-panel compact">
+        <strong>暂无待发药处方</strong>
+        <span>缴费完成后的发药单会进入药房队列。</span>
+      </div>
+      <el-alert title="发药确认会提交到药房服务，提交期间不可重复操作。" type="info" :closable="false" />
     </section>
 
     <section class="work-card span-7">
-      <PanelHeader eyebrow="Medicine Basket" title="处方明细与库存">
-        <el-button :icon="RefreshLeft">申请退药</el-button>
+      <PanelHeader eyebrow="处方库存" title="处方明细与库存">
+        <el-button :icon="RefreshLeft" disabled>申请退药</el-button>
       </PanelHeader>
       <el-table :data="clinic.prescription.items" size="small" class="clean-table">
         <el-table-column prop="name" label="药品" />
@@ -35,16 +56,16 @@ const clinic = useClinicStore()
           </template>
         </el-table-column>
       </el-table>
+      <div v-if="!clinic.prescription.items.length" class="empty-panel compact mt">
+        <strong>暂无处方明细</strong>
+        <span>处方支付后将展示药品、剂量与库存校验结果。</span>
+      </div>
     </section>
 
     <section class="work-card span-12">
-      <PanelHeader eyebrow="Automation Line" title="模拟自动配药状态" />
+      <PanelHeader eyebrow="配药状态" title="自动配药线状态" />
       <div class="dispense-line">
-        <span class="line-dot done">审方</span>
-        <span class="line-dot done">打印标签</span>
-        <span class="line-dot done">自动配药</span>
-        <span class="line-dot done">药师核对</span>
-        <span class="line-dot done">窗口发药</span>
+        <span v-for="step in lineSteps" :key="step.label" :class="['line-dot', { done: step.done }]">{{ step.label }}</span>
       </div>
     </section>
   </div>

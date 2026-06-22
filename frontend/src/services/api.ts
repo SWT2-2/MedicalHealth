@@ -1,4 +1,5 @@
-import axios, { type AxiosError, type AxiosRequestConfig } from 'axios'
+import axios, { AxiosError, type AxiosRequestConfig } from 'axios'
+import type { AuthSession } from '../types'
 
 export interface ApiEnvelope<T> {
   code: string
@@ -8,16 +9,62 @@ export interface ApiEnvelope<T> {
   timestamp?: string
 }
 
+export class ApiRequestError extends Error {
+  status?: number
+  code?: string
+
+  constructor(message: string, status?: number, code?: string) {
+    super(message)
+    this.name = 'ApiRequestError'
+    this.status = status
+    this.code = code
+  }
+}
+
 const baseURL = import.meta.env.VITE_API_BASE_URL || ''
-const demoMode = import.meta.env.VITE_DEMO_MODE !== 'false'
+const ACCESS_TOKEN_KEY = 'cloudclinic.accessToken'
+const REFRESH_TOKEN_KEY = 'cloudclinic.refreshToken'
 
 export const http = axios.create({
   baseURL,
   timeout: 12000,
 })
 
+function readAccessToken() {
+  return localStorage.getItem(ACCESS_TOKEN_KEY) || sessionStorage.getItem(ACCESS_TOKEN_KEY)
+}
+
+function readRefreshToken() {
+  return localStorage.getItem(REFRESH_TOKEN_KEY) || sessionStorage.getItem(REFRESH_TOKEN_KEY)
+}
+
+function writeTokens(session: Pick<AuthSession, 'accessToken' | 'refreshToken'>, remember = true) {
+  const durable = remember ? localStorage : sessionStorage
+  const transient = remember ? sessionStorage : localStorage
+  durable.setItem(ACCESS_TOKEN_KEY, session.accessToken)
+  if (session.refreshToken) {
+    durable.setItem(REFRESH_TOKEN_KEY, session.refreshToken)
+  }
+  transient.removeItem(ACCESS_TOKEN_KEY)
+  transient.removeItem(REFRESH_TOKEN_KEY)
+}
+
+export function clearTokens() {
+  localStorage.removeItem(ACCESS_TOKEN_KEY)
+  localStorage.removeItem(REFRESH_TOKEN_KEY)
+  sessionStorage.removeItem(ACCESS_TOKEN_KEY)
+  sessionStorage.removeItem(REFRESH_TOKEN_KEY)
+}
+
+export const tokenStorage = {
+  readAccessToken,
+  readRefreshToken,
+  writeTokens,
+  clearTokens,
+}
+
 http.interceptors.request.use((config) => {
-  const token = localStorage.getItem('cloudclinic.token')
+  const token = readAccessToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
@@ -28,51 +75,107 @@ http.interceptors.request.use((config) => {
   return config
 })
 
-export async function apiRequest<T>(config: AxiosRequestConfig, fallback: T): Promise<T> {
-  if (demoMode) {
-    await new Promise((resolve) => window.setTimeout(resolve, 80))
-    return fallback
+let refreshPromise: Promise<string | null> | null = null
+
+async function refreshAccessToken() {
+  const refreshToken = readRefreshToken()
+  if (!refreshToken) return null
+  if (!refreshPromise) {
+    refreshPromise = http.post<ApiEnvelope<AuthSession> | AuthSession>('/api/auth/refresh', { refreshToken }, { skipAuthRefresh: true } as AxiosRequestConfig)
+      .then((response) => {
+        const session = unwrap(response.data)
+        const remember = Boolean(localStorage.getItem(REFRESH_TOKEN_KEY))
+        writeTokens({ accessToken: session.accessToken, refreshToken: session.refreshToken || refreshToken }, remember)
+        return session.accessToken
+      })
+      .catch(() => null)
+      .finally(() => {
+        refreshPromise = null
+      })
   }
+  return refreshPromise
+}
+
+http.interceptors.response.use(undefined, async (error: AxiosError<ApiEnvelope<unknown>>) => {
+  const original = error.config as (AxiosRequestConfig & { _retried?: boolean; skipAuthRefresh?: boolean }) | undefined
+  if (error.response?.status === 401 && original && !original._retried && !original.skipAuthRefresh) {
+    original._retried = true
+    const nextToken = await refreshAccessToken()
+    if (nextToken) {
+      const remember = Boolean(localStorage.getItem(REFRESH_TOKEN_KEY))
+      writeTokens({ accessToken: nextToken, refreshToken: readRefreshToken() || undefined }, remember)
+      original.headers = original.headers || {}
+      original.headers.Authorization = `Bearer ${nextToken}`
+      return http.request(original)
+    }
+    clearTokens()
+    window.dispatchEvent(new CustomEvent('auth:expired'))
+  }
+  return Promise.reject(error)
+})
+
+function unwrap<T>(payload: ApiEnvelope<T> | T): T {
+  if (payload && typeof payload === 'object' && 'data' in payload) {
+    return (payload as ApiEnvelope<T>).data
+  }
+  return payload as T
+}
+
+function toApiError(error: unknown) {
+  const axiosError = error as AxiosError<ApiEnvelope<unknown>>
+  const status = axiosError.response?.status
+  const code = axiosError.response?.data?.code
+  const message = axiosError.response?.data?.message || axiosError.message || '请求处理失败'
+  return new ApiRequestError(message, status, code)
+}
+
+export async function apiRequest<T>(config: AxiosRequestConfig): Promise<T> {
   try {
     const response = await http.request<ApiEnvelope<T> | T>(config)
-    const payload = response.data as ApiEnvelope<T>
-    if (payload && typeof payload === 'object' && 'data' in payload) {
-      return payload.data
-    }
-    return response.data as T
+    return unwrap<T>(response.data)
   } catch (error) {
-    const axiosError = error as AxiosError<ApiEnvelope<unknown>>
-    console.info('[demo-fallback]', config.method || 'GET', config.url, axiosError.response?.data?.code || axiosError.message)
-    return fallback
+    throw toApiError(error)
   }
 }
 
 export const apiPaths = {
   staffLogin: '/api/auth/login',
   patientLogin: '/api/patient/login',
+  me: '/api/auth/me',
+  refresh: '/api/auth/refresh',
+  logout: '/api/auth/logout',
+  switchRole: '/api/auth/switch-role',
+  patientProfile: '/api/patient/profile',
   patientInfo: '/api/patient/info',
   triage: '/api/triage/consult',
-  doctors: '/api/doctor/list',
-  registrationCreate: '/api/registration/create',
-  registrationList: '/api/registration/list',
   queue: '/api/registrations/queue',
-  callNext: '/api/registrations/queue/call-next',
   doctorVisitOverviews: '/api/outpatient/doctor/visit-overviews',
   aiSuggestions: '/api/outpatient/visit-cases/{visitCaseId}/ai-suggestions',
   confirmOrders: '/api/outpatient/visit-cases/{visitCaseId}/medical-orders/confirm',
-  prescriptionCreate: '/api/prescription/create',
-  prescriptionCheck: '/api/prescription/check',
   chargeBills: '/api/billing/charge-bills',
+  settlements: '/api/billing/settlements',
   medicalTechTasks: '/api/medical-tech/tasks',
+  medicalTechMine: '/api/medical-tech/tasks/mine',
   treatmentTasks: '/api/treatment/tasks',
+  treatmentMine: '/api/treatment/tasks/mine',
   pharmacyQueue: '/api/pharmacy/queue',
-  recordGenerate: '/api/medical-record/generate',
+  medicalRecordGenerate: '/api/medical-record/generate',
   archiveCheck: '/api/case-archives/check',
-  aiScenes: '/api/ai/scenes/invoke',
+  archive: '/api/case-archives/archive',
+  aiInvoke: '/api/ai/scenes/invoke',
+  aiRecords: '/api/ai/records',
   streamSessions: '/api/ai/stream-sessions',
+  streamSession: '/api/ai/stream-sessions/{sessionNo}',
+  streamFragments: '/api/ai/stream-sessions/{sessionNo}/fragments',
+  streamReadToken: '/api/ai/stream-sessions/{sessionNo}/read-token',
   promptTemplates: '/api/ai/prompt-templates',
   ragQuery: '/api/ai/knowledge/rag/query',
   notifications: '/api/notifications',
+  notificationPull: '/api/notifications/pull',
+  notificationRead: '/api/notifications/read',
   notificationWs: '/ws/notifications',
   opsTargets: '/api/ops/targets',
+  opsOutbox: '/api/ops/events/outbox',
+  opsInbox: '/api/ops/events/inbox',
+  opsDeadLetters: '/api/ops/events/dead-letters',
 }

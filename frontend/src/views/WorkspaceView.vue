@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Connection, Cpu, DataBoard, Odometer } from '@element-plus/icons-vue'
 import * as echarts from 'echarts/core'
 import { LineChart, BarChart } from 'echarts/charts'
@@ -11,40 +11,39 @@ import AiStreamPanel from '../components/AiStreamPanel.vue'
 import PanelHeader from '../components/PanelHeader.vue'
 import { useClinicStore } from '../stores/clinic'
 import { useNotificationStore } from '../stores/notifications'
-import { apiPaths } from '../services/api'
+import { useAiStore } from '../stores/ai'
+import { useOpsStore } from '../stores/ops'
 
 const clinic = useClinicStore()
 const notifications = useNotificationStore()
+const ai = useAiStore()
+const ops = useOpsStore()
 echarts.use([LineChart, BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
 const chartRef = ref<HTMLElement>()
 let chart: echarts.ECharts | null = null
 
-const services = [
-  ['api-gateway', '8080', 'UP'],
-  ['auth-service', '8101', 'UP'],
-  ['catalog-service', '8102', 'UP'],
-  ['patient-service', '8103', 'UP'],
-  ['registration-service', '8104', 'UP'],
-  ['outpatient-service', '8105', 'UP'],
-  ['ai-service', '8112', 'UP'],
-  ['notification-service', '8113', 'UP'],
-]
-
-const timelineRows = [
-  { time: '09:12', event: '患者完成AI预问诊', owner: 'patient-service', status: 'TRIAGE_COMPLETED' },
-  { time: '09:18', event: '挂号收费单支付成功', owner: 'billing-service', status: 'PAID' },
-  { time: '09:31', event: '医生接诊并确认医嘱', owner: 'outpatient-service', status: 'ORDER_CONFIRMED' },
-  { time: '09:42', event: '医技结果完成回流', owner: 'medical-tech-service', status: 'RESULT_READY' },
-  { time: '09:55', event: '处方审核绑定并确认', owner: 'prescription-service', status: 'CONFIRMED' },
-]
-
 const archiveChecklist = computed(() => [
-  { label: '挂号与候诊', value: clinic.registration.payment === 'PAID' ? '通过' : '待处理', type: 'success' },
-  { label: '检查/检验结果', value: clinic.medicalTechTask.status, type: 'success' },
-  { label: '处置执行', value: clinic.treatmentTask.status, type: 'success' },
-  { label: '处方与发药', value: clinic.pharmacy.status, type: 'success' },
-  { label: '正式病历', value: clinic.archive.recordId, type: 'warning' },
+  { label: '挂号与候诊', value: clinic.registration.payment === 'PAID' ? '通过' : '待处理', type: clinic.registration.payment === 'PAID' ? 'success' : 'warning' },
+  { label: '检查/检验结果', value: clinic.medicalTechTask.status || '待处理', type: clinic.medicalTechTask.status ? 'success' : 'warning' },
+  { label: '处置执行', value: clinic.treatmentTask.status || '待处理', type: clinic.treatmentTask.status ? 'success' : 'warning' },
+  { label: '处方与发药', value: clinic.pharmacy.status || '待处理', type: clinic.pharmacy.status === 'DISPENSED' ? 'success' : 'warning' },
+  { label: '正式病历', value: clinic.archive.recordId || '待生成', type: clinic.archive.recordId ? 'success' : 'warning' },
+])
+const timelineRows = computed(() => notifications.items.slice(0, 6).map((item) => ({
+  time: item.time || '-',
+  event: item.title || item.type,
+  owner: item.role || item.type,
+  status: item.unread ? 'UNREAD' : 'READ',
+})))
+const chartValues = computed(() => [
+  clinic.triage.recordId ? 100 : 0,
+  clinic.registration.payment === 'PAID' ? 100 : 0,
+  clinic.activeTicket ? 100 : 0,
+  clinic.medicalTechTask.status ? 100 : 0,
+  clinic.treatmentTask.status ? 100 : 0,
+  clinic.pharmacy.status === 'DISPENSED' ? 100 : 0,
+  clinic.archive.status === 'ARCHIVED' ? 100 : 0,
 ])
 
 function renderChart() {
@@ -96,14 +95,14 @@ function renderChart() {
             { offset: 1, color: 'rgba(19,116,84,0)' },
           ]),
         },
-        data: [100, 100, 76, 92, 100, 88, 100],
+        data: chartValues.value,
       },
       {
-        name: 'AI辅助覆盖',
+        name: 'AI记录',
         type: 'bar',
         barWidth: 12,
         itemStyle: { color: '#2f6f9f', borderRadius: [6, 6, 0, 0] },
-        data: [96, 72, 82, 78, 48, 90, 86],
+        data: chartValues.value.map((value, index) => ai.records[index] ? Math.max(value, 60) : 0),
       },
     ],
   })
@@ -124,6 +123,10 @@ onUnmounted(() => {
   chart?.dispose()
   chart = null
 })
+
+watch(chartValues, () => {
+  nextTick(renderChart)
+})
 </script>
 
 <template>
@@ -133,36 +136,36 @@ onUnmounted(() => {
     </section>
 
     <MetricTile label="闭环完成度" :value="`${clinic.completionScore}%`" trend="患者到病案归档" tone="green" :icon="Odometer" />
-    <MetricTile label="AI场景记录" value="4" trend="分诊/诊断/处方/病历" tone="blue" :icon="Cpu" />
-    <MetricTile label="未读通知" :value="notifications.unreadCount" trend="WebSocket + REST补拉" tone="amber" :icon="Connection" />
-    <MetricTile label="RAG知识命中" value="14" trend="Prompt 模板 v5" tone="green" :icon="DataBoard" />
+    <MetricTile label="AI场景记录" :value="ai.records.length" trend="AI服务审计记录" tone="blue" :icon="Cpu" />
+    <MetricTile label="未读通知" :value="notifications.unreadCount" trend="实时通道与补拉" tone="amber" :icon="Connection" />
+    <MetricTile label="运维异常" :value="ops.unhealthyCount" trend="Outbox / Inbox 聚合" tone="green" :icon="DataBoard" />
 
     <section class="work-card span-8 dashboard-card">
       <PanelHeader
-        eyebrow="Outpatient Journey"
+        eyebrow="门诊闭环"
         title="一次门诊就诊资料归集"
         desc="资料来自挂号、坐诊、医技、处置、收费、药房与病历归档节点。"
       />
       <div class="journey-board">
         <article>
           <span>患者</span>
-          <strong>{{ clinic.patient.name }} / {{ clinic.patient.age }}岁</strong>
-          <p>{{ clinic.chiefComplaint }}</p>
+          <strong>{{ clinic.patient.name || '暂无患者' }} / {{ clinic.patient.age || '-' }}岁</strong>
+          <p>{{ clinic.chiefComplaint || '暂无主诉' }}</p>
         </article>
         <article>
           <span>分诊</span>
-          <strong>{{ clinic.triage.department }}</strong>
-          <p>{{ clinic.triage.reason }}</p>
+          <strong>{{ clinic.triage.department || '待分诊' }}</strong>
+          <p>{{ clinic.triage.reason || '暂无分诊结果' }}</p>
         </article>
         <article>
           <span>门诊</span>
-          <strong>{{ clinic.diagnosis }}</strong>
-          <p>{{ clinic.initialConsultation }}</p>
+          <strong>{{ clinic.diagnosis || '待诊断' }}</strong>
+          <p>{{ clinic.initialConsultation || '暂无初诊记录' }}</p>
         </article>
         <article>
           <span>归档</span>
-          <strong>{{ clinic.archive.status }} / {{ clinic.archive.recordId }}</strong>
-          <p>{{ clinic.archive.warnings.join('；') }}</p>
+          <strong>{{ clinic.archive.status || '待归档' }} / {{ clinic.archive.recordId || '-' }}</strong>
+          <p>{{ clinic.archive.warnings.join('；') || '暂无归档检查结果' }}</p>
         </article>
       </div>
     </section>
@@ -170,7 +173,7 @@ onUnmounted(() => {
     <AiStreamPanel class="span-4" />
 
     <section class="work-card span-8 dashboard-card">
-      <PanelHeader eyebrow="Quality Trend" title="门诊链路质量趋势" desc="展示业务节点完成度与 AI 辅助覆盖率。" />
+      <PanelHeader eyebrow="Quality Trend" title="门诊链路质量趋势" desc="展示当前业务节点完成度与 AI 记录覆盖情况。" />
       <div ref="chartRef" class="ops-chart" />
     </section>
 
@@ -182,40 +185,52 @@ onUnmounted(() => {
             <strong>{{ item.label }}</strong>
             <span>{{ item.value }}</span>
           </div>
-          <el-tag :type="item.type as 'success' | 'warning'" effect="light">READY</el-tag>
+          <el-tag :type="item.type as 'success' | 'warning'" effect="light">{{ item.type === 'success' ? 'READY' : 'PENDING' }}</el-tag>
         </div>
       </div>
     </section>
 
     <section class="work-card span-6">
-      <PanelHeader eyebrow="Gateway Contract" title="网关运行路径" />
-      <div class="api-list">
-        <code v-for="path in Object.values(apiPaths).slice(0, 16)" :key="path">{{ path }}</code>
+      <PanelHeader eyebrow="Ops Targets" title="运维目标服务" />
+      <div v-if="ops.targets.length" class="api-list">
+        <code v-for="target in ops.targets" :key="target">{{ target }}</code>
+      </div>
+      <div v-else class="empty-panel compact">
+        <strong>暂无目标服务</strong>
+        <span>等待运维聚合服务返回目标清单。</span>
       </div>
     </section>
 
     <section class="work-card span-6">
-      <PanelHeader eyebrow="Service Topology" title="微服务健康矩阵" />
-      <el-table :data="services" size="small" class="clean-table">
-        <el-table-column prop="0" label="服务" />
-        <el-table-column prop="1" label="端口" width="90" />
-        <el-table-column prop="2" label="状态" width="90">
+      <PanelHeader eyebrow="Service Topology" title="微服务聚合状态" />
+      <el-table :data="ops.serviceRows" size="small" class="clean-table">
+        <el-table-column prop="serviceName" label="服务" />
+        <el-table-column prop="message" label="消息" />
+        <el-table-column prop="status" label="状态" width="110">
           <template #default="{ row }">
-            <el-tag type="success" round>{{ row[2] }}</el-tag>
+            <el-tag :type="row.status === 'OK' ? 'success' : row.status === 'DEGRADED' ? 'warning' : 'info'" round>{{ row.status }}</el-tag>
           </template>
         </el-table-column>
       </el-table>
+      <div v-if="!ops.serviceRows.length" class="empty-panel compact mt">
+        <strong>暂无聚合状态</strong>
+        <span>目标服务返回后将在此处展示。</span>
+      </div>
     </section>
 
     <section class="work-card span-12">
-      <PanelHeader eyebrow="Event Timeline" title="当前 VisitCase 事件时间线" />
-      <div class="timeline-table">
+      <PanelHeader eyebrow="事件时间线" title="当前就诊事件时间线" />
+      <div v-if="timelineRows.length" class="timeline-table">
         <article v-for="row in timelineRows" :key="row.time">
           <time>{{ row.time }}</time>
           <strong>{{ row.event }}</strong>
           <span>{{ row.owner }}</span>
           <el-tag effect="plain">{{ row.status }}</el-tag>
         </article>
+      </div>
+      <div v-else class="empty-panel compact">
+        <strong>暂无业务事件</strong>
+        <span>通知服务返回事件后会形成时间线。</span>
       </div>
     </section>
   </div>

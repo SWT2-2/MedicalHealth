@@ -1,119 +1,115 @@
 import { defineStore } from 'pinia'
+import { ElMessage } from 'element-plus'
 import type { FlowStep, MedicalOrder, PatientProfile, PrescriptionItem, QueueTicket, TriageResult } from '../types'
-import { apiRequest } from '../services/api'
-import { useNotificationStore } from './notifications'
+import { apiPaths, apiRequest } from '../services/api'
+
+const emptyPatient: PatientProfile = {
+  id: '',
+  name: '',
+  gender: '',
+  age: 0,
+  phone: '',
+  allergy: '',
+}
+
+const emptyTriage: TriageResult = {
+  recordId: '',
+  department: '',
+  urgency: '',
+  reason: '',
+  recommendedDoctor: '',
+  ragHits: [],
+}
 
 export const useClinicStore = defineStore('clinic', {
   state: () => ({
-    patient: {
-      id: 'P-20260622-001',
-      name: '林晓雨',
-      gender: '女',
-      age: 31,
-      phone: '138****1022',
-      allergy: '头孢类过敏',
-    } as PatientProfile,
-    chiefComplaint: '咽痛伴发热 2 天，夜间咳嗽明显，既往有头孢过敏史。',
-    triage: {
-      recordId: 'AI-TRIAGE-8842',
-      department: '呼吸与感染门诊',
-      urgency: 'MEDIUM',
-      reason: '症状集中在上呼吸道感染相关表现，需排除细菌感染并关注过敏用药风险。',
-      recommendedDoctor: '陈岚 主任医师',
-      ragHits: ['上呼吸道感染分诊规则', '成人发热初筛路径', '抗菌药物过敏问询模板'],
-    } as TriageResult,
+    loading: false,
+    error: '',
+    actionLoading: {} as Record<string, boolean>,
+    patient: { ...emptyPatient },
+    chiefComplaint: '',
+    triage: { ...emptyTriage },
     registration: {
-      id: 'REG-240622-0912',
-      chargeBillId: 'BILL-REG-9012',
-      payment: 'PAID',
-      department: '呼吸与感染门诊',
-      doctor: '陈岚 主任医师',
-      time: '2026-06-22 09:30',
+      id: '',
+      chargeBillId: '',
+      payment: 'UNPAID',
+      department: '',
+      doctor: '',
+      time: '',
     },
-    queue: [
-      { id: 'QT-001', no: 'A019', patient: '林晓雨', department: '呼吸与感染门诊', status: 'WAITING', eta: '约 8 分钟' },
-      { id: 'QT-002', no: 'A020', patient: '周明', department: '呼吸与感染门诊', status: 'WAITING', eta: '约 18 分钟' },
-      { id: 'QT-003', no: 'A021', patient: '何月', department: '呼吸与感染门诊', status: 'WAITING', eta: '约 29 分钟' },
-    ] as QueueTicket[],
-    visitCaseId: 'VISIT-20260622-3008',
+    queue: [] as QueueTicket[],
+    visitCaseId: '',
     activeTicket: null as QueueTicket | null,
-    initialConsultation: '咽部充血，体温 38.2℃，肺部听诊未闻及明显湿啰音。',
-    diagnosis: '急性上呼吸道感染，需结合血常规与 CRP 进一步判断。',
+    initialConsultation: '',
+    diagnosis: '',
     aiSuggestion: {
-      id: 'AI-DX-1208',
-      differential: ['病毒性上呼吸道感染', '急性扁桃体炎', '支原体感染待排'],
-      orders: ['血常规', 'C反应蛋白', '咽拭子病原体检测'],
-      treatments: ['雾化吸入', '补液观察', '退热指导'],
-      note: 'AI 建议仅作为医生审核参考，所有医嘱需要人工确认。',
+      id: '',
+      differential: [] as string[],
+      orders: [] as string[],
+      treatments: [] as string[],
+      note: '',
     },
-    orders: [
-      { id: 'ORD-EX-001', type: 'EXAMINATION', name: '胸部 DR', payment: 'PAID', status: 'RESULT_READY' },
-      { id: 'ORD-LAB-002', type: 'LAB_TEST', name: '血常规 + CRP', payment: 'PAID', status: 'RESULT_READY' },
-      { id: 'ORD-TR-003', type: 'TREATMENT', name: '雾化吸入', payment: 'PAID', status: 'COMPLETED' },
-    ] as MedicalOrder[],
+    orders: [] as MedicalOrder[],
     prescription: {
-      id: 'RX-20260622-1180',
-      template: '上呼吸道感染非头孢模板',
-      status: 'CONFIRMED',
-      aiReviewId: 'AI-RX-3391',
-      risk: 'MEDIUM',
-      items: [
-        { name: '阿奇霉素片', dose: '0.5g', frequency: '每日一次', days: 3 },
-        { name: '布洛芬缓释胶囊', dose: '0.3g', frequency: '必要时', days: 2 },
-        { name: '氯雷他定片', dose: '10mg', frequency: '每晚一次', days: 5 },
-      ] as PrescriptionItem[],
+      id: '',
+      template: '',
+      status: '',
+      aiReviewId: '',
+      risk: '',
+      items: [] as PrescriptionItem[],
     },
     medicalTechTask: {
-      id: 'MT-CRP-8812',
-      status: 'FINAL_RESULT_CONFIRMED',
-      sample: '已采样',
-      aiReport: 'CRP 轻度升高，白细胞接近正常，支持病毒感染可能性较高。',
-      finalResult: '血常规未见明显细菌感染证据，CRP 12mg/L。',
-      imageAnalysis: '肺纹理稍增多，未见明确实变影。AI overlay 置信度 0.78。',
+      id: '',
+      status: '',
+      collectionStatus: '',
+      aiReport: '',
+      finalResult: '',
+      imageAnalysis: '',
     },
     treatmentTask: {
-      id: 'TRT-NEB-6621',
-      status: 'COMPLETED',
-      record: '雾化吸入 15 分钟，患者耐受可，无明显不良反应。',
-      manualReview: '无需人工异常闭合',
+      id: '',
+      status: '',
+      record: '',
+      manualReview: '',
     },
     bill: {
-      total: 286.5,
-      paid: 286.5,
-      invoiceNo: 'INV-20260622-00091',
-      settlement: 'SETTLED',
-      refund: 'NONE',
+      total: 0,
+      paid: 0,
+      invoiceNo: '',
+      settlement: '',
+      refund: '',
     },
     pharmacy: {
-      orderId: 'DSP-20260622-088',
-      status: 'DISPENSED',
-      prepareLine: '自动配药 3/3 已完成',
-      returnStatus: 'NONE',
+      orderId: '',
+      status: '',
+      prepareLine: '',
+      returnStatus: '',
     },
     archive: {
-      status: 'ARCHIVED',
-      readiness: 'READY_WITH_WARNINGS',
-      warnings: ['RAG 命中包含教学样例知识库', '通知 WebSocket 可由 REST 补拉兜底'],
-      recordId: 'MR-20260622-5591',
+      status: '',
+      readiness: '',
+      warnings: [] as string[],
+      recordId: '',
     },
   }),
   getters: {
+    hasCase: (state) => Boolean(state.visitCaseId || state.patient.id),
     flowSteps(state): FlowStep[] {
       return [
-        { key: 'triage', label: 'AI预问诊', status: state.triage.recordId ? 'finish' : 'process' },
-        { key: 'register', label: '挂号缴费', status: state.registration.payment === 'PAID' ? 'finish' : 'process' },
+        { key: 'triage', label: 'AI预问诊', status: state.triage.recordId ? 'finish' : 'wait' },
+        { key: 'register', label: '挂号缴费', status: state.registration.payment === 'PAID' ? 'finish' : 'wait' },
         { key: 'queue', label: '候诊接诊', status: state.activeTicket ? 'finish' : 'process' },
-        { key: 'orders', label: '检查检验处置', status: state.orders.every((item) => item.payment === 'PAID') ? 'finish' : 'warning' },
-        { key: 'rx', label: '处方审核', status: state.prescription.aiReviewId ? 'finish' : 'warning' },
-        { key: 'pharmacy', label: '发药', status: state.pharmacy.status === 'DISPENSED' ? 'finish' : 'process' },
-        { key: 'archive', label: '病案归档', status: state.archive.status === 'ARCHIVED' ? 'finish' : 'warning' },
+        { key: 'orders', label: '检查检验处置', status: state.orders.length && state.orders.every((item) => item.payment === 'PAID') ? 'finish' : 'wait' },
+        { key: 'rx', label: '处方审核', status: state.prescription.aiReviewId ? 'finish' : 'wait' },
+        { key: 'pharmacy', label: '发药', status: state.pharmacy.status === 'DISPENSED' ? 'finish' : 'wait' },
+        { key: 'archive', label: '病案归档', status: state.archive.status === 'ARCHIVED' ? 'finish' : 'wait' },
       ]
     },
     completionScore(state): number {
       const done = [
         state.triage.recordId,
         state.registration.payment === 'PAID',
-        state.orders.every((item) => item.status.includes('READY') || item.status === 'COMPLETED'),
+        state.orders.length && state.orders.every((item) => item.status.includes('READY') || item.status === 'COMPLETED'),
         state.prescription.status === 'CONFIRMED',
         state.pharmacy.status === 'DISPENSED',
         state.archive.status === 'ARCHIVED',
@@ -122,101 +118,328 @@ export const useClinicStore = defineStore('clinic', {
     },
   },
   actions: {
+    setAction(key: string, value: boolean) {
+      this.actionLoading[key] = value
+    },
+    setError(error: unknown, message: string) {
+      this.error = error instanceof Error ? error.message : message
+      ElMessage.error(this.error)
+    },
+    async initialize() {
+      this.loading = true
+      this.error = ''
+      try {
+        const [patient, overview, queue, bills, pharmacy, medicalTech, treatment] = await Promise.allSettled([
+          apiRequest<Partial<PatientProfile>>({ method: 'get', url: apiPaths.patientProfile }),
+          apiRequest<Record<string, unknown>>({ method: 'get', url: apiPaths.doctorVisitOverviews }),
+          apiRequest<QueueTicket[]>({ method: 'get', url: apiPaths.queue }),
+          apiRequest<unknown[]>({ method: 'get', url: apiPaths.chargeBills }),
+          apiRequest<unknown[]>({ method: 'get', url: apiPaths.pharmacyQueue }),
+          apiRequest<unknown[]>({ method: 'get', url: apiPaths.medicalTechMine }),
+          apiRequest<unknown[]>({ method: 'get', url: apiPaths.treatmentMine }),
+        ])
+        if (patient.status === 'fulfilled') {
+          this.patient = { ...emptyPatient, ...patient.value }
+        }
+        if (overview.status === 'fulfilled') {
+          this.applyOverview(overview.value)
+        }
+        if (queue.status === 'fulfilled') {
+          this.queue = Array.isArray(queue.value) ? queue.value : []
+          this.activeTicket = this.queue.find((item) => ['CALLED', 'ACCEPTED'].includes(item.status)) || null
+        }
+        if (bills.status === 'fulfilled') {
+          this.applyBills(bills.value)
+        }
+        if (pharmacy.status === 'fulfilled') {
+          this.applyPharmacy(pharmacy.value)
+        }
+        if (medicalTech.status === 'fulfilled') {
+          this.applyMedicalTech(medicalTech.value)
+        }
+        if (treatment.status === 'fulfilled') {
+          this.applyTreatment(treatment.value)
+        }
+      } catch (error) {
+        this.error = error instanceof Error ? error.message : '业务数据加载失败'
+      } finally {
+        this.loading = false
+      }
+    },
+    applyOverview(data: Record<string, unknown>) {
+      const first = Array.isArray(data) ? data[0] as Record<string, unknown> : data
+      this.visitCaseId = String(first.visitCaseId || first.id || this.visitCaseId || '')
+      this.patient = { ...this.patient, ...(first.patient as PatientProfile || {}) }
+      this.chiefComplaint = String(first.chiefComplaint || first.preConsultationSummary || this.chiefComplaint || '')
+      this.initialConsultation = String(first.initialConsultation || this.initialConsultation || '')
+      this.diagnosis = String(first.diagnosis || this.diagnosis || '')
+      this.orders = ((first.orders || first.medicalOrders || []) as MedicalOrder[])
+      this.registration = {
+        ...this.registration,
+        ...((first.registration || first.registrationInfo || {}) as typeof this.registration),
+        chargeBillId: String((first.registration as { chargeBillId?: string })?.chargeBillId || (first.chargeBill as { id?: string })?.id || this.registration.chargeBillId || ''),
+      }
+      this.prescription = { ...this.prescription, ...(first.prescription as typeof this.prescription || {}) }
+      this.triage = { ...this.triage, ...(first.triage as TriageResult || {}) }
+      this.archive = { ...this.archive, ...(first.archive as typeof this.archive || {}) }
+    },
+    applyBills(data: unknown) {
+      const rows = Array.isArray(data) ? data as Array<Record<string, unknown>> : []
+      const paid = rows.reduce((sum, row) => sum + Number(row.amount || row.paidAmount || 0), 0)
+      this.bill = {
+        total: paid,
+        paid,
+        invoiceNo: String(rows[0]?.invoiceNo || ''),
+        settlement: String(rows[0]?.settlementStatus || ''),
+        refund: String(rows[0]?.refundStatus || ''),
+      }
+      if (rows[0]?.id || rows[0]?.chargeBillId) {
+        this.registration.chargeBillId = String(rows[0].id || rows[0].chargeBillId)
+      }
+    },
+    applyPharmacy(data: unknown) {
+      const row = Array.isArray(data) ? data[0] as Record<string, unknown> | undefined : data as Record<string, unknown>
+      if (!row) return
+      this.pharmacy = {
+        orderId: String(row.orderId || row.id || ''),
+        status: String(row.status || ''),
+        prepareLine: String(row.prepareLine || row.prepareStatus || ''),
+        returnStatus: String(row.returnStatus || ''),
+      }
+      this.prescription.items = (row.items || this.prescription.items || []) as PrescriptionItem[]
+    },
+    applyMedicalTech(data: unknown) {
+      const row = Array.isArray(data) ? data[0] as Record<string, unknown> | undefined : data as Record<string, unknown>
+      if (!row) return
+      this.medicalTechTask = {
+        id: String(row.id || row.taskId || ''),
+        status: String(row.status || ''),
+        collectionStatus: String(row.collectionStatus || ''),
+        aiReport: String(row.aiReport || row.aiPreliminaryReport || ''),
+        finalResult: String(row.finalResult || ''),
+        imageAnalysis: String(row.imageAnalysis || ''),
+      }
+    },
+    applyTreatment(data: unknown) {
+      const row = Array.isArray(data) ? data[0] as Record<string, unknown> | undefined : data as Record<string, unknown>
+      if (!row) return
+      this.treatmentTask = {
+        id: String(row.id || row.taskId || ''),
+        status: String(row.status || ''),
+        record: String(row.record || row.executionRecord || ''),
+        manualReview: String(row.manualReview || ''),
+      }
+    },
     async runTriage() {
-      const result = await apiRequest({ method: 'post', url: '/api/triage/consult', data: { chiefComplaint: this.chiefComplaint } }, this.triage)
-      this.triage = result
-      useNotificationStore().push({
-        type: 'TRIAGE_COMPLETED',
-        title: 'AI分诊完成',
-        content: `推荐 ${this.triage.department}，医生 ${this.triage.recommendedDoctor}`,
-        role: 'PATIENT',
-        severity: 'success',
-      })
+      if (!this.chiefComplaint.trim()) {
+        ElMessage.warning('请先录入主诉')
+        return
+      }
+      this.setAction('triage', true)
+      try {
+        this.triage = await apiRequest<TriageResult>({ method: 'post', url: apiPaths.triage, data: { chiefComplaint: this.chiefComplaint } })
+        ElMessage.success('分诊提交成功')
+      } catch (error) {
+        this.setError(error, '分诊提交失败')
+      } finally {
+        this.setAction('triage', false)
+      }
     },
-    callNext() {
-      const next = this.queue.find((ticket) => ticket.status === 'WAITING')
-      if (next) {
-        next.status = 'CALLED'
+    async callNext() {
+      this.setAction('callNext', true)
+      try {
+        const next = await apiRequest<QueueTicket>({ method: 'post', url: '/api/registrations/queue/call-next' })
         this.activeTicket = next
-        useNotificationStore().push({
-          type: 'QUEUE_CHANGED',
-          title: `叫号 ${next.no}`,
-          content: `${next.patient} 已进入 ${this.departmentText()} 接诊队列。`,
-          role: 'DOCTOR',
-          severity: 'info',
+        await this.initialize()
+        ElMessage.success('已呼叫下一位患者')
+      } catch (error) {
+        this.setError(error, '叫号失败')
+      } finally {
+        this.setAction('callNext', false)
+      }
+    },
+    async acceptVisit() {
+      if (!this.visitCaseId) {
+        ElMessage.warning('暂无可接诊的就诊记录')
+        return
+      }
+      this.setAction('acceptVisit', true)
+      try {
+        await apiRequest({ method: 'put', url: `/api/outpatient/visit-cases/${this.visitCaseId}/initial-consultation`, data: { content: this.initialConsultation } })
+        ElMessage.success('接诊信息已保存')
+      } catch (error) {
+        this.setError(error, '接诊信息保存失败')
+      } finally {
+        this.setAction('acceptVisit', false)
+      }
+    },
+    async confirmOrders() {
+      if (!this.visitCaseId) {
+        ElMessage.warning('暂无可确认医嘱的就诊记录')
+        return
+      }
+      this.setAction('confirmOrders', true)
+      try {
+        await apiRequest({ method: 'post', url: apiPaths.confirmOrders.replace('{visitCaseId}', this.visitCaseId), data: { orders: this.orders } })
+        await this.initialize()
+        ElMessage.success('医嘱已确认')
+      } catch (error) {
+        this.setError(error, '医嘱确认失败')
+      } finally {
+        this.setAction('confirmOrders', false)
+      }
+    },
+    async generateAiSuggestion() {
+      if (!this.visitCaseId) {
+        ElMessage.warning('暂无可生成建议的就诊记录')
+        return
+      }
+      this.setAction('aiSuggestion', true)
+      try {
+        const result = await apiRequest<Record<string, unknown>>({
+          method: 'post',
+          url: apiPaths.aiSuggestions.replace('{visitCaseId}', this.visitCaseId),
+          data: {
+            suggestionType: 'DIAGNOSIS',
+            contentJson: JSON.stringify({
+              chiefComplaint: this.chiefComplaint,
+              initialConsultation: this.initialConsultation,
+              diagnosis: this.diagnosis,
+            }),
+            source: 'DOCTOR_WORKBENCH',
+          },
         })
+        const contentJson = String(result.contentJson || '{}')
+        const content = JSON.parse(contentJson) as Record<string, unknown>
+        this.aiSuggestion = {
+          id: String(result.id || ''),
+          differential: Array.isArray(content.differential) ? content.differential.map(String) : [],
+          orders: Array.isArray(content.orders) ? content.orders.map(String) : [],
+          treatments: Array.isArray(content.treatments) ? content.treatments.map(String) : [],
+          note: String(content.note || content.summary || contentJson),
+        }
+        ElMessage.success('辅助建议已生成')
+      } catch (error) {
+        this.setError(error, '辅助建议生成失败')
+      } finally {
+        this.setAction('aiSuggestion', false)
       }
     },
-    acceptVisit() {
-      if (this.activeTicket) {
-        this.activeTicket.status = 'ACCEPTED'
+    async completeMedicalTech() {
+      if (!this.medicalTechTask.id) {
+        ElMessage.warning('暂无可确认的医技任务')
+        return
+      }
+      this.setAction('medicalTech', true)
+      try {
+        await apiRequest({ method: 'post', url: `/api/medical-tech/tasks/${this.medicalTechTask.id}/final-result`, data: { result: this.medicalTechTask.finalResult } })
+        await this.initialize()
+        ElMessage.success('医技结果已确认')
+      } catch (error) {
+        this.setError(error, '医技结果确认失败')
+      } finally {
+        this.setAction('medicalTech', false)
       }
     },
-    confirmOrders() {
-      this.orders.forEach((order) => {
-        order.payment = 'PAID'
-        order.status = order.type === 'TREATMENT' ? 'READY_TO_EXECUTE' : 'READY_TO_PROCESS'
-      })
-      useNotificationStore().push({
-        type: 'MEDICAL_ORDER_CONFIRMED',
-        title: '医嘱已确认并生成费用',
-        content: '检查、检验和处置订单已进入收费与执行链路。',
-        role: 'CASHIER',
-        severity: 'warning',
-      })
+    async startTreatment() {
+      if (!this.treatmentTask.id) {
+        ElMessage.warning('暂无可执行的处置任务')
+        return
+      }
+      this.setAction('startTreatment', true)
+      try {
+        await apiRequest({ method: 'post', url: `/api/treatment/tasks/${this.treatmentTask.id}/start` })
+        await this.initialize()
+        ElMessage.success('处置已开始')
+      } catch (error) {
+        this.setError(error, '处置开始失败')
+      } finally {
+        this.setAction('startTreatment', false)
+      }
     },
-    completeMedicalTech() {
-      this.medicalTechTask.status = 'FINAL_RESULT_CONFIRMED'
-      this.orders.filter((order) => order.type !== 'TREATMENT').forEach((order) => {
-        order.status = 'RESULT_READY'
-      })
-      useNotificationStore().push({
-        type: 'MEDICAL_RESULT_COMPLETED',
-        title: '医技结果完成',
-        content: this.medicalTechTask.finalResult,
-        role: 'DOCTOR',
-        severity: 'success',
-      })
+    async completeTreatment() {
+      if (!this.treatmentTask.id) {
+        ElMessage.warning('暂无可完成的处置任务')
+        return
+      }
+      this.setAction('treatment', true)
+      try {
+        await apiRequest({ method: 'post', url: `/api/treatment/tasks/${this.treatmentTask.id}/complete`, data: { record: this.treatmentTask.record } })
+        await this.initialize()
+        ElMessage.success('处置已完成')
+      } catch (error) {
+        this.setError(error, '处置完成失败')
+      } finally {
+        this.setAction('treatment', false)
+      }
     },
-    completeTreatment() {
-      this.treatmentTask.status = 'COMPLETED'
-      this.orders.filter((order) => order.type === 'TREATMENT').forEach((order) => {
-        order.status = 'COMPLETED'
-      })
+    async reviewPrescription() {
+      if (!this.prescription.id) {
+        ElMessage.warning('暂无可审核的处方')
+        return
+      }
+      this.setAction('reviewPrescription', true)
+      try {
+        const result = await apiRequest<Record<string, string>>({ method: 'post', url: '/api/prescription/check', data: { prescriptionId: this.prescription.id } })
+        this.prescription.aiReviewId = String(result.recordId || result.id || '')
+        this.prescription.risk = String(result.risk || '')
+        ElMessage.success('处方审核完成')
+      } catch (error) {
+        this.setError(error, '处方审核失败')
+      } finally {
+        this.setAction('reviewPrescription', false)
+      }
     },
-    reviewPrescription() {
-      this.prescription.aiReviewId = 'AI-RX-3391'
-      this.prescription.risk = 'MEDIUM'
-      useNotificationStore().push({
-        type: 'AI_HIGH_RISK',
-        title: '处方审核返回风险提示',
-        content: '检测到过敏史相关风险，已改用非头孢模板并等待医生确认。',
-        role: 'DOCTOR',
-        severity: 'danger',
-      })
+    async confirmCharge() {
+      if (!this.registration.chargeBillId) {
+        ElMessage.warning('暂无可确认的收费单')
+        return
+      }
+      this.setAction('charge', true)
+      try {
+        await apiRequest({ method: 'post', url: `/api/billing/charge-bills/${this.registration.chargeBillId}/pay`, data: {} })
+        await this.initialize()
+        ElMessage.success('收费已确认')
+      } catch (error) {
+        this.setError(error, '收费确认失败')
+      } finally {
+        this.setAction('charge', false)
+      }
     },
-    dispense() {
-      this.pharmacy.status = 'DISPENSED'
-      useNotificationStore().push({
-        type: 'DISPENSE_COMPLETED',
-        title: '药房完成发药',
-        content: '患者可在移动端查看取药状态和处方明细。',
-        role: 'PATIENT',
-        severity: 'success',
-      })
+    async dispense() {
+      if (!this.pharmacy.orderId) {
+        ElMessage.warning('暂无可发药的处方')
+        return
+      }
+      this.setAction('dispense', true)
+      try {
+        await apiRequest({ method: 'post', url: `/api/pharmacy/dispense-orders/${this.pharmacy.orderId}/dispense`, data: {} })
+        await this.initialize()
+        ElMessage.success('发药已确认')
+      } catch (error) {
+        this.setError(error, '发药确认失败')
+      } finally {
+        this.setAction('dispense', false)
+      }
     },
-    archiveCase() {
-      this.archive.status = 'ARCHIVED'
-      useNotificationStore().push({
-        type: 'CASE_ARCHIVE_READY',
-        title: '病案已归档',
-        content: `正式病历 ${this.archive.recordId} 已关联完整就诊资料。`,
-        role: 'DOCTOR',
-        severity: 'success',
-      })
+    async archiveCase() {
+      if (!this.visitCaseId) {
+        ElMessage.warning('暂无可归档的就诊记录')
+        return
+      }
+      this.setAction('archive', true)
+      try {
+        const result = await apiRequest<typeof this.archive>({ method: 'post', url: apiPaths.archive, data: { visitCaseId: this.visitCaseId } })
+        this.archive = { ...this.archive, ...result }
+        ElMessage.success('病历已归档')
+      } catch (error) {
+        this.setError(error, '病历归档失败')
+      } finally {
+        this.setAction('archive', false)
+      }
     },
     departmentText() {
-      return this.registration.department
+      return this.registration.department || this.patient.name || '当前队列'
     },
   },
 })
