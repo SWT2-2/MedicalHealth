@@ -48,7 +48,7 @@ This storyboard demonstrates the current smart outpatient platform delivery: gat
 - Prescription AI review version binding before confirmation.
 - Pharmacy dispense completion and return boundary.
 - WebSocket connection state plus `/api/notifications/pull` cursor fallback.
-- AI streaming final text, RAG hit/miss metadata, and degraded mock fallback.
+- AI streaming final text, RAG hit/miss metadata, and live model error visibility.
 - Archive result or completeness-check blocking warnings.
 - Ops event aggregation and replay/skip audit.
 
@@ -59,7 +59,7 @@ This storyboard demonstrates the current smart outpatient platform delivery: gat
 | `MODE=live STRICT_LIVE=1 ./scripts/p0_acceptance.sh` | Strict business assertion |
 | `MODE=live ./scripts/full_flow_acceptance.sh` | Health plus strict P0 orchestration |
 | `./scripts/exception_scenarios.sh` | Strict-live exception probes plus static deployment checks |
-| `MODE=mock ./scripts/p0_acceptance.sh` | Offline material only |
+| `./scripts/p0_acceptance.sh` | Live service assertion only |
 
 ## Known Deployment Note
 

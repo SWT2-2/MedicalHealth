@@ -132,11 +132,11 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
         try {
             return objectMapper.readValue(normalized, MAP_TYPE);
         } catch (JsonProcessingException e) {
-            Map<String, Object> fallback = new LinkedHashMap<>();
-            fallback.put("summary", normalized);
-            fallback.put("rawText", normalized);
-            fallback.put("parseWarning", "MODEL_RETURNED_NON_JSON");
-            return fallback;
+            Map<String, Object> parsedTextResult = new LinkedHashMap<>();
+            parsedTextResult.put("summary", normalized);
+            parsedTextResult.put("rawText", normalized);
+            parsedTextResult.put("parseWarning", "MODEL_RETURNED_NON_JSON");
+            return parsedTextResult;
         }
     }
 

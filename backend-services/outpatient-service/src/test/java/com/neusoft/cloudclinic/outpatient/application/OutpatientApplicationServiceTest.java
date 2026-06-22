@@ -3,7 +3,6 @@ package com.neusoft.cloudclinic.outpatient.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -68,7 +67,7 @@ class OutpatientApplicationServiceTest {
         });
         when(billingServiceClient.createOrderBill(any(), any()))
                 .thenReturn(new CreateChargeBillResult(701L, "UNPAID", true));
-        when(aiSceneClient.invoke(any(), any(), any(), any(), any(), any(), anyBoolean()))
+        when(aiSceneClient.invoke(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new AiSceneClient.AiSceneInvokeResponse(901L, "AIR901", "ORDER_SUGGESTION",
                         "SUCCEEDED", "SPRING_AI", "order-v1", true,
                         Map.of("examSuggestions", List.of("血常规"), "treatmentSuggestions", List.of("雾化评估")),

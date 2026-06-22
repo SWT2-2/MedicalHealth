@@ -171,7 +171,7 @@ public class PrescriptionApplicationService {
         }
         AiSceneClient.AiSceneInvokeResponse aiResponse = aiSceneClient.invoke("PRESCRIPTION_REVIEW", BUSINESS_TYPE,
                 String.valueOf(prescriptionId), prescription.getPatientId(), prescription.getDoctorStaffId(),
-                aiReviewInput(prescription, items(prescriptionId), request), false);
+                aiReviewInput(prescription, items(prescriptionId), request));
         Map<String, Object> result = aiResponse.result();
         record.setReviewStatus(PrescriptionAiReviewStatus.READY_FOR_CONFIRM);
         record.setRiskLevel(blankToDefault(text(result, "riskLevel", request.riskLevel()), "LOW"));

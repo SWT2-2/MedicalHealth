@@ -149,7 +149,7 @@ public class OutpatientApplicationService {
         requireVisitCaseWriteAccess(currentUser, visitCase);
         var response = aiSceneClient.invoke(scenarioFor(request.suggestionType()), "VISIT",
                 String.valueOf(visitCaseId), visitCase.getPatientId(), currentUser == null ? null : currentUser.getStaffId(),
-                aiSuggestionInput(visitCase, request), false);
+                aiSuggestionInput(visitCase, request));
         AiSuggestionDraft draft = new AiSuggestionDraft();
         draft.setVisitCaseId(visitCaseId);
         draft.setSuggestionType(request.suggestionType());

@@ -184,7 +184,7 @@ const ops = useOpsStore()
         </div>
       </PanelHeader>
       <div class="schedule-ai-grid">
-        <article><span>草稿</span><strong>{{ adminOps.selectedDraftId || '-' }}</strong><p>AI 根据科室、号源和示例约束生成可编辑草稿。</p></article>
+        <article><span>草稿</span><strong>{{ adminOps.selectedDraftId || '-' }}</strong><p>AI 根据科室、号源和排班约束生成可编辑草稿。</p></article>
         <article><span>知识库</span><strong>{{ adminOps.knowledgeDocuments.length }}</strong><p>排班和分诊均可记录 RAG 依据。</p></article>
         <article><span>模板</span><strong>{{ ai.promptTemplates.length }}</strong><p>Prompt 版本、启停和回滚由 AI 服务治理。</p></article>
       </div>

@@ -8,8 +8,7 @@ public record AiModelRequest(
         String promptTemplate,
         String promptVersion,
         Map<String, Object> input,
-        Map<String, Object> ragContext,
-        boolean degraded
+        Map<String, Object> ragContext
 ) {
     public AiModelRequest {
         input = input == null ? Map.of() : input;

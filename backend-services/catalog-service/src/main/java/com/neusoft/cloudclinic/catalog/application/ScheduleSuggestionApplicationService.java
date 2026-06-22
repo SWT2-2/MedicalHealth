@@ -114,8 +114,7 @@ public class ScheduleSuggestionApplicationService {
                         "endDate", end.toString(),
                         "doctorProfileIds", doctorIds,
                         "constraints", request.getConstraints() == null ? Map.of() : request.getConstraints(),
-                        "stream", Boolean.TRUE.equals(request.getStream())),
-                false);
+                        "stream", Boolean.TRUE.equals(request.getStream())));
         draft.setAiRecordId(ai.aiRecordId());
         draft.setStatus(ScheduleSuggestionStatus.READY_FOR_REVIEW);
 
@@ -291,7 +290,7 @@ public class ScheduleSuggestionApplicationService {
         item.setTotalQuota(doctor.getConsultationCapacity() == null ? 20 : doctor.getConsultationCapacity());
         item.setRegistrationFee(doctor.getRegistrationFee());
         item.setItemStatus(ScheduleSuggestionItemStatus.PENDING);
-        item.setAiReason("AI " + (ai.promptVersion() == null ? "mock" : ai.promptVersion()) + " 建议覆盖 "
+        item.setAiReason("AI " + (ai.promptVersion() == null ? "未标注版本" : ai.promptVersion()) + " 建议覆盖 "
                 + department.getName() + " " + date + " " + slot.name());
         return item;
     }

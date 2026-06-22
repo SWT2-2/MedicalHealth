@@ -3,7 +3,6 @@ package com.neusoft.cloudclinic.medicaltech.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -158,7 +157,7 @@ class MedicalTechApplicationServiceTest {
         ReflectionTestUtils.setField(report, "id", 201L);
         report.setTaskId(101L);
         report.setReportContent("AI 初步提示轻微炎症");
-        report.setSource("mock-ai");
+        report.setSource("spring-ai");
         report.setStatus(AiReportStatus.READY_FOR_REVIEW);
         when(taskRepository.findById(101L)).thenReturn(Optional.of(task));
         when(aiReportRepository.save(any(AiPreliminaryReport.class))).thenAnswer(invocation -> {
@@ -169,7 +168,7 @@ class MedicalTechApplicationServiceTest {
         when(aiReportRepository.findById(201L)).thenReturn(Optional.of(report));
 
         var created = service.createAiReport(staffUser(), 101L,
-                new CreateAiPreliminaryReportRequest("AI 初步提示轻微炎症", "mock-ai"));
+                new CreateAiPreliminaryReportRequest("AI 初步提示轻微炎症", "spring-ai"));
         var reviewed = service.reviewAiReport(staffUser(), 201L,
                 new ReviewAiReportRequest(true, null, null, "同意", null));
 
@@ -184,18 +183,18 @@ class MedicalTechApplicationServiceTest {
         MedicalTechTask task = task(101L, MedicalTechTaskType.EXAMINATION, MedicalTechTaskStatus.COMPLETED);
         when(taskRepository.findById(101L)).thenReturn(Optional.of(task));
         when(aiSceneClient.invoke(eq("EXAMINATION_REPORT_ASSIST"), eq("MEDICAL_TECH_TASK"), eq("101"),
-                eq(1001L), eq(301L), anyMap(), eq(false)))
+                eq(1001L), eq(301L), anyMap()))
                 .thenReturn(new AiSceneInvokeResponse(501L, "AIR501", "EXAMINATION_REPORT_ASSIST",
-                        "SUCCEEDED", "MOCK", "examination-report-assist-v1", false,
+                        "SUCCEEDED", "SPRING_AI", "examination-report-assist-v1", false,
                         java.util.Map.of("impression", "AI 初步检查报告仅供复核"),
-                        java.util.List.of("RAG_MISSED"), java.util.Map.of("provider", "stable-mock")));
+                        java.util.List.of("RAG_MISSED"), java.util.Map.of("provider", "deepseek-test")));
         when(aiReportRepository.save(any(AiPreliminaryReport.class))).thenAnswer(invocation -> {
             AiPreliminaryReport saved = invocation.getArgument(0);
             ReflectionTestUtils.setField(saved, "id", 202L);
             return saved;
         });
 
-        var report = service.requestAiReport(staffUser(), 101L, new RequestAiReportRequest(false, java.util.Map.of()));
+        var report = service.requestAiReport(staffUser(), 101L, new RequestAiReportRequest(java.util.Map.of()));
 
         assertThat(report.aiRecordId()).isEqualTo(501L);
         assertThat(report.aiScenario()).isEqualTo("EXAMINATION_REPORT_ASSIST");
@@ -209,13 +208,13 @@ class MedicalTechApplicationServiceTest {
         MedicalTechTask task = task(101L, MedicalTechTaskType.EXAMINATION, MedicalTechTaskStatus.COMPLETED);
         when(taskRepository.findById(101L)).thenReturn(Optional.of(task));
         when(aiSceneClient.invoke(eq("IMAGE_ANALYSIS"), eq("IMAGE_ATTACHMENT"), eq("img-101"),
-                eq(1001L), eq(301L), anyMap(), eq(false)))
+                eq(1001L), eq(301L), anyMap()))
                 .thenReturn(new AiSceneInvokeResponse(601L, "AIR601", "IMAGE_ANALYSIS",
-                        "SUCCEEDED", "MOCK", "image-analysis-v1", false,
+                        "SUCCEEDED", "SPRING_AI", "image-analysis-v1", false,
                         java.util.Map.of("findings", java.util.List.of("未识别明显占位性病变"),
-                                "confidence", "MOCK_STABLE", "riskLevel", "LOW",
+                                "confidence", "STABLE_AI_RESULT", "riskLevel", "LOW",
                                 "overlayHints", java.util.List.of("肺野区域")),
-                        java.util.List.of(), java.util.Map.of("provider", "stable-mock")));
+                        java.util.List.of(), java.util.Map.of("provider", "deepseek-test")));
         when(imageAnalysisRepository.save(any(ImageAiAnalysisRecord.class))).thenAnswer(invocation -> {
             ImageAiAnalysisRecord saved = invocation.getArgument(0);
             ReflectionTestUtils.setField(saved, "id", 401L);
@@ -224,7 +223,7 @@ class MedicalTechApplicationServiceTest {
         });
 
         var analysis = service.requestImageAnalysis(staffUser(), 101L,
-                new RequestAiReportRequest(false, java.util.Map.of("imageId", "img-101")));
+                new RequestAiReportRequest(java.util.Map.of("imageId", "img-101")));
 
         assertThat(analysis.id()).isEqualTo(401L);
         assertThat(analysis.aiRecordId()).isEqualTo(601L);
@@ -299,9 +298,9 @@ class MedicalTechApplicationServiceTest {
         when(taskRepository.findById(102L)).thenReturn(Optional.of(lab));
 
         assertThatThrownBy(() -> service.requestImageAnalysis(labDoctor(), 102L,
-                new RequestAiReportRequest(false, java.util.Map.of())))
+                new RequestAiReportRequest(java.util.Map.of())))
                 .isInstanceOf(BusinessException.class);
-        verify(aiSceneClient, never()).invoke(eq("IMAGE_ANALYSIS"), any(), any(), any(), any(), anyMap(), anyBoolean());
+        verify(aiSceneClient, never()).invoke(eq("IMAGE_ANALYSIS"), any(), any(), any(), any(), anyMap());
     }
 
     private ApplyPaymentSucceededEventRequest payment(String businessType, Long chargeBillId,

@@ -34,11 +34,13 @@ import com.neusoft.cloudclinic.ai.repository.PromptTemplateDefinitionRepository;
 import com.neusoft.cloudclinic.ai.repository.PromptTemplateVersionRepository;
 import com.neusoft.cloudclinic.ai.dto.RagChunkHitResponse;
 import com.neusoft.cloudclinic.ai.dto.RagQueryResponse;
-import com.neusoft.cloudclinic.ai.model.MockAiModelAdapter;
-import com.neusoft.cloudclinic.ai.model.SpringAiBoundary;
+import com.neusoft.cloudclinic.ai.model.AiModelAdapter;
+import com.neusoft.cloudclinic.ai.model.AiModelRequest;
+import com.neusoft.cloudclinic.ai.model.AiModelResult;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -48,7 +50,6 @@ import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -60,8 +61,7 @@ class AiApplicationServiceTest {
     private final AiStreamSessionRepository streamSessionRepository = mock(AiStreamSessionRepository.class);
     private final AiStreamFragmentRepository streamFragmentRepository = mock(AiStreamFragmentRepository.class);
     private final KnowledgeApplicationService knowledgeApplicationService = mock(KnowledgeApplicationService.class);
-    private final MockAiModelAdapter aiModelAdapter = new MockAiModelAdapter(new SpringAiBoundary(
-            emptyProvider(), emptyProvider(), emptyProvider()));
+    private final AiModelAdapter aiModelAdapter = new DeterministicTestModelAdapter();
     private final AiOutboxEventPublisher outboxEventPublisher = mock(AiOutboxEventPublisher.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final TransactionTemplate transactionTemplate = mock(TransactionTemplate.class);
@@ -77,16 +77,16 @@ class AiApplicationServiceTest {
             notificationPublishClient);
 
     @Test
-    void allRequiredScenesCreateRecordAndReturnStableMockContract() {
+    void allRequiredScenesCreateRecordAndReturnStableModelContract() {
         stubRepositories();
         for (AiScenario scenario : EnumSet.allOf(AiScenario.class)) {
             var response = service.invoke(new AiSceneRequest(scenario, "VISIT", "9001",
-                    1001L, 301L, Map.of("chiefComplaint", "咳嗽"), false), "ai-invoke-" + scenario.name());
+                    1001L, 301L, Map.of("chiefComplaint", "咳嗽")), "ai-invoke-" + scenario.name());
 
             assertThat(response.aiRecordId()).isNotNull();
             assertThat(response.scenario()).isEqualTo(scenario);
             assertThat(response.status()).isEqualTo(AiCallStatus.SUCCEEDED);
-            assertThat(response.mode()).isEqualTo(AiCallMode.MOCK);
+            assertThat(response.mode()).isEqualTo(AiCallMode.SPRING_AI);
             assertThat(response.promptVersion()).endsWith("-v1");
             assertThat(response.result()).isNotEmpty();
             assertThat(response.metadata()).containsKey("springAiBoundary");
@@ -94,11 +94,11 @@ class AiApplicationServiceTest {
     }
 
     @Test
-    void ragMissAddsWarningAndMetadataWithoutBlockingMockResult() {
+    void ragMissAddsWarningAndMetadataWithoutBlockingModelResult() {
         stubRepositories();
 
         var response = service.invoke(new AiSceneRequest(AiScenario.TRIAGE, "PRE_CONSULTATION",
-                "pc-1", 1001L, null, Map.of(), false), "ai-invoke-rag-miss");
+                "pc-1", 1001L, null, Map.of()), "ai-invoke-rag-miss");
 
         assertThat(response.ragHit()).isFalse();
         assertThat(response.warnings()).contains("RAG_MISSED");
@@ -113,7 +113,7 @@ class AiApplicationServiceTest {
                 .thenReturn(ragHit(AiScenario.TRIAGE, "咳嗽伴低热超过三天时，建议优先呼吸内科评估。"));
 
         var response = service.invoke(new AiSceneRequest(AiScenario.TRIAGE, "PRE_CONSULTATION",
-                "pc-rag-hit", 1001L, null, Map.of("chiefComplaint", "咳嗽低热三天"), false),
+                "pc-rag-hit", 1001L, null, Map.of("chiefComplaint", "咳嗽低热三天")),
                 "ai-invoke-rag-hit");
 
         assertThat(response.ragHit()).isTrue();
@@ -127,19 +127,6 @@ class AiApplicationServiceTest {
     }
 
     @Test
-    void degradedScenarioRecordsDegradedModeButKeepsStructuredResult() {
-        stubRepositories();
-
-        var response = service.invoke(new AiSceneRequest(AiScenario.PRESCRIPTION_REVIEW, "PRESCRIPTION",
-                "rx-1", 1001L, 301L, Map.of(), true), "ai-invoke-degraded");
-
-        assertThat(response.status()).isEqualTo(AiCallStatus.DEGRADED);
-        assertThat(response.mode()).isEqualTo(AiCallMode.DEGRADED);
-        assertThat(response.warnings()).contains("AI_DEGRADED_MOCK_FALLBACK");
-        assertThat(response.result()).containsEntry("reviewStatus", "READY_FOR_CONFIRM");
-    }
-
-    @Test
     void promptTemplateMissingFailsFast() {
         when(templateRepository.findFirstByScenarioAndActiveTrueOrderByIdDesc(AiScenario.TRIAGE))
                 .thenReturn(Optional.empty());
@@ -147,7 +134,7 @@ class AiApplicationServiceTest {
         stubIdempotency();
 
         assertThatThrownBy(() -> service.invoke(new AiSceneRequest(AiScenario.TRIAGE, null,
-                null, null, null, Map.of(), false), "ai-invoke-missing-template"))
+                null, null, null, Map.of()), "ai-invoke-missing-template"))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -174,7 +161,7 @@ class AiApplicationServiceTest {
                 eq("prompt:" + created.id() + ":" + created.latestVersion() + ":publish"), anyMap());
 
         var response = service.invoke(new AiSceneRequest(AiScenario.TRIAGE, "ACCEPTANCE", "prompt-rag",
-                1001L, 1L, Map.of("keyword", "cough remaining"), false), "ai-new-template");
+                1001L, 1L, Map.of("keyword", "cough remaining")), "ai-new-template");
         assertThat(response.promptVersion()).isEqualTo(created.latestVersion());
     }
 
@@ -351,7 +338,7 @@ class AiApplicationServiceTest {
                         .toList());
         when(knowledgeApplicationService.query(any(AiScenario.class), any(String.class), any(Integer.class)))
                 .thenReturn(new RagQueryResponse(AiScenario.TRIAGE, "咳嗽", false, List.of("RAG_MISSED"),
-                        List.of(), Map.of("provider", "mock-vector-index")));
+                        List.of(), Map.of("provider", "LOCAL_DETERMINISTIC")));
         when(streamSessionRepository.save(any(AiStreamSession.class))).thenAnswer(invocation -> {
             AiStreamSession session = invocation.getArgument(0);
             if (session.getId() == null) {
@@ -392,7 +379,7 @@ class AiApplicationServiceTest {
         template.setTemplateVersion(scenario.name().toLowerCase().replace('_', '-') + "-v1");
         template.setTitle(scenario.name());
         template.setActive(true);
-        template.setTemplateBody("mock prompt");
+        template.setTemplateBody("deterministic test prompt");
         return template;
     }
 
@@ -400,7 +387,7 @@ class AiApplicationServiceTest {
         return new RagQueryResponse(scenario, "咳嗽", true, List.of(),
                 List.of(new RagChunkHitResponse(1L, "KCHKMED000001", 1L, "KDOCMED000001",
                         "呼吸内科常见知识", content, 980, "medical-knowledge-100-v1")),
-                Map.of("provider", "mock-vector-index", "hitCount", 1));
+                Map.of("provider", "LOCAL_DETERMINISTIC", "hitCount", 1));
     }
 
     private Map<String, Object> readMap(String json) {
@@ -412,27 +399,36 @@ class AiApplicationServiceTest {
         }
     }
 
-    private static <T> ObjectProvider<T> emptyProvider() {
-        return new ObjectProvider<>() {
-            @Override
-            public T getObject(Object... args) {
-                return null;
+    private static class DeterministicTestModelAdapter implements AiModelAdapter {
+        @Override
+        public AiModelResult generate(AiModelRequest request) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            switch (request.scenario()) {
+                case TRIAGE -> {
+                    result.put("recommendedDepartmentName", "呼吸内科");
+                    result.put("urgency", "MEDIUM");
+                    result.put("summary", "根据主诉建议优先呼吸内科评估。");
+                }
+                case PRESCRIPTION_REVIEW -> {
+                    result.put("riskLevel", "LOW");
+                    result.put("reviewStatus", "READY_FOR_CONFIRM");
+                    result.put("medicationSuggestions", "确认过敏史后可由医生决定。");
+                }
+                default -> result.put("summary", request.scenario().name() + " deterministic result");
             }
-
-            @Override
-            public T getIfAvailable() {
-                return null;
+            if (Boolean.TRUE.equals(request.ragContext().get("hit"))) {
+                result.put("ragReferences", request.ragContext().get("hits"));
+                result.put("ragGrounded", true);
             }
-
-            @Override
-            public T getIfUnique() {
-                return null;
-            }
-
-            @Override
-            public T getObject() {
-                return null;
-            }
-        };
+            Map<String, Object> metadata = new LinkedHashMap<>();
+            metadata.put("provider", "deterministic-test-adapter");
+            metadata.put("springAiBoundary", Map.of("adapter", getClass().getSimpleName()));
+            metadata.put("renderedPromptChecksumSource", request.promptTemplate()
+                    + "\n知识库 RAG 上下文：" + request.ragContext());
+            metadata.put("promptVersion", request.promptVersion());
+            metadata.put("scenario", request.scenario().name());
+            metadata.put("ragContextUsed", Boolean.TRUE.equals(request.ragContext().get("hit")));
+            return new AiModelResult(result, List.of(), metadata, AiCallMode.SPRING_AI, AiCallStatus.SUCCEEDED);
+        }
     }
 }

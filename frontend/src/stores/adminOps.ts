@@ -101,7 +101,7 @@ export const useAdminOpsStore = defineStore('adminOps', {
           data: {
             medicineCode: `MED${Date.now().toString().slice(-5)}`,
             genericName: '氨溴索口服液',
-            tradeName: '示例祛痰药',
+            tradeName: '沐舒坦',
             specification: '100ml/瓶',
             dosageForm: '口服液',
             unit: '瓶',

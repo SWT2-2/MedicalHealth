@@ -636,9 +636,9 @@ run_clinical() {
     request POST "/api/medical-tech/ai-preliminary-reports/$medical_report_id/review" "{\"approved\":true,\"reviewComment\":\"remaining approved\"}" "$exam_doctor_token"
     assert_success "medical tech ai report review" "/api/medical-tech/ai-preliminary-reports/{id}/review" || true
   fi
-  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"clinical\"}}" "$exam_doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"extraInput\":{\"remaining\":\"clinical\"}}" "$exam_doctor_token"
   assert_success "medical tech ai report generate" "/api/medical-tech/tasks/{id}/ai-preliminary-reports/generate" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"image\"}}" "$exam_doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"extraInput\":{\"remaining\":\"image\"}}" "$exam_doctor_token"
   assert_success "medical tech image analysis" "/api/medical-tech/tasks/{id}/image-analysis" || true
   request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"remaining examination completed\"}" "$exam_doctor_token"
   assert_success "medical tech complete" "/api/medical-tech/tasks/{id}/complete" || true
@@ -694,9 +694,9 @@ run_clinical_ai_retry() {
   load_state
   login_staff_only
   require_or_stop "clinical ai retry state" "medicalTaskId" "${medical_task_id:-}"
-  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"clinical-retry\"}}" "$exam_doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"extraInput\":{\"remaining\":\"clinical-retry\"}}" "$exam_doctor_token"
   assert_success "medical tech ai report generate retry" "/api/medical-tech/tasks/{id}/ai-preliminary-reports/generate" || true
-  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"forceDegraded\":true,\"extraInput\":{\"remaining\":\"image-retry\"}}" "$exam_doctor_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"extraInput\":{\"remaining\":\"image-retry\"}}" "$exam_doctor_token"
   assert_success "medical tech image analysis retry" "/api/medical-tech/tasks/{id}/image-analysis" || true
   save_state
 }
@@ -807,7 +807,7 @@ run_record_ai_knowledge() {
   require_or_stop "record state" "visitCaseId" "$visit_case_id"
   require_or_stop "record state" "patientId" "$patient_id"
 
-  request POST /api/ai/scenes/invoke "{\"scenario\":\"MEDICAL_RECORD_DRAFT\",\"businessType\":\"VISIT_CASE\",\"businessId\":\"$visit_case_id\",\"patientId\":$patient_id,\"operatorStaffId\":1,\"input\":{\"chiefComplaint\":\"remaining cough\"},\"forceDegraded\":true}" "$doctor_token"
+  request POST /api/ai/scenes/invoke "{\"scenario\":\"MEDICAL_RECORD_DRAFT\",\"businessType\":\"VISIT_CASE\",\"businessId\":\"$visit_case_id\",\"patientId\":$patient_id,\"operatorStaffId\":1,\"input\":{\"chiefComplaint\":\"remaining cough\"}}" "$doctor_token"
   assert_success "ai scene invoke" "/api/ai/scenes/invoke" || true
   ai_record_id="$(json_value "$LAST_BODY_FILE" data.aiRecordId)"
   require_value "ai scene invoke" "aiRecordId" "$ai_record_id" || true

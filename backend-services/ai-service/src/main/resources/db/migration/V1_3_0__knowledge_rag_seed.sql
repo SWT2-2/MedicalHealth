@@ -612,6 +612,6 @@ VALUES
 INSERT INTO vector_index_metadata (index_no, index_version, provider, status, chunk_count, active, enabled,
     description, created_at, updated_at, version)
 VALUES
-('VIDXMEDKNOWLEDGE100V1', 'medical-knowledge-100-v1', 'MOCK', 'READY', 100, TRUE, TRUE,
+('VIDXMEDKNOWLEDGE100V1', 'medical-knowledge-100-v1', 'LOCAL_DETERMINISTIC', 'READY', 100, TRUE, TRUE,
     'Curated 100-snippet outpatient knowledge index. Redis VectorStore provider boundary is represented by provider/indexVersion metadata.',
     NOW(), NOW(), 0);

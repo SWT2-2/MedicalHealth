@@ -17,6 +17,6 @@ abstract class AbstractScenarioAiService {
     protected AiSceneResponse invoke(AiScenario scenario, String businessType, String businessId,
             Long patientId, Long operatorStaffId, Map<String, Object> input) {
         return aiApplicationService.invoke(new AiSceneRequest(scenario, businessType, businessId, patientId,
-                operatorStaffId, input, false), scenario.name() + "-" + UUID.randomUUID());
+                operatorStaffId, input), scenario.name() + "-" + UUID.randomUUID());
     }
 }

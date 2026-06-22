@@ -12,7 +12,7 @@ public class Knife4jConfig {
     public OpenAPI aiOpenApi() {
         return new OpenAPI().info(new Info()
                 .title("CloudClinic AI Service")
-                .description("Unified AI scenario, prompt, RAG mock and streaming APIs")
+                .description("Unified AI scenario, prompt, RAG and streaming APIs backed by configured model providers")
                 .version("0.0.1"));
     }
 }

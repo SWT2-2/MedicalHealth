@@ -27,7 +27,7 @@ class RestAiSceneClient implements AiSceneClient {
 
     @Override
     public AiSceneInvokeResponse invoke(String scenario, String businessType, String businessId, Long operatorStaffId,
-            Map<String, Object> input, boolean forceDegraded) {
+            Map<String, Object> input) {
         String traceId = UUID.randomUUID().toString();
         String token = serviceTokenProvider.generateToken("catalog-service", "ai-service",
                 "ai.scene.invoke", traceId, "default");
@@ -39,7 +39,7 @@ class RestAiSceneClient implements AiSceneClient {
                 .header("X-Service-Scope", "ai.scene.invoke")
                 .header("Idempotency-Key", "catalog-ai:" + scenario + ":" + businessId + ":" + traceId)
                 .body(new AiSceneInvokeRequest(scenario, businessType, businessId, null, operatorStaffId,
-                        input, forceDegraded))
+                        input))
                 .retrieve()
                 .body(MAP_TYPE);
         Object data = body == null ? null : body.get("data");

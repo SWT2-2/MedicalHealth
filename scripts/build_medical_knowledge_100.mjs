@@ -355,7 +355,7 @@ function buildSeedSql(records) {
     'INSERT INTO vector_index_metadata (index_no, index_version, provider, status, chunk_count, active, enabled,',
     '    description, created_at, updated_at, version)',
     'VALUES',
-    `('VIDXMEDKNOWLEDGE100V1', ${sql(seedIndexVersion)}, 'MOCK', 'READY', ${records.length}, TRUE, TRUE,`,
+    `('VIDXMEDKNOWLEDGE100V1', ${sql(seedIndexVersion)}, 'LOCAL_DETERMINISTIC', 'READY', ${records.length}, TRUE, TRUE,`,
     "    'Curated 100-snippet outpatient knowledge index. Redis VectorStore provider boundary is represented by provider/indexVersion metadata.',",
     '    NOW(), NOW(), 0);',
     '',

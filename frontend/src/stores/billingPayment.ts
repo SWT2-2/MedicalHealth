@@ -125,7 +125,7 @@ export const useBillingPaymentStore = defineStore('billingPayment', {
         const refund = await apiRequest<Record<string, unknown>>({
           method: 'post',
           url: apiPaths.refunds.replace('{chargeBillId}', id),
-          data: { amount: 1, reason: '演示退费闭环', operatorId: 'cashier-demo', businessType: 'OUTPATIENT', businessId: Number(id) || undefined },
+          data: { amount: 1, reason: '患者申请退费，收费员发起复核', operatorId: 'cashier-demo', businessType: 'OUTPATIENT', businessId: Number(id) || undefined },
         })
         this.selectedRefundId = idOf(refund, 'refundId', 'id')
         this.refunds = [refund, ...this.refunds]

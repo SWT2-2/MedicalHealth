@@ -10,7 +10,6 @@ public record AiSceneRequest(
         String businessId,
         Long patientId,
         Long operatorStaffId,
-        Map<String, Object> input,
-        Boolean forceDegraded
+        Map<String, Object> input
 ) {
 }

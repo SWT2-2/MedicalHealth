@@ -38,7 +38,7 @@ public class RestPreConsultationAiClient implements PreConsultationAiClient {
         AiSceneResponse response = invoke("PRE_CONSULTATION_CHAT", "PRE_CONSULTATION",
                 String.valueOf(request.sessionId()), request.patientId(), null, Map.of(
                         "sessionId", request.sessionId(),
-                        "messages", request.messages()), false);
+                        "messages", request.messages()));
         Map<String, Object> result = response.result();
         String answer = text(result, "nextQuestion", text(result, "answer", text(result, "summary",
                 "请继续补充症状持续时间、体温和既往用药过敏史。")));
@@ -50,7 +50,7 @@ public class RestPreConsultationAiClient implements PreConsultationAiClient {
     @Override
     public AiTriageResponse triage(AiTriageRequest request) {
         AiSceneResponse response = invoke("TRIAGE", "PRE_CONSULTATION", String.valueOf(request.sessionId()),
-                request.patientId(), null, triageInput(request), false);
+                request.patientId(), null, triageInput(request));
         Map<String, Object> result = response.result();
         String departmentName = text(result, "recommendedDepartmentName",
                 text(result, "departmentName", firstDepartmentName(request)));
@@ -65,7 +65,7 @@ public class RestPreConsultationAiClient implements PreConsultationAiClient {
     }
 
     private AiSceneResponse invoke(String scenario, String businessType, String businessId, Long patientId,
-            Long operatorStaffId, Map<String, Object> input, boolean forceDegraded) {
+            Long operatorStaffId, Map<String, Object> input) {
         String traceId = UUID.randomUUID().toString();
         String token = serviceTokenProvider.generateToken("patient-service", "ai-service",
                 "ai.scene.invoke", traceId, "default");
@@ -77,7 +77,7 @@ public class RestPreConsultationAiClient implements PreConsultationAiClient {
                 .header("X-Service-Scope", "ai.scene.invoke")
                 .header("Idempotency-Key", "patient-ai:" + scenario + ":" + businessId + ":" + traceId)
                 .body(new AiSceneInvokeRequest(scenario, businessType, businessId, patientId, operatorStaffId,
-                        input, forceDegraded))
+                        input))
                 .retrieve()
                 .body(MAP_TYPE);
         Object data = body == null ? null : body.get("data");
@@ -159,7 +159,7 @@ public class RestPreConsultationAiClient implements PreConsultationAiClient {
     }
 
     private record AiSceneInvokeRequest(String scenario, String businessType, String businessId, Long patientId,
-            Long operatorStaffId, Map<String, Object> input, Boolean forceDegraded) {
+            Long operatorStaffId, Map<String, Object> input) {
     }
 
     private record AiSceneResponse(Long aiRecordId, String status, String promptVersion, boolean ragHit,

@@ -3,7 +3,6 @@ package com.neusoft.cloudclinic.catalog.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -197,7 +196,7 @@ class ScheduleSuggestionApplicationServiceTest {
 
     private void stubAi() {
         when(aiSceneClient.invoke(eq("SCHEDULE_SUGGESTION"), eq("SCHEDULE_SUGGESTION_DRAFT"), eq("501"),
-                eq(301L), anyMap(), eq(false)))
+                eq(301L), anyMap()))
                 .thenReturn(new AiSceneInvokeResponse(901L, "AIR901", "SCHEDULE_SUGGESTION", "COMPLETED",
                         "SYNC", "schedule-suggestion-v1", false,
                         Map.of("strategy", "balanced"), List.of(), Map.of()));
@@ -290,7 +289,7 @@ class ScheduleSuggestionApplicationServiceTest {
     }
 
     private void verifyNoAiCall() {
-        verify(aiSceneClient, never()).invoke(any(), any(), any(), any(), anyMap(), anyBoolean());
+        verify(aiSceneClient, never()).invoke(any(), any(), any(), any(), anyMap());
     }
 
     private void setId(Object entity, Long id) {

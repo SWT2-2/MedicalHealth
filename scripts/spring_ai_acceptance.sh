@@ -165,7 +165,7 @@ require_value "prompt create" "version" "$version"
 request POST "/api/ai/prompt-templates/$template_id/publish" "{\"version\":\"$version\",\"validationSampleIds\":[1],\"publishNote\":\"spring ai acceptance\",\"publishedBy\":\"spring-ai-acceptance\"}" "$admin_token" "spring-ai-prompt-publish-$TS"
 assert_success "prompt publish" "/api/ai/prompt-templates/{id}/publish" || true
 
-invoke_body="{\"scenario\":\"TRIAGE\",\"businessType\":\"GAP01\",\"businessId\":\"spring-ai-$TS\",\"patientId\":1,\"operatorStaffId\":1,\"input\":{\"chiefComplaint\":\"咳嗽三天\",\"keyword\":\"cough spring ai\"},\"forceDegraded\":false}"
+invoke_body="{\"scenario\":\"TRIAGE\",\"businessType\":\"GAP01\",\"businessId\":\"spring-ai-$TS\",\"patientId\":1,\"operatorStaffId\":1,\"input\":{\"chiefComplaint\":\"咳嗽三天\",\"keyword\":\"cough spring ai\"}}"
 request POST /api/ai/scenes/invoke "$invoke_body" "$admin_token" "spring-ai-scene-invoke-$TS"
 assert_success "ai scene invoke" "/api/ai/scenes/invoke" || true
 ai_record_id="$(json_value "$LAST_BODY_FILE" data.aiRecordId)"

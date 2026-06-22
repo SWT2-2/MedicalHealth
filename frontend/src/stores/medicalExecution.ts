@@ -93,7 +93,7 @@ export const useMedicalExecutionStore = defineStore('medicalExecution', {
         const report = await apiRequest<Record<string, unknown>>({
           method: 'post',
           url: apiPaths.medicalTechAiReportGenerate.replace('{taskId}', id),
-          data: { forceDegraded: false, extraInput: { clinicalContext: '门诊检查检验结果辅助判读' } },
+          data: { extraInput: { clinicalContext: '门诊检查检验结果辅助判读' } },
         })
         this.aiReportId = idOf(report, 'reportId', 'id')
         ElMessage.success('AI 初步报告已生成，等待人工复核')
@@ -117,7 +117,7 @@ export const useMedicalExecutionStore = defineStore('medicalExecution', {
         const analysis = await apiRequest<Record<string, unknown>>({
           method: 'post',
           url: apiPaths.medicalTechImageAnalysis.replace('{taskId}', id),
-          data: { forceDegraded: false, extraInput: { imageId: `IMG-${id}`, imageType: 'CHEST_XRAY' } },
+          data: { extraInput: { imageId: `IMG-${id}`, imageType: 'CHEST_XRAY' } },
         })
         this.imageAnalysisId = idOf(analysis, 'analysisId', 'id')
         ElMessage.success('影像 AI 分析已生成，等待人工复核')

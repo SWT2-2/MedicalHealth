@@ -221,7 +221,7 @@ run_acceptance() {
   rag_hit="$(json_value "$LAST_BODY_FILE" data.hit)"
   assert_equals "rag query hit" "hit" "$rag_hit" "true" || true
 
-  request POST /api/ai/scenes/invoke "{\"scenario\":\"TRIAGE\",\"businessType\":\"PROMPT_RAG_ACCEPTANCE\",\"businessId\":\"$TS\",\"patientId\":1001,\"operatorStaffId\":1,\"input\":{\"keyword\":\"cough remaining\",\"chiefComplaint\":\"cough remaining fever\"},\"forceDegraded\":false}" "$admin_token" "ai-invoke-$TS"
+  request POST /api/ai/scenes/invoke "{\"scenario\":\"TRIAGE\",\"businessType\":\"PROMPT_RAG_ACCEPTANCE\",\"businessId\":\"$TS\",\"patientId\":1001,\"operatorStaffId\":1,\"input\":{\"keyword\":\"cough remaining\",\"chiefComplaint\":\"cough remaining fever\"}}" "$admin_token" "ai-invoke-$TS"
   assert_success "ai invoke with prompt and rag" "/api/ai/scenes/invoke" || true
   ai_record_id="$(json_value "$LAST_BODY_FILE" data.aiRecordId)"
   ai_prompt_version="$(json_value "$LAST_BODY_FILE" data.promptVersion)"

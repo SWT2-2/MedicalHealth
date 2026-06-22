@@ -26,7 +26,7 @@ class RestAiSceneClient implements AiSceneClient {
 
     @Override
     public AiSceneInvokeResponse invoke(String scenario, String businessType, String businessId, Long patientId,
-            Long operatorStaffId, Map<String, Object> input, boolean forceDegraded) {
+            Long operatorStaffId, Map<String, Object> input) {
         String traceId = UUID.randomUUID().toString();
         String token = serviceTokenProvider.generateToken("prescription-service", "ai-service",
                 "ai.scene.invoke", traceId, "default");
@@ -38,7 +38,7 @@ class RestAiSceneClient implements AiSceneClient {
                 .header("X-Service-Scope", "ai.scene.invoke")
                 .header("Idempotency-Key", "prescription-ai:" + scenario + ":" + businessId + ":" + traceId)
                 .body(new AiSceneInvokeRequest(scenario, businessType, businessId, patientId, operatorStaffId,
-                        input, forceDegraded))
+                        input))
                 .retrieve()
                 .body(MAP_TYPE);
         Object data = body == null ? null : body.get("data");
@@ -68,6 +68,6 @@ class RestAiSceneClient implements AiSceneClient {
     }
 
     private record AiSceneInvokeRequest(String scenario, String businessType, String businessId, Long patientId,
-            Long operatorStaffId, Map<String, Object> input, Boolean forceDegraded) {
+            Long operatorStaffId, Map<String, Object> input) {
     }
 }

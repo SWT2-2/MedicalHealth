@@ -79,19 +79,16 @@ append "## Automation Runs"
 append ""
 
 if [[ "$MODE" == "mock" ]]; then
-  append "Running P0 in mock mode to generate offline material. This is not a live E2E pass."
-  P0_OUTPUT="$(MODE=mock OUT_DIR="$OUT_DIR" GATEWAY_URL="$GATEWAY_URL" "$ROOT_DIR/scripts/p0_acceptance.sh")"
-  append "- $P0_OUTPUT"
-  append "MOCK_MATERIAL_GENERATED: full-flow transcript generated for demonstration without running services."
+  append "MODE=mock is not supported. Full-flow acceptance must run against live services."
   echo "FULL_FLOW_ACCEPTANCE_LOG=$LOG_FILE"
-  exit 0
+  exit 1
 fi
 
 if [[ "$MODE" == "auto" ]]; then
-  append "MODE=auto is deprecated for acceptance pass/fail. Running strict live; use MODE=mock explicitly for offline material."
+  append "MODE=auto is deprecated for acceptance pass/fail. Running strict live checks only."
   gateway_status="$(curl -s -o /dev/null -w "%{http_code}" --max-time "$CURL_TIMEOUT" "$GATEWAY_URL/actuator/health" || true)"
   if [[ "$gateway_status" == "000" ]]; then
-    append "LIVE_E2E_ASSERTION_FAIL: gateway unavailable. This script does not downgrade MODE=auto to mock."
+    append "LIVE_E2E_ASSERTION_FAIL: gateway unavailable. This script does not downgrade to offline material."
     echo "FULL_FLOW_ACCEPTANCE_LOG=$LOG_FILE"
     exit 1
   fi
@@ -114,6 +111,6 @@ if [[ "$P0_STATUS" -eq 0 ]]; then
 fi
 
 append ""
-append "LIVE_E2E_ASSERTION_FAIL: P0 live business assertions failed. The full-flow script does not downgrade this to pass; inspect the P0 log path above for the failed prerequisite or API assertion."
+append "LIVE_E2E_ASSERTION_FAIL: P0 live business assertions failed. The full-flow script does not convert this to pass; inspect the P0 log path above for the failed prerequisite or API assertion."
 echo "FULL_FLOW_ACCEPTANCE_LOG=$LOG_FILE"
 exit "$P0_STATUS"

@@ -336,7 +336,7 @@ run_acceptance() {
   request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"Image captured and ready for AI review\"}" "$medical_tech_token"
   assert_success "medical tech complete" "/api/medical-tech/tasks/{id}/complete" || true
 
-  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":false,\"extraInput\":{\"imageId\":\"img-$TS\",\"finding\":\"chest CT acceptance\"}}" "$medical_tech_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"extraInput\":{\"imageId\":\"img-$TS\",\"finding\":\"chest CT acceptance\"}}" "$medical_tech_token"
   assert_success "ai preliminary report generate" "/api/medical-tech/tasks/{id}/ai-preliminary-reports/generate" || true
   report_id="$(json_value "$LAST_BODY_FILE" data.id)"
   report_ai_record_id="$(json_value "$LAST_BODY_FILE" data.aiRecordId)"
@@ -350,7 +350,7 @@ run_acceptance() {
   reviewed_report_status="$(json_value "$LAST_BODY_FILE" data.status)"
   assert_equals "ai preliminary report review" "status" "$reviewed_report_status" "ADOPTED" || true
 
-  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"forceDegraded\":false,\"extraInput\":{\"imageId\":\"img-$TS\",\"imageWidth\":1024,\"imageHeight\":768}}" "$medical_tech_token"
+  request POST "/api/medical-tech/tasks/$medical_task_id/image-analysis" "{\"extraInput\":{\"imageId\":\"img-$TS\",\"imageWidth\":1024,\"imageHeight\":768}}" "$medical_tech_token"
   assert_success "image analysis generate" "/api/medical-tech/tasks/{id}/image-analysis" || true
   analysis_id="$(json_value "$LAST_BODY_FILE" data.id)"
   analysis_ai_record_id="$(json_value "$LAST_BODY_FILE" data.aiRecordId)"

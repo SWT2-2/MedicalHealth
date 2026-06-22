@@ -4,5 +4,5 @@ import java.util.Map;
 
 public interface AiSceneClient {
     AiSceneInvokeResponse invoke(String scenario, String businessType, String businessId, Long patientId,
-            Long operatorStaffId, Map<String, Object> input, boolean forceDegraded);
+            Long operatorStaffId, Map<String, Object> input);
 }

@@ -91,7 +91,7 @@ public class MedicalRecordApplicationService {
         draft.setDoctorStaffId(doctorStaffId);
         draft.setDepartmentId(request.departmentId());
         var aiResponse = aiSceneClient.invoke(MEDICAL_RECORD_DRAFT_SCENE, "VISIT", String.valueOf(request.visitCaseId()),
-                request.patientId(), doctorStaffId, medicalRecordInput(request), false);
+                request.patientId(), doctorStaffId, medicalRecordInput(request));
         draft.setAiRecordId(aiResponse.aiRecordNo() == null ? String.valueOf(aiResponse.aiRecordId()) : aiResponse.aiRecordNo());
         draft.setAiStreamSessionId(request.aiStreamSessionId());
         draft.setSourceSnapshot(writeMap(Map.of(

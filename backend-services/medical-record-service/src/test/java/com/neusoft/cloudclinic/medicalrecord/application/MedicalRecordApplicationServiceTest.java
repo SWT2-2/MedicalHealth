@@ -3,7 +3,6 @@ package com.neusoft.cloudclinic.medicalrecord.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -63,7 +62,7 @@ class MedicalRecordApplicationServiceTest {
             outboxEventPublisher, idempotencyService, new ObjectMapper(), aiSceneClient);
 
     MedicalRecordApplicationServiceTest() {
-        when(aiSceneClient.invoke(any(), any(), any(), any(), any(), any(), anyBoolean()))
+        when(aiSceneClient.invoke(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new AiSceneClient.AiSceneInvokeResponse(701L, "AIR701", "MEDICAL_RECORD_DRAFT",
                         "SUCCEEDED", "SPRING_AI", "record-v1", true,
                         Map.of("chiefComplaint", "咳嗽三天", "presentIllness", "咳嗽伴低热",
@@ -95,7 +94,7 @@ class MedicalRecordApplicationServiceTest {
         assertThatThrownBy(() -> service.generateDraft(patientUser(), generateRequest(false)))
                 .isInstanceOf(BusinessException.class);
 
-        verify(aiSceneClient, never()).invoke(any(), any(), any(), any(), any(), any(), anyBoolean());
+        verify(aiSceneClient, never()).invoke(any(), any(), any(), any(), any(), any());
         verify(draftRepository, never()).save(any());
     }
 

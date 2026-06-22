@@ -40,13 +40,6 @@ record() {
   printf '| %s | `%s` | %s |\n' "$step" "$endpoint" "$result" >> "$LOG_FILE"
 }
 
-mock_record() {
-  local step="$1"
-  local endpoint="$2"
-  local result="$3"
-  record "$step" "$endpoint" "MOCK_MATERIAL - $result"
-}
-
 json_value() {
   local file="$1"
   local path="$2"
@@ -182,30 +175,6 @@ init_log() {
     echo "| Step | Endpoint | Result |"
     echo "|------|----------|--------|"
   } > "$LOG_FILE"
-}
-
-run_mock() {
-  mock_record "health" "/actuator/health" "gateway unavailable or mock mode selected"
-  mock_record "patient registration" "/api/patient/register" "new patient profile is created as UNBOUND and is not treated as a logged-in account"
-  mock_record "patient login" "/api/patient/login" "seeded bound patient signs in; live mode must capture accessToken and patientId"
-  mock_record "pre consultation" "/api/patient/pre-consultations -> /messages -> /triage" "AI mock returns respiratory triage and department recommendation"
-  mock_record "registration and payment" "/api/registration/create -> /api/billing/charge-bills/{id}/pay" "registration bill is paid and queue ticket is created"
-  mock_record "queue" "/api/registrations/queue/call-next -> /{ticketId}/accept" "doctor receives waiting patient"
-  mock_record "doctor visit" "/api/outpatient/visit-cases/by-registration -> /initial-consultation -> /diagnoses -> /medical-orders/confirm" "diagnosis and medical orders are confirmed"
-  mock_record "medical tech" "/api/medical-tech/tasks?taskType=EXAMINATION -> /sample-collect -> /accept -> /start -> /ai-preliminary-reports/generate -> /final-result" "exam or lab result is completed after AI preliminary report"
-  mock_record "treatment" "/api/treatment/tasks?taskType=TREATMENT -> /accept -> /start -> /execution-records -> /complete" "treatment execution is recorded and closed"
-  mock_record "prescription" "/api/prescriptions -> /ai-review -> /confirm" "AI review is bound before prescription confirmation"
-  mock_record "billing governance" "/api/billing/refunds + /invoices + /settlements" "refund, invoice, and settlement boundaries are documented for cashier acceptance"
-  mock_record "pharmacy" "/api/pharmacy/dispense-orders -> /prepare -> /dispense" "paid prescription is dispensed"
-  mock_record "medical record archive" "/api/medical-records/drafts/generate -> /api/medical-records -> /api/case-archives/archive" "AI draft, formal record, and archive are completed"
-  mock_record "notification websocket" "/ws/notifications + /api/notifications/pull" "WebSocket boundary documented, pull fallback available"
-  mock_record "AI and RAG" "/api/ai/stream-sessions + /events + /api/ai/knowledge/rag/query" "SSE and RAG boundaries documented with mock fallback"
-  mock_record "ops governance" "/api/ops/events/outbox + /inbox + /dead-letters" "event aggregation, replay, and skip boundaries are documented"
-  append ""
-  append "## Result"
-  append ""
-  append "MOCK_MATERIAL_GENERATED: this is an offline transcript, not a live E2E business assertion."
-  echo "P0_ACCEPTANCE_LOG=$LOG_FILE"
 }
 
 run_live() {
@@ -369,7 +338,7 @@ run_live() {
     assert_success "medical tech accept" "/api/medical-tech/tasks/{id}/accept" || true
     request POST "/api/medical-tech/tasks/$medical_task_id/start" "" "$exam_doctor_token"
     assert_success "medical tech start" "/api/medical-tech/tasks/{id}/start" || true
-    request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"forceDegraded\":true,\"extraInput\":{\"acceptance\":\"p0\"}}" "$exam_doctor_token"
+    request POST "/api/medical-tech/tasks/$medical_task_id/ai-preliminary-reports/generate" "{\"extraInput\":{\"acceptance\":\"p0\"}}" "$exam_doctor_token"
     assert_success "medical tech AI preliminary" "/api/medical-tech/tasks/{id}/ai-preliminary-reports/generate" || true
     request POST "/api/medical-tech/tasks/$medical_task_id/complete" "{\"executionSummary\":\"Acceptance examination completed\"}" "$exam_doctor_token"
     assert_success "medical tech complete" "/api/medical-tech/tasks/{id}/complete" || true
@@ -406,7 +375,7 @@ run_live() {
     require_value "prescription create" "prescriptionId" "$prescription_id" || true
   fi
   if [[ -n "${prescription_id:-}" ]]; then
-    request POST "/api/prescriptions/$prescription_id/ai-review" "{\"riskLevel\":\"LOW\",\"medicationSuggestions\":\"take as instructed\",\"interactionWarnings\":\"no obvious interaction\",\"rawResult\":\"acceptance mock review\"}" "$doctor_token"
+    request POST "/api/prescriptions/$prescription_id/ai-review" "{\"riskLevel\":\"LOW\",\"medicationSuggestions\":\"take as instructed\",\"interactionWarnings\":\"no obvious interaction\",\"rawResult\":\"acceptance review context\"}" "$doctor_token"
     assert_success "prescription AI review" "/api/prescriptions/{id}/ai-review" || true
     ai_review_id="$(json_value "$LAST_BODY_FILE" data.id)"
     require_value "prescription AI review" "aiReviewId" "$ai_review_id" || true
@@ -487,13 +456,14 @@ run_live() {
 init_log
 
 if [[ "$MODE" == "mock" ]]; then
-  run_mock
-  exit 0
+  append ""
+  append "MODE=mock is not supported. Acceptance must run against live services."
+  exit 1
 fi
 
 if [[ "$MODE" == "auto" ]]; then
   append ""
-  append "MODE=auto is deprecated for acceptance pass/fail. Running strict live; use MODE=mock explicitly for offline material."
+  append "MODE=auto is deprecated for acceptance pass/fail. Running strict live checks only."
 fi
 
 run_live

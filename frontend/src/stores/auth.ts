@@ -66,18 +66,6 @@ function normalizeSession(payload: Partial<AuthSession> & Record<string, unknown
   }
 }
 
-const permissionFallbackByRole: Record<Role, string[]> = {
-  PATIENT: ['menu.patient', 'patient:portal', 'notifications:view'],
-  DOCTOR: ['menu.doctor', 'workspace:view', 'outpatient:visit', 'notifications:view'],
-  MEDICAL_TECH: ['menu.medical-tech', 'medical-tech:task', 'notifications:view'],
-  EXAM_DOCTOR: ['menu.medical-tech', 'medical-tech:task', 'notifications:view'],
-  LAB_DOCTOR: ['menu.medical-tech', 'medical-tech:task', 'notifications:view'],
-  TREATMENT: ['menu.treatment', 'treatment:task', 'notifications:view'],
-  PHARMACY: ['menu.pharmacy', 'pharmacy:dispense', 'notifications:view'],
-  CASHIER: ['menu.cashier', 'billing:cashier', 'notifications:view'],
-  ADMIN: ['menu.admin', 'workspace:view', 'admin:ops', 'notifications:view'],
-}
-
 const permissionAliases: Record<string, string[]> = {
   'menu.patient': ['patient:portal'],
   'menu.doctor': ['workspace:view', 'outpatient:visit', 'notifications:view'],
@@ -93,14 +81,9 @@ function expandPermissions(permissions: string[], roles: Role[]) {
   permissions.forEach((permission) => {
     permissionAliases[permission]?.forEach((alias) => expanded.add(alias))
   })
-  roles.forEach((role) => {
-    if (expanded.has(`menu.${role.toLowerCase().replace('_', '-')}`)) {
-      permissionFallbackByRole[role].forEach((permission) => expanded.add(permission))
-    }
-  })
   if (roles.includes('EXAM_DOCTOR') || roles.includes('LAB_DOCTOR')) {
     if (expanded.has('menu.medical-tech') || expanded.has('medical-tech:task')) {
-      permissionFallbackByRole.MEDICAL_TECH.forEach((permission) => expanded.add(permission))
+      expanded.add('medical-tech:task')
     }
   }
   return Array.from(expanded)
@@ -166,10 +149,8 @@ export const useAuthStore = defineStore('auth', {
         this.session.permissions = expandPermissions((result.permissions || []).map(String), this.session.roles)
         if (result.activeRole && this.session.roles.includes(result.activeRole)) this.activeRole = result.activeRole
       } catch {
-        this.session.permissions = expandPermissions(this.session.permissions, this.session.roles)
-        if (!this.session.permissions.length && this.activeRole) {
-          this.session.permissions = [...permissionFallbackByRole[this.activeRole]]
-        }
+        this.error = '权限接口不可用，请重新登录或联系管理员'
+        throw new Error(this.error)
       }
     },
     async hydrateCurrentUser() {

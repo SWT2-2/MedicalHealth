@@ -105,7 +105,7 @@ export const usePharmacyStore = defineStore('pharmacy', {
         const response = await apiRequest<Record<string, unknown>>({
           method: 'post',
           url: apiPaths.pharmacyReturns.replace('{orderId}', id),
-          data: { reason: '患者未取药或医生撤方后的模拟退药' },
+          data: { reason: '患者未取药或医生撤方后的退药申请' },
         })
         this.selectedReturnId = idOf(response, 'returnId', 'id')
         this.returns = [response, ...this.returns]
@@ -150,16 +150,16 @@ export const usePharmacyStore = defineStore('pharmacy', {
           url: apiPaths.pharmacyInventory,
           data: {
             drugId: Date.now() % 100000,
-            drugName: '示例急诊备用药',
+            drugName: '急诊备用雾化液',
             stockQuantity: 120,
             lockedQuantity: 0,
             unit: '盒',
             autoDispenseEnabled: true,
-            status: 'ENABLED',
+            status: 'ACTIVE',
           },
         })
         this.inventory = [item, ...this.inventory]
-        ElMessage.success('药库示例药品已维护')
+        ElMessage.success('药库药品已维护')
         return item
       } catch (error) {
         this.error = error instanceof Error ? error.message : '药库维护失败'

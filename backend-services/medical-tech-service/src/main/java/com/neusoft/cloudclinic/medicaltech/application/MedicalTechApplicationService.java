@@ -458,8 +458,7 @@ public class MedicalTechApplicationService {
             input.putAll(request.extraInput());
         }
         AiSceneInvokeResponse ai = aiSceneClient.invoke(scenario, "MEDICAL_TECH_TASK",
-                String.valueOf(task.getId()), task.getPatientId(), staffId(currentUser), input,
-                request != null && Boolean.TRUE.equals(request.forceDegraded()));
+                String.valueOf(task.getId()), task.getPatientId(), staffId(currentUser), input);
 
         AiPreliminaryReport report = new AiPreliminaryReport();
         report.setTaskId(task.getId());
@@ -488,8 +487,7 @@ public class MedicalTechApplicationService {
         }
         String imageId = String.valueOf(input.getOrDefault("imageId", "task-" + task.getId() + "-image"));
         AiSceneInvokeResponse ai = aiSceneClient.invoke("IMAGE_ANALYSIS", "IMAGE_ATTACHMENT",
-                imageId, task.getPatientId(), staffId(currentUser), input,
-                request != null && Boolean.TRUE.equals(request.forceDegraded()));
+                imageId, task.getPatientId(), staffId(currentUser), input);
 
         ImageAiAnalysisRecord analysis = new ImageAiAnalysisRecord();
         analysis.setTaskId(task.getId());

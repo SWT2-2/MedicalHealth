@@ -455,7 +455,7 @@ run_core_rx_pharmacy() {
   prescription_id="$(json_value "$LAST_BODY_FILE" data.id)"
   require_value "prescription create" "prescriptionId" "$prescription_id" || true
 
-  request POST "/api/prescriptions/$prescription_id/ai-review" "{\"riskLevel\":\"LOW\",\"medicationSuggestions\":\"take as instructed\",\"interactionWarnings\":\"no obvious interaction\",\"rawResult\":\"acceptance mock review\"}" "$doctor_token"
+  request POST "/api/prescriptions/$prescription_id/ai-review" "{\"riskLevel\":\"LOW\",\"medicationSuggestions\":\"take as instructed\",\"interactionWarnings\":\"no obvious interaction\",\"rawResult\":\"acceptance review context\"}" "$doctor_token"
   assert_success "prescription AI review" "/api/prescriptions/{id}/ai-review" || true
   ai_review_id="$(json_value "$LAST_BODY_FILE" data.id)"
   require_value "prescription AI review" "aiReviewId" "$ai_review_id" || true

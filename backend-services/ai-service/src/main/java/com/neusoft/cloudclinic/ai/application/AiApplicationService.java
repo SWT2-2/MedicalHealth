@@ -123,12 +123,11 @@ public class AiApplicationService {
 
     private AiSceneResponse doInvoke(AiSceneRequest request) {
         PromptTemplateDefinition template = templateFor(request.scenario());
-        boolean degraded = Boolean.TRUE.equals(request.forceDegraded());
         var rag = knowledgeApplicationService.query(request.scenario(), ragKeyword(request), 3);
         Map<String, Object> ragContext = ragContext(rag);
         AiModelResult modelResult = aiModelAdapter.generate(new AiModelRequest(request.scenario(),
                 template.getTemplateBody(), template.getTemplateVersion(),
-                request.input() == null ? Map.of() : request.input(), ragContext, degraded));
+                request.input() == null ? Map.of() : request.input(), ragContext));
 
         AiInteractionRecord record = new AiInteractionRecord();
         record.setRecordNo(nextNo("AIR"));
@@ -153,8 +152,8 @@ public class AiApplicationService {
         record.setMetadataJson(write(metadata));
         record.setRagHit(rag.hit());
         record.setRagSummary(rag.hit()
-                ? "RAG_HIT: " + rag.hits().size() + " knowledge chunks matched active mock index"
-                : "RAG_MISSED: active mock vector index returned no knowledge chunks");
+                ? "RAG_HIT: " + rag.hits().size() + " knowledge chunks matched active vector index"
+                : "RAG_MISSED: active vector index returned no knowledge chunks");
         record.setCompletedAt(LocalDateTime.now());
         recordRepository.save(record);
         publishHighRiskNotificationIfNeeded(request, record, modelResult.result());
@@ -408,7 +407,7 @@ public class AiApplicationService {
         PromptTemplateDefinition template = templateFor(request.scenario());
         var rag = knowledgeApplicationService.query(request.scenario(), ragKeyword(new AiSceneRequest(
                 request.scenario(), request.businessType(), request.businessId(), request.patientId(),
-                request.operatorStaffId(), request.input(), false)), 3);
+                request.operatorStaffId(), request.input())), 3);
         Map<String, Object> ragContext = ragContext(rag);
 
         AiInteractionRecord record = new AiInteractionRecord();
@@ -452,7 +451,7 @@ public class AiApplicationService {
         if (!"MANUAL".equalsIgnoreCase(request.streamMode())) {
             startModelStream(session.getSessionNo(), new AiModelRequest(request.scenario(), template.getTemplateBody(),
                     template.getTemplateVersion(), request.input() == null ? Map.of() : request.input(),
-                    ragContext, false),
+                    ragContext),
                     rag.warnings(), rag.metadata(), rag.hits(), ragContext);
         }
 
