@@ -70,7 +70,7 @@ INSERT INTO doctor_schedule (doctor_profile_id, staff_id, doctor_name, departmen
                              schedule_date, time_slot, total_quota, remaining_quota, registration_fee, status, source,
                              created_at, updated_at, created_by, updated_by, version)
 SELECT dp.id, s.id, s.name, s.department_id, s.department_name,
-       CURRENT_DATE + INTERVAL days.day_offset DAY,
+       days.schedule_date,
        slots.time_slot,
        CASE WHEN slots.time_slot = 'MORNING' THEN 30 ELSE 24 END,
        CASE WHEN slots.time_slot = 'MORNING' THEN 30 ELSE 24 END,
@@ -78,7 +78,13 @@ SELECT dp.id, s.id, s.name, s.department_id, s.department_name,
 FROM doctor_profile dp
 JOIN staff_profile s ON s.id = dp.staff_id
 JOIN (
-    SELECT 1 AS day_offset UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7
+    SELECT '2026-06-23' AS schedule_date
+    UNION ALL SELECT '2026-06-24'
+    UNION ALL SELECT '2026-06-25'
+    UNION ALL SELECT '2026-06-26'
+    UNION ALL SELECT '2026-06-27'
+    UNION ALL SELECT '2026-06-28'
+    UNION ALL SELECT '2026-06-29'
 ) days
 JOIN (
     SELECT 'MORNING' AS time_slot UNION ALL SELECT 'AFTERNOON'
@@ -88,7 +94,7 @@ WHERE s.staff_no IN ('DOC-RESP-001', 'DOC-CARD-001', 'DOC-DIG-001', 'DOC-PEDS-00
       SELECT 1 FROM doctor_schedule existing
       WHERE existing.doctor_profile_id = dp.id
         AND existing.department_id = s.department_id
-        AND existing.schedule_date = CURRENT_DATE + INTERVAL days.day_offset DAY
+        AND existing.schedule_date = days.schedule_date
         AND existing.time_slot = slots.time_slot
   );
 
@@ -178,4 +184,3 @@ WHERE NOT EXISTS (
     SELECT 1 FROM prescription_template_item existing
     WHERE existing.template_id = t.id AND existing.medicine_code = m.medicine_code
 );
-

@@ -6,11 +6,11 @@ INSERT INTO treatment_execution_task (
 )
 SELECT seed.id, seed.task_no, 'TREATMENT', seed.status, seed.medical_order_id, seed.visit_case_id, seed.registration_id,
        seed.patient_id, seed.charge_bill_id, seed.payment_record_id, seed.item_id, seed.item_name,
-       CASE WHEN seed.status IN ('ACCEPTED', 'IN_PROGRESS', 'COMPLETED') THEN NOW() - INTERVAL 80 MINUTE ELSE NULL END,
+       CASE WHEN seed.status IN ('ACCEPTED', 'IN_PROGRESS', 'COMPLETED') THEN '2026-06-22 08:40:00' ELSE NULL END,
        501,
-       CASE WHEN seed.status IN ('IN_PROGRESS', 'COMPLETED') THEN NOW() - INTERVAL 60 MINUTE ELSE NULL END,
+       CASE WHEN seed.status IN ('IN_PROGRESS', 'COMPLETED') THEN '2026-06-22 09:00:00' ELSE NULL END,
        501,
-       CASE WHEN seed.status = 'COMPLETED' THEN NOW() - INTERVAL 30 MINUTE ELSE NULL END,
+       CASE WHEN seed.status = 'COMPLETED' THEN '2026-06-22 09:30:00' ELSE NULL END,
        CASE WHEN seed.status = 'COMPLETED' THEN 501 ELSE NULL END,
        seed.execution_summary, NOW(), NOW(), 'system', 'system', 0
 FROM (
@@ -24,7 +24,7 @@ INSERT INTO treatment_execution_record (
     created_at, updated_at, created_by, updated_by, version
 )
 SELECT 1101, 1001, '按医嘱完成雾化吸入 15 分钟，执行前后核对患儿姓名和药液。', '雾化面罩 1 个，生理盐水 1 支',
-       501, NOW() - INTERVAL 28 MINUTE, 'CONFIRMED', NOW(), NOW(), 'system', 'system', 0
+       501, '2026-06-22 09:32:00', 'CONFIRMED', NOW(), NOW(), 'system', 'system', 0
 WHERE NOT EXISTS (SELECT 1 FROM treatment_execution_record WHERE id = 1101);
 
 INSERT INTO treatment_manual_review_record (
@@ -32,5 +32,5 @@ INSERT INTO treatment_manual_review_record (
     created_at, updated_at, created_by, updated_by, version
 )
 SELECT 1201, 1001, 'ARCHIVE_ALLOWED', '处置已完成且无退费争议，可进入病案归档。', 'BILL202606220105',
-       TRUE, 501, NOW() - INTERVAL 20 MINUTE, NOW(), NOW(), 'system', 'system', 0
+       TRUE, 501, '2026-06-22 09:40:00', NOW(), NOW(), 'system', 'system', 0
 WHERE NOT EXISTS (SELECT 1 FROM treatment_manual_review_record WHERE id = 1201);

@@ -26,7 +26,7 @@ INSERT INTO notification_delivery (
 )
 SELECT nr.id, nr.primary_topic, nr.recipient_account_id,
        CASE WHEN nr.status = 'READ' THEN 'DELIVERED' ELSE 'STORED' END,
-       CASE WHEN nr.status = 'READ' THEN NOW() - INTERVAL 30 MINUTE ELSE NULL END,
+       CASE WHEN nr.status = 'READ' THEN '2026-06-22 09:30:00' ELSE NULL END,
        NOW(), NOW(), 'system', 'system', 0
 FROM notification_record nr
 WHERE nr.id BETWEEN 1001 AND 1005
@@ -35,6 +35,5 @@ WHERE nr.id BETWEEN 1001 AND 1005
 INSERT INTO notification_cursor (
     id, account_id, last_seen_notification_id, updated_seen_at, created_at, updated_at, created_by, updated_by, version
 )
-SELECT 1101, 100205, 1004, NOW() - INTERVAL 25 MINUTE, NOW(), NOW(), 'system', 'system', 0
+SELECT 1101, 100205, 1004, '2026-06-22 09:35:00', NOW(), NOW(), 'system', 'system', 0
 WHERE NOT EXISTS (SELECT 1 FROM notification_cursor WHERE id = 1101 OR account_id = 100205);
-

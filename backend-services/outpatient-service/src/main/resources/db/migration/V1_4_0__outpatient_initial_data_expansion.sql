@@ -8,14 +8,14 @@ INSERT INTO visit_case (
     doctor_name, appointment_date, charge_bill_id, status, created_at, updated_at, created_by, updated_by, version
 )
 SELECT seed.id, seed.visit_no, seed.registration_id, seed.patient_id, seed.department_id, seed.department_name,
-       seed.doctor_profile_id, seed.doctor_staff_id, seed.doctor_name, CURRENT_DATE + INTERVAL seed.day_offset DAY,
+       seed.doctor_profile_id, seed.doctor_staff_id, seed.doctor_name, seed.appointment_date,
        seed.charge_bill_id, seed.status, NOW(), NOW(), 'system', 'system', 0
 FROM (
-    SELECT 80001 AS id, 'VIS202606220001' AS visit_no, 1001 AS registration_id, 1001 AS patient_id, 101 AS department_id, '呼吸内科' AS department_name, 101 AS doctor_profile_id, 101 AS doctor_staff_id, '林雨辰' AS doctor_name, 1 AS day_offset, 9001 AS charge_bill_id, 'WAITING' AS status
-    UNION ALL SELECT 80002, 'VIS202606220002', 1002, 1002, 102, '心血管内科', 102, 102, '周明远', 1, 9002, 'IN_CONSULTATION'
-    UNION ALL SELECT 80003, 'VIS202606220003', 1003, 1003, 103, '消化内科', 103, 103, '韩清', 1, 9003, 'ORDER_CONFIRMED'
-    UNION ALL SELECT 80004, 'VIS202606220004', 1005, 1005, 106, '耳鼻喉科', 106, 106, '唐一鸣', 2, 9005, 'COMPLETED'
-    UNION ALL SELECT 80005, 'VIS202606220005', 1006, 1006, 104, '儿科', 104, 104, '叶欣然', 3, 9006, 'COMPLETED'
+    SELECT 80001 AS id, 'VIS202606220001' AS visit_no, 1001 AS registration_id, 1001 AS patient_id, 101 AS department_id, '呼吸内科' AS department_name, 101 AS doctor_profile_id, 101 AS doctor_staff_id, '林雨辰' AS doctor_name, '2026-06-23' AS appointment_date, 9001 AS charge_bill_id, 'WAITING' AS status
+    UNION ALL SELECT 80002, 'VIS202606220002', 1002, 1002, 102, '心血管内科', 102, 102, '周明远', '2026-06-23', 9002, 'IN_CONSULTATION'
+    UNION ALL SELECT 80003, 'VIS202606220003', 1003, 1003, 103, '消化内科', 103, 103, '韩清', '2026-06-23', 9003, 'ORDER_CONFIRMED'
+    UNION ALL SELECT 80004, 'VIS202606220004', 1005, 1005, 106, '耳鼻喉科', 106, 106, '唐一鸣', '2026-06-24', 9005, 'COMPLETED'
+    UNION ALL SELECT 80005, 'VIS202606220005', 1006, 1006, 104, '儿科', 104, 104, '叶欣然', '2026-06-25', 9006, 'COMPLETED'
 ) seed
 WHERE NOT EXISTS (SELECT 1 FROM visit_case existing WHERE existing.id = seed.id OR existing.visit_no = seed.visit_no);
 

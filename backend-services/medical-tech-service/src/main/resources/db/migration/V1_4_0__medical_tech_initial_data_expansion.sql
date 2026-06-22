@@ -7,13 +7,13 @@ INSERT INTO medical_tech_task (
 SELECT seed.id, seed.task_no, seed.task_type, seed.status, seed.medical_order_id, seed.visit_case_id,
        seed.registration_id, seed.patient_id, seed.charge_bill_id, seed.payment_record_id, seed.item_id,
        seed.item_name,
-       CASE WHEN seed.task_type = 'LAB_TEST' AND seed.status IN ('SAMPLE_COLLECTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'FINAL_RESULT_CONFIRMED') THEN NOW() - INTERVAL 70 MINUTE ELSE NULL END,
+       CASE WHEN seed.task_type = 'LAB_TEST' AND seed.status IN ('SAMPLE_COLLECTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'FINAL_RESULT_CONFIRMED') THEN '2026-06-22 08:50:00' ELSE NULL END,
        CASE WHEN seed.task_type = 'LAB_TEST' AND seed.status IN ('SAMPLE_COLLECTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'FINAL_RESULT_CONFIRMED') THEN 202 ELSE NULL END,
-       CASE WHEN seed.status IN ('ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'FINAL_RESULT_CONFIRMED') THEN NOW() - INTERVAL 60 MINUTE ELSE NULL END,
+       CASE WHEN seed.status IN ('ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'FINAL_RESULT_CONFIRMED') THEN '2026-06-22 09:00:00' ELSE NULL END,
        CASE WHEN seed.task_type = 'LAB_TEST' THEN 202 ELSE 201 END,
-       CASE WHEN seed.status IN ('IN_PROGRESS', 'COMPLETED', 'FINAL_RESULT_CONFIRMED') THEN NOW() - INTERVAL 45 MINUTE ELSE NULL END,
+       CASE WHEN seed.status IN ('IN_PROGRESS', 'COMPLETED', 'FINAL_RESULT_CONFIRMED') THEN '2026-06-22 09:15:00' ELSE NULL END,
        CASE WHEN seed.task_type = 'LAB_TEST' THEN 202 ELSE 201 END,
-       CASE WHEN seed.status IN ('COMPLETED', 'FINAL_RESULT_CONFIRMED') THEN NOW() - INTERVAL 25 MINUTE ELSE NULL END,
+       CASE WHEN seed.status IN ('COMPLETED', 'FINAL_RESULT_CONFIRMED') THEN '2026-06-22 09:35:00' ELSE NULL END,
        CASE WHEN seed.task_type = 'LAB_TEST' THEN 202 ELSE 201 END,
        seed.execution_summary, NOW(), NOW(), 'system', 'system', 0
 FROM (
@@ -33,7 +33,7 @@ SELECT seed.id, seed.task_id, seed.report_content, 'ai-service', seed.ai_record_
        NOW(), NOW(), 'system', 'system', 0
 FROM (
     SELECT 1101 AS id, 1001 AS task_id, 'AI 辅助提示：窦性心律，未见急性 ST 段抬高，需结合胸痛病史复核。' AS report_content, 71001 AS ai_record_id, 'AIR-SEED-EXAM-1001' AS ai_record_no, 'EXAMINATION_REPORT_ASSIST' AS ai_scenario, '{"impression":"窦性心律，未见急性 ST 段抬高","doctorReviewRequired":true}' AS structured_result_json, 'READY_FOR_REVIEW' AS status, NULL AS review_comment, NULL AS reviewed_by_staff_id, NULL AS reviewed_at
-    UNION ALL SELECT 1102, 1002, 'AI 辅助提示：肝肾功能主要指标未见明显异常。', 71002, 'AIR-SEED-LAB-1002', 'LAB_REPORT_ASSIST', '{"summary":"肝肾功能主要指标未见明显异常","doctorReviewRequired":true}', 'ADOPTED', '检验医生复核一致', 202, NOW() - INTERVAL 20 MINUTE
+    UNION ALL SELECT 1102, 1002, 'AI 辅助提示：肝肾功能主要指标未见明显异常。', 71002, 'AIR-SEED-LAB-1002', 'LAB_REPORT_ASSIST', '{"summary":"肝肾功能主要指标未见明显异常","doctorReviewRequired":true}', 'ADOPTED', '检验医生复核一致', 202, '2026-06-22 09:40:00'
 ) seed
 WHERE NOT EXISTS (SELECT 1 FROM ai_preliminary_report existing WHERE existing.id = seed.id);
 
@@ -44,7 +44,7 @@ INSERT INTO final_result (
 SELECT seed.id, seed.task_id, seed.result_content, seed.conclusion, seed.confirmed_by_staff_id, seed.confirmed_at,
        NOW(), NOW(), 'system', 'system', 0
 FROM (
-    SELECT 1201 AS id, 1002 AS task_id, 'ALT 23U/L，AST 21U/L，肌酐 72umol/L，尿素 5.2mmol/L。' AS result_content, '肝肾功能主要指标未见明显异常。' AS conclusion, 202 AS confirmed_by_staff_id, NOW() - INTERVAL 18 MINUTE AS confirmed_at
+    SELECT 1201 AS id, 1002 AS task_id, 'ALT 23U/L，AST 21U/L，肌酐 72umol/L，尿素 5.2mmol/L。' AS result_content, '肝肾功能主要指标未见明显异常。' AS conclusion, 202 AS confirmed_by_staff_id, '2026-06-22 09:42:00' AS confirmed_at
 ) seed
 WHERE NOT EXISTS (SELECT 1 FROM final_result existing WHERE existing.id = seed.id OR existing.task_id = seed.task_id);
 
