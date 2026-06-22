@@ -136,9 +136,11 @@ async function routeApi(page: Page, currentSession = session(['ADMIN', 'DOCTOR',
     if (path === '/api/auth/logout') return ok({})
     if (path === '/api/auth/switch-role' && method === 'POST') {
       const body = JSON.parse(request.postData() || '{}')
-      activeSession = { ...activeSession, activeRole: body.activeRole }
+      activeSession = { ...activeSession, activeRole: body.activeRole || body.targetRole }
       return ok(activeSession)
     }
+
+    if (path === '/api/auth/permissions') return ok({ activeRole: activeSession.activeRole, permissions: activeSession.permissions })
 
     if (path === '/api/patient/profile' || path === '/api/patient/info') return ok(business.patient)
     if (path === '/api/outpatient/doctor/visit-overviews') return ok([business.overview])

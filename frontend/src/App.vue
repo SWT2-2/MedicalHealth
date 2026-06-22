@@ -5,7 +5,6 @@ import {
   ArrowLeftBold,
   ArrowRightBold,
   Bell,
-  AlarmClock,
   CreditCard,
   ChatLineSquare,
   DataAnalysis,
@@ -238,8 +237,7 @@ watch(
             <el-icon><CircleCheckFilled /></el-icon>
             {{ currentViewLabel }}
           </el-tag>
-          <el-tag type="warning" effect="light" round>
-            <el-icon><AlarmClock /></el-icon>
+          <el-tag type="info" effect="plain" round>
             {{ auth.traceId }}
           </el-tag>
           <el-badge :value="notifications.unreadCount" :hidden="notifications.unreadCount === 0">
