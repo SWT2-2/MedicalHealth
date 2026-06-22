@@ -26,7 +26,12 @@ public class CorsConfig {
                 "http://localhost:5173",
                 "http://127.0.0.1:5173",
                 "http://localhost:3000",
-                "http://127.0.0.1:3000"));
+                "http://127.0.0.1:3000",
+                "http://localhost:15173",
+                "http://127.0.0.1:15173",
+                "http://162.243.120.49:15173",
+                "http://161.35.112.123:15173",
+                "http://134.122.112.55:15173"));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of(
                 HttpHeaders.AUTHORIZATION,
@@ -35,6 +40,7 @@ public class CorsConfig {
                 "X-Active-Role",
                 "X-Tenant",
                 "X-Permissions-Version",
+                "Idempotency-Key",
                 "Sec-WebSocket-Protocol"));
         configuration.setExposedHeaders(List.of(
                 "X-Trace-Id",

@@ -18,7 +18,12 @@ class CorsConfigTest {
                 "http://localhost:5173",
                 "http://127.0.0.1:5173",
                 "http://localhost:3000",
-                "http://127.0.0.1:3000");
+                "http://127.0.0.1:3000",
+                "http://localhost:15173",
+                "http://127.0.0.1:15173",
+                "http://162.243.120.49:15173",
+                "http://161.35.112.123:15173",
+                "http://134.122.112.55:15173");
         assertThat(configuration.getAllowedMethods()).contains("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
     }
 
@@ -27,7 +32,8 @@ class CorsConfigTest {
     void websocketHeaders() {
         CorsConfiguration configuration = new CorsConfig().browserCorsConfiguration();
 
-        assertThat(configuration.getAllowedHeaders()).contains(HttpHeaders.AUTHORIZATION, "Sec-WebSocket-Protocol");
+        assertThat(configuration.getAllowedHeaders()).contains(
+                HttpHeaders.AUTHORIZATION, "Idempotency-Key", "Sec-WebSocket-Protocol");
         assertThat(configuration.getExposedHeaders()).contains(
                 "X-Trace-Id",
                 "X-Account-Id",
