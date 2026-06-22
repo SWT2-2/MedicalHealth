@@ -63,6 +63,16 @@ export const tokenStorage = {
   clearTokens,
 }
 
+function createIdempotencyKey() {
+  if (globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID()
+  }
+  const random = globalThis.crypto?.getRandomValues
+    ? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+    : Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2)
+  return `FE-${Date.now().toString(36)}-${random}`
+}
+
 http.interceptors.request.use((config) => {
   const token = readAccessToken()
   if (token) {
@@ -70,7 +80,7 @@ http.interceptors.request.use((config) => {
   }
   config.headers['X-Trace-Id'] = localStorage.getItem('cloudclinic.traceId') || `FE-${Date.now()}`
   if (['post', 'put', 'patch', 'delete'].includes(String(config.method))) {
-    config.headers['Idempotency-Key'] = config.headers['Idempotency-Key'] || crypto.randomUUID()
+    config.headers['Idempotency-Key'] = config.headers['Idempotency-Key'] || createIdempotencyKey()
   }
   return config
 })
