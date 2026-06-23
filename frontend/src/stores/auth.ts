@@ -180,7 +180,7 @@ export const useAuthStore = defineStore('auth', {
         const payload = credentials.loginType === 'PATIENT'
           ? { username: credentials.account, password: credentials.password, captcha: credentials.captcha, tenant: credentials.tenantId }
           : { username: credentials.account, password: credentials.password, captcha: credentials.captcha, tenant: credentials.tenantId, loginType: credentials.loginType }
-        const result = await apiRequest<Record<string, unknown>>({ method: 'post', url: path, data: payload })
+        const result = await apiRequest<Record<string, unknown>>({ method: 'post', url: path, data: payload, skipAuth: true })
         this.applySession(normalizeSession(result), credentials.remember)
         await this.hydrateCurrentUser()
         await this.hydratePermissions()

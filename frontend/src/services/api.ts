@@ -24,6 +24,11 @@ export class ApiRequestError extends Error {
   }
 }
 
+export interface ApiRequestConfig extends AxiosRequestConfig {
+  skipAuth?: boolean
+  skipAuthRefresh?: boolean
+}
+
 const baseURL = import.meta.env.VITE_API_BASE_URL || appBasePath
 const ACCESS_TOKEN_KEY = 'cloudclinic.accessToken'
 const REFRESH_TOKEN_KEY = 'cloudclinic.refreshToken'
@@ -77,7 +82,8 @@ function createIdempotencyKey() {
 }
 
 http.interceptors.request.use((config) => {
-  const token = readAccessToken()
+  const requestConfig = config as ApiRequestConfig
+  const token = requestConfig.skipAuth ? '' : readAccessToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
@@ -94,7 +100,7 @@ async function refreshAccessToken() {
   const refreshToken = readRefreshToken()
   if (!refreshToken) return null
   if (!refreshPromise) {
-    refreshPromise = http.post<ApiEnvelope<AuthSession> | AuthSession>('/api/auth/refresh', { refreshToken }, { skipAuthRefresh: true } as AxiosRequestConfig)
+    refreshPromise = http.post<ApiEnvelope<AuthSession> | AuthSession>('/api/auth/refresh', { refreshToken }, { skipAuth: true, skipAuthRefresh: true } as ApiRequestConfig)
       .then((response) => {
         const session = unwrap(response.data)
         const remember = Boolean(localStorage.getItem(REFRESH_TOKEN_KEY))
@@ -110,7 +116,7 @@ async function refreshAccessToken() {
 }
 
 http.interceptors.response.use(undefined, async (error: AxiosError<ApiEnvelope<unknown>>) => {
-  const original = error.config as (AxiosRequestConfig & { _retried?: boolean; skipAuthRefresh?: boolean }) | undefined
+  const original = error.config as (ApiRequestConfig & { _retried?: boolean }) | undefined
   if (error.response?.status === 401 && original && !original._retried && !original.skipAuthRefresh) {
     original._retried = true
     const nextToken = await refreshAccessToken()
@@ -142,7 +148,7 @@ function toApiError(error: unknown) {
   return new ApiRequestError(message, status, code)
 }
 
-export async function apiRequest<T>(config: AxiosRequestConfig): Promise<T> {
+export async function apiRequest<T>(config: ApiRequestConfig): Promise<T> {
   try {
     const response = await http.request<ApiEnvelope<T> | T>(config)
     return unwrap<T>(response.data)

@@ -63,6 +63,7 @@ async function submitPatientRegister() {
     const result = await apiRequest<Record<string, unknown>>({
       method: 'post',
       url: apiPaths.patientRegister,
+      skipAuth: true,
       data: {
         realName: registerForm.realName,
         phone: registerForm.phone,
