@@ -119,11 +119,11 @@ export const router = createRouter({
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
-  if (!auth.bootstrapped && (!to.meta.public || to.name === 'login')) {
+  if (!auth.bootstrapped && !to.meta.public) {
     await auth.restoreSession()
   }
   if (to.meta.public) {
-    if (to.name === 'login' && auth.isAuthenticated) {
+    if (to.name === 'login' && auth.user) {
       return auth.nextLanding()
     }
     return true
