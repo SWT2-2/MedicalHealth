@@ -2,68 +2,63 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${OUT_DIR:-$ROOT_DIR/deliverables/demo}"
+source "$ROOT_DIR/scripts/lib/acceptance_env.sh"
+acceptance_load_dotenv "$ROOT_DIR"
+
+OUT_DIR="${OUT_DIR:-/tmp/medicalhealth-demo}"
 TS="$(date +%Y%m%d%H%M%S)"
 FILE="$OUT_DIR/demo_story_$TS.md"
+FRONTEND_URL="$(acceptance_frontend_url)"
+GATEWAY_URL="$(acceptance_gateway_url)"
 
 mkdir -p "$OUT_DIR"
 
-cat > "$FILE" <<'STORY'
-# Demo Storyboard
+cat > "$FILE" <<STORY
+# MedicalHealth Live Demo Storyboard
 
-## Positioning
+## Runtime
 
-This storyboard demonstrates the current smart outpatient platform delivery: gateway, 14 backend services, Vue frontend, MySQL schemas, AI/RAG, notifications, and ops governance. It is a defense script, not a live assertion; run the acceptance scripts for pass/fail evidence.
+- Frontend: \`$FRONTEND_URL\`
+- Gateway: \`$GATEWAY_URL\`
+- Health: \`$GATEWAY_URL/actuator/health\`
+- Evidence directory: \`$OUT_DIR\`
 
-## Roles
+## Seeded Login Accounts
 
-| Role | Account | Main workspace |
-|------|---------|----------------|
-| Patient | patient_demo | pre-consultation, registration, payment, notification |
-| Doctor | doctor_demo | visit overview, diagnosis, order confirmation, AI suggestions |
-| Medical tech | tech_demo | exam/lab execution and AI preliminary report |
-| Treatment | treatment_demo | treatment execution and correction boundary |
-| Pharmacy | pharmacy_demo | prepare, dispense, return boundary |
-| Cashier | cashier_demo | charge bill, refund, invoice, settlement |
-| Admin | admin_demo | catalog, staff, AI schedule, RAG, ops events |
+| Role | Account | Password | Workspace |
+|------|---------|----------|-----------|
+| Patient | 13800000000 | password | /patient |
+| Doctor | doctor_demo | password | /doctor |
+| Exam doctor | exam_doctor_demo | password | /medical-tech |
+| Lab doctor | lab_doctor_demo | password | /medical-tech |
+| Treatment | treatment_demo | password | /treatment |
+| Pharmacy | pharmacy_demo | password | /pharmacy |
+| Cashier | cashier_demo | password | /cashier |
+| Admin | admin_demo | password | /workspace and /admin |
 
-## Eight-Minute Acceptance Demo
+Captcha for all logins: \`7K4D\`.
 
-1. Open the frontend at `http://localhost:5173`, log in as `patient_demo`, and show patient profile, pre-consultation, message append, and triage recommendation.
-2. Select an available doctor schedule, create registration, pay the registration bill, and show queue state plus notification pull fallback.
-3. Switch to `doctor_demo`, call/accept the queue ticket, open visit overview, save initial consultation, and save diagnosis.
-4. Generate AI suggestions and confirm examination/lab, treatment, and prescription orders.
-5. Switch to `cashier_demo`, show charge bills, simulated payment, refund apply/approve/reject/manual-close boundary, invoice issue/reprint, and settlement generate/confirm/export.
-6. Switch to medical-tech and treatment workspaces, show typed task lookup, sample collection, accept/start, AI preliminary report/image analysis, final result, execution records, correction, and manual review.
-7. Switch to pharmacy, show paid-prescription dispense queue, prepare, dispense, and return boundary.
-8. Return to doctor workspace, generate AI medical-record draft, save formal record, run archive readiness, and archive the case.
-9. Show notification center, WebSocket connection state, AI streaming panel, RAG query/admin workspace, vector-index metadata, and ops outbox/inbox/dead-letter aggregation.
+## Requirement Flow To Demonstrate
 
-## Evidence To Capture
+1. Patient logs in, submits pre-consultation, receives AI triage, queries schedules, creates registration, and pays the registration bill.
+2. Doctor logs in, calls or accepts the queue ticket, reviews patient data and triage summary, saves initial consultation, asks AI for diagnosis/order suggestions, confirms medical orders, creates prescription from a template, runs AI prescription review, confirms prescription, generates an AI medical-record draft, saves the formal record, and archives the visit case.
+3. Cashier logs in, reviews charge bills, executes simulated payment, issues or reprints invoices, manages refund boundaries, and runs daily settlement.
+4. Exam or lab doctor logs in, receives paid medical-tech tasks, accepts/collects/starts work, generates AI preliminary report or image analysis, and saves the final result.
+5. Treatment role logs in, receives paid treatment tasks, accepts/starts treatment, saves execution record, completes treatment, and handles manual-review/correction boundaries.
+6. Pharmacy role logs in, reviews paid prescription queue, prepares medicine, dispenses medicine, and validates return boundaries.
+7. Admin logs in, checks Prompt templates, knowledge/RAG operations, AI schedule suggestions, catalog maintenance, and ops event aggregation.
+8. Notification center shows pull fallback and WebSocket state; AI stream pages show generated session/fragments from real backend APIs.
 
-- Login and role switching.
-- P0 flow status changes in each workspace.
-- Registration bill, prescription bill, refund, invoice, and settlement records.
-- Medical-tech final result and treatment execution/correction records.
-- Prescription AI review version binding before confirmation.
-- Pharmacy dispense completion and return boundary.
-- WebSocket connection state plus `/api/notifications/pull` cursor fallback.
-- AI streaming final text, RAG hit/miss metadata, and live model error visibility.
-- Archive result or completeness-check blocking warnings.
-- Ops event aggregation and replay/skip audit.
+## Live Acceptance Commands
 
-## Script Evidence
+\`\`\`bash
+MODE=live STRICT_LIVE=1 OUT_DIR=/tmp/medicalhealth-acceptance ./scripts/p0_acceptance.sh
+OUT_DIR=/tmp/medicalhealth-acceptance ./scripts/full_flow_acceptance.sh
+OUT_DIR=/tmp/medicalhealth-acceptance ./scripts/exception_scenarios.sh
+PLAYWRIGHT_BASE_URL=$FRONTEND_URL npm --prefix frontend run e2e
+\`\`\`
 
-| Command | Meaning |
-|---------|---------|
-| `MODE=live STRICT_LIVE=1 ./scripts/p0_acceptance.sh` | Strict business assertion |
-| `MODE=live ./scripts/full_flow_acceptance.sh` | Health plus strict P0 orchestration |
-| `./scripts/exception_scenarios.sh` | Strict-live exception probes plus static deployment checks |
-| `./scripts/p0_acceptance.sh` | Live service assertion only |
-
-## Known Deployment Note
-
-`notification-service` currently has two Flyway migration files with version `V1_3_0`. Resolve that version collision before presenting a clean strict database startup as live evidence.
+Generated reports and screenshots should stay under \`/tmp\` unless a release package explicitly asks for copied evidence.
 STORY
 
 echo "DEMO_STORY=$FILE"

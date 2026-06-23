@@ -16,16 +16,17 @@ The Compose stack is intended for local acceptance and defense. It builds servic
 
 - Docker with Compose v2.
 - Default local ports `8080`, `3306`, `6379`, `8101-8114`, and `5173` are used when no override is set.
-- The current constrained acceptance profile uses fixed public ports:
-  - `MYSQL_PORT=13306`
-  - `REDIS_PORT=16379`
-  - `API_GATEWAY_PORT=18080`
-  - `FRONTEND_PORT=15173`
-  - `VITE_API_BASE_URL=http://localhost:18080`
+- Local overrides should be kept in the untracked project-root `.env` file. Change external ports there first if the host has conflicts:
+  - `MYSQL_PORT=3306`
+  - `REDIS_PORT=6379`
+  - `API_GATEWAY_PORT=8080`
+  - `FRONTEND_PORT=5173`
+  - `VITE_API_BASE_URL=` for Docker frontend through Nginx gateway proxy, or `http://localhost:$API_GATEWAY_PORT` for direct Vite API calls.
+- `DEEPSEEK_API_KEY` is required by `ai-service` and must come from the current shell environment. Do not commit it to source, scripts, docs, reports, or `.env`.
 - At least 8 CPU cores and 12 GB free memory when starting the full stack.
 - Java 17 and Maven 3.9.x when running backend services outside Docker.
 - Node 22 and npm when running the frontend outside Docker.
-- Docker CLI commands for this project must use `DOCKER_CONFIG=/tmp/cloudclinic-docker-config`. Do not modify `~/.docker/config.json`.
+- If Docker Desktop credential config is not available inside code-server, use `DOCKER_CONFIG=/tmp/cloudclinic-docker-config`. Do not modify `~/.docker/config.json` unless you intentionally manage Docker credentials there.
 
 ## Build Model
 
@@ -47,49 +48,38 @@ It runs `npm ci`, `npm run build`, and serves `dist/` through `nginx:1.27-alpine
 
 ## Start Full Stack
 
-The full stack is resource-heavy and is not required for staged acceptance. When a full local stack is explicitly needed under the constrained profile, export the fixed ports and JVM limits first:
+The full stack is resource-heavy because every backend image packages a prebuilt service jar from `backend-services/*/target`. Build the Maven modules first, then start Compose:
 
 ```bash
-export DOCKER_CONFIG=/tmp/cloudclinic-docker-config
-export MYSQL_PORT=13306
-export REDIS_PORT=16379
-export API_GATEWAY_PORT=18080
-export FRONTEND_PORT=15173
-export VITE_API_BASE_URL=http://localhost:18080
-export JAVA_OPTS='-Xms32m -Xmx144m -XX:MaxMetaspaceSize=112m -XX:ReservedCodeCacheSize=32m -Xss256k -XX:ActiveProcessorCount=1 -XX:+ExitOnOutOfMemoryError'
+cd backend-services
+mvn -DskipTests package
+cd ..
+test -n "$DEEPSEEK_API_KEY"
+docker compose up -d --build
 ```
 
+For constrained machines, keep these JVM settings in `.env`:
+
 ```bash
-docker compose up -d mysql redis
-docker compose up -d auth-service catalog-service patient-service registration-service billing-service
-docker compose up -d outpatient-service medical-tech-service treatment-service prescription-service
-docker compose up -d pharmacy-service medical-record-service ai-service notification-service ops-service
-docker compose up -d api-gateway frontend
+SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=3
+SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE=0
+SPRING_DATASOURCE_HIKARI_IDLE_TIMEOUT=30000
+SERVER_TOMCAT_THREADS_MAX=24
+SERVER_TOMCAT_THREADS_MIN_SPARE=2
+JAVA_OPTS=-Xms64m -Xmx224m -XX:MaxMetaspaceSize=160m -XX:+ExitOnOutOfMemoryError
 ```
 
 Useful URLs:
 
 | Component | URL |
 |-----------|-----|
-| Frontend | http://localhost:5173 |
-| Gateway | http://localhost:8080 |
-| Gateway health | http://localhost:8080/actuator/health |
-| Aggregated OpenAPI UI | http://localhost:8080/doc.html |
-| Aggregated OpenAPI JSON | http://localhost:8080/v3/api-docs |
-| MySQL | `localhost:3306`, user `root`, password `root` |
-| Redis | `localhost:6379` |
-
-Constrained acceptance URLs:
-
-| Component | URL |
-|-----------|-----|
-| Frontend | http://localhost:15173 |
-| Gateway | http://localhost:18080 |
-| Gateway health | http://localhost:18080/actuator/health |
-| Aggregated OpenAPI UI | http://localhost:18080/doc.html |
-| Aggregated OpenAPI JSON | http://localhost:18080/v3/api-docs |
-| MySQL | `localhost:13306`, user `root`, password `root` |
-| Redis | `localhost:16379` |
+| Frontend | `http://localhost:${FRONTEND_PORT:-5173}` |
+| Gateway | `http://localhost:${API_GATEWAY_PORT:-8080}` |
+| Gateway health | `http://localhost:${API_GATEWAY_PORT:-8080}/actuator/health` |
+| Aggregated OpenAPI UI | `http://localhost:${API_GATEWAY_PORT:-8080}/doc.html` |
+| Aggregated OpenAPI JSON | `http://localhost:${API_GATEWAY_PORT:-8080}/v3/api-docs` |
+| MySQL | `localhost:${MYSQL_PORT:-3306}`, user `root`, password `root` |
+| Redis | `localhost:${REDIS_PORT:-6379}` |
 
 Every backend service also exposes `/actuator/health` on its service port.
 
@@ -127,61 +117,53 @@ Every backend service also exposes `/actuator/health` on its service port.
 
 ### Staged Live Acceptance
 
-Live acceptance must start only the services required by each stage, execute the stage script through API Gateway, and stop application services before the next stage. MySQL and Redis may remain running between stages.
-
-Use the constrained profile:
+Live acceptance can run against the already running full stack or start only the services required by each stage. Scripts load `.env`, auto-detect the gateway URL, and write evidence to `/tmp/medicalhealth-acceptance` by default:
 
 ```bash
-export DOCKER_CONFIG=/tmp/cloudclinic-docker-config
-export MYSQL_PORT=13306
-export REDIS_PORT=16379
-export API_GATEWAY_PORT=18080
-export FRONTEND_PORT=15173
-export VITE_API_BASE_URL=http://localhost:18080
-export JAVA_OPTS='-Xms32m -Xmx144m -XX:MaxMetaspaceSize=112m -XX:ReservedCodeCacheSize=32m -Xss256k -XX:ActiveProcessorCount=1 -XX:+ExitOnOutOfMemoryError'
+OUT_DIR=/tmp/medicalhealth-acceptance MODE=live STRICT_LIVE=1 ./scripts/p0_acceptance.sh
+OUT_DIR=/tmp/medicalhealth-acceptance ./scripts/full_flow_acceptance.sh
+OUT_DIR=/tmp/medicalhealth-acceptance ./scripts/gap10_deployment_docs_acceptance.sh
+OUT_DIR=/tmp/medicalhealth-acceptance ./scripts/gap11_delivery_materials_acceptance.sh
 ```
 
-Run the staged orchestrator:
+The staged orchestrator is useful on low-memory hosts:
 
 ```bash
-STRICT_LIVE=1 ./scripts/system_staged_acceptance.sh
+OUT_DIR=/tmp/medicalhealth-acceptance STRICT_LIVE=1 ./scripts/system_staged_acceptance.sh
 ```
 
-The latest passing constrained-profile report is:
-
-```text
-deliverables/acceptance/system_staged_acceptance_20260620130714.md
-```
-
-That report records:
-
-```text
-dockerConfig: /tmp/cloudclinic-docker-config
-gatewayPublicUrl: http://localhost:18080
-frontendPublicUrl: http://localhost:15173
-LIVE_SYSTEM_ASSERTION_PASS
-```
-
-Application containers may show `Exited (137)` after a stage. In this workflow that means the stage stopped services to release memory; it is not a failure by itself. Confirm MySQL and Redis remain healthy with:
+Browser E2E can reuse the Docker frontend or start Vite. To hit the already running frontend:
 
 ```bash
-DOCKER_CONFIG=/tmp/cloudclinic-docker-config docker compose ps -a
+PLAYWRIGHT_BASE_URL=http://localhost:${FRONTEND_PORT:-5173} npm --prefix frontend run e2e
+```
+
+For frontend development mode, stop the Docker frontend and run Vite with a gateway proxy target:
+
+```bash
+docker compose stop frontend
+cd frontend
+VITE_DEV_PROXY_TARGET=http://localhost:${API_GATEWAY_PORT:-8080} npm run dev -- --host 0.0.0.0 --port 15173
+```
+
+Application containers may show `Exited (137)` after a staged run. In that workflow the stage intentionally stops services to release memory; it is not a failure by itself. Confirm MySQL and Redis remain healthy with:
+
+```bash
+docker compose ps -a
 ```
 
 Offline material generation:
 
 ```bash
-MODE=offline ./scripts/p0_acceptance.sh
-MODE=offline ./scripts/full_flow_acceptance.sh
-./scripts/demo_story.sh
+OUT_DIR=/tmp/medicalhealth-demo ./scripts/demo_story.sh
 ```
 
 Strict live acceptance:
 
 ```bash
-MODE=live STRICT_LIVE=1 ./scripts/p0_acceptance.sh
-MODE=live ./scripts/full_flow_acceptance.sh
-./scripts/exception_scenarios.sh
+OUT_DIR=/tmp/medicalhealth-acceptance MODE=live STRICT_LIVE=1 ./scripts/p0_acceptance.sh
+OUT_DIR=/tmp/medicalhealth-acceptance MODE=live ./scripts/full_flow_acceptance.sh
+OUT_DIR=/tmp/medicalhealth-exceptions ./scripts/exception_scenarios.sh
 ```
 
 Live scripts use the gateway at `GATEWAY_URL` and exit non-zero when tokens, IDs, generated downstream tasks, notification boundaries, or AI stream assertions are missing.
@@ -207,5 +189,5 @@ npm test
 ## Startup Checks
 
 - The repository should not track generated `target/`, `dist/`, `build/`, or `node_modules/` output.
-- Verify all Flyway versions are unique per service before a strict live startup. In the current tree, `notification-service` contains two `V1_3_0__*.sql` migrations; this should be resolved or consciously handled before relying on Flyway validation in a clean database deployment.
-- Full-stack startup is resource-heavy because every backend image builds from source. For narrow review, start MySQL, Redis, gateway, and only the services under test, then use offline scripts for offline evidence.
+- Verify all Flyway versions are unique per service before a strict live startup.
+- Generated reports, screenshots, Playwright HTML reports, and API transcripts should stay under `/tmp` for local validation and should not be committed.

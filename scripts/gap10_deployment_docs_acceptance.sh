@@ -2,13 +2,15 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPORT_DIR="$ROOT_DIR/deliverables/acceptance"
-TS="$(date -u +%Y%m%d%H%M%S)"
-REPORT="$REPORT_DIR/gap10_deployment_docs_acceptance_${TS}.md"
-DOC="$ROOT_DIR/docs/4_deployment.md"
-PLAN="$ROOT_DIR/docs/9_gap_closure_plan.md"
+source "$ROOT_DIR/scripts/lib/acceptance_env.sh"
+acceptance_load_dotenv "$ROOT_DIR"
 
-mkdir -p "$REPORT_DIR"
+OUT_DIR="$(acceptance_default_out_dir)"
+TS="$(date -u +%Y%m%d%H%M%S)"
+REPORT="$OUT_DIR/gap10_deployment_docs_acceptance_${TS}.md"
+DOC="$ROOT_DIR/docs/4_deployment.md"
+
+mkdir -p "$OUT_DIR"
 
 failures=0
 
@@ -30,42 +32,43 @@ require_text() {
   fi
 }
 
+require_script_text() {
+  require_text "$1" "$ROOT_DIR/$2" "$3"
+}
+
 {
-  echo "# GAP-10 Deployment Docs Acceptance"
+  echo "# Deployment Docs Acceptance"
   echo
   echo "- generatedAt: $TS"
   echo "- document: docs/4_deployment.md"
-  echo "- plan: docs/9_gap_closure_plan.md"
-  echo "- mode: documentation acceptance"
+  echo "- mode: current-runtime documentation acceptance"
   echo
   echo "| Check | Result |"
   echo "|-------|--------|"
 } > "$REPORT"
 
-require_text "mysql fixed port" "$DOC" "MYSQL_PORT=13306"
-require_text "redis fixed port" "$DOC" "REDIS_PORT=16379"
-require_text "gateway fixed port" "$DOC" "API_GATEWAY_PORT=18080"
-require_text "frontend fixed port" "$DOC" "FRONTEND_PORT=15173"
-require_text "vite api base" "$DOC" "VITE_API_BASE_URL=http://localhost:18080"
-require_text "docker config path" "$DOC" "DOCKER_CONFIG=/tmp/cloudclinic-docker-config"
-require_text "docker config warning" "$DOC" "Do not modify \`~/.docker/config.json\`"
-require_text "low memory java opts" "$DOC" "-Xms32m -Xmx144m -XX:MaxMetaspaceSize=112m"
-require_text "staged command" "$DOC" "STRICT_LIVE=1 ./scripts/system_staged_acceptance.sh"
-require_text "latest passing report" "$DOC" "system_staged_acceptance_20260620130714.md"
-require_text "gateway constrained url" "$DOC" "http://localhost:18080"
-require_text "frontend constrained url" "$DOC" "http://localhost:15173"
-require_text "exited 137 note" "$DOC" "Exited (137)"
+require_text "default gateway port" "$DOC" "Default local ports \`8080\`, \`3306\`, \`6379\`, \`8101-8114\`, and \`5173\`"
+require_text "full stack command" "$DOC" "docker compose up -d --build"
+require_text "deepseek from environment" "$DOC" "DEEPSEEK_API_KEY"
+require_text "env file boundary" "$DOC" "\`.env\`"
+require_text "frontend dev proxy" "$DOC" "VITE_DEV_PROXY_TARGET"
+require_text "playwright live base url" "$DOC" "PLAYWRIGHT_BASE_URL"
+require_text "tmp evidence boundary" "$DOC" "/tmp/medicalhealth-acceptance"
+require_text "no generated artifacts" "$DOC" "The repository should not track generated"
+require_script_text "staged script reads dotenv" "scripts/system_staged_acceptance.sh" "acceptance_load_dotenv"
+require_script_text "p0 script auto detects gateway" "scripts/p0_acceptance.sh" "acceptance_gateway_url"
+require_script_text "remaining script auto detects internal urls" "scripts/remaining_api_acceptance.sh" "acceptance_local_service_url"
 
 if [[ "$failures" -eq 0 ]]; then
   {
     echo
-    echo "LIVE_STAGE_ASSERTION_PASS: GAP-10 deployment documentation covers constrained ports, Docker config isolation, low-memory JVM options, staged acceptance, and latest passing evidence."
+    echo "LIVE_STAGE_ASSERTION_PASS: deployment docs and active acceptance scripts match the current full-stack runtime contract."
   } >> "$REPORT"
   echo "$REPORT"
 else
   {
     echo
-    echo "LIVE_STAGE_ASSERTION_FAIL: GAP-10 deployment documentation checks failed count=$failures."
+    echo "LIVE_STAGE_ASSERTION_FAIL: deployment documentation checks failed count=$failures."
   } >> "$REPORT"
   echo "$REPORT"
   exit 1

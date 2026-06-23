@@ -2,9 +2,11 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${OUT_DIR:-$ROOT_DIR/deliverables/acceptance}"
-GATEWAY_URL="${GATEWAY_URL:-http://127.0.0.1:8080}"
-MEDICAL_RECORD_INTERNAL_URL="${MEDICAL_RECORD_INTERNAL_URL:-http://127.0.0.1:8111}"
+source "$ROOT_DIR/scripts/lib/acceptance_env.sh"
+acceptance_load_dotenv "$ROOT_DIR"
+OUT_DIR="$(acceptance_default_out_dir)"
+GATEWAY_URL="$(acceptance_gateway_url)"
+MEDICAL_RECORD_INTERNAL_URL="${MEDICAL_RECORD_INTERNAL_URL:-$(acceptance_local_service_url "${MEDICAL_RECORD_SERVICE_PORT:-8111}")}"
 STAGE="${STAGE:-${1:-core-rx-pharmacy}}"
 TS="$(date +%Y%m%d%H%M%S)"
 LOG_FILE="$OUT_DIR/staged_${STAGE//[^A-Za-z0-9_-]/_}_$TS.md"
@@ -292,12 +294,12 @@ login_all() {
   fi
 
   local unique_phone="137${TS:4:10}"
-  local unique_id="110101${TS:0:8}${TS:8:6}"
-  request POST /api/patient/register "{\"realName\":\"Staged Patient $TS\",\"phone\":\"$unique_phone\",\"gender\":\"UNKNOWN\",\"birthDate\":\"1990-01-01\",\"idDocumentType\":\"ID_CARD\",\"idDocumentNo\":\"$unique_id\",\"address\":\"acceptance\",\"emergencyContactName\":\"Acceptance Contact\",\"emergencyContactPhone\":\"13900000000\"}"
+  local unique_id="staged-$TS-$RANDOM"
+  request POST /api/patient/register "{\"realName\":\"Staged Patient $TS\",\"phone\":\"$unique_phone\",\"gender\":\"UNKNOWN\",\"password\":\"$PATIENT_PASSWORD\",\"birthDate\":\"1990-01-01\",\"idDocumentType\":\"ID_CARD\",\"idDocumentNo\":\"$unique_id\",\"address\":\"acceptance\",\"emergencyContactName\":\"Acceptance Contact\",\"emergencyContactPhone\":\"13900000000\"}"
   assert_success "patient registration" "/api/patient/register" || true
   require_value "patient registration" "accountBindingStatus" "$(json_value "$LAST_BODY_FILE" data.accountBindingStatus)" || true
 
-  request POST /api/patient/login "{\"username\":\"$PATIENT_PHONE\",\"password\":\"$PATIENT_PASSWORD\"}"
+  request POST /api/patient/login "{\"username\":\"$unique_phone\",\"password\":\"$PATIENT_PASSWORD\"}"
   assert_success "patient login" "/api/patient/login" || true
   patient_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"
   patient_id="$(json_value "$LAST_BODY_FILE" data.patientId)"

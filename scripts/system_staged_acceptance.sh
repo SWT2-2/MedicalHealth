@@ -2,15 +2,17 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${OUT_DIR:-$ROOT_DIR/deliverables/acceptance}"
+source "$ROOT_DIR/scripts/lib/acceptance_env.sh"
+acceptance_load_dotenv "$ROOT_DIR"
+OUT_DIR="$(acceptance_default_out_dir)"
 TS="$(date +%Y%m%d%H%M%S)"
 REPORT_FILE="$OUT_DIR/system_staged_acceptance_$TS.md"
 
 DOCKER_CONFIG_DIR="${DOCKER_CONFIG:-/tmp/cloudclinic-docker-config}"
-MYSQL_PORT="${MYSQL_PORT:-13306}"
-REDIS_PORT="${REDIS_PORT:-16379}"
-API_GATEWAY_PORT="${API_GATEWAY_PORT:-18080}"
-FRONTEND_PORT="${FRONTEND_PORT:-15173}"
+MYSQL_PORT="${MYSQL_PORT:-3306}"
+REDIS_PORT="${REDIS_PORT:-6379}"
+API_GATEWAY_PORT="${API_GATEWAY_PORT:-8080}"
+FRONTEND_PORT="${FRONTEND_PORT:-5173}"
 VITE_API_BASE_URL="${VITE_API_BASE_URL:-http://localhost:$API_GATEWAY_PORT}"
 JAVA_OPTS="${JAVA_OPTS:--Xms32m -Xmx144m -XX:MaxMetaspaceSize=112m -XX:ReservedCodeCacheSize=32m -Xss256k -XX:ActiveProcessorCount=1 -XX:+ExitOnOutOfMemoryError}"
 COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}"
@@ -34,7 +36,7 @@ compose() {
   FRONTEND_PORT="$FRONTEND_PORT" \
   VITE_API_BASE_URL="$VITE_API_BASE_URL" \
   JAVA_OPTS="$JAVA_OPTS" \
-  docker compose "$@"
+  docker compose --project-directory "$ROOT_DIR" -f "$ROOT_DIR/docker-compose.yml" "$@"
 }
 
 append() {
@@ -63,8 +65,9 @@ on_exit() {
 trap on_exit EXIT
 
 gateway_url() {
-  local ip
-  ip="$(DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker inspect work-api-gateway-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null || true)"
+  local container ip
+  container="$(DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker compose --project-directory "$ROOT_DIR" -f "$ROOT_DIR/docker-compose.yml" ps -q api-gateway 2>/dev/null || true)"
+  ip="$(DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker inspect "$container" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null || true)"
   if [[ -n "$ip" ]]; then
     printf 'http://%s:8080' "$ip"
   else
@@ -109,7 +112,9 @@ service_port() {
 }
 
 service_container_ip() {
-  DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker inspect "work-$1-1" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null || true
+  local container
+  container="$(DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker compose --project-directory "$ROOT_DIR" -f "$ROOT_DIR/docker-compose.yml" ps -q "$1" 2>/dev/null || true)"
+  DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker inspect "$container" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null || true
 }
 
 service_url() {
@@ -174,7 +179,7 @@ start_stage() {
 extract_report_path() {
   local output_file="$1"
   local path
-  path="$(grep -Eo '/[^ ]+/deliverables/acceptance/[^ ]+\.md' "$output_file" | tail -n 1 || true)"
+  path="$(grep -Eo '/[^ ]+\.md' "$output_file" | tail -n 1 || true)"
   if [[ -n "$path" ]]; then
     printf '%s' "$path"
     return
@@ -240,8 +245,8 @@ run_staged_stage() {
 ensure_infra
 
 core_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service ai-service)
-rx_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service prescription-service pharmacy-service)
-clinical_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service medical-tech-service treatment-service)
+rx_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service prescription-service pharmacy-service ai-service)
+clinical_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service medical-tech-service treatment-service ai-service)
 record_ai_services=(api-gateway auth-service patient-service catalog-service registration-service outpatient-service billing-service medical-record-service ai-service)
 ai_services=(api-gateway auth-service catalog-service ai-service)
 schedule_ai_services=(api-gateway auth-service patient-service catalog-service ai-service)
@@ -278,7 +283,7 @@ start_stage "${notification_ops_services[@]}"
 run_script "Notification Ops" "${notification_ops_services[*]}" "STAGE=notification-ops scripts/staged_acceptance.sh" run_staged_stage notification-ops || exit 1
 
 start_stage "${notification_ops_services[@]}"
-NOTIFICATION_INTERNAL_URL="http://$(DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker inspect work-notification-service-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'):8113" \
+NOTIFICATION_INTERNAL_URL="$(service_url notification-service)" \
 run_script "Notification Ops Extra" "${notification_ops_services[*]}" "STAGE=notification-ops-extra scripts/remaining_api_acceptance.sh" run_remaining_stage notification-ops-extra || exit 1
 
 append ""

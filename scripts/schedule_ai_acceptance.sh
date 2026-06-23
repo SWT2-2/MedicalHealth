@@ -2,8 +2,10 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${OUT_DIR:-$ROOT_DIR/deliverables/acceptance}"
-GATEWAY_URL="${GATEWAY_URL:-http://127.0.0.1:8080}"
+source "$ROOT_DIR/scripts/lib/acceptance_env.sh"
+acceptance_load_dotenv "$ROOT_DIR"
+OUT_DIR="$(acceptance_default_out_dir)"
+GATEWAY_URL="$(acceptance_gateway_url)"
 TS="$(date +%Y%m%d%H%M%S)"
 LOG_FILE="$OUT_DIR/schedule_ai_acceptance_$TS.md"
 CURL_TIMEOUT="${CURL_TIMEOUT:-20}"

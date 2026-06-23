@@ -55,7 +55,7 @@ public class PatientApplicationService {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "患者证件已存在");
         }
         PatientProfile profile = new PatientProfile();
-        profile.setPatientNo("P" + java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS")));
+        profile.setPatientNo(generatePatientNo());
         profile.setRealName(request.realName());
         profile.setPhone(request.phone());
         profile.setGender(request.gender());
@@ -153,6 +153,12 @@ public class PatientApplicationService {
                 && profile.getIdDocumentType() != null
                 && profile.getIdDocumentNo() != null && !profile.getIdDocumentNo().isBlank()
                 ? ProfileStatus.COMPLETE : ProfileStatus.INCOMPLETE;
+    }
+
+    private String generatePatientNo() {
+        String timestamp = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
+        return "P" + timestamp + suffix;
     }
 
     private RecentPreConsultationHint toHint(PreConsultationSession session) {

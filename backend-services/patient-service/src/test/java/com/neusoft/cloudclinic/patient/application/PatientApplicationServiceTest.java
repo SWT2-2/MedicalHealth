@@ -27,6 +27,7 @@ import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,6 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -108,6 +110,23 @@ class PatientApplicationServiceTest {
         assertThat(Arrays.stream(captor.getValue().getClass().getDeclaredFields()).map(Field::getName))
                 .noneMatch(name -> name.toLowerCase().contains("password"));
         verify(outboxEventRepository).save(any());
+    }
+
+    @Test
+    void registerGeneratesNonCollidingPatientNumbers() {
+        mockProfileSaveWithIncrementingIds();
+        PatientRegisterRequest second = new PatientRegisterRequest("李四", "13800000002", Gender.FEMALE, "password",
+                LocalDate.of(1991, 2, 2),
+                IdDocumentType.ID_CARD, "110101199102021234", null, null, null);
+
+        service.register(registerRequest());
+        service.register(second);
+
+        ArgumentCaptor<PatientProfile> captor = ArgumentCaptor.forClass(PatientProfile.class);
+        verify(patientProfileRepository, times(2)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(PatientProfile::getPatientNo)
+                .doesNotHaveDuplicates()
+                .allSatisfy(patientNo -> assertThat(patientNo).matches("P\\d{14}[A-F0-9]{8}"));
     }
 
     @Test
@@ -221,6 +240,18 @@ class PatientApplicationServiceTest {
             PatientProfile profile = invocation.getArgument(0);
             setBaseField(profile, "id", id);
             setBaseField(profile, "version", version);
+            return profile;
+        });
+    }
+
+    private void mockProfileSaveWithIncrementingIds() {
+        AtomicLong ids = new AtomicLong(1L);
+        when(patientProfileRepository.save(any(PatientProfile.class))).thenAnswer(invocation -> {
+            PatientProfile profile = invocation.getArgument(0);
+            if (profile.getId() == null) {
+                setBaseField(profile, "id", ids.getAndIncrement());
+            }
+            setBaseField(profile, "version", 0L);
             return profile;
         });
     }

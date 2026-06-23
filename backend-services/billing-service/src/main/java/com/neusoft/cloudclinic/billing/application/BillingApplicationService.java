@@ -408,7 +408,7 @@ public class BillingApplicationService {
     @Transactional
     public SettlementResponse createSettlement(CreateSettlementRequest request) {
         return settlementRecordRepository.findBySettlementDate(request.settlementDate())
-                .map(this::toSettlementResponse)
+                .map(this::refreshGeneratedSettlement)
                 .orElseGet(() -> createNewSettlement(request.settlementDate()));
     }
 
@@ -628,6 +628,25 @@ public class BillingApplicationService {
     }
 
     private SettlementResponse createNewSettlement(LocalDate settlementDate) {
+        SettlementRecord settlement = new SettlementRecord();
+        settlement.setSettlementDate(settlementDate);
+        applySettlementTotals(settlement, settlementDate);
+        settlement.setStatus(SettlementStatus.GENERATED);
+        settlementRecordRepository.save(settlement);
+        publishSettlement("SettlementGeneratedEvent", "billing.settlement.generated.v1", settlement);
+        return toSettlementResponse(settlement);
+    }
+
+    private SettlementResponse refreshGeneratedSettlement(SettlementRecord settlement) {
+        if (settlement.getStatus() != SettlementStatus.GENERATED) {
+            return toSettlementResponse(settlement);
+        }
+        applySettlementTotals(settlement, settlement.getSettlementDate());
+        publishSettlement("SettlementRefreshedEvent", "billing.settlement.refreshed.v1", settlement);
+        return toSettlementResponse(settlement);
+    }
+
+    private void applySettlementTotals(SettlementRecord settlement, LocalDate settlementDate) {
         LocalDateTime start = settlementDate.atStartOfDay();
         LocalDateTime end = settlementDate.plusDays(1).atStartOfDay();
         List<PaymentRecord> payments = paymentRecordRepository.findByPaidAtBetween(start, end);
@@ -637,8 +656,6 @@ public class BillingApplicationService {
                 RefundStatus.MANUAL_CLOSED, start, end);
         List<InvoiceRecord> invoices = invoiceRecordRepository.findByStatusAndIssuedAtBetween(
                 InvoiceStatus.ISSUED, start, end);
-        SettlementRecord settlement = new SettlementRecord();
-        settlement.setSettlementDate(settlementDate);
         settlement.setTotalPaidAmount(payments.stream().map(PaymentRecord::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add));
         settlement.setTotalRefundedAmount(refunds.stream().map(RefundRecord::getAmount)
@@ -651,10 +668,6 @@ public class BillingApplicationService {
         settlement.setRefundCount(refunds.size());
         settlement.setManualClosedRefundCount(manualClosedRefunds.size());
         settlement.setInvoiceCount(invoices.size());
-        settlement.setStatus(SettlementStatus.GENERATED);
-        settlementRecordRepository.save(settlement);
-        publishSettlement("SettlementGeneratedEvent", "billing.settlement.generated.v1", settlement);
-        return toSettlementResponse(settlement);
     }
 
     private void publishChargeBillCreated(ChargeBill bill) {

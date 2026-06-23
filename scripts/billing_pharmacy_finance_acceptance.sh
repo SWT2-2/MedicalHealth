@@ -2,8 +2,10 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${OUT_DIR:-$ROOT_DIR/deliverables/acceptance}"
-GATEWAY_URL="${GATEWAY_URL:-http://127.0.0.1:8080}"
+source "$ROOT_DIR/scripts/lib/acceptance_env.sh"
+acceptance_load_dotenv "$ROOT_DIR"
+OUT_DIR="$(acceptance_default_out_dir)"
+GATEWAY_URL="$(acceptance_gateway_url)"
 TS="$(date +%Y%m%d%H%M%S)"
 LOG_FILE="$OUT_DIR/billing_pharmacy_finance_acceptance_$TS.md"
 CURL_TIMEOUT="${CURL_TIMEOUT:-20}"
@@ -221,6 +223,16 @@ today_utc() {
   date -u +%F
 }
 
+register_fresh_patient() {
+  local unique_phone="136${TS:6:8}"
+  local unique_id="finance-$TS-$RANDOM"
+  request POST /api/patient/register "{\"realName\":\"Finance Acceptance Patient $TS\",\"phone\":\"$unique_phone\",\"gender\":\"UNKNOWN\",\"password\":\"$PATIENT_PASSWORD\",\"birthDate\":\"1990-01-01\",\"idDocumentType\":\"ID_CARD\",\"idDocumentNo\":\"$unique_id\",\"address\":\"finance acceptance\",\"emergencyContactName\":\"Acceptance Contact\",\"emergencyContactPhone\":\"13900000000\"}" "" "finance-patient-register-$TS"
+  assert_success "patient registration" "/api/patient/register" || true
+  registered_status="$(json_value "$LAST_BODY_FILE" data.accountBindingStatus)"
+  require_value "patient registration" "accountBindingStatus" "$registered_status" || true
+  PATIENT_PHONE="$unique_phone"
+}
+
 append "# Billing/Pharmacy Finance Acceptance Transcript"
 append
 append "- generatedAt: $TS"
@@ -237,6 +249,8 @@ if [[ "$LAST_STATUS" == "000" ]]; then
 else
   record "health" "/actuator/health" "LIVE_PROBE HTTP_$LAST_STATUS"
 fi
+
+register_fresh_patient
 
 request POST /api/patient/login "{\"username\":\"$PATIENT_PHONE\",\"password\":\"$PATIENT_PASSWORD\"}"
 assert_success "patient login" "/api/patient/login" || true
@@ -386,13 +400,18 @@ settlement_date="$(today_utc)"
 request POST /api/billing/settlements "{\"settlementDate\":\"$settlement_date\"}" "$cashier_token" "finance-settlement-create-$TS"
 assert_success "settlement create" "/api/billing/settlements" || true
 settlement_id="$(json_value "$LAST_BODY_FILE" data.id)"
+settlement_status_on_create="$(json_value "$LAST_BODY_FILE" data.status)"
 payment_count="$(json_value "$LAST_BODY_FILE" data.paymentCount)"
 refund_count="$(json_value "$LAST_BODY_FILE" data.refundCount)"
 invoice_count="$(json_value "$LAST_BODY_FILE" data.invoiceCount)"
 stop_if_missing "settlement create" "settlementId" "$settlement_id"
 assert_min_int "settlement create" "paymentCount" "$payment_count" 1 || true
-assert_min_int "settlement create" "refundCount" "$refund_count" 1 || true
 assert_min_int "settlement create" "invoiceCount" "$invoice_count" 1 || true
+if [[ "$settlement_status_on_create" == "GENERATED" ]]; then
+  assert_min_int "settlement create" "refundCount" "$refund_count" 1 || true
+else
+  append "- settlement create: existing settlement status=$settlement_status_on_create, refundCount=$refund_count treated as locked historical settlement"
+fi
 
 request POST "/api/billing/settlements/$settlement_id/adjustments/confirm" "{\"adjustmentAmount\":0.00,\"reason\":\"finance acceptance balanced\"}" "$cashier_token" "finance-settlement-adjustment-$TS"
 assert_success "settlement adjustment confirm" "/api/billing/settlements/{id}/adjustments/confirm" || true

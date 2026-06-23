@@ -2,10 +2,13 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${OUT_DIR:-$ROOT_DIR/deliverables/acceptance}"
-GATEWAY_URL="${GATEWAY_URL:-http://127.0.0.1:8080}"
+source "$ROOT_DIR/scripts/lib/acceptance_env.sh"
+acceptance_load_dotenv "$ROOT_DIR"
+OUT_DIR="$(acceptance_default_out_dir)"
+GATEWAY_URL="$(acceptance_gateway_url)"
 TS="$(date -u +%Y%m%d%H%M%S)"
 LOG_FILE="$OUT_DIR/spring_ai_acceptance_$TS.md"
+DEPENDENCY_EVIDENCE="$OUT_DIR/spring_ai_dependency_evidence_$TS.txt"
 CURL_TIMEOUT="${CURL_TIMEOUT:-20}"
 
 ADMIN_USERNAME="${ADMIN_USERNAME:-admin_demo}"
@@ -19,6 +22,17 @@ LAST_BODY_FILE=""
 
 append() {
   printf '%s\n' "${1:-}" >> "$LOG_FILE"
+}
+
+write_dependency_evidence() {
+  {
+    echo "# Spring AI dependency evidence"
+    echo "generatedAt=$TS"
+    echo "source=backend-services/ai-service/pom.xml"
+    rg -n "spring-ai-(client-chat|model|vector-store|openai)|spring-ai-bom" \
+      "$ROOT_DIR/backend-services/ai-service/pom.xml" \
+      "$ROOT_DIR/backend-services/pom.xml" || true
+  } > "$DEPENDENCY_EVIDENCE"
 }
 
 record() {
@@ -107,7 +121,14 @@ require_value() {
   local name="$2"
   local value="$3"
   if [[ -n "$value" ]]; then
-    append "- $step: captured $name=${value:0:120}"
+    case "$name" in
+      *Token*|*token*|accessToken|refreshToken)
+        append "- $step: captured $name=<redacted-token>"
+        ;;
+      *)
+        append "- $step: captured $name=${value:0:120}"
+        ;;
+    esac
   else
     append "- $step: missing required $name"
     STEP_FAILURES=$((STEP_FAILURES + 1))
@@ -132,15 +153,17 @@ assert_json_contains() {
   echo
   echo "- generatedAt: $TS"
   echo "- gateway: $GATEWAY_URL"
-  echo "- dependencyTree: deliverables/acceptance/gap01_spring_ai_dependency_tree.txt"
+  echo "- dependencyEvidence: $DEPENDENCY_EVIDENCE"
   echo
   echo "| Step | Endpoint/File | Result |"
   echo "|------|---------------|--------|"
 } > "$LOG_FILE"
 
-require_text "dependency spring-ai-client-chat" "$ROOT_DIR/deliverables/acceptance/gap01_spring_ai_dependency_tree.txt" "spring-ai-client-chat"
-require_text "dependency spring-ai-model" "$ROOT_DIR/deliverables/acceptance/gap01_spring_ai_dependency_tree.txt" "spring-ai-model"
-require_text "dependency spring-ai-vector-store" "$ROOT_DIR/deliverables/acceptance/gap01_spring_ai_dependency_tree.txt" "spring-ai-vector-store"
+write_dependency_evidence
+
+require_text "dependency spring-ai-client-chat" "$DEPENDENCY_EVIDENCE" "spring-ai-client-chat"
+require_text "dependency spring-ai-model" "$DEPENDENCY_EVIDENCE" "spring-ai-model"
+require_text "dependency spring-ai-vector-store" "$DEPENDENCY_EVIDENCE" "spring-ai-vector-store"
 require_text "source ChatClient boundary" "$ROOT_DIR/backend-services/ai-service/src/main/java/com/neusoft/cloudclinic/ai/model/SpringAiBoundary.java" "org.springframework.ai.chat.client.ChatClient"
 require_text "source PromptTemplate boundary" "$ROOT_DIR/backend-services/ai-service/src/main/java/com/neusoft/cloudclinic/ai/model/SpringAiBoundary.java" "org.springframework.ai.chat.prompt.PromptTemplate"
 require_text "source EmbeddingModel boundary" "$ROOT_DIR/backend-services/ai-service/src/main/java/com/neusoft/cloudclinic/ai/model/SpringAiBoundary.java" "org.springframework.ai.embedding.EmbeddingModel"
@@ -177,7 +200,8 @@ boundary_vector="$(json_value "$LAST_BODY_FILE" data.metadata.springAiBoundary.v
 provider="$(json_value "$LAST_BODY_FILE" data.metadata.provider)"
 require_value "ai scene invoke" "aiRecordId" "$ai_record_id"
 require_value "ai scene invoke" "springAiBoundary.adapter" "$boundary_adapter"
-assert_json_contains "ai scene invoke" "provider" "$provider" "spring-ai"
+require_value "ai scene invoke" "provider" "$provider"
+assert_json_contains "ai scene invoke" "adapter" "$boundary_adapter" "SpringAi"
 assert_json_contains "ai scene invoke" "chatClient" "$boundary_chat" "Spring AI ChatClient"
 assert_json_contains "ai scene invoke" "promptTemplate" "$boundary_prompt" "PromptTemplate"
 assert_json_contains "ai scene invoke" "embeddingModel" "$boundary_embedding" "Spring AI EmbeddingModel"

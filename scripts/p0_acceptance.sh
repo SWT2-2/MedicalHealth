@@ -2,8 +2,10 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${OUT_DIR:-$ROOT_DIR/deliverables/acceptance}"
-GATEWAY_URL="${GATEWAY_URL:-http://127.0.0.1:8080}"
+source "$ROOT_DIR/scripts/lib/acceptance_env.sh"
+acceptance_load_dotenv "$ROOT_DIR"
+OUT_DIR="$(acceptance_default_out_dir)"
+GATEWAY_URL="$(acceptance_gateway_url)"
 MODE="${MODE:-live}"
 TS="$(date +%Y%m%d%H%M%S)"
 LOG_FILE="$OUT_DIR/p0_acceptance_$TS.md"
@@ -194,7 +196,7 @@ run_live() {
   record "health" "/actuator/health" "LIVE_PROBE HTTP_$LAST_STATUS"
 
   local unique_phone="139${TS:4:10}"
-  local unique_id="110101${TS:0:8}${TS:8:6}"
+  local unique_id="p0-$TS-$RANDOM"
   request POST /api/patient/register "{\"realName\":\"Acceptance Patient $TS\",\"phone\":\"$unique_phone\",\"gender\":\"UNKNOWN\",\"password\":\"$PATIENT_PASSWORD\",\"birthDate\":\"1990-01-01\",\"idDocumentType\":\"ID_CARD\",\"idDocumentNo\":\"$unique_id\",\"address\":\"acceptance\",\"emergencyContactName\":\"Acceptance Contact\",\"emergencyContactPhone\":\"13900000000\"}"
   assert_success "patient registration" "/api/patient/register" || true
   local registered_status

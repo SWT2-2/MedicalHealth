@@ -2,8 +2,10 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${OUT_DIR:-$ROOT_DIR/deliverables/acceptance}"
-GATEWAY_URL="${GATEWAY_URL:-http://127.0.0.1:8080}"
+source "$ROOT_DIR/scripts/lib/acceptance_env.sh"
+acceptance_load_dotenv "$ROOT_DIR"
+OUT_DIR="$(acceptance_default_out_dir)"
+GATEWAY_URL="$(acceptance_gateway_url)"
 TS="$(date +%Y%m%d%H%M%S)"
 LOG_FILE="$OUT_DIR/medical_tech_ai_acceptance_$TS.md"
 CURL_TIMEOUT="${CURL_TIMEOUT:-25}"
@@ -175,6 +177,16 @@ init_log() {
   } > "$LOG_FILE"
 }
 
+register_fresh_patient() {
+  local unique_phone="135${TS:6:8}"
+  local unique_id="medical-tech-$TS-$RANDOM"
+  request POST /api/patient/register "{\"realName\":\"Medical Tech Acceptance Patient $TS\",\"phone\":\"$unique_phone\",\"gender\":\"UNKNOWN\",\"password\":\"$PATIENT_PASSWORD\",\"birthDate\":\"1990-01-01\",\"idDocumentType\":\"ID_CARD\",\"idDocumentNo\":\"$unique_id\",\"address\":\"medical tech acceptance\",\"emergencyContactName\":\"Acceptance Contact\",\"emergencyContactPhone\":\"13900000000\"}" "" "medical-tech-patient-register-$TS"
+  assert_success "patient registration" "/api/patient/register" || true
+  registered_status="$(json_value "$LAST_BODY_FILE" data.accountBindingStatus)"
+  require_value "patient registration" "accountBindingStatus" "$registered_status" || true
+  PATIENT_PHONE="$unique_phone"
+}
+
 login_all() {
   request GET /actuator/health
   if [[ "$LAST_STATUS" == "000" ]]; then
@@ -183,6 +195,8 @@ login_all() {
   else
     record "health" "/actuator/health" "LIVE_PROBE HTTP_$LAST_STATUS"
   fi
+
+  register_fresh_patient
 
   request POST /api/patient/login "{\"username\":\"$PATIENT_PHONE\",\"password\":\"$PATIENT_PASSWORD\"}"
   assert_success "patient login" "/api/patient/login" || true

@@ -2,10 +2,12 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${OUT_DIR:-$ROOT_DIR/deliverables/acceptance}"
-GATEWAY_URL="${GATEWAY_URL:-http://127.0.0.1:18080}"
-NOTIFICATION_INTERNAL_URL="${NOTIFICATION_INTERNAL_URL:-http://127.0.0.1:8113}"
-MEDICAL_RECORD_INTERNAL_URL="${MEDICAL_RECORD_INTERNAL_URL:-http://127.0.0.1:8111}"
+source "$ROOT_DIR/scripts/lib/acceptance_env.sh"
+acceptance_load_dotenv "$ROOT_DIR"
+OUT_DIR="$(acceptance_default_out_dir)"
+GATEWAY_URL="$(acceptance_gateway_url)"
+NOTIFICATION_INTERNAL_URL="${NOTIFICATION_INTERNAL_URL:-$(acceptance_local_service_url "${NOTIFICATION_SERVICE_PORT:-8113}")}"
+MEDICAL_RECORD_INTERNAL_URL="${MEDICAL_RECORD_INTERNAL_URL:-$(acceptance_local_service_url "${MEDICAL_RECORD_SERVICE_PORT:-8111}")}"
 STAGE="${STAGE:-${1:-foundation}}"
 TS="$(date +%Y%m%d%H%M%S)"
 LOG_FILE="$OUT_DIR/remaining_${STAGE//[^A-Za-z0-9_-]/_}_$TS.md"

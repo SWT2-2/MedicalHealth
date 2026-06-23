@@ -37,6 +37,7 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -181,6 +182,31 @@ class PreConsultationApplicationServiceTest {
         service.triage(TEST_USER, 1L);
 
         assertThat(session.getStatus()).isEqualTo(PreConsultationStatus.DEGRADED_COMPLETED);
+    }
+
+    @Test
+    void triageFallsBackToCatalogRecommendationWhenAiClientFails() {
+        PreConsultationSession session = session(PreConsultationStatus.TRIAGE_READY);
+        when(patientProfileRepository.findById(100L)).thenReturn(Optional.of(profile()));
+        when(sessionRepository.findById(1L)).thenReturn(Optional.of(session));
+        when(catalogClient.listDepartments(null)).thenReturn(List.of(
+                new CatalogClient.CatalogDepartmentSnapshot(8L, "呼吸内科", "呼吸内科", "咳嗽")));
+        when(catalogClient.listDoctors(1L, null)).thenReturn(List.of(
+                new CatalogClient.CatalogDoctorSnapshot(18L, 118L, "李医生", 8L,
+                        "呼吸内科", "主任医师", "呼吸系统疾病", new BigDecimal("35.00"), true)));
+        when(aiClient.triage(any())).thenThrow(new RuntimeException("ai downstream unavailable"));
+
+        TriageResultResponse response = service.triage(TEST_USER, 1L);
+
+        assertThat(response.departmentName()).isEqualTo("呼吸内科");
+        assertThat(response.aiCallStatus()).isEqualTo(AiCallStatus.DEGRADED);
+        assertThat(response.recommendedDoctors()).extracting(RecommendedDoctorSnapshot::doctorName)
+                .containsExactly("李医生");
+        assertThat(session.getStatus()).isEqualTo(PreConsultationStatus.DEGRADED_COMPLETED);
+        ArgumentCaptor<TriageResult> resultCaptor = ArgumentCaptor.forClass(TriageResult.class);
+        verify(triageResultRepository).save(resultCaptor.capture());
+        assertThat(resultCaptor.getValue().getDegradedReason())
+                .startsWith("AI_TRIAGE_DOWNSTREAM_UNAVAILABLE");
     }
 
     @Test

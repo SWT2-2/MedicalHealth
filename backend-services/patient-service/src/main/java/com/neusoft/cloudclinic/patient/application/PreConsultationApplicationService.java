@@ -14,6 +14,7 @@ import com.neusoft.cloudclinic.patient.domain.PreConsultationMessage;
 import com.neusoft.cloudclinic.patient.domain.PreConsultationSession;
 import com.neusoft.cloudclinic.patient.domain.PreConsultationStatus;
 import com.neusoft.cloudclinic.patient.domain.TriageResult;
+import com.neusoft.cloudclinic.patient.domain.TriageUrgency;
 import com.neusoft.cloudclinic.patient.dto.AppendPreConsultationMessageRequest;
 import com.neusoft.cloudclinic.patient.dto.BindPreConsultationRequest;
 import com.neusoft.cloudclinic.patient.dto.CreatePreConsultationSessionRequest;
@@ -33,7 +34,9 @@ import com.neusoft.cloudclinic.patient.repository.TriageResultRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -134,7 +137,7 @@ public class PreConsultationApplicationService {
         PreConsultationSession session = requireOwnedSession(profile.getId(), sessionId);
         session.setStatus(PreConsultationStatus.TRIAGE_RUNNING);
         List<PreConsultationMessageResponse> messages = loadMessages(session.getId());
-        var aiResponse = aiClient.triage(new PreConsultationAiClient.AiTriageRequest(session.getId(), profile.getId(),
+        var aiResponse = triageWithDegradedFallback(new PreConsultationAiClient.AiTriageRequest(session.getId(), profile.getId(),
                 session.getChiefComplaint(), session.getSymptomDescription(), session.getMedicalHistory(),
                 session.getVisitPurpose(), messages, catalogClient.listDepartments(null),
                 catalogClient.listDoctors(1L, null)));
@@ -185,7 +188,7 @@ public class PreConsultationApplicationService {
 
     private TriageResultResponse triageAnonymous(PreConsultationSession session) {
         session.setStatus(PreConsultationStatus.TRIAGE_RUNNING);
-        var aiResponse = aiClient.triage(new PreConsultationAiClient.AiTriageRequest(session.getId(), null,
+        var aiResponse = triageWithDegradedFallback(new PreConsultationAiClient.AiTriageRequest(session.getId(), null,
                 session.getChiefComplaint(), session.getSymptomDescription(), session.getMedicalHistory(),
                 session.getVisitPurpose(), loadMessages(session.getId()), catalogClient.listDepartments(null),
                 catalogClient.listDoctors(1L, null)));
@@ -211,6 +214,42 @@ public class PreConsultationApplicationService {
         session.setAiCallStatus(aiResponse.aiCallStatus());
         publishTriageCompleted(session, result);
         return toTriageResponse(result, aiResponse.recommendedDoctors());
+    }
+
+    private PreConsultationAiClient.AiTriageResponse triageWithDegradedFallback(
+            PreConsultationAiClient.AiTriageRequest request) {
+        try {
+            return aiClient.triage(request);
+        } catch (RuntimeException ex) {
+            return degradedTriage(request, ex);
+        }
+    }
+
+    private PreConsultationAiClient.AiTriageResponse degradedTriage(
+            PreConsultationAiClient.AiTriageRequest request, RuntimeException ex) {
+        List<CatalogClient.CatalogDepartmentSnapshot> departments = request.departments() == null
+                ? List.of() : request.departments();
+        List<CatalogClient.CatalogDoctorSnapshot> catalogDoctors = request.doctors() == null
+                ? List.of() : request.doctors();
+        CatalogClient.CatalogDepartmentSnapshot department = departments.isEmpty()
+                ? new CatalogClient.CatalogDepartmentSnapshot(1L, "全科门诊", "全科门诊", "")
+                : departments.get(0);
+        List<RecommendedDoctorSnapshot> doctors = catalogDoctors.stream()
+                .filter(doctor -> doctor.departmentId() == null || doctor.departmentId().equals(department.departmentId())
+                        || department.name().equals(doctor.departmentName()))
+                .sorted(Comparator.comparing(doctor -> Boolean.FALSE.equals(doctor.canRegister())))
+                .limit(3)
+                .map(doctor -> new RecommendedDoctorSnapshot(doctor.doctorProfileId(), doctor.staffId(),
+                        doctor.doctorName(), doctor.title(), doctor.specialty(),
+                        doctor.registrationFee() == null ? BigDecimal.ZERO : doctor.registrationFee(),
+                        doctor.canRegister()))
+                .toList();
+        String degradedReason = "AI_TRIAGE_DOWNSTREAM_UNAVAILABLE:" + ex.getClass().getSimpleName();
+        String summary = department.name() + " 优先评估，AI 分诊暂时不可用，请医生复核。";
+        return new PreConsultationAiClient.AiTriageResponse(department.departmentId(), department.name(), doctors,
+                "AI 分诊服务暂时不可用，系统根据当前科室和可挂号医生生成保守建议。",
+                TriageUrgency.MEDIUM, "普通门诊", summary, null, "RAG_UNAVAILABLE",
+                "patient-preconsultation-degraded-v1", AiCallStatus.DEGRADED, degradedReason);
     }
 
     @Transactional

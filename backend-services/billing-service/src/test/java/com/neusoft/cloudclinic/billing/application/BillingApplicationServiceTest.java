@@ -1083,17 +1083,45 @@ class BillingApplicationServiceTest {
     }
 
     @Test
-    void createSettlementForOperatorAllowsAdminAndReturnsExistingSettlementWithoutDuplicateEvent() {
+    void createSettlementForOperatorRefreshesExistingGeneratedSettlement() {
         LocalDate date = LocalDate.of(2026, 6, 17);
         SettlementRecord existing = settlement(401L, date, SettlementStatus.GENERATED);
+        when(settlementRecordRepository.findBySettlementDate(date)).thenReturn(Optional.of(existing));
+        when(paymentRecordRepository.findByPaidAtBetween(any(), any()))
+                .thenReturn(List.of(payment(100L, 99L, "20.00")));
+        when(refundRecordRepository.findByStatusAndProcessedAtBetween(eq(RefundStatus.SUCCEEDED), any(), any()))
+                .thenReturn(List.of(refund(201L, 99L, RefundStatus.SUCCEEDED, "5.00")));
+        when(refundRecordRepository.findByStatusAndClosedAtBetween(eq(RefundStatus.MANUAL_CLOSED), any(), any()))
+                .thenReturn(List.of());
+        when(invoiceRecordRepository.findByStatusAndIssuedAtBetween(eq(InvoiceStatus.ISSUED), any(), any()))
+                .thenReturn(List.of(issuedInvoice(301L, 99L)));
+
+        var response = service.createSettlementForOperator(billingOperator("ADMIN", 1002L),
+                new CreateSettlementRequest(date));
+
+        assertThat(response.id()).isEqualTo(401L);
+        assertThat(response.totalPaidAmount()).isEqualByComparingTo("20.00");
+        assertThat(response.totalRefundedAmount()).isEqualByComparingTo("5.00");
+        assertThat(response.refundCount()).isEqualTo(1);
+        verify(settlementRecordRepository, never()).save(any(SettlementRecord.class));
+        verify(outboxEventPublisher).publish(eq("SettlementRefreshedEvent"), eq("SettlementRecord"), eq(401L),
+                any(), eq("billing.settlement.refreshed.v1"), eq("SETTLEMENT"), any());
+    }
+
+    @Test
+    void createSettlementForOperatorReturnsConfirmedSettlementWithoutRefresh() {
+        LocalDate date = LocalDate.of(2026, 6, 17);
+        SettlementRecord existing = settlement(401L, date, SettlementStatus.CONFIRMED);
         when(settlementRecordRepository.findBySettlementDate(date)).thenReturn(Optional.of(existing));
 
         var response = service.createSettlementForOperator(billingOperator("ADMIN", 1002L),
                 new CreateSettlementRequest(date));
 
         assertThat(response.id()).isEqualTo(401L);
+        assertThat(response.status()).isEqualTo(SettlementStatus.CONFIRMED);
         verify(settlementRecordRepository, never()).save(any(SettlementRecord.class));
-        verifyNoInteractions(paymentRecordRepository, refundRecordRepository, outboxEventPublisher);
+        verifyNoInteractions(paymentRecordRepository, refundRecordRepository, invoiceRecordRepository,
+                outboxEventPublisher);
     }
 
     @Test

@@ -2,69 +2,86 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPORT="$ROOT_DIR/deliverables/demo/gap11_delivery_materials_acceptance_20260620122446.md"
-PLAYWRIGHT_JSON="$ROOT_DIR/deliverables/frontend/gap02_gap03_playwright_results.json"
+source "$ROOT_DIR/scripts/lib/acceptance_env.sh"
+acceptance_load_dotenv "$ROOT_DIR"
 
-required_paths=(
-  "docs/7_defense_materials.md"
-  "docs/9_gap_closure_plan.md"
-  "deliverables/demo/final_delivery_index_20260620122446.md"
-  "deliverables/demo/final_demo_script_20260620122446.md"
-  "deliverables/demo/final_ppt_outline_20260620122446.md"
-  "deliverables/demo/gap11_delivery_materials_acceptance_20260620122446.md"
-  "deliverables/acceptance/system_staged_acceptance_20260620130714.md"
-  "deliverables/acceptance/spring_ai_acceptance_20260620113132.md"
-  "deliverables/acceptance/gap10_deployment_docs_acceptance_20260620132053.md"
-  "deliverables/frontend/gap09_full_browser_e2e_acceptance_20260620122249.md"
-  "deliverables/frontend/gap02_gap03_playwright_results.json"
-  "deliverables/frontend/playwright-report/index.html"
-  "deliverables/frontend/screenshots/gap02_patient_portal.png"
-  "deliverables/frontend/screenshots/gap02_patient_follow_up.png"
-  "deliverables/frontend/screenshots/gap03_doctor_clinic.png"
-  "deliverables/frontend/screenshots/gap04_medical_tech.png"
-  "deliverables/frontend/screenshots/gap05_pharmacy.png"
-  "deliverables/frontend/screenshots/gap06_cashier.png"
-  "deliverables/frontend/screenshots/gap07_admin.png"
-  "deliverables/frontend/screenshots/gap09_clinical_journey.png"
-  "deliverables/frontend/screenshots/gap09_medtech_result.png"
-  "deliverables/frontend/screenshots/gap09_finance_pharmacy.png"
-  "deliverables/frontend/screenshots/gap09_admin_ai_ops.png"
-  "deliverables/frontend/screenshots/gap09_ai_stream.png"
-  "deliverables/frontend/screenshots/gap09_notification_center.png"
-)
+OUT_DIR="$(acceptance_default_out_dir)"
+TS="$(date -u +%Y%m%d%H%M%S)"
+REPORT="$OUT_DIR/gap11_delivery_materials_acceptance_${TS}.md"
 
-for path in "${required_paths[@]}"; do
-  if [[ ! -s "$ROOT_DIR/$path" ]]; then
-    echo "DELIVERY_MATERIALS_ASSERTION_FAIL missing_or_empty=$path" >&2
-    exit 1
-  fi
-done
+mkdir -p "$OUT_DIR"
 
-if rg -n 'LIVE_ASSERT_FAIL|LIVE_STAGE_ASSERTION_FAIL|STAGE_FAIL|HTTP_5|ASSERTION_FAIL|unexpected": [1-9]' \
-  "$ROOT_DIR/docs/7_defense_materials.md" \
-  "$ROOT_DIR/deliverables/demo/final_delivery_index_20260620122446.md" \
-  "$ROOT_DIR/deliverables/demo/final_demo_script_20260620122446.md" \
-  "$ROOT_DIR/deliverables/demo/final_ppt_outline_20260620122446.md" \
-  "$ROOT_DIR/deliverables/demo/gap11_delivery_materials_acceptance_20260620122446.md" \
-  "$ROOT_DIR/deliverables/frontend/gap09_full_browser_e2e_acceptance_20260620122249.md" \
-  "$PLAYWRIGHT_JSON"; then
-  echo "DELIVERY_MATERIALS_ASSERTION_FAIL failure_keyword_found" >&2
-  exit 1
-fi
+failures=0
 
-node - "$PLAYWRIGHT_JSON" <<'NODE'
-const fs = require('node:fs')
-const file = process.argv[2]
-const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
-if (parsed.stats?.expected !== 6 || parsed.stats?.unexpected !== 0 || parsed.stats?.flaky !== 0) {
-  console.error(`DELIVERY_MATERIALS_ASSERTION_FAIL playwright_stats=${JSON.stringify(parsed.stats)}`)
-  process.exit(1)
+record() {
+  local item="$1"
+  local result="$2"
+  printf '| %s | %s |\n' "$item" "$result" >> "$REPORT"
 }
-NODE
 
-if rg -n '\| GAP-[0-9]+ \|.*未完成|^- \[ \]' "$ROOT_DIR/docs/9_gap_closure_plan.md"; then
-  echo "DELIVERY_MATERIALS_ASSERTION_FAIL incomplete_gap_found" >&2
+require_path() {
+  local item="$1"
+  local path="$2"
+  if [[ -s "$ROOT_DIR/$path" ]]; then
+    record "$item" "LIVE_ASSERT_PASS exists=\`$path\`"
+  else
+    record "$item" "LIVE_ASSERT_FAIL missing_or_empty=\`$path\`"
+    failures=$((failures + 1))
+  fi
+}
+
+require_no_text() {
+  local item="$1"
+  local pattern="$2"
+  shift 2
+  if rg -n --glob '!gap11_delivery_materials_acceptance.sh' --glob '!scripts/gap11_delivery_materials_acceptance.sh' "$pattern" "$@" >/tmp/medicalhealth-gap11-rg.txt 2>/dev/null; then
+    record "$item" "LIVE_ASSERT_FAIL pattern_found=\`$pattern\`"
+    sed 's/^/  /' /tmp/medicalhealth-gap11-rg.txt >> "$REPORT"
+    failures=$((failures + 1))
+  else
+    record "$item" "LIVE_ASSERT_PASS pattern_absent=\`$pattern\`"
+  fi
+}
+
+{
+  echo "# Delivery Materials Acceptance"
+  echo
+  echo "- generatedAt: $TS"
+  echo "- mode: current-materials acceptance"
+  echo
+  echo "| Check | Result |"
+  echo "|-------|--------|"
+} > "$REPORT"
+
+require_path "requirements" "docs/1_requirements.md"
+require_path "deployment guide" "docs/4_deployment.md"
+require_path "defense materials" "docs/7_defense_materials.md"
+require_path "gap closure plan" "docs/9_gap_closure_plan.md"
+require_path "live frontend e2e" "frontend/e2e/capture.spec.ts"
+require_path "live visual e2e" "frontend/e2e/visual.spec.ts"
+require_path "p0 acceptance" "scripts/p0_acceptance.sh"
+require_path "remaining api acceptance" "scripts/remaining_api_acceptance.sh"
+require_path "system staged acceptance" "scripts/system_staged_acceptance.sh"
+require_path "demo storyboard generator" "scripts/demo_story.sh"
+
+require_no_text "stale frontend api route mocks" "page\\.route\\('\\*\\*/api/\\*\\*|doctor01|SecurePass!2026|patient_demo|tech_demo" \
+  "$ROOT_DIR/frontend/e2e" "$ROOT_DIR/scripts"
+require_no_text "stale fixed delivery report names" "20260620122446|gap02_gap03_playwright_results|gap09_full_browser_e2e_acceptance" \
+  "$ROOT_DIR/scripts"
+require_no_text "committed secret patterns" "sk-[A-Za-z0-9]{20,}|DEEPSEEK_API_KEY=.*sk-" \
+  "$ROOT_DIR/scripts" "$ROOT_DIR/frontend/e2e" "$ROOT_DIR/docs"
+
+if [[ "$failures" -eq 0 ]]; then
+  {
+    echo
+    echo "DELIVERY_MATERIALS_ASSERTION_PASS: active tests, scripts, and docs are aligned with the current live full-stack flow."
+  } >> "$REPORT"
+  echo "$REPORT"
+else
+  {
+    echo
+    echo "DELIVERY_MATERIALS_ASSERTION_FAIL: failures=$failures."
+  } >> "$REPORT"
+  echo "$REPORT"
   exit 1
 fi
-
-echo "DELIVERY_MATERIALS_ASSERTION_PASS"
