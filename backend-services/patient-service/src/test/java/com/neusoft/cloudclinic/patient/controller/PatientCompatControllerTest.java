@@ -65,15 +65,15 @@ class PatientCompatControllerTest {
     @Test
     void registerBindsPostBodyAndWrapsResult() throws Exception {
         when(patientApplicationService.register(any())).thenReturn(new PatientRegisterResponse(
-                1L, "P202606170001", ProfileStatus.INCOMPLETE, AccountBindingStatus.UNBOUND, null));
+                1L, "P202606170001", ProfileStatus.INCOMPLETE, AccountBindingStatus.BOUND, null));
 
         mockMvc.perform(post("/api/patient/register")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"realName\":\"张三\",\"phone\":\"13800000001\"}"))
+                        .content("{\"realName\":\"张三\",\"phone\":\"13800000001\",\"password\":\"password\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("SUCCESS"))
                 .andExpect(jsonPath("$.data.patientId").value(1))
-                .andExpect(jsonPath("$.data.accountBindingStatus").value("UNBOUND"));
+                .andExpect(jsonPath("$.data.accountBindingStatus").value("BOUND"));
 
         verify(patientApplicationService).register(any());
     }
@@ -82,7 +82,7 @@ class PatientCompatControllerTest {
     void registerValidationFailureReturnsValidationError() throws Exception {
         mockMvc.perform(post("/api/patient/register")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"realName\":\"\",\"phone\":\"\"}"))
+                        .content("{\"realName\":\"\",\"phone\":\"\",\"password\":\"\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 

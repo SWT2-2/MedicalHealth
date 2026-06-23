@@ -102,6 +102,26 @@ class InternalPatientAuthControllerTest {
                 .andExpect(jsonPath("$.data.activeRole").value("PATIENT"));
     }
 
+    @Test
+    void createAccountSuccessCallsServiceAndReturnsResult() throws Exception {
+        when(serviceTokenGuard.requireScope("Bearer svc-token", "auth.patient.account.create", TRACE_ID))
+                .thenReturn(Jwts.claims().subject("patient-service").build());
+        when(patientInternalLoginService.createPatientAccount(any()))
+                .thenReturn(new com.neusoft.cloudclinic.auth.dto.InternalPatientAccountCreateResponse(
+                        200001L, "13900000001", 100L, "PATIENT", "default"));
+
+        mockMvc.perform(post("/api/auth/internal/patient/accounts")
+                        .header("Authorization", "Bearer svc-token")
+                        .header("X-Trace-Id", TRACE_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"authUsername":"13900000001","password":"password","patientId":100,"tenant":"default"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountId").value(200001))
+                .andExpect(jsonPath("$.data.activeRole").value("PATIENT"));
+    }
+
     private String body() {
         return "{\"authUsername\":\"patient_user\",\"password\":\"pass\",\"patientId\":100}";
     }

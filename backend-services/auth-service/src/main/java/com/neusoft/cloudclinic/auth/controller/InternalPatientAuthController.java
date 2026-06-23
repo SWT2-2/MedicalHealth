@@ -2,6 +2,8 @@ package com.neusoft.cloudclinic.auth.controller;
 
 import com.neusoft.cloudclinic.auth.application.PatientInternalLoginService;
 import com.neusoft.cloudclinic.auth.application.ServiceTokenGuard;
+import com.neusoft.cloudclinic.auth.dto.InternalPatientAccountCreateRequest;
+import com.neusoft.cloudclinic.auth.dto.InternalPatientAccountCreateResponse;
 import com.neusoft.cloudclinic.auth.dto.InternalPatientLoginRequest;
 import com.neusoft.cloudclinic.auth.dto.InternalPatientLoginResponse;
 import com.neusoft.cloudclinic.common.api.Result;
@@ -32,5 +34,14 @@ public class InternalPatientAuthController {
             @Valid @RequestBody InternalPatientLoginRequest request) {
         serviceTokenGuard.requireScope(authorization, "auth.patient.login", traceId);
         return Result.success(patientInternalLoginService.login(request));
+    }
+
+    @PostMapping("/accounts")
+    public Result<InternalPatientAccountCreateResponse> createAccount(
+            @RequestHeader("Authorization") String authorization,
+            @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
+            @Valid @RequestBody InternalPatientAccountCreateRequest request) {
+        serviceTokenGuard.requireScope(authorization, "auth.patient.account.create", traceId);
+        return Result.success(patientInternalLoginService.createPatientAccount(request));
     }
 }

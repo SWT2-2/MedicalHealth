@@ -7,6 +7,6 @@ import jakarta.validation.constraints.NotBlank;
 import java.time.LocalDate;
 
 public record PatientRegisterRequest(@NotBlank String realName, @NotBlank String phone, Gender gender,
-        LocalDate birthDate, IdDocumentType idDocumentType, String idDocumentNo, String address,
+        @NotBlank String password, LocalDate birthDate, IdDocumentType idDocumentType, String idDocumentNo, String address,
         String emergencyContactName, String emergencyContactPhone) {
 }

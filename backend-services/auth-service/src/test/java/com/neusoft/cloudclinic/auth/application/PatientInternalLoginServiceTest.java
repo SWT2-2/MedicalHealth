@@ -4,6 +4,8 @@ import com.neusoft.cloudclinic.auth.domain.AccountStatus;
 import com.neusoft.cloudclinic.auth.domain.RefreshToken;
 import com.neusoft.cloudclinic.auth.domain.RoleDefinition;
 import com.neusoft.cloudclinic.auth.domain.UserAccount;
+import com.neusoft.cloudclinic.auth.dto.InternalPatientAccountCreateRequest;
+import com.neusoft.cloudclinic.auth.dto.InternalPatientAccountCreateResponse;
 import com.neusoft.cloudclinic.auth.dto.InternalPatientLoginRequest;
 import com.neusoft.cloudclinic.auth.dto.InternalPatientLoginResponse;
 import com.neusoft.cloudclinic.auth.repository.RefreshTokenRepository;
@@ -133,6 +135,39 @@ class PatientInternalLoginServiceTest {
         assertThat(response.getRoles()).contains("PATIENT");
     }
 
+    @Test
+    void createPatientAccountHashesPasswordAndReturnsBoundIdentity() {
+        when(roleDefinitionRepository.findByRoleCode("PATIENT")).thenReturn(Optional.of(enabledRole("PATIENT")));
+        when(userAccountRepository.existsByUsername("13900000001")).thenReturn(false);
+        when(userAccountRepository.findByPatientId(100L)).thenReturn(Optional.empty());
+        when(userAccountRepository.existsByAccountId(anyLong())).thenReturn(false);
+        when(passwordEncoder.encode("password")).thenReturn("encoded-password");
+        when(userAccountRepository.save(any(UserAccount.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        InternalPatientAccountCreateResponse response = service.createPatientAccount(createRequest());
+
+        assertThat(response.authUsername()).isEqualTo("13900000001");
+        assertThat(response.patientId()).isEqualTo(100L);
+        assertThat(response.activeRole()).isEqualTo("PATIENT");
+    }
+
+    @Test
+    void createPatientAccountRejectsDuplicateUsername() {
+        when(roleDefinitionRepository.findByRoleCode("PATIENT")).thenReturn(Optional.of(enabledRole("PATIENT")));
+        when(userAccountRepository.existsByUsername("13900000001")).thenReturn(true);
+
+        assertBusinessError(() -> service.createPatientAccount(createRequest()), ErrorCode.STATE_CONFLICT);
+    }
+
+    @Test
+    void createPatientAccountRejectsDuplicatePatientId() {
+        when(roleDefinitionRepository.findByRoleCode("PATIENT")).thenReturn(Optional.of(enabledRole("PATIENT")));
+        when(userAccountRepository.existsByUsername("13900000001")).thenReturn(false);
+        when(userAccountRepository.findByPatientId(100L)).thenReturn(Optional.of(activePatientAccount()));
+
+        assertBusinessError(() -> service.createPatientAccount(createRequest()), ErrorCode.STATE_CONFLICT);
+    }
+
     private void mockSuccessfulDependencies(UserAccount account) {
         when(userAccountRepository.findByUsername("patient_user")).thenReturn(Optional.of(account));
         when(passwordEncoder.matches("pass", "hash")).thenReturn(true);
@@ -147,6 +182,15 @@ class PatientInternalLoginServiceTest {
         request.setAuthUsername("patient_user");
         request.setPassword("pass");
         request.setPatientId(100L);
+        return request;
+    }
+
+    private InternalPatientAccountCreateRequest createRequest() {
+        InternalPatientAccountCreateRequest request = new InternalPatientAccountCreateRequest();
+        request.setAuthUsername("13900000001");
+        request.setPassword("password");
+        request.setPatientId(100L);
+        request.setTenant("default");
         return request;
     }
 

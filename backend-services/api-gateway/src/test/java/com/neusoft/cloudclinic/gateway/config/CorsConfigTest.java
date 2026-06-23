@@ -17,10 +17,12 @@ class CorsConfigTest {
         assertThat(configuration.getAllowedOrigins()).contains(
                 "http://localhost:5173",
                 "http://127.0.0.1:5173",
+                "http://host.docker.internal:5173",
                 "http://localhost:3000",
                 "http://127.0.0.1:3000",
                 "http://localhost:15173",
                 "http://127.0.0.1:15173",
+                "http://host.docker.internal:15173",
                 "http://162.243.120.49:15173",
                 "http://161.35.112.123:15173",
                 "http://134.122.112.55:15173");

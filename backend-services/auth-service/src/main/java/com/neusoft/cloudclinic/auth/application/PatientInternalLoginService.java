@@ -1,6 +1,8 @@
 package com.neusoft.cloudclinic.auth.application;
 
 import com.neusoft.cloudclinic.auth.domain.UserAccount;
+import com.neusoft.cloudclinic.auth.dto.InternalPatientAccountCreateRequest;
+import com.neusoft.cloudclinic.auth.dto.InternalPatientAccountCreateResponse;
 import com.neusoft.cloudclinic.auth.dto.InternalPatientLoginRequest;
 import com.neusoft.cloudclinic.auth.dto.InternalPatientLoginResponse;
 import com.neusoft.cloudclinic.auth.domain.AccountStatus;
@@ -19,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -72,6 +75,40 @@ public class PatientInternalLoginService {
         response.setPermissionsVersion(valueOrZero(account.getPermissionsVersion()));
         response.setTokenVersion(valueOrZero(account.getTokenVersion()));
         return response;
+    }
+
+    @Transactional
+    public InternalPatientAccountCreateResponse createPatientAccount(InternalPatientAccountCreateRequest request) {
+        ensureRoleEnabled(PATIENT_ROLE);
+        if (userAccountRepository.existsByUsername(request.getAuthUsername())) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "patient auth username already exists");
+        }
+        if (userAccountRepository.findByPatientId(request.getPatientId()).isPresent()) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "patient auth account already exists");
+        }
+
+        UserAccount account = new UserAccount();
+        account.setAccountId(nextAccountId());
+        account.setUsername(request.getAuthUsername());
+        account.setPasswordHash(passwordEncoder.encode(request.getPassword()));
+        account.setAccountStatus(AccountStatus.ACTIVE);
+        account.setDefaultRole(PATIENT_ROLE);
+        account.setRoles(Set.of(PATIENT_ROLE));
+        account.setPatientId(request.getPatientId());
+        account.setTenant(request.getTenant() == null || request.getTenant().isBlank() ? "default" : request.getTenant().trim());
+        account.setTokenVersion(0L);
+        account.setPermissionsVersion(0L);
+        userAccountRepository.save(account);
+        return new InternalPatientAccountCreateResponse(account.getAccountId(), account.getUsername(),
+                account.getPatientId(), PATIENT_ROLE, account.getTenant());
+    }
+
+    private Long nextAccountId() {
+        long candidate = 200000L + Math.abs(UUID.randomUUID().getMostSignificantBits() % 700000000L);
+        while (userAccountRepository.existsByAccountId(candidate)) {
+            candidate = 200000L + Math.abs(UUID.randomUUID().getMostSignificantBits() % 700000000L);
+        }
+        return candidate;
     }
 
     private void ensureActive(UserAccount account) {

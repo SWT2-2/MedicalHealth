@@ -19,6 +19,7 @@ import com.neusoft.cloudclinic.patient.dto.PatientProfileResponse;
 import com.neusoft.cloudclinic.patient.dto.PatientProfileUpdateRequest;
 import com.neusoft.cloudclinic.patient.dto.PatientRegisterRequest;
 import com.neusoft.cloudclinic.patient.dto.PatientRegisterResponse;
+import com.neusoft.cloudclinic.patient.infrastructure.auth.AuthServiceClient;
 import com.neusoft.cloudclinic.patient.repository.PatientProfileRepository;
 import com.neusoft.cloudclinic.patient.repository.PreConsultationSessionRepository;
 import java.lang.reflect.Field;
@@ -55,23 +56,28 @@ class PatientApplicationServiceTest {
     private OutboxEventRepository outboxEventRepository;
     @Mock
     private ObjectMapper objectMapper;
+    @Mock
+    private AuthServiceClient authServiceClient;
 
     private PatientApplicationService service;
 
     @BeforeEach
     void setUp() throws Exception {
         lenient().when(objectMapper.writeValueAsString(any())).thenReturn("{}");
+        lenient().when(authServiceClient.createPatientAccount(any(), any()))
+                .thenReturn(new AuthServiceClient.AuthPatientAccountResponse(200001L, "13800000001", 1L,
+                        "PATIENT", "default"));
         service = new PatientApplicationService(patientProfileRepository, sessionRepository,
-                new PatientOutboxEventPublisher(outboxEventRepository, objectMapper));
+                new PatientOutboxEventPublisher(outboxEventRepository, objectMapper), authServiceClient);
     }
 
     @Test
-    void registerCreatesUnboundProfile() {
+    void registerCreatesBoundProfileAndAuthAccount() {
         mockProfileSaveWithId(1L, 0L);
 
         PatientRegisterResponse response = service.register(registerRequest());
 
-        assertThat(response.accountBindingStatus()).isEqualTo(AccountBindingStatus.UNBOUND);
+        assertThat(response.accountBindingStatus()).isEqualTo(AccountBindingStatus.BOUND);
         assertThat(response.bindingFailureReason()).isNull();
     }
 
@@ -187,7 +193,8 @@ class PatientApplicationServiceTest {
     }
 
     private PatientRegisterRequest registerRequest() {
-        return new PatientRegisterRequest("张三", "13800000001", Gender.MALE, LocalDate.of(1990, 1, 1),
+        return new PatientRegisterRequest("张三", "13800000001", Gender.MALE, "password",
+                LocalDate.of(1990, 1, 1),
                 IdDocumentType.ID_CARD, "110101199001011234", null, null, null);
     }
 

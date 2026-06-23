@@ -24,6 +24,7 @@ const registerSubmitting = ref(false)
 const registerForm = reactive({
   realName: '',
   phone: '',
+  password: '',
   gender: 'FEMALE',
   birthDate: '',
   idDocumentNo: '',
@@ -53,8 +54,8 @@ async function submitLogin() {
 }
 
 async function submitPatientRegister() {
-  if (!registerForm.realName || !registerForm.phone) {
-    ElMessage.warning('请填写姓名和手机号')
+  if (!registerForm.realName || !registerForm.phone || !registerForm.password) {
+    ElMessage.warning('请填写姓名、手机号和密码')
     return
   }
   registerSubmitting.value = true
@@ -65,9 +66,10 @@ async function submitPatientRegister() {
       data: {
         realName: registerForm.realName,
         phone: registerForm.phone,
+        password: registerForm.password,
         gender: registerForm.gender,
         birthDate: registerForm.birthDate || undefined,
-        idDocumentType: registerForm.idDocumentNo ? 'RESIDENT_ID_CARD' : undefined,
+        idDocumentType: registerForm.idDocumentNo ? 'ID_CARD' : undefined,
         idDocumentNo: registerForm.idDocumentNo || undefined,
         address: registerForm.address || undefined,
         emergencyContactName: registerForm.emergencyContactName || undefined,
@@ -76,8 +78,9 @@ async function submitPatientRegister() {
     })
     loginForm.loginType = 'PATIENT'
     loginForm.account = registerForm.phone
+    loginForm.password = registerForm.password
     registerVisible.value = false
-    ElMessage.success(`患者建档完成：${String(result.patientId || result.id || registerForm.phone)}`)
+    ElMessage.success(`患者建档并绑定账号完成：${String(result.patientId || result.id || registerForm.phone)}`)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '患者建档失败')
   } finally {
@@ -155,6 +158,9 @@ async function submitPatientRegister() {
                 </el-form-item>
                 <el-form-item label="手机号">
                   <el-input v-model="registerForm.phone" placeholder="用于患者登录" />
+                </el-form-item>
+                <el-form-item label="密码">
+                  <el-input v-model="registerForm.password" type="password" show-password placeholder="用于患者登录" />
                 </el-form-item>
                 <el-form-item label="性别">
                   <el-select v-model="registerForm.gender" class="full-select">

@@ -141,7 +141,14 @@ require_value() {
   local name="$2"
   local value="$3"
   if [[ -n "$value" ]]; then
-    append "- $step: captured $name=$value"
+    case "$name" in
+      *Token*|*token*)
+        append "- $step: captured $name=<redacted-token>"
+        ;;
+      *)
+        append "- $step: captured $name=$value"
+        ;;
+    esac
     return 0
   fi
   append "- $step: missing required $name"
@@ -188,13 +195,13 @@ run_live() {
 
   local unique_phone="139${TS:4:10}"
   local unique_id="110101${TS:0:8}${TS:8:6}"
-  request POST /api/patient/register "{\"realName\":\"Acceptance Patient $TS\",\"phone\":\"$unique_phone\",\"gender\":\"UNKNOWN\",\"birthDate\":\"1990-01-01\",\"idDocumentType\":\"ID_CARD\",\"idDocumentNo\":\"$unique_id\",\"address\":\"acceptance\",\"emergencyContactName\":\"Acceptance Contact\",\"emergencyContactPhone\":\"13900000000\"}"
+  request POST /api/patient/register "{\"realName\":\"Acceptance Patient $TS\",\"phone\":\"$unique_phone\",\"gender\":\"UNKNOWN\",\"password\":\"$PATIENT_PASSWORD\",\"birthDate\":\"1990-01-01\",\"idDocumentType\":\"ID_CARD\",\"idDocumentNo\":\"$unique_id\",\"address\":\"acceptance\",\"emergencyContactName\":\"Acceptance Contact\",\"emergencyContactPhone\":\"13900000000\"}"
   assert_success "patient registration" "/api/patient/register" || true
   local registered_status
   registered_status="$(json_value "$LAST_BODY_FILE" data.accountBindingStatus)"
   require_value "patient registration" "accountBindingStatus" "$registered_status" || true
 
-  request POST /api/patient/login "{\"username\":\"$PATIENT_PHONE\",\"password\":\"$PATIENT_PASSWORD\"}"
+  request POST /api/patient/login "{\"username\":\"$unique_phone\",\"password\":\"$PATIENT_PASSWORD\"}"
   assert_success "patient login" "/api/patient/login" || true
   local patient_token patient_id
   patient_token="$(json_value "$LAST_BODY_FILE" data.accessToken)"

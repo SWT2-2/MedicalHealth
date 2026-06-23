@@ -130,6 +130,45 @@ class AuthServiceClientTest {
         assertThat(response.tokenVersion()).isEqualTo(5);
     }
 
+    @Test
+    void createPatientAccountSendsServiceTokenAndRequestBody() {
+        when(serviceTokenProvider.generateToken("patient-service", "auth-service",
+                "auth.patient.account.create", "trace-123", null)).thenReturn("svc-token");
+        server.expect(once(), requestTo("http://auth-service:8101/api/auth/internal/patient/accounts"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header(SecurityConstants.AUTHORIZATION_HEADER, "Bearer svc-token"))
+                .andExpect(header(SecurityConstants.X_TRACE_ID, "trace-123"))
+                .andExpect(jsonPath("$.authUsername").value("13900000001"))
+                .andExpect(jsonPath("$.password").value("password"))
+                .andExpect(jsonPath("$.patientId").value(100))
+                .andExpect(jsonPath("$.tenant").value("default"))
+                .andRespond(withSuccess("""
+                        {"code":"SUCCESS","data":{"accountId":200001,"authUsername":"13900000001","patientId":100,"activeRole":"PATIENT","tenant":"default"}}
+                        """, MediaType.APPLICATION_JSON));
+
+        AuthServiceClient.AuthPatientAccountResponse response = client.createPatientAccount(
+                new AuthServiceClient.AuthPatientAccountRequest("13900000001", "password", 100L, "default"),
+                "trace-123");
+
+        assertThat(response.accountId()).isEqualTo(200001L);
+        assertThat(response.authUsername()).isEqualTo("13900000001");
+        assertThat(response.activeRole()).isEqualTo("PATIENT");
+    }
+
+    @Test
+    void createPatientAccountConflictMapsToStateConflict() {
+        when(serviceTokenProvider.generateToken("patient-service", "auth-service",
+                "auth.patient.account.create", "trace-123", null)).thenReturn("svc-token");
+        server.expect(once(), requestTo("http://auth-service:8101/api/auth/internal/patient/accounts"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.CONFLICT)
+                        .body("{\"code\":\"STATE_CONFLICT\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+
+        assertBusinessError(() -> client.createPatientAccount(
+                new AuthServiceClient.AuthPatientAccountRequest("13900000001", "password", 100L, "default"),
+                "trace-123"), ErrorCode.STATE_CONFLICT);
+    }
+
     private void expectSuccess(String traceId) {
         when(serviceTokenProvider.generateToken("patient-service", "auth-service",
                 "auth.patient.login", traceId, null)).thenReturn("svc-token");

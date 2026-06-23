@@ -148,7 +148,7 @@ INSERT INTO prescription_template (id, template_code, name, scope, department_id
 SELECT seed.id, seed.template_code, seed.name, seed.scope, d.id, NULL, seed.description, 'ENABLED',
        NOW(6), NOW(6), 'system', 'system', 0
 FROM (
-    SELECT 3001 AS id, 'TPL-RESP-COUGH' AS template_code, '急性咳嗽对症处方', 'DEPARTMENT' AS scope, 'DEPT-RESP' AS dept_code, '呼吸内科咳嗽患者常用对症用药模板' AS description
+    SELECT 3001 AS id, 'TPL-RESP-COUGH' AS template_code, '急性咳嗽对症处方' AS name, 'DEPARTMENT' AS scope, 'DEPT-RESP' AS dept_code, '呼吸内科咳嗽患者常用对症用药模板' AS description
     UNION ALL SELECT 3002, 'TPL-CARD-HTN', '高血压随访处方', 'DEPARTMENT', 'DEPT-CARD', '心血管内科高血压稳定期续方模板'
     UNION ALL SELECT 3003, 'TPL-DIG-GERD', '反流性食管炎处方', 'DEPARTMENT', 'DEPT-DIG', '消化内科反酸烧心常用处方模板'
     UNION ALL SELECT 3004, 'TPL-PEDS-FEVER', '儿童发热退热处方', 'DEPARTMENT', 'DEPT-PEDS', '儿科发热退热和补液指导模板'

@@ -14,6 +14,7 @@ import com.neusoft.cloudclinic.patient.dto.PatientProfileUpdateRequest;
 import com.neusoft.cloudclinic.patient.dto.PatientRegisterRequest;
 import com.neusoft.cloudclinic.patient.dto.PatientRegisterResponse;
 import com.neusoft.cloudclinic.patient.dto.RecentPreConsultationHint;
+import com.neusoft.cloudclinic.patient.infrastructure.auth.AuthServiceClient;
 import com.neusoft.cloudclinic.patient.repository.PatientProfileRepository;
 import com.neusoft.cloudclinic.patient.repository.PreConsultationSessionRepository;
 import org.springframework.stereotype.Service;
@@ -30,13 +31,16 @@ public class PatientApplicationService {
     private final PatientProfileRepository patientProfileRepository;
     private final PreConsultationSessionRepository sessionRepository;
     private final PatientOutboxEventPublisher outboxEventPublisher;
+    private final AuthServiceClient authServiceClient;
 
     public PatientApplicationService(PatientProfileRepository patientProfileRepository,
             PreConsultationSessionRepository sessionRepository,
-            PatientOutboxEventPublisher outboxEventPublisher) {
+            PatientOutboxEventPublisher outboxEventPublisher,
+            AuthServiceClient authServiceClient) {
         this.patientProfileRepository = patientProfileRepository;
         this.sessionRepository = sessionRepository;
         this.outboxEventPublisher = outboxEventPublisher;
+        this.authServiceClient = authServiceClient;
     }
 
     @Transactional
@@ -65,6 +69,17 @@ public class PatientApplicationService {
         profile.setProfileStatus(resolveProfileStatus(profile));
         profile.setAccountBindingStatus(AccountBindingStatus.UNBOUND);
         patientProfileRepository.save(profile);
+        AuthServiceClient.AuthPatientAccountResponse account = authServiceClient.createPatientAccount(
+                new AuthServiceClient.AuthPatientAccountRequest(profile.getPhone(), request.password(),
+                        profile.getId(), "default"),
+                java.util.UUID.randomUUID().toString());
+        if (account.accountId() == null || account.authUsername() == null || account.authUsername().isBlank()) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "患者账号创建失败");
+        }
+        profile.setAuthAccountId(account.accountId());
+        profile.setAuthUsername(account.authUsername());
+        profile.setAccountBindingStatus(AccountBindingStatus.BOUND);
+        profile.setBindingFailureReason(null);
         outboxEventPublisher.publish("PatientRegistered", "PatientProfile", profile.getId(), profile.getVersion(),
                 "patient.registered", payload(
                         "patientId", profile.getId(),
