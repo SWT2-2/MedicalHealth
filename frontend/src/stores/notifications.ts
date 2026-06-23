@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ElMessage } from 'element-plus'
-import { apiPaths, apiRequest, tokenStorage } from '../services/api'
+import { apiPaths, apiRequest, resolveAppUrl, tokenStorage } from '../services/api'
 import type { NotificationItem } from '../types'
 
 let socket: WebSocket | null = null
@@ -53,7 +53,7 @@ function toArray<T>(value: unknown): T[] {
 }
 
 function wsUrl(token: string) {
-  const url = new URL(apiPaths.notificationWs, window.location.origin)
+  const url = new URL(resolveAppUrl(apiPaths.notificationWs))
   url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   url.searchParams.set('access_token', token)
   return url.toString()

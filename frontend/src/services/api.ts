@@ -1,5 +1,8 @@
 import axios, { AxiosError, type AxiosRequestConfig } from 'axios'
 import type { AuthSession } from '../types'
+import { appBasePath } from './basePath'
+
+export { resolveAppUrl } from './basePath'
 
 export interface ApiEnvelope<T> {
   code: string
@@ -21,7 +24,7 @@ export class ApiRequestError extends Error {
   }
 }
 
-const baseURL = import.meta.env.VITE_API_BASE_URL || ''
+const baseURL = import.meta.env.VITE_API_BASE_URL || appBasePath
 const ACCESS_TOKEN_KEY = 'cloudclinic.accessToken'
 const REFRESH_TOKEN_KEY = 'cloudclinic.refreshToken'
 

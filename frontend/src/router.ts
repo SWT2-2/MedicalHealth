@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import type { Role } from './types'
+import { appBasePath } from './services/basePath'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -111,7 +112,7 @@ const routes: RouteRecordRaw[] = [
 ]
 
 export const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(appBasePath),
   routes,
   scrollBehavior: () => ({ top: 0 }),
 })
