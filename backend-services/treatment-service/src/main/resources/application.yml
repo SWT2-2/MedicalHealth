@@ -23,11 +23,11 @@ spring:
 cloudclinic:
   jwt:
     issuer: cloudclinic
-    signing-secret: cloudclinic-jwt-signing-secret-must-be-at-least-32-bytes
+    signing-secret: ${JWT_SIGNING_SECRET:change-me-change-me-change-me-change-me}
     access-token-ttl-seconds: 7200
   service-token:
     issuer: cloudclinic-service
-    secret: cloudclinic-service-token-secret-must-be-at-least-32-bytes
+    secret: ${SERVICE_TOKEN_SECRET:change-me-service-token-secret-32-bytes}
     ttl-seconds: 300
 
 management:

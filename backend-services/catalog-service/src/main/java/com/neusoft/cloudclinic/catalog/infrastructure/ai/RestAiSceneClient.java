@@ -20,7 +20,7 @@ class RestAiSceneClient implements AiSceneClient {
     private final ServiceTokenProvider serviceTokenProvider;
 
     RestAiSceneClient(RestClient.Builder restClientBuilder, ServiceTokenProvider serviceTokenProvider,
-            @Value("${services.ai.base-url:http://ai-service:8112}") String aiBaseUrl) {
+            @Value("${services.ai.base-url:http://127.0.0.1:8112}") String aiBaseUrl) {
         this.restClient = restClientBuilder.baseUrl(aiBaseUrl).build();
         this.serviceTokenProvider = serviceTokenProvider;
     }

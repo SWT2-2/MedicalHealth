@@ -3,6 +3,7 @@ opencode2.json
 
 .codex/*
 .opencode/*
+.playwright-cli/
 .cache/
 .vscode/
 instructions/

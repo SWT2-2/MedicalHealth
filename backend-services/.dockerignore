@@ -1,0 +1,8 @@
+.env
+.env.local
+.env.*.local
+**/target/
+**/.idea/
+**/.vscode/
+**/.DS_Store
+**/*.log

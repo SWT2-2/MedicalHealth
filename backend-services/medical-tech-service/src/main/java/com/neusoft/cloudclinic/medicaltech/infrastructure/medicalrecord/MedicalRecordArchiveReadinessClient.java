@@ -28,7 +28,7 @@ public class MedicalRecordArchiveReadinessClient {
 
     public MedicalRecordArchiveReadinessClient(RestClient.Builder restClientBuilder,
             ServiceTokenProvider serviceTokenProvider,
-            @Value("${services.medical-record.base-url:http://medical-record-service:8111}") String medicalRecordBaseUrl) {
+            @Value("${services.medical-record.base-url:http://127.0.0.1:8111}") String medicalRecordBaseUrl) {
         this.restClient = restClientBuilder.baseUrl(medicalRecordBaseUrl).build();
         this.serviceTokenProvider = serviceTokenProvider;
     }

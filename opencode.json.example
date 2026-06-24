@@ -8,7 +8,7 @@
       "name": "HCNSec",
       "options": {
         "baseURL": "https://vsllm.com/v1", 
-        "apiKey": "sk-QMJYCHRyiAb143RVuZr9tpG7UV4gmDKFKc2fmAzdEr2Eekoo"  
+        "apiKey": "replace-with-your-api-key"
       },
       "models": {
         "claude-opus-4-8": {

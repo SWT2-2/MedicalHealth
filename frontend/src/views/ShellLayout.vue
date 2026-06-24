@@ -1,0 +1,139 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { Bell, Fold, FullScreen, SwitchButton } from "@element-plus/icons-vue";
+import { visibleMenus } from "../config/menu";
+import { useAuthStore } from "../stores/auth";
+import { useWorkflowStore } from "../stores/workflow";
+
+const route = useRoute();
+const router = useRouter();
+const auth = useAuthStore();
+const workflow = useWorkflowStore();
+const collapsed = ref(false);
+
+const menus = computed(() => visibleMenus(auth.role));
+const grouped = computed(() => {
+  const map = new Map<string, typeof menus.value>();
+  menus.value.forEach((item) => {
+    const list = map.get(item.group) || [];
+    list.push(item);
+    map.set(item.group, list);
+  });
+  return Array.from(map.entries());
+});
+
+function logout() {
+  auth.logout();
+  router.push("/login");
+}
+</script>
+
+<template>
+  <el-container class="app-shell">
+    <el-aside :width="collapsed ? '72px' : '238px'" class="sidebar">
+      <div class="sidebar-brand">
+        <span class="logo-mark">HIS</span>
+        <strong v-if="!collapsed">东软云医院</strong>
+      </div>
+      <el-scrollbar>
+        <el-menu
+          :default-active="String(route.name || '')"
+          :collapse="collapsed"
+          router
+          background-color="#10364a"
+          text-color="#dbeaf1"
+          active-text-color="#ffffff"
+        >
+          <el-sub-menu v-for="[group, items] in grouped" :key="group" :index="group">
+            <template #title>
+              <el-icon><component :is="items[0].icon" /></el-icon>
+              <span>{{ group }}</span>
+            </template>
+            <el-menu-item v-for="item in items" :key="item.key" :index="item.key" :route="item.path">
+              <el-icon><component :is="item.icon" /></el-icon>
+              <template #title>{{ item.title }}</template>
+            </el-menu-item>
+          </el-sub-menu>
+        </el-menu>
+      </el-scrollbar>
+    </el-aside>
+
+    <el-container>
+      <el-header class="topbar">
+        <div class="toolbar">
+          <el-button :icon="Fold" circle @click="collapsed = !collapsed" />
+          <div>
+            <strong>{{ route.meta.title || "工作台" }}</strong>
+            <div class="muted topbar-subtitle">{{ auth.roleLabel }} · 网关 {{ auth.apiBaseUrl }}</div>
+          </div>
+        </div>
+        <div class="toolbar">
+          <el-tag type="success" effect="light">患者 {{ workflow.patient.realName }}</el-tag>
+          <el-button :icon="Bell" @click="workflow.loadNotifications()">通知</el-button>
+          <el-button :icon="FullScreen" @click="router.push('/app')">总览</el-button>
+          <el-button :icon="SwitchButton" type="danger" plain @click="logout">退出</el-button>
+        </div>
+      </el-header>
+      <el-main class="main-area">
+        <RouterView />
+      </el-main>
+    </el-container>
+  </el-container>
+</template>
+
+<style scoped>
+.app-shell {
+  min-height: 100vh;
+}
+
+.sidebar {
+  background: #10364a;
+  color: #fff;
+  transition: width 0.2s ease;
+}
+
+.sidebar-brand {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.logo-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #2f9b7c;
+  color: #fff;
+  font-weight: 800;
+}
+
+.sidebar :deep(.el-menu) {
+  border-right: none;
+}
+
+.topbar {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+
+.topbar-subtitle {
+  margin-top: 3px;
+  font-size: 12px;
+}
+
+.main-area {
+  min-height: calc(100vh - 64px);
+  padding: 18px;
+  background: #eef3f8;
+}
+</style>

@@ -24,7 +24,7 @@ public class GatewayAuthVersionClient {
 
     public GatewayAuthVersionClient(WebClient.Builder webClientBuilder,
             ServiceTokenProvider serviceTokenProvider,
-            @Value("${cloudclinic.gateway.auth.auth-service-base-url:http://auth-service:8101}") String baseUrl) {
+            @Value("${cloudclinic.gateway.auth.auth-service-base-url:http://127.0.0.1:8101}") String baseUrl) {
         this.webClient = webClientBuilder.baseUrl(baseUrl).build();
         this.serviceTokenProvider = serviceTokenProvider;
     }

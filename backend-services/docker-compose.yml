@@ -1,0 +1,253 @@
+x-backend-env: &backend-env
+  SPRING_DATASOURCE_USERNAME: ${MYSQL_USERNAME:-root}
+  SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-root}
+  CLOUDCLINIC_JWT_SIGNING_SECRET: ${JWT_SIGNING_SECRET:?set JWT_SIGNING_SECRET in .env}
+  CLOUDCLINIC_SERVICE_TOKEN_SECRET: ${SERVICE_TOKEN_SECRET:?set SERVICE_TOKEN_SECRET in .env}
+  CLOUDCLINIC_AI_DEEPSEEK_ENABLED: ${CLOUDCLINIC_AI_DEEPSEEK_ENABLED:-true}
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  AUTH_SERVICE_URL: ${AUTH_SERVICE_URL:-http://auth-service:8101}
+  CATALOG_SERVICE_URL: ${CATALOG_SERVICE_URL:-http://catalog-service:8102}
+  PATIENT_SERVICE_URL: ${PATIENT_SERVICE_URL:-http://patient-service:8103}
+  REGISTRATION_SERVICE_URL: ${REGISTRATION_SERVICE_URL:-http://registration-service:8104}
+  OUTPATIENT_SERVICE_URL: ${OUTPATIENT_SERVICE_URL:-http://outpatient-service:8105}
+  MEDICAL_TECH_SERVICE_URL: ${MEDICAL_TECH_SERVICE_URL:-http://medical-tech-service:8106}
+  TREATMENT_SERVICE_URL: ${TREATMENT_SERVICE_URL:-http://treatment-service:8107}
+  PRESCRIPTION_SERVICE_URL: ${PRESCRIPTION_SERVICE_URL:-http://prescription-service:8108}
+  BILLING_SERVICE_URL: ${BILLING_SERVICE_URL:-http://billing-service:8109}
+  PHARMACY_SERVICE_URL: ${PHARMACY_SERVICE_URL:-http://pharmacy-service:8110}
+  MEDICAL_RECORD_SERVICE_URL: ${MEDICAL_RECORD_SERVICE_URL:-http://medical-record-service:8111}
+  AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-service:8112}
+  NOTIFICATION_SERVICE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8113}
+  NOTIFICATION_SERVICE_WS_URL: ${NOTIFICATION_SERVICE_WS_URL:-ws://notification-service:8113}
+  CLOUDCLINIC_NOTIFICATION_BASE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8113}
+  SERVICES_AI_BASE_URL: ${AI_SERVICE_URL:-http://ai-service:8112}
+  SERVICES_MEDICAL_RECORD_BASE_URL: ${MEDICAL_RECORD_SERVICE_URL:-http://medical-record-service:8111}
+  OPS_SERVICE_URL: ${OPS_SERVICE_URL:-http://ops-service:8114}
+  TZ: Asia/Shanghai
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  environment:
+    <<: *backend-env
+  depends_on:
+    mysql:
+      condition: service_healthy
+  networks:
+    - cloudclinic
+
+x-build-defaults: &build-defaults
+  context: .
+  dockerfile: Dockerfile
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      TZ: Asia/Shanghai
+    ports:
+      - "${MYSQL_BIND_ADDRESS:-127.0.0.1}:${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - cloudclinic-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks:
+      - cloudclinic
+
+  auth-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: auth-service
+    image: cloudclinic/auth-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_auth?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  catalog-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: catalog-service
+    image: cloudclinic/catalog-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_catalog?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  patient-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: patient-service
+    image: cloudclinic/patient-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_patient?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  registration-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: registration-service
+    image: cloudclinic/registration-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_registration?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  outpatient-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: outpatient-service
+    image: cloudclinic/outpatient-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_outpatient?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  medical-tech-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: medical-tech-service
+    image: cloudclinic/medical-tech-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_medical_tech?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  treatment-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: treatment-service
+    image: cloudclinic/treatment-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_treatment?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  prescription-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: prescription-service
+    image: cloudclinic/prescription-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_prescription?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  billing-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: billing-service
+    image: cloudclinic/billing-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_billing?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  pharmacy-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: pharmacy-service
+    image: cloudclinic/pharmacy-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_pharmacy?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  medical-record-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: medical-record-service
+    image: cloudclinic/medical-record-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_medical_record?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  ai-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: ai-service
+    image: cloudclinic/ai-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_ai?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  notification-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: notification-service
+    image: cloudclinic/notification-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_notification?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  ops-service:
+    <<: *service-defaults
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: ops-service
+    image: cloudclinic/ops-service:latest
+    environment:
+      <<: *backend-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_ops?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+
+  api-gateway:
+    restart: unless-stopped
+    build:
+      <<: *build-defaults
+      args:
+        SERVICE_DIR: api-gateway
+    image: cloudclinic/api-gateway:latest
+    environment:
+      <<: *backend-env
+    depends_on:
+      - auth-service
+      - catalog-service
+      - patient-service
+      - registration-service
+      - outpatient-service
+      - medical-tech-service
+      - treatment-service
+      - prescription-service
+      - billing-service
+      - pharmacy-service
+      - medical-record-service
+      - ai-service
+      - notification-service
+      - ops-service
+    ports:
+      - "${GATEWAY_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_PORT:-8080}:8080"
+    networks:
+      - cloudclinic
+
+volumes:
+  cloudclinic-mysql-data:
+
+networks:
+  cloudclinic:
+    driver: bridge

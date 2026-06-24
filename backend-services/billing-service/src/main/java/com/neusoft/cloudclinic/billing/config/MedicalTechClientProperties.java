@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "cloudclinic.billing.medical-tech")
 public class MedicalTechClientProperties {
 
-    private String baseUrl = "http://medical-tech-service:8106";
+    private String baseUrl = "http://127.0.0.1:8106";
 
     public String getBaseUrl() {
         return baseUrl;

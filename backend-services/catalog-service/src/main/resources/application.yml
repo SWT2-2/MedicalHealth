@@ -35,7 +35,7 @@ cloudclinic:
 
 services:
   auth:
-    base-url: ${AUTH_SERVICE_BASE_URL:http://auth-service:8101}
+    base-url: ${AUTH_SERVICE_URL:http://127.0.0.1:8101}
 
 management:
   endpoints:

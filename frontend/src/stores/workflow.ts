@@ -1,0 +1,449 @@
+import { defineStore } from "pinia";
+import dayjs from "dayjs";
+import { ElMessage } from "element-plus";
+import {
+  aiApi,
+  billingApi,
+  catalogApi,
+  medicalRecordApi,
+  medicalTechApi,
+  notificationApi,
+  outpatientApi,
+  patientApi,
+  pharmacyApi,
+  prescriptionApi,
+  registrationApi,
+  treatmentApi
+} from "../api/services";
+import type {
+  ChargeBill,
+  DispenseOrder,
+  MedicalItem,
+  MedicalTask,
+  MedicineItem,
+  PatientDraft,
+  PrescriptionRecord,
+  QueueTicket,
+  RegistrationRecord,
+  ScheduleItem,
+  TreatmentTask,
+  VisitCase
+} from "../types";
+
+function defaultPatient(): PatientDraft {
+  const suffix = dayjs().format("HHmmss");
+  return {
+    realName: `现场患者${suffix}`,
+    phone: `13924${suffix}`,
+    gender: "MALE",
+    birthDate: "1990-01-01",
+    age: 36,
+    idDocumentNo: `ID${dayjs().format("YYYYMMDDHHmmss")}`,
+    address: "沈阳市和平区智慧云医院门诊",
+    recordNo: `MR${dayjs().format("HHmmss")}`
+  };
+}
+
+interface WorkflowState {
+  patient: PatientDraft;
+  patientToken: string;
+  triage: any;
+  schedules: ScheduleItem[];
+  selectedSchedule?: ScheduleItem;
+  registrations: RegistrationRecord[];
+  registration?: RegistrationRecord;
+  queue: QueueTicket[];
+  queueTicket?: QueueTicket;
+  visitCase?: VisitCase;
+  medicalItems: MedicalItem[];
+  medicines: MedicineItem[];
+  bills: ChargeBill[];
+  orders: any[];
+  examTasks: MedicalTask[];
+  labTasks: MedicalTask[];
+  treatmentTasks: TreatmentTask[];
+  prescription?: PrescriptionRecord;
+  dispenseOrders: DispenseOrder[];
+  record?: any;
+  archive?: any;
+  aiRecords: any[];
+  promptTemplates: any[];
+  knowledgeDocs: any[];
+  notifications: any[];
+  busy: boolean;
+}
+
+export const useWorkflowStore = defineStore("workflow", {
+  state: (): WorkflowState => ({
+    patient: defaultPatient(),
+    patientToken: "",
+    triage: undefined,
+    schedules: [],
+    selectedSchedule: undefined,
+    registrations: [],
+    registration: undefined,
+    queue: [],
+    queueTicket: undefined,
+    visitCase: undefined,
+    medicalItems: [],
+    medicines: [],
+    bills: [],
+    orders: [],
+    examTasks: [],
+    labTasks: [],
+    treatmentTasks: [],
+    prescription: undefined,
+    dispenseOrders: [],
+    record: undefined,
+    archive: undefined,
+    aiRecords: [],
+    promptTemplates: [],
+    knowledgeDocs: [],
+    notifications: [],
+    busy: false
+  }),
+  getters: {
+    currentPatientName: (state) => state.patient.realName,
+    unpaidBills: (state) => state.bills.filter((bill) => bill.status === "UNPAID"),
+    paidBills: (state) => state.bills.filter((bill) => bill.status === "PAID"),
+    selectedExamTask: (state) => state.examTasks.find((task) => task.visitCaseId === state.visitCase?.id) || state.examTasks[0],
+    selectedLabTask: (state) => state.labTasks.find((task) => task.visitCaseId === state.visitCase?.id) || state.labTasks[0],
+    selectedTreatmentTask: (state) => state.treatmentTasks.find((task) => task.visitCaseId === state.visitCase?.id) || state.treatmentTasks[0],
+    selectedDispenseOrder: (state) => state.dispenseOrders.find((order) => order.prescriptionId === state.prescription?.id) || state.dispenseOrders[0]
+  },
+  actions: {
+    resetPatient() {
+      this.patient = defaultPatient();
+      this.patientToken = "";
+      this.triage = undefined;
+      this.schedules = [];
+      this.selectedSchedule = undefined;
+      this.registrations = [];
+      this.registration = undefined;
+      this.queue = [];
+      this.queueTicket = undefined;
+      this.visitCase = undefined;
+      this.medicalItems = [];
+      this.medicines = [];
+      this.bills = [];
+      this.orders = [];
+      this.examTasks = [];
+      this.labTasks = [];
+      this.treatmentTasks = [];
+      this.prescription = undefined;
+      this.dispenseOrders = [];
+      this.record = undefined;
+      this.archive = undefined;
+      this.aiRecords = [];
+      this.promptTemplates = [];
+      this.knowledgeDocs = [];
+      this.notifications = [];
+    },
+    async run<T>(fn: () => Promise<T>, success?: string) {
+      this.busy = true;
+      try {
+        const value = await fn();
+        if (success) ElMessage.success(success);
+        return value;
+      } finally {
+        this.busy = false;
+      }
+    },
+    async ensurePatient() {
+      if (this.patient.patientId && this.patientToken) return;
+      await this.run(async () => {
+        const registered = await patientApi.register(this.patient);
+        this.patient.patientId = registered.patientId;
+        const login = await patientApi.login(this.patient.phone);
+        this.patientToken = login.accessToken;
+      }, "患者档案已建立");
+    },
+    async triageConsult() {
+      await this.ensurePatient();
+      this.triage = await this.run(() => patientApi.triage(this.patientToken, {
+        chiefComplaint: "咳嗽、咽痛两天，低热",
+        symptomDescription: "受凉后出现咽痛、鼻塞、干咳，体温37.8℃，无胸闷气促。",
+        medicalHistory: "既往体健，无药物过敏史。",
+        visitPurpose: "希望获得门诊诊疗建议并挂号。"
+      }), "AI 分诊完成");
+    },
+    async loadSchedules() {
+      const startDate = dayjs().format("YYYY-MM-DD");
+      const endDate = dayjs().add(6, "day").format("YYYY-MM-DD");
+      this.schedules = await this.run(() => catalogApi.schedules({
+        doctorProfileId: 101,
+        startDate,
+        endDate
+      }));
+      this.selectedSchedule = this.schedules.find((item) => item.remainingQuota > 0 && item.status === "OPEN")
+        || this.schedules.find((item) => item.remainingQuota > 0)
+        || this.schedules[0];
+    },
+    async createRegistration() {
+      await this.ensurePatient();
+      if (!this.triage) await this.triageConsult();
+      if (!this.selectedSchedule) await this.loadSchedules();
+      if (!this.selectedSchedule) throw new Error("没有可用排班");
+      this.registration = await this.run(() => registrationApi.createAsPatient(this.patientToken, {
+        preConsultationSessionId: this.triage?.sessionId,
+        scheduleId: this.selectedSchedule!.scheduleId
+      }), "挂号完成");
+      await this.refreshPatientRegistrations();
+      await this.refreshBills(true);
+    },
+    async refreshPatientRegistrations() {
+      this.registrations = await registrationApi.list(this.patientToken);
+      if (this.registration) {
+        this.registration = this.registrations.find((item) => item.id === this.registration?.id) || this.registration;
+      }
+    },
+    async refreshBills(usePatient = false) {
+      this.bills = await billingApi.bills(usePatient ? this.patientToken : undefined);
+    },
+    async payBill(bill?: ChargeBill, usePatient = true) {
+      const target = bill || this.unpaidBills[0];
+      if (!target) {
+        ElMessage.info("没有待缴费项目");
+        return;
+      }
+      await this.run(() => billingApi.pay(target.id, usePatient ? this.patientToken : undefined), "收费结算完成");
+      await this.refreshBills(usePatient);
+      await this.refreshPatientRegistrations();
+    },
+    async callAndAccept() {
+      if (!this.registration) await this.refreshPatientRegistrations();
+      if (!this.registration?.queueTicketId) await this.refreshPatientRegistrations();
+      const schedule = this.selectedSchedule;
+      const called = await this.run(() => registrationApi.callNext({
+        doctorProfileId: schedule?.doctorProfileId || this.registration?.doctorProfileId,
+        appointmentDate: schedule?.scheduleDate || this.registration?.appointmentDate
+      }), "叫号完成");
+      this.queueTicket = await this.run(() => registrationApi.accept(called.id || this.registration!.queueTicketId!), "接诊完成");
+      await this.loadVisitCase();
+    },
+    async refreshQueue() {
+      this.queue = await registrationApi.queue({
+        doctorProfileId: this.selectedSchedule?.doctorProfileId || this.registration?.doctorProfileId,
+        appointmentDate: this.selectedSchedule?.scheduleDate || this.registration?.appointmentDate
+      });
+    },
+    async loadVisitCase() {
+      if (!this.registration) throw new Error("请先完成挂号");
+      this.visitCase = await this.run(() => outpatientApi.byRegistration(this.registration!.id));
+    },
+    async saveInitialRecord() {
+      if (!this.visitCase) await this.loadVisitCase();
+      const id = this.visitCase!.id;
+      await this.run(async () => {
+        await outpatientApi.initial(id, {
+          chiefComplaint: "咳嗽、咽痛两天，低热",
+          presentIllness: "受凉后出现咽痛、鼻塞、干咳，低热，无胸闷气促。",
+          physicalExam: "体温37.8℃，咽部充血，双肺呼吸音清，未闻及明显啰音。"
+        });
+        await outpatientApi.diagnosis(id, {
+          diagnosisCode: "J06.900",
+          diagnosisName: "急性上呼吸道感染",
+          primaryDiagnosis: true
+        });
+        return outpatientApi.aiSuggestion(id, {
+          suggestionType: "DIAGNOSIS",
+          contentJson: JSON.stringify({ input: "咳嗽咽痛低热", requirement: "给出辅助诊断、检查、检验、处置和用药建议" }),
+          source: "SPRING_AI"
+        });
+      }, "病历首页已保存");
+    },
+    async loadCatalogItems() {
+      const [medicalItems, medicines] = await Promise.all([
+        catalogApi.medicalItems(),
+        catalogApi.medicines()
+      ]);
+      this.medicalItems = medicalItems.items || [];
+      this.medicines = medicines.items || [];
+    },
+    async createOrder(orderType: "EXAMINATION" | "LAB_TEST" | "TREATMENT") {
+      if (!this.visitCase) await this.loadVisitCase();
+      if (!this.medicalItems.length) await this.loadCatalogItems();
+      const item = this.medicalItems.find((entry) => entry.itemType === orderType)
+        || this.medicalItems.find((entry) => entry.id === (orderType === "EXAMINATION" ? 2003 : orderType === "LAB_TEST" ? 2101 : 2201));
+      if (!item) throw new Error("未找到项目目录");
+      const order = await this.run(() => outpatientApi.order(this.visitCase!.id, {
+        orderType,
+        itemId: item.id,
+        itemName: item.name,
+        quantity: 1,
+        instructions: orderType === "TREATMENT" ? "咽痛咳嗽对症雾化。" : "根据初诊情况完成项目检查。"
+      }), "申请提交成功");
+      this.orders.push(order);
+      await this.refreshBills(true);
+    },
+    async refreshTasks() {
+      const [exam, lab, treatment] = await Promise.all([
+        medicalTechApi.tasks("EXAMINATION"),
+        medicalTechApi.tasks("LAB_TEST"),
+        treatmentApi.tasks()
+      ]);
+      this.examTasks = exam;
+      this.labTasks = lab;
+      this.treatmentTasks = treatment;
+    },
+    async completeMedicalTask(mode: "EXAMINATION" | "LAB_TEST") {
+      await this.refreshTasks();
+      const task = mode === "EXAMINATION" ? this.selectedExamTask : this.selectedLabTask;
+      if (!task) throw new Error("暂无任务");
+      await this.run(async () => {
+        if (mode === "LAB_TEST") await medicalTechApi.sampleCollect(task.id);
+        await medicalTechApi.accept(task.id);
+        await medicalTechApi.start(task.id);
+        await medicalTechApi.complete(task.id, mode === "EXAMINATION" ? "检查已完成，图像质量可用于判读。" : "标本检测完成。");
+        const report = await medicalTechApi.generateAiReport(task.id, { symptom: "低热咽痛", itemName: task.itemName });
+        if (mode === "EXAMINATION") {
+          const image = await medicalTechApi.imageAnalysis(task.id, { imageId: "demo-image-001", itemName: task.itemName });
+          await medicalTechApi.reviewImage(image.id);
+        }
+        await medicalTechApi.reviewReport(report.id);
+        return medicalTechApi.finalResult(task.id, {
+          resultContent: mode === "EXAMINATION" ? "未见明显急性异常。" : "白细胞计数轻度升高，结合临床。",
+          conclusion: mode === "EXAMINATION" ? "未见明显异常" : "考虑上呼吸道感染"
+        });
+      }, mode === "EXAMINATION" ? "检查结果已提交" : "检验结果已提交");
+      await this.refreshTasks();
+    },
+    async completeTreatmentTask() {
+      await this.refreshTasks();
+      const task = this.selectedTreatmentTask;
+      if (!task) throw new Error("暂无处置任务");
+      await this.run(async () => {
+        await treatmentApi.accept(task.id);
+        await treatmentApi.start(task.id);
+        await treatmentApi.record(task.id, { executionContent: "完成雾化吸入一次，患者耐受良好。", materialsUsed: "雾化面罩、雾化药液" });
+        return treatmentApi.complete(task.id, { executionSummary: "雾化吸入处置完成。", materialsUsed: "雾化面罩、雾化药液" });
+      }, "处置结果已录入");
+      await this.refreshTasks();
+    },
+    async createPrescription() {
+      if (!this.visitCase) await this.loadVisitCase();
+      if (!this.medicines.length) await this.loadCatalogItems();
+      const medicine = this.medicines.find((item) => item.genericName?.includes("氨溴索")) || this.medicines[0];
+      if (!medicine) throw new Error("未找到药品目录");
+      this.prescription = await this.run(() => prescriptionApi.create({
+        visitCaseId: this.visitCase!.id,
+        registrationId: this.registration!.id,
+        patientId: this.patient.patientId,
+        departmentId: this.visitCase!.departmentId,
+        diagnosisSummary: "急性上呼吸道感染，咳嗽咽痛低热。",
+        items: [{
+          drugId: medicine.id,
+          drugName: medicine.genericName,
+          dosage: "10ml",
+          usageMethod: "口服",
+          frequency: "每日三次",
+          durationDays: 5,
+          quantity: 1,
+          unitPrice: medicine.price,
+          remarks: "按说明服用"
+        }]
+      }), "处方草稿已开立");
+    },
+    async reviewAndConfirmPrescription() {
+      if (!this.prescription) await this.createPrescription();
+      const review = await this.run(() => prescriptionApi.aiReview(this.prescription!.id, {
+        prescriptionId: this.prescription!.id,
+        riskLevel: "LOW",
+        medicationSuggestions: "用药方案与症状相符，注意观察体温变化。",
+        interactionWarnings: "未发现明确相互作用。"
+      }), "AI 处方审核完成");
+      this.prescription = await prescriptionApi.confirm(this.prescription!.id, {
+        aiReviewRecordId: review.id,
+        approvalReference: "WEB"
+      });
+      await this.refreshBills(true);
+    },
+    async refreshPharmacy() {
+      this.dispenseOrders = await pharmacyApi.orders();
+    },
+    async dispenseSelected() {
+      await this.refreshPharmacy();
+      const order = this.selectedDispenseOrder;
+      if (!order) throw new Error("暂无发药单");
+      await this.run(async () => {
+        await pharmacyApi.prepare(order.id);
+        return pharmacyApi.dispense(order.id);
+      }, "药房发药完成");
+      await this.refreshPharmacy();
+    },
+    async generateRecordAndArchive() {
+      if (!this.visitCase) await this.loadVisitCase();
+      const draft = await this.run(() => medicalRecordApi.generate({
+        visitCaseId: this.visitCase!.id,
+        patientId: this.patient.patientId,
+        patientName: this.patient.realName,
+        doctorStaffId: this.visitCase!.doctorStaffId,
+        departmentId: this.visitCase!.departmentId,
+        sourceSnapshot: "前端工作台汇总：预问诊、初诊、诊断、检查检验、处置、处方和发药。",
+        ragHit: true,
+        aiDegraded: false,
+        content: {
+          chiefComplaint: "咳嗽、咽痛两天，低热",
+          presentIllness: "受凉后咽痛、鼻塞、干咳，低热。",
+          pastHistory: "既往体健。",
+          physicalExam: "咽部充血，双肺呼吸音清。",
+          auxiliaryExamSummary: "检查检验结果已回流。",
+          treatmentSummary: "处置完成，处方已发药。",
+          diagnosis: "急性上呼吸道感染",
+          treatmentAdvice: "休息、多饮水，按处方用药。"
+        }
+      }), "AI 病历已生成");
+      this.record = await medicalRecordApi.save({
+        draftId: draft.id,
+        visitCaseId: this.visitCase!.id,
+        patientId: this.patient.patientId,
+        patientName: this.patient.realName,
+        doctorStaffId: this.visitCase!.doctorStaffId,
+        departmentId: this.visitCase!.departmentId,
+        content: draft
+      });
+      const checklist = {
+        paymentCompleted: true,
+        refundInProgress: false,
+        medicalTechResultCompleted: true,
+        treatmentCompleted: true,
+        dispenseCompleted: true,
+        notificationFailed: false,
+        aiDegraded: false,
+        ragMissed: false
+      };
+      await medicalRecordApi.check(this.visitCase!.id, checklist);
+      this.archive = await medicalRecordApi.archive(this.visitCase!.id, checklist);
+      ElMessage.success("病案已归档");
+    },
+    async loadAiResources() {
+      const [templates, records, docs] = await Promise.all([
+        aiApi.promptTemplates(),
+        aiApi.records(),
+        aiApi.knowledgeDocs()
+      ]);
+      this.promptTemplates = templates;
+      this.aiRecords = records;
+      this.knowledgeDocs = docs;
+    },
+    async runStreamDemo() {
+      if (!this.visitCase) await this.loadVisitCase();
+      const session = await aiApi.createStream({
+        scenario: "MEDICAL_RECORD_DRAFT",
+        businessType: "VISIT",
+        businessId: String(this.visitCase!.id),
+        patientId: this.patient.patientId,
+        operatorStaffId: this.visitCase!.doctorStaffId,
+        input: { chiefComplaint: "咳嗽咽痛低热" },
+        streamMode: "SIMULATED",
+        ragEnabled: true
+      });
+      await aiApi.appendStream(session.streamSessionNo, "患者主诉咳嗽、咽痛两天，", false);
+      await aiApi.appendStream(session.streamSessionNo, "考虑急性上呼吸道感染。", true);
+      return aiApi.finalStream(session.streamSessionNo);
+    },
+    async loadNotifications() {
+      this.notifications = await notificationApi.list();
+    }
+  }
+});

@@ -1,166 +1,214 @@
-export type Role =
-  | 'PATIENT'
-  | 'DOCTOR'
-  | 'MEDICAL_TECH'
-  | 'EXAM_DOCTOR'
-  | 'LAB_DOCTOR'
-  | 'TREATMENT'
-  | 'PHARMACY'
-  | 'CASHIER'
-  | 'ADMIN'
+import type { Component } from "vue";
 
-export interface TenantInfo {
-  id: string
-  name: string
+export type RoleCode =
+  | "ROOT"
+  | "CASHIER"
+  | "DOCTOR"
+  | "EXAM_DOCTOR"
+  | "LAB_DOCTOR"
+  | "PHARMACY"
+  | "TREATMENT"
+  | "ADMIN";
+
+export type PageKind =
+  | "cashier-registration"
+  | "cashier-billing"
+  | "doctor-queue"
+  | "doctor-record"
+  | "doctor-order"
+  | "doctor-results"
+  | "doctor-prescription"
+  | "tech-workspace"
+  | "pharmacy-workspace"
+  | "treatment-workspace"
+  | "catalog-workspace"
+  | "ai-workspace"
+  | "ops-workspace";
+
+export interface RoleOption {
+  code: RoleCode;
+  label: string;
+  username: string;
+  password: string;
 }
 
-export interface DepartmentInfo {
-  id: string
-  name: string
+export interface MenuItemConfig {
+  key: string;
+  title: string;
+  path: string;
+  role: RoleCode;
+  group: string;
+  icon: Component;
+  kind: PageKind;
+  prototypeImage?: string;
+  serviceMode?: "EXAMINATION" | "LAB_TEST" | "TREATMENT" | "PHARMACY" | "CATALOG" | "AI" | "OPS";
+  orderType?: "EXAMINATION" | "LAB_TEST" | "TREATMENT";
 }
 
-export interface AuthUser {
-  id: string
-  account: string
-  name: string
-  phone?: string
-  avatar?: string
-  patientId?: string
-  staffId?: string
-  departmentId?: string
-  profileId?: string
+export interface ApiResult<T> {
+  code: string;
+  message?: string;
+  data: T;
 }
 
-export interface LoginCredentials {
-  loginType: 'STAFF' | 'PATIENT'
-  account: string
-  password: string
-  captcha: string
-  remember: boolean
-  tenantId: string
+export interface PageResult<T> {
+  items: T[];
+  total?: number;
+  page?: number;
+  size?: number;
 }
 
-export interface AuthSession {
-  accessToken: string
-  refreshToken?: string
-  user: AuthUser
-  roles: Role[]
-  permissions: string[]
-  department?: DepartmentInfo | null
-  tenant?: TenantInfo | null
+export interface PatientDraft {
+  patientId?: number;
+  realName: string;
+  phone: string;
+  gender: "MALE" | "FEMALE";
+  birthDate: string;
+  age: number;
+  idDocumentNo: string;
+  address: string;
+  recordNo: string;
 }
 
-export interface ApiErrorState {
-  status?: number
-  code?: string
-  message: string
+export interface LoginResponse {
+  accessToken: string;
+  refreshToken?: string;
+  accountId?: number;
+  username?: string;
+  activeRole?: RoleCode;
+  roles?: RoleCode[];
+  patientId?: number;
 }
 
-export interface FlowStep {
-  key: string
-  label: string
-  status: 'wait' | 'process' | 'finish' | 'warning'
+export interface ScheduleItem {
+  scheduleId: number;
+  departmentId: number;
+  departmentName: string;
+  doctorProfileId: number;
+  doctorStaffId: number;
+  doctorName: string;
+  doctorTitle: string;
+  scheduleDate: string;
+  timeSlot: string;
+  registrationFee: number;
+  remainingQuota: number;
+  status: string;
 }
 
-export interface PatientProfile {
-  id: string
-  name: string
-  gender: string
-  age: number
-  phone: string
-  allergy: string
-}
-
-export interface TriageResult {
-  recordId: string
-  department: string
-  urgency: '' | 'LOW' | 'MEDIUM' | 'HIGH'
-  reason: string
-  recommendedDoctor: string
-  ragHits: string[]
+export interface RegistrationRecord {
+  id: number;
+  registrationNo: string;
+  patientId: number;
+  preConsultationSessionId?: number;
+  scheduleId: number;
+  departmentId: number;
+  departmentName: string;
+  doctorProfileId: number;
+  doctorStaffId: number;
+  doctorName: string;
+  doctorTitle: string;
+  appointmentDate: string;
+  timeSlot: string;
+  registrationFee: number;
+  status: string;
+  paymentStatus: string;
+  chargeBillId?: number;
+  queueTicketId?: number;
 }
 
 export interface QueueTicket {
-  id: string
-  no: string
-  patient: string
-  department: string
-  status: string
-  eta: string
+  id: number;
+  ticketNo?: string;
+  registrationId: number;
+  patientId?: number;
+  patientName?: string;
+  doctorProfileId?: number;
+  appointmentDate?: string;
+  status: string;
 }
 
-export interface MedicalOrder {
-  id: string
-  type: 'EXAMINATION' | 'LAB_TEST' | 'TREATMENT'
-  name: string
-  payment: 'UNPAID' | 'PAID'
-  status: string
+export interface VisitCase {
+  id: number;
+  visitNo: string;
+  registrationId: number;
+  patientId: number;
+  departmentId: number;
+  departmentName: string;
+  doctorProfileId: number;
+  doctorStaffId: number;
+  doctorName: string;
+  appointmentDate: string;
+  chargeBillId?: number;
+  status: string;
 }
 
-export interface PrescriptionItem {
-  name: string
-  dose: string
-  frequency: string
-  days: number
+export interface MedicalItem {
+  id: number;
+  code?: string;
+  name: string;
+  itemType: "EXAMINATION" | "LAB_TEST" | "TREATMENT";
+  specification?: string;
+  price?: number;
+  status?: string;
 }
 
-export interface NotificationItem {
-  id: string
-  cursor?: number
-  type: string
-  title: string
-  content: string
-  role: string
-  time: string
-  unread: boolean
-  severity: 'info' | 'success' | 'warning' | 'danger'
+export interface MedicineItem {
+  id: number;
+  medicineCode?: string;
+  genericName: string;
+  specification?: string;
+  manufacturer?: string;
+  packageUnit?: string;
+  dosageForm?: string;
+  price: number;
+  status?: string;
 }
 
-export interface AiRecordItem {
-  id: string
-  scene: string
-  businessObjectType: string
-  businessObjectId: string
-  promptVersion: string
-  mode: string
-  status: string
-  ragHit: boolean
-  completedAt: string
-  streamSessionNo?: string
+export interface ChargeBill {
+  id: number;
+  billNo?: string;
+  patientId?: number;
+  businessType: string;
+  businessId?: number;
+  amount?: number;
+  totalAmount?: number;
+  status: string;
+  createdAt?: string;
 }
 
-export interface PromptTemplateItem {
-  id: string
-  scenario: string
-  templateVersion: string
-  title: string
-  active: boolean
-  status: string
-  activeVersion: string
-  latestVersion: string
-  owner: string
-  updatedAt: string
-  versionNote: string
+export interface MedicalTask {
+  id: number;
+  visitCaseId: number;
+  patientId?: number;
+  patientName?: string;
+  itemName: string;
+  taskType?: "EXAMINATION" | "LAB_TEST";
+  status: string;
 }
 
-export interface AiStreamFragment {
-  sequenceNo: number
-  eventType: string
-  content: string
-  finalChunk: boolean
-  checksum?: string
+export interface TreatmentTask {
+  id: number;
+  visitCaseId: number;
+  patientId?: number;
+  patientName?: string;
+  itemName: string;
+  taskType?: string;
+  status: string;
 }
 
-export interface OpsServiceEventResult {
-  serviceName: string
-  stream: string
-  status: 'OK' | 'DEGRADED' | 'DISABLED'
-  message: string
-  data?: unknown
+export interface PrescriptionRecord {
+  id: number;
+  visitCaseId: number;
+  patientId: number;
+  status: string;
+  chargeBillId?: number;
+  totalAmount?: number;
 }
 
-export interface OpsAggregate {
-  stream: string
-  degraded: boolean
-  services: OpsServiceEventResult[]
+export interface DispenseOrder {
+  id: number;
+  prescriptionId: number;
+  patientId?: number;
+  patientName?: string;
+  status: string;
 }

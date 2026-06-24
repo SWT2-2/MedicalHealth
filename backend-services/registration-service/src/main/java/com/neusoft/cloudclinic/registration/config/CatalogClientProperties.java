@@ -4,7 +4,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "cloudclinic.registration.catalog")
 public class CatalogClientProperties {
-    private String baseUrl = "http://catalog-service:8102";
+    private String baseUrl = "http://127.0.0.1:8102";
 
     public String getBaseUrl() {
         return baseUrl;

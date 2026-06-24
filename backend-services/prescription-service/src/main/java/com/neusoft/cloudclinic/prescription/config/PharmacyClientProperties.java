@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "cloudclinic.prescription.pharmacy")
 public class PharmacyClientProperties {
 
-    private String baseUrl = "http://pharmacy-service:8110";
+    private String baseUrl = "http://127.0.0.1:8110";
 
     public String getBaseUrl() {
         return baseUrl;

@@ -14,67 +14,67 @@ spring:
             response-timeout: 1800s
           routes:
             - id: auth-service
-              uri: http://auth-service:8101
+              uri: ${AUTH_SERVICE_URL:http://127.0.0.1:8101}
               predicates:
                 - Path=/api/auth/**
             - id: catalog-service
-              uri: http://catalog-service:8102
+              uri: ${CATALOG_SERVICE_URL:http://127.0.0.1:8102}
               predicates:
                 - Path=/api/catalog/**,/api/doctor/**
             - id: ai-business-streams
-              uri: http://ai-service:8112
+              uri: ${AI_SERVICE_URL:http://127.0.0.1:8112}
               predicates:
                 - Path=/api/triage/consult/stream,/api/outpatient/ai-suggestions/stream,/api/prescription/check/stream,/api/medical-record/generate/stream,/api/medical-tech/ai-preliminary-reports/stream
             - id: patient-service
-              uri: http://patient-service:8103
+              uri: ${PATIENT_SERVICE_URL:http://127.0.0.1:8103}
               predicates:
                 - Path=/api/patient/**,/api/triage/**
             - id: registration-service
-              uri: http://registration-service:8104
+              uri: ${REGISTRATION_SERVICE_URL:http://127.0.0.1:8104}
               predicates:
                 - Path=/api/registrations/**,/api/registration/**
             - id: outpatient-service
-              uri: http://outpatient-service:8105
+              uri: ${OUTPATIENT_SERVICE_URL:http://127.0.0.1:8105}
               predicates:
                 - Path=/api/outpatient/**
             - id: medical-tech-service
-              uri: http://medical-tech-service:8106
+              uri: ${MEDICAL_TECH_SERVICE_URL:http://127.0.0.1:8106}
               predicates:
                 - Path=/api/medical-tech/**
             - id: treatment-service
-              uri: http://treatment-service:8107
+              uri: ${TREATMENT_SERVICE_URL:http://127.0.0.1:8107}
               predicates:
                 - Path=/api/treatment/**
             - id: prescription-service
-              uri: http://prescription-service:8108
+              uri: ${PRESCRIPTION_SERVICE_URL:http://127.0.0.1:8108}
               predicates:
                 - Path=/api/prescriptions/**,/api/prescription/**
             - id: billing-service
-              uri: http://billing-service:8109
+              uri: ${BILLING_SERVICE_URL:http://127.0.0.1:8109}
               predicates:
                 - Path=/api/billing/**
             - id: pharmacy-service
-              uri: http://pharmacy-service:8110
+              uri: ${PHARMACY_SERVICE_URL:http://127.0.0.1:8110}
               predicates:
                 - Path=/api/pharmacy/**
             - id: medical-record-service
-              uri: http://medical-record-service:8111
+              uri: ${MEDICAL_RECORD_SERVICE_URL:http://127.0.0.1:8111}
               predicates:
                 - Path=/api/medical-records/**,/api/medical-record/**,/api/case-archives/**
             - id: ai-service
-              uri: http://ai-service:8112
+              uri: ${AI_SERVICE_URL:http://127.0.0.1:8112}
               predicates:
                 - Path=/api/ai/**
             - id: notification-service
-              uri: http://notification-service:8113
+              uri: ${NOTIFICATION_SERVICE_URL:http://127.0.0.1:8113}
               predicates:
                 - Path=/api/notifications/**
             - id: ops-service
-              uri: http://ops-service:8114
+              uri: ${OPS_SERVICE_URL:http://127.0.0.1:8114}
               predicates:
                 - Path=/api/ops/**
             - id: notification-websocket
-              uri: ws://notification-service:8113
+              uri: ${NOTIFICATION_SERVICE_WS_URL:ws://127.0.0.1:8113}
               predicates:
                 - Path=/ws/notifications
               metadata:
@@ -92,13 +92,14 @@ management:
 
 cloudclinic:
   jwt:
-    signing-secret: default-dev-secret-key-at-least-256-bits-long-for-hmac-sha256
+    signing-secret: ${JWT_SIGNING_SECRET:change-me-change-me-change-me-change-me}
     issuer: cloudclinic
   service-token:
     issuer: cloudclinic-service
     secret: ${SERVICE_TOKEN_SECRET:change-me-service-token-secret-32-bytes}
   gateway:
     auth:
+      auth-service-base-url: ${AUTH_SERVICE_URL:http://127.0.0.1:8101}
       public-paths:
         - /actuator/health
         - /doc.html
@@ -118,43 +119,43 @@ cloudclinic:
     services:
       - name: auth
         display-name: 认证服务
-        url: http://auth-service:8101/v3/api-docs
+        url: ${AUTH_SERVICE_URL:http://127.0.0.1:8101}/v3/api-docs
       - name: catalog
         display-name: 目录服务
-        url: http://catalog-service:8102/v3/api-docs
+        url: ${CATALOG_SERVICE_URL:http://127.0.0.1:8102}/v3/api-docs
       - name: patient
         display-name: 患者服务
-        url: http://patient-service:8103/v3/api-docs
+        url: ${PATIENT_SERVICE_URL:http://127.0.0.1:8103}/v3/api-docs
       - name: registration
         display-name: 挂号服务
-        url: http://registration-service:8104/v3/api-docs
+        url: ${REGISTRATION_SERVICE_URL:http://127.0.0.1:8104}/v3/api-docs
       - name: outpatient
         display-name: 门诊服务
-        url: http://outpatient-service:8105/v3/api-docs
+        url: ${OUTPATIENT_SERVICE_URL:http://127.0.0.1:8105}/v3/api-docs
       - name: medical-tech
         display-name: 医技服务
-        url: http://medical-tech-service:8106/v3/api-docs
+        url: ${MEDICAL_TECH_SERVICE_URL:http://127.0.0.1:8106}/v3/api-docs
       - name: treatment
         display-name: 治疗服务
-        url: http://treatment-service:8107/v3/api-docs
+        url: ${TREATMENT_SERVICE_URL:http://127.0.0.1:8107}/v3/api-docs
       - name: prescription
         display-name: 处方服务
-        url: http://prescription-service:8108/v3/api-docs
+        url: ${PRESCRIPTION_SERVICE_URL:http://127.0.0.1:8108}/v3/api-docs
       - name: billing
         display-name: 计费服务
-        url: http://billing-service:8109/v3/api-docs
+        url: ${BILLING_SERVICE_URL:http://127.0.0.1:8109}/v3/api-docs
       - name: pharmacy
         display-name: 药房服务
-        url: http://pharmacy-service:8110/v3/api-docs
+        url: ${PHARMACY_SERVICE_URL:http://127.0.0.1:8110}/v3/api-docs
       - name: medical-record
         display-name: 病历服务
-        url: http://medical-record-service:8111/v3/api-docs
+        url: ${MEDICAL_RECORD_SERVICE_URL:http://127.0.0.1:8111}/v3/api-docs
       - name: ai
         display-name: AI 服务
-        url: http://ai-service:8112/v3/api-docs
+        url: ${AI_SERVICE_URL:http://127.0.0.1:8112}/v3/api-docs
       - name: notification
         display-name: 通知服务
-        url: http://notification-service:8113/v3/api-docs
+        url: ${NOTIFICATION_SERVICE_URL:http://127.0.0.1:8113}/v3/api-docs
       - name: ops
         display-name: 运维服务
-        url: http://ops-service:8114/v3/api-docs
+        url: ${OPS_SERVICE_URL:http://127.0.0.1:8114}/v3/api-docs

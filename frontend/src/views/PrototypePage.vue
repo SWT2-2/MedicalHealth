@@ -1,0 +1,80 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { useRoute } from "vue-router";
+import { Picture } from "@element-plus/icons-vue";
+import { findMenu } from "../config/menu";
+import CashierRegistration from "../components/workspaces/CashierRegistration.vue";
+import BillingWorkspace from "../components/workspaces/BillingWorkspace.vue";
+import DoctorQueue from "../components/workspaces/DoctorQueue.vue";
+import DoctorRecord from "../components/workspaces/DoctorRecord.vue";
+import DoctorOrder from "../components/workspaces/DoctorOrder.vue";
+import DoctorResults from "../components/workspaces/DoctorResults.vue";
+import DoctorPrescription from "../components/workspaces/DoctorPrescription.vue";
+import TechWorkspace from "../components/workspaces/TechWorkspace.vue";
+import PharmacyWorkspace from "../components/workspaces/PharmacyWorkspace.vue";
+import TreatmentWorkspace from "../components/workspaces/TreatmentWorkspace.vue";
+import CatalogWorkspace from "../components/workspaces/CatalogWorkspace.vue";
+import AiWorkspace from "../components/workspaces/AiWorkspace.vue";
+import OpsWorkspace from "../components/workspaces/OpsWorkspace.vue";
+
+const route = useRoute();
+const drawer = ref(false);
+const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-register")));
+</script>
+
+<template>
+  <div class="page">
+    <section class="page-head surface">
+      <div>
+        <h1>{{ menu.title }}</h1>
+        <p class="muted">{{ menu.group }} · {{ menu.role }} · 来源 prototype-design 原型菜单</p>
+      </div>
+      <el-button v-if="menu.prototypeImage" :icon="Picture" @click="drawer = true">原型参考</el-button>
+    </section>
+
+    <CashierRegistration v-if="menu.kind === 'cashier-registration'" />
+    <BillingWorkspace v-else-if="menu.kind === 'cashier-billing'" :mode="menu.key" />
+    <DoctorQueue v-else-if="menu.kind === 'doctor-queue'" :mode="menu.key" />
+    <DoctorRecord v-else-if="menu.kind === 'doctor-record'" :mode="menu.key" />
+    <DoctorOrder v-else-if="menu.kind === 'doctor-order'" :order-type="menu.orderType || 'EXAMINATION'" />
+    <DoctorResults v-else-if="menu.kind === 'doctor-results'" :mode="menu.serviceMode || 'EXAMINATION'" />
+    <DoctorPrescription v-else-if="menu.kind === 'doctor-prescription'" />
+    <TechWorkspace v-else-if="menu.kind === 'tech-workspace'" :mode="menu.serviceMode || 'EXAMINATION'" :page-key="menu.key" />
+    <PharmacyWorkspace v-else-if="menu.kind === 'pharmacy-workspace'" :page-key="menu.key" />
+    <TreatmentWorkspace v-else-if="menu.kind === 'treatment-workspace'" :page-key="menu.key" />
+    <CatalogWorkspace v-else-if="menu.kind === 'catalog-workspace'" />
+    <AiWorkspace v-else-if="menu.kind === 'ai-workspace'" />
+    <OpsWorkspace v-else-if="menu.kind === 'ops-workspace'" />
+
+    <el-drawer v-model="drawer" size="72%" title="原型截图参考">
+      <img v-if="menu.prototypeImage" class="prototype-image" :src="menu.prototypeImage" :alt="menu.title" />
+    </el-drawer>
+  </div>
+</template>
+
+<style scoped>
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px;
+}
+
+.page-head h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+  letter-spacing: 0;
+}
+
+.page-head p {
+  margin: 0;
+}
+
+.prototype-image {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+</style>

@@ -1,200 +1,190 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { Lock, OfficeBuilding, Phone, UserFilled } from '@element-plus/icons-vue'
-import { useAuthStore } from '../stores/auth'
-import { apiPaths, apiRequest } from '../services/api'
-import type { LoginCredentials } from '../types'
+import { computed, ref } from "vue";
+import { useRouter } from "vue-router";
+import { ElMessage } from "element-plus";
+import { Lock, Monitor, UserFilled } from "@element-plus/icons-vue";
+import { roleOptions } from "../config/menu";
+import { useAuthStore } from "../stores/auth";
+import { useWorkflowStore } from "../stores/workflow";
+import type { RoleCode } from "../types";
 
-const router = useRouter()
-const route = useRoute()
-const auth = useAuthStore()
+const router = useRouter();
+const auth = useAuthStore();
+const workflow = useWorkflowStore();
+const role = ref<RoleCode>("CASHIER");
+const currentRole = computed(() => roleOptions.find((item) => item.code === role.value) || roleOptions[0]);
+const username = ref(currentRole.value.username);
+const password = ref("password");
+const loading = ref(false);
 
-const loginForm = reactive<LoginCredentials>({
-  loginType: 'STAFF',
-  account: '',
-  password: '',
-  captcha: '',
-  remember: true,
-  tenantId: 'default',
-})
-const registerVisible = ref(false)
-const registerSubmitting = ref(false)
-const registerForm = reactive({
-  realName: '',
-  phone: '',
-  password: '',
-  gender: 'FEMALE',
-  birthDate: '',
-  idDocumentNo: '',
-  address: '',
-  emergencyContactName: '',
-  emergencyContactPhone: '',
-})
-
-const tenants = [
-  { id: 'default', name: '云诊疗总院' },
-  { id: 'EAST', name: '东院区' },
-  { id: 'WEST', name: '西院区' },
-]
-
-async function submitLogin() {
-  if (!loginForm.account || !loginForm.password || !loginForm.captcha) {
-    ElMessage.warning('请填写账号、密码和验证码')
-    return
-  }
-  try {
-    await auth.login(loginForm)
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : auth.nextLanding()
-    router.push(redirect)
-  } catch {
-    ElMessage.error(auth.error || '登录失败，请核对账号信息')
-  }
+function chooseRole(code: RoleCode) {
+  role.value = code;
+  const option = roleOptions.find((item) => item.code === code) || roleOptions[0];
+  username.value = option.username;
+  password.value = option.password;
 }
 
-async function submitPatientRegister() {
-  if (!registerForm.realName || !registerForm.phone || !registerForm.password) {
-    ElMessage.warning('请填写姓名、手机号和密码')
-    return
-  }
-  registerSubmitting.value = true
+async function submit() {
+  loading.value = true;
   try {
-    const result = await apiRequest<Record<string, unknown>>({
-      method: 'post',
-      url: apiPaths.patientRegister,
-      skipAuth: true,
-      data: {
-        realName: registerForm.realName,
-        phone: registerForm.phone,
-        password: registerForm.password,
-        gender: registerForm.gender,
-        birthDate: registerForm.birthDate || undefined,
-        idDocumentType: registerForm.idDocumentNo ? 'ID_CARD' : undefined,
-        idDocumentNo: registerForm.idDocumentNo || undefined,
-        address: registerForm.address || undefined,
-        emergencyContactName: registerForm.emergencyContactName || undefined,
-        emergencyContactPhone: registerForm.emergencyContactPhone || undefined,
-      },
-    })
-    loginForm.loginType = 'PATIENT'
-    loginForm.account = registerForm.phone
-    loginForm.password = registerForm.password
-    registerVisible.value = false
-    ElMessage.success(`患者建档并绑定账号完成：${String(result.patientId || result.id || registerForm.phone)}`)
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '患者建档失败')
+    await auth.login(role.value, username.value, password.value);
+    workflow.resetPatient();
+    ElMessage.success(`已进入${auth.roleLabel}工作台`);
+    await router.push("/app");
   } finally {
-    registerSubmitting.value = false
+    loading.value = false;
   }
 }
 </script>
 
 <template>
-  <main class="login-page">
+  <main class="login-shell">
     <section class="login-visual">
-      <div class="scan-board">
-        <div class="scan-header">
-          <span>统一身份认证</span>
-          <strong>SSO</strong>
-        </div>
-        <div class="scan-lines">
-          <i v-for="item in 18" :key="item" :style="{ width: `${42 + (item % 6) * 8}%` }" />
-        </div>
-        <div class="scan-report">
-          <span>访问网关</span>
-          <strong>JWT、租户、权限与岗位身份统一校验</strong>
-          <small>所有业务工作台均由后端账号上下文授权进入。</small>
-        </div>
+      <div class="brand-row">
+        <el-icon><Monitor /></el-icon>
+        <span>东软云医院 HIS 系统</span>
+      </div>
+      <h1>门诊全流程工作台</h1>
+      <p>覆盖挂号收费、门诊诊疗、检查检验、处置、药房、AI 辅助和运维管理。</p>
+      <div class="flow-strip">
+        <span>挂号</span>
+        <span>接诊</span>
+        <span>医嘱</span>
+        <span>缴费</span>
+        <span>执行</span>
+        <span>发药</span>
+        <span>归档</span>
       </div>
     </section>
-    <section class="login-panel">
-      <p class="eyebrow">智慧云脑诊疗平台</p>
-      <h1>智慧云脑诊疗平台</h1>
-      <p class="login-copy">统一身份入口连接患者门户与院内工作台，登录后按账号角色和权限进入对应业务范围。</p>
-      <el-alert v-if="route.query.reason === 'expired'" class="login-alert" title="登录已失效，请重新登录" type="warning" :closable="false" />
-      <el-form class="login-form" :model="loginForm" label-position="top" @submit.prevent>
-        <el-form-item label="登录类型">
-          <el-segmented v-model="loginForm.loginType" :options="[{ label: '院内账号', value: 'STAFF' }, { label: '患者账号', value: 'PATIENT' }]" />
-        </el-form-item>
-        <el-form-item label="院区 / 机构">
-          <el-select v-model="loginForm.tenantId" class="full-select">
-            <el-option v-for="item in tenants" :key="item.id" :label="item.name" :value="item.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="loginForm.loginType === 'PATIENT' ? '手机号' : '账号'">
-          <el-input
-            v-model="loginForm.account"
-            :prefix-icon="loginForm.loginType === 'PATIENT' ? Phone : UserFilled"
-            :placeholder="loginForm.loginType === 'PATIENT' ? '请输入手机号' : '请输入账号'"
-            autocomplete="username"
-          />
+
+    <section class="login-panel surface">
+      <h2>角色登录</h2>
+      <p class="muted">选择原型角色后可直接使用演示账号进入对应菜单。</p>
+      <div class="role-grid">
+        <button
+          v-for="item in roleOptions"
+          :key="item.code"
+          class="role-button"
+          :class="{ active: item.code === role }"
+          type="button"
+          @click="chooseRole(item.code)"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="账号">
+          <el-input v-model="username" :prefix-icon="UserFilled" />
         </el-form-item>
         <el-form-item label="密码">
-          <el-input v-model="loginForm.password" :prefix-icon="Lock" type="password" show-password placeholder="请输入密码" autocomplete="current-password" />
+          <el-input v-model="password" type="password" :prefix-icon="Lock" show-password />
         </el-form-item>
-        <el-form-item label="验证码">
-          <div class="captcha-row">
-            <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
-            <span class="captcha-box" aria-label="当前验证码">7K4D</span>
-          </div>
-        </el-form-item>
-        <div class="login-options">
-          <el-checkbox v-model="loginForm.remember">记住登录</el-checkbox>
-          <span><el-icon><OfficeBuilding /></el-icon> {{ tenants.find((item) => item.id === loginForm.tenantId)?.name }}</span>
-        </div>
-        <el-alert v-if="auth.error" class="login-alert" :title="auth.error" type="error" :closable="false" />
-        <el-button type="primary" size="large" class="login-submit" :loading="auth.loginSubmitting" :disabled="auth.loginSubmitting" @click="submitLogin">
-          登录
+        <el-button class="full-width" type="primary" size="large" :loading="loading" @click="submit">
+          进入系统
         </el-button>
-        <button type="button" class="patient-register-link" @click="registerVisible = !registerVisible">
-          新患者建档
-        </button>
-        <Transition name="page-slide">
-          <section v-if="registerVisible" class="register-mini-panel">
-            <el-form label-position="top" @submit.prevent>
-              <div class="mini-form-grid">
-                <el-form-item label="姓名">
-                  <el-input v-model="registerForm.realName" placeholder="患者真实姓名" />
-                </el-form-item>
-                <el-form-item label="手机号">
-                  <el-input v-model="registerForm.phone" placeholder="用于患者登录" />
-                </el-form-item>
-                <el-form-item label="密码">
-                  <el-input v-model="registerForm.password" type="password" show-password placeholder="用于患者登录" />
-                </el-form-item>
-                <el-form-item label="性别">
-                  <el-select v-model="registerForm.gender" class="full-select">
-                    <el-option label="女" value="FEMALE" />
-                    <el-option label="男" value="MALE" />
-                    <el-option label="未知" value="UNKNOWN" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="出生日期">
-                  <el-date-picker v-model="registerForm.birthDate" type="date" value-format="YYYY-MM-DD" class="full-select" />
-                </el-form-item>
-              </div>
-              <el-form-item label="证件号">
-                <el-input v-model="registerForm.idDocumentNo" placeholder="可选" />
-              </el-form-item>
-              <el-form-item label="地址">
-                <el-input v-model="registerForm.address" placeholder="可选" />
-              </el-form-item>
-              <div class="mini-form-grid">
-                <el-form-item label="紧急联系人">
-                  <el-input v-model="registerForm.emergencyContactName" placeholder="可选" />
-                </el-form-item>
-                <el-form-item label="联系人电话">
-                  <el-input v-model="registerForm.emergencyContactPhone" placeholder="可选" />
-                </el-form-item>
-              </div>
-              <el-button class="login-submit" :loading="registerSubmitting" :disabled="registerSubmitting" @click="submitPatientRegister">
-                提交建档
-              </el-button>
-            </el-form>
-          </section>
-        </Transition>
       </el-form>
     </section>
   </main>
 </template>
+
+<style scoped>
+.login-shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) 420px;
+  gap: 32px;
+  align-items: center;
+  padding: 44px;
+  background: linear-gradient(135deg, #f4f9fb 0%, #e8f0f5 45%, #f7faf8 100%);
+}
+
+.login-visual {
+  max-width: 760px;
+}
+
+.brand-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #dceef5;
+  color: var(--brand-deep);
+  font-weight: 700;
+}
+
+.login-visual h1 {
+  margin: 26px 0 14px;
+  color: #173447;
+  font-size: 44px;
+  line-height: 1.12;
+  letter-spacing: 0;
+}
+
+.login-visual p {
+  max-width: 640px;
+  margin: 0;
+  color: #536476;
+  font-size: 18px;
+  line-height: 1.8;
+}
+
+.flow-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 34px;
+}
+
+.flow-strip span {
+  padding: 9px 12px;
+  border: 1px solid #cfe0ec;
+  border-radius: 8px;
+  background: #fff;
+  color: #26536b;
+  font-weight: 700;
+}
+
+.login-panel {
+  padding: 24px;
+}
+
+.login-panel h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+}
+
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 18px 0;
+}
+
+.role-button {
+  min-height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fbfd;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.role-button.active {
+  border-color: var(--brand);
+  background: #e3f4fa;
+  color: var(--brand-deep);
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .login-shell {
+    grid-template-columns: 1fr;
+    padding: 22px;
+  }
+
+  .login-visual h1 {
+    font-size: 34px;
+  }
+}
+</style>

@@ -1,0 +1,57 @@
+<script setup lang="ts">
+import { computed, onMounted } from "vue";
+import { CirclePlus, DocumentChecked, MagicStick, Money, Refresh } from "@element-plus/icons-vue";
+import { useWorkflowStore } from "../../stores/workflow";
+import DataTable from "../common/DataTable.vue";
+import PatientSummary from "../common/PatientSummary.vue";
+
+const workflow = useWorkflowStore();
+const total = computed(() => workflow.prescription?.totalAmount || workflow.medicines.slice(0, 1).reduce((sum, item) => sum + Number(item.price || 0), 0));
+
+onMounted(() => {
+  if (!workflow.medicines.length) workflow.loadCatalogItems();
+});
+</script>
+
+<template>
+  <div class="page">
+    <section class="surface section">
+      <h2 class="section-title">患者信息</h2>
+      <PatientSummary />
+    </section>
+
+    <section class="surface section">
+      <div class="toolbar">
+        <h2 class="section-title">开设处方</h2>
+        <el-tag type="success">处方金额 {{ Number(total || 0).toFixed(2) }} 元</el-tag>
+        <el-button :icon="Refresh" @click="workflow.loadCatalogItems()">搜索药品</el-button>
+        <el-button :icon="CirclePlus" type="primary" @click="workflow.createPrescription()">开立处方</el-button>
+        <el-button :icon="MagicStick" type="warning" @click="workflow.reviewAndConfirmPrescription()">AI 审核并确认</el-button>
+        <el-button :icon="Money" type="success" @click="workflow.payBill(undefined, true)">缴处方费</el-button>
+      </div>
+      <DataTable
+        :rows="workflow.medicines"
+        :columns="[
+          { prop: 'id', label: '药品编码', width: 100 },
+          { prop: 'genericName', label: '药品名称' },
+          { prop: 'specification', label: '药品规格' },
+          { prop: 'packageUnit', label: '包装单位' },
+          { prop: 'manufacturer', label: '生产厂家' },
+          { prop: 'price', label: '单价' }
+        ]"
+      />
+    </section>
+
+    <section v-if="workflow.prescription" class="surface section">
+      <h2 class="section-title">处方状态</h2>
+      <el-descriptions :column="4" border>
+        <el-descriptions-item label="处方ID">{{ workflow.prescription.id }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ workflow.prescription.status }}</el-descriptions-item>
+        <el-descriptions-item label="收费单">{{ workflow.prescription.chargeBillId || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="操作">
+          <el-button size="small" :icon="DocumentChecked" @click="workflow.reviewAndConfirmPrescription()">确认</el-button>
+        </el-descriptions-item>
+      </el-descriptions>
+    </section>
+  </div>
+</template>
