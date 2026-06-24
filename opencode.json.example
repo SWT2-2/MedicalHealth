@@ -1,18 +1,18 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "hcnsec/glm-5.1",
+  "model": "hcnsec/claude-opus-4-8",
   "permission": "allow",
   "provider": {
     "hcnsec": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "HCNSec",
       "options": {
-        "baseURL": "https://api.hcnsec.cn/v1", 
-        "apiKey": "xxxxxx"  
+        "baseURL": "https://vsllm.com/v1", 
+        "apiKey": "sk-QMJYCHRyiAb143RVuZr9tpG7UV4gmDKFKc2fmAzdEr2Eekoo"  
       },
       "models": {
-        "glm-5.1": {
-          "name": "glm-5.1"
+        "claude-opus-4-8": {
+          "name": "claude-opus-4-8"
         }
       }
     }
