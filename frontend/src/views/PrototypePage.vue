@@ -16,6 +16,7 @@ import TreatmentWorkspace from "../components/workspaces/TreatmentWorkspace.vue"
 import CatalogWorkspace from "../components/workspaces/CatalogWorkspace.vue";
 import AiWorkspace from "../components/workspaces/AiWorkspace.vue";
 import OpsWorkspace from "../components/workspaces/OpsWorkspace.vue";
+import PatientPortal from "../components/workspaces/PatientPortal.vue";
 
 const route = useRoute();
 const drawer = ref(false);
@@ -32,7 +33,8 @@ const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-regis
       <el-button v-if="menu.prototypeImage" :icon="Picture" @click="drawer = true">原型参考</el-button>
     </section>
 
-    <CashierRegistration v-if="menu.kind === 'cashier-registration'" />
+    <PatientPortal v-if="menu.kind === 'patient-portal'" />
+    <CashierRegistration v-else-if="menu.kind === 'cashier-registration'" />
     <BillingWorkspace v-else-if="menu.kind === 'cashier-billing'" :mode="menu.key" />
     <DoctorQueue v-else-if="menu.kind === 'doctor-queue'" :mode="menu.key" />
     <DoctorRecord v-else-if="menu.kind === 'doctor-record'" :mode="menu.key" />

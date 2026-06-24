@@ -1,0 +1,596 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from "vue";
+import { ElMessage } from "element-plus";
+import {
+  Bell,
+  Calendar,
+  ChatDotRound,
+  CircleCheck,
+  Document,
+  FirstAidKit,
+  Refresh,
+  Tickets,
+  Wallet
+} from "@element-plus/icons-vue";
+import { useAuthStore } from "../../stores/auth";
+import { useWorkflowStore } from "../../stores/workflow";
+import type { ChargeBill, ScheduleItem } from "../../types";
+
+const auth = useAuthStore();
+const workflow = useWorkflowStore();
+const activeTab = ref("triage");
+const streamText = ref("");
+const refreshing = ref(false);
+
+const profileForm = reactive({
+  realName: workflow.patient.realName,
+  phone: workflow.patient.phone,
+  gender: workflow.patient.gender,
+  birthDate: workflow.patient.birthDate,
+  idDocumentNo: workflow.patient.idDocumentNo,
+  address: workflow.patient.address
+});
+
+const triageForm = reactive({
+  chiefComplaint: "咳嗽、咽痛两天，低热",
+  symptomDescription: "受凉后出现咽痛、鼻塞、干咳，体温37.8℃，无胸闷气促。",
+  medicalHistory: "既往体健，无药物过敏史。",
+  visitPurpose: "希望完成 AI 预问诊并预约合适医生。"
+});
+
+const unpaidBills = computed(() => workflow.bills.filter((bill) => bill.status === "UNPAID"));
+const paidBills = computed(() => workflow.bills.filter((bill) => bill.status === "PAID"));
+const recommendedDoctors = computed(() => workflow.triage?.recommendedDoctors || []);
+const selectedScheduleText = computed(() => {
+  const schedule = workflow.selectedSchedule;
+  if (!schedule) return "未选择排班";
+  return `${schedule.departmentName} · ${schedule.doctorName} · ${schedule.scheduleDate} ${schedule.timeSlot}`;
+});
+const patientTimeline = computed(() => [
+  { label: "AI问诊", done: Boolean(workflow.triage), icon: ChatDotRound },
+  { label: "线上挂号", done: Boolean(workflow.registration || workflow.registrations.length), icon: Tickets },
+  { label: "模拟缴费", done: workflow.bills.length > 0 && unpaidBills.value.length === 0, icon: Wallet },
+  { label: "处方取药", done: Boolean(workflow.prescriptions.length || workflow.dispenseOrders.length), icon: FirstAidKit },
+  { label: "病历归档", done: Boolean(workflow.medicalRecords.length || workflow.record || workflow.visitOverviews.length), icon: Document }
+]);
+
+const hasCareTasks = computed(() => Boolean(
+  workflow.prescriptions.length
+  || workflow.dispenseOrders.length
+  || workflow.examTasks.length
+  || workflow.labTasks.length
+  || workflow.treatmentTasks.length
+));
+
+function syncProfileForm() {
+  Object.assign(profileForm, {
+    realName: workflow.patient.realName,
+    phone: workflow.patient.phone,
+    gender: workflow.patient.gender,
+    birthDate: workflow.patient.birthDate,
+    idDocumentNo: workflow.patient.idDocumentNo,
+    address: workflow.patient.address
+  });
+}
+
+function amount(bill: ChargeBill) {
+  return Number(bill.totalAmount ?? bill.amount ?? 0).toFixed(2);
+}
+
+function billTitle(bill: ChargeBill) {
+  const map: Record<string, string> = {
+    REGISTRATION: "挂号费",
+    MEDICAL_ORDER: "检查/检验/处置费",
+    PRESCRIPTION: "处方费",
+    TREATMENT: "处置费"
+  };
+  return map[bill.businessType] || bill.businessType || "费用";
+}
+
+function selectSchedule(schedule: ScheduleItem) {
+  workflow.selectedSchedule = schedule;
+  ElMessage.success("已选择可挂号排班");
+}
+
+async function refreshAll() {
+  refreshing.value = true;
+  try {
+    if (auth.token && !workflow.patientToken) workflow.syncPatientSession(auth.token);
+    await workflow.refreshPatientDashboard();
+    syncProfileForm();
+  } finally {
+    refreshing.value = false;
+  }
+}
+
+async function updateProfile() {
+  await workflow.updatePatientProfile(profileForm);
+  syncProfileForm();
+}
+
+async function runTriage() {
+  await workflow.triageConsult({ ...triageForm });
+  await workflow.loadSchedules();
+  activeTab.value = "register";
+}
+
+async function loadSchedules() {
+  await workflow.loadSchedules();
+  activeTab.value = "register";
+}
+
+async function createRegistration() {
+  await workflow.createRegistration();
+  await workflow.refreshPatientDashboard();
+  activeTab.value = "queue";
+}
+
+async function payBill(bill: ChargeBill) {
+  await workflow.payBill(bill, true);
+  await workflow.refreshPatientDashboard();
+}
+
+async function runStream() {
+  const result = await workflow.runPatientStreamDemo();
+  streamText.value = result?.finalText
+    || result?.finalResult?.streamFinal
+    || result?.finalContent
+    || result?.content
+    || JSON.stringify(result, null, 2);
+}
+
+onMounted(refreshAll);
+</script>
+
+<template>
+  <section class="patient-portal">
+    <div class="phone-shell surface">
+      <header class="phone-header">
+        <div>
+          <p class="muted">东软云医院</p>
+          <h2>{{ workflow.patient.realName || "患者端" }}</h2>
+        </div>
+        <el-button :icon="Refresh" circle :loading="refreshing" @click="refreshAll" />
+      </header>
+
+      <div class="patient-card">
+        <div>
+          <span class="muted">病历号</span>
+          <strong>{{ workflow.patient.recordNo || workflow.patient.patientId || "未建档" }}</strong>
+        </div>
+        <div>
+          <span class="muted">手机号</span>
+          <strong>{{ workflow.patient.phone }}</strong>
+        </div>
+      </div>
+
+      <div class="timeline">
+        <div v-for="item in patientTimeline" :key="item.label" :class="{ done: item.done }">
+          <el-icon><component :is="item.done ? CircleCheck : item.icon" /></el-icon>
+          <span>{{ item.label }}</span>
+        </div>
+      </div>
+
+      <el-tabs v-model="activeTab" stretch class="patient-tabs">
+        <el-tab-pane label="问诊" name="triage">
+          <div class="tab-body">
+            <h3>AI 预问诊与智能分诊</h3>
+            <el-form label-position="top">
+              <el-form-item label="主诉">
+                <el-input v-model="triageForm.chiefComplaint" />
+              </el-form-item>
+              <el-form-item label="症状描述">
+                <el-input v-model="triageForm.symptomDescription" type="textarea" :rows="3" />
+              </el-form-item>
+              <el-form-item label="既往史">
+                <el-input v-model="triageForm.medicalHistory" />
+              </el-form-item>
+              <el-form-item label="就诊诉求">
+                <el-input v-model="triageForm.visitPurpose" />
+              </el-form-item>
+              <div class="action-row">
+                <el-button type="primary" :loading="workflow.busy" @click="runTriage">开始分诊</el-button>
+                <el-button :loading="workflow.busy" @click="runStream">流式说明</el-button>
+              </div>
+            </el-form>
+
+            <div v-if="workflow.triage" class="result-card">
+              <div class="result-head">
+                <strong>{{ workflow.triage.departmentName || "推荐科室" }}</strong>
+                <el-tag type="warning">{{ workflow.triage.urgency || "常规" }}</el-tag>
+              </div>
+              <p>{{ workflow.triage.reason || workflow.triage.summary || "AI 已完成分诊建议。" }}</p>
+              <p v-if="workflow.triage.ragHitSummary" class="muted">RAG：{{ workflow.triage.ragHitSummary }}</p>
+              <div class="doctor-list">
+                <button v-for="doctor in recommendedDoctors" :key="doctor.doctorProfileId" type="button" @click="loadSchedules">
+                  {{ doctor.doctorName }} · {{ doctor.title || "医生" }}
+                </button>
+              </div>
+            </div>
+            <pre v-if="streamText" class="stream-box">{{ streamText }}</pre>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="挂号" name="register">
+          <div class="tab-body">
+            <h3>推荐挂号</h3>
+            <div class="selected-line">
+              <el-icon><Calendar /></el-icon>
+              <span>{{ selectedScheduleText }}</span>
+            </div>
+            <div class="action-row">
+              <el-button :loading="workflow.busy" @click="loadSchedules">刷新排班</el-button>
+              <el-button type="primary" :disabled="!workflow.selectedSchedule" :loading="workflow.busy" @click="createRegistration">
+                确认线上挂号
+              </el-button>
+            </div>
+            <div class="schedule-list">
+              <button
+                v-for="schedule in workflow.schedules"
+                :key="schedule.scheduleId"
+                type="button"
+                :class="{ active: workflow.selectedSchedule?.scheduleId === schedule.scheduleId }"
+                @click="selectSchedule(schedule)"
+              >
+                <strong>{{ schedule.departmentName }} · {{ schedule.doctorName }}</strong>
+                <span>{{ schedule.scheduleDate }} {{ schedule.timeSlot }} · 余号 {{ schedule.remainingQuota }}</span>
+              </button>
+            </div>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="候诊" name="queue">
+          <div class="tab-body">
+            <h3>我的挂号与候诊</h3>
+            <div v-if="workflow.registrations.length" class="record-list">
+              <article v-for="item in workflow.registrations" :key="item.id">
+                <strong>{{ item.departmentName }} · {{ item.doctorName }}</strong>
+                <span>{{ item.appointmentDate }} {{ item.timeSlot }}</span>
+                <div class="record-tags">
+                  <el-tag>{{ item.status }}</el-tag>
+                  <el-tag :type="item.paymentStatus === 'PAID' ? 'success' : 'warning'">{{ item.paymentStatus }}</el-tag>
+                </div>
+              </article>
+            </div>
+            <el-empty v-else description="暂无挂号记录" />
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="缴费" name="billing">
+          <div class="tab-body">
+            <h3>缴费与发票状态</h3>
+            <div class="metric-row">
+              <div><span class="muted">待缴费</span><strong>{{ unpaidBills.length }}</strong></div>
+              <div><span class="muted">已支付</span><strong>{{ paidBills.length }}</strong></div>
+            </div>
+            <div v-if="workflow.bills.length" class="record-list">
+              <article v-for="bill in workflow.bills" :key="bill.id">
+                <strong>{{ billTitle(bill) }} · ￥{{ amount(bill) }}</strong>
+                <span>{{ bill.billNo || `费用单 ${bill.id}` }}</span>
+                <div class="record-tags">
+                  <el-tag :type="bill.status === 'PAID' ? 'success' : 'warning'">{{ bill.status }}</el-tag>
+                  <el-button v-if="bill.status === 'UNPAID'" size="small" type="primary" @click="payBill(bill)">模拟支付</el-button>
+                </div>
+              </article>
+            </div>
+            <el-empty v-else description="暂无费用记录" />
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="处方" name="medicine">
+          <div class="tab-body">
+            <h3>处方、检查检验、取药和处置状态</h3>
+            <div class="record-list">
+              <article v-for="item in workflow.examTasks" :key="`exam-${item.id}`">
+                <strong>检查任务 #{{ item.id }}</strong>
+                <span>{{ item.itemName }}</span>
+                <el-tag>{{ item.status }}</el-tag>
+              </article>
+              <article v-for="item in workflow.labTasks" :key="`lab-${item.id}`">
+                <strong>检验任务 #{{ item.id }}</strong>
+                <span>{{ item.itemName }}</span>
+                <el-tag>{{ item.status }}</el-tag>
+              </article>
+              <article v-for="item in workflow.treatmentTasks" :key="`treatment-${item.id}`">
+                <strong>处置任务 #{{ item.id }}</strong>
+                <span>{{ item.itemName }}</span>
+                <el-tag>{{ item.status }}</el-tag>
+              </article>
+              <article v-for="item in workflow.prescriptions" :key="`rx-${item.id}`">
+                <strong>处方 #{{ item.id }}</strong>
+                <span>金额 ￥{{ Number(item.totalAmount || 0).toFixed(2) }}</span>
+                <el-tag>{{ item.status }}</el-tag>
+              </article>
+              <article v-for="item in workflow.dispenseOrders" :key="`drug-${item.id}`">
+                <strong>发药单 #{{ item.id }}</strong>
+                <span>关联处方 #{{ item.prescriptionId }}</span>
+                <el-tag :type="item.status === 'DISPENSED' ? 'success' : 'warning'">{{ item.status }}</el-tag>
+              </article>
+            </div>
+            <el-empty v-if="!hasCareTasks" description="暂无处方、检查检验、处置或取药记录" />
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="病历" name="record">
+          <div class="tab-body">
+            <h3>电子病历与通知</h3>
+            <div v-if="workflow.medicalRecords.length" class="record-list">
+              <article v-for="item in workflow.medicalRecords" :key="item.id">
+                <strong>{{ item.recordNo || `病历 #${item.id}` }}</strong>
+                <span>{{ item.patientName || workflow.patient.realName }}</span>
+                <el-tag type="success">{{ item.status || "已保存" }}</el-tag>
+              </article>
+            </div>
+            <el-empty v-else description="暂无电子病历" />
+            <div v-if="workflow.visitOverviews.length" class="record-list">
+              <article v-for="item in workflow.visitOverviews" :key="`visit-${item.id || item.visitCaseId}`">
+                <strong>{{ item.visitNo || `就诊记录 #${item.id || item.visitCaseId}` }}</strong>
+                <span>{{ item.departmentName }} · {{ item.doctorName }}</span>
+                <el-tag>{{ item.status }}</el-tag>
+              </article>
+            </div>
+            <div class="notification-head">
+              <el-icon><Bell /></el-icon>
+              <strong>实时通知</strong>
+            </div>
+            <div v-if="workflow.notifications.length" class="record-list">
+              <article v-for="item in workflow.notifications" :key="item.id || item.notificationId">
+                <strong>{{ item.title || item.eventType || "通知" }}</strong>
+                <span>{{ item.content || item.message || item.status }}</span>
+              </article>
+            </div>
+            <el-empty v-else description="暂无通知" />
+          </div>
+        </el-tab-pane>
+      </el-tabs>
+    </div>
+
+    <aside class="patient-side">
+      <section class="surface section">
+        <h3 class="section-title">个人中心</h3>
+        <el-form label-position="top">
+          <el-form-item label="姓名">
+            <el-input v-model="profileForm.realName" />
+          </el-form-item>
+          <el-form-item label="手机号">
+            <el-input v-model="profileForm.phone" />
+          </el-form-item>
+          <div class="grid-2">
+            <el-form-item label="性别">
+              <el-radio-group v-model="profileForm.gender">
+                <el-radio-button value="MALE">男</el-radio-button>
+                <el-radio-button value="FEMALE">女</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+            <el-form-item label="出生日期">
+              <el-date-picker v-model="profileForm.birthDate" value-format="YYYY-MM-DD" type="date" class="full-width" />
+            </el-form-item>
+          </div>
+          <el-form-item label="身份证号">
+            <el-input v-model="profileForm.idDocumentNo" />
+          </el-form-item>
+          <el-form-item label="地址">
+            <el-input v-model="profileForm.address" />
+          </el-form-item>
+          <el-button type="primary" :loading="workflow.busy" @click="updateProfile">保存资料</el-button>
+        </el-form>
+      </section>
+
+      <section class="surface section">
+        <h3 class="section-title">就诊闭环状态</h3>
+        <div class="coverage-list">
+          <span v-for="item in patientTimeline" :key="item.label" :class="{ done: item.done }">
+            <el-icon><component :is="item.done ? CircleCheck : item.icon" /></el-icon>
+            {{ item.label }}
+          </span>
+        </div>
+      </section>
+    </aside>
+  </section>
+</template>
+
+<style scoped>
+.patient-portal {
+  display: grid;
+  grid-template-columns: minmax(360px, 480px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.phone-shell {
+  overflow: hidden;
+  max-width: 480px;
+  min-height: 760px;
+  background: #f7fbfd;
+}
+
+.phone-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px;
+  background: #174a63;
+  color: #fff;
+}
+
+.phone-header p,
+.phone-header h2 {
+  margin: 0;
+}
+
+.phone-header .muted {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.patient-card {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 14px;
+}
+
+.patient-card > div,
+.metric-row > div {
+  padding: 12px;
+  border: 1px solid #d9e6ee;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.patient-card strong,
+.metric-row strong {
+  display: block;
+  margin-top: 6px;
+  color: var(--ink);
+  font-size: 18px;
+}
+
+.timeline {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 14px 12px;
+}
+
+.timeline div,
+.coverage-list span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  border: 1px solid #dbe4ee;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.timeline .done,
+.coverage-list .done {
+  border-color: #a8dac6;
+  background: #eefaf5;
+  color: #1d765d;
+  font-weight: 700;
+}
+
+.patient-tabs {
+  padding: 0 12px 16px;
+}
+
+.tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 2px 12px;
+}
+
+.tab-body h3 {
+  margin: 4px 0 0;
+  font-size: 17px;
+}
+
+.action-row,
+.record-tags,
+.result-head,
+.selected-line,
+.notification-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.result-card,
+.stream-box {
+  padding: 12px;
+  border: 1px solid #dbe4ee;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.result-card p {
+  margin: 8px 0 0;
+  line-height: 1.7;
+}
+
+.doctor-list,
+.schedule-list,
+.record-list,
+.coverage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.doctor-list button,
+.schedule-list button {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #dbe4ee;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.schedule-list button.active {
+  border-color: var(--brand);
+  background: #e7f5fa;
+}
+
+.record-list article {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid #dbe4ee;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.stream-box {
+  overflow: auto;
+  max-height: 180px;
+  margin: 0;
+  white-space: pre-wrap;
+  color: #264557;
+}
+
+.metric-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.patient-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 1000px) {
+  .patient-portal {
+    grid-template-columns: 1fr;
+  }
+
+  .phone-shell {
+    max-width: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .timeline {
+    grid-template-columns: 1fr;
+  }
+
+  .patient-card,
+  .metric-row {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

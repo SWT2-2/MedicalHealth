@@ -1,32 +1,73 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
-import { Lock, Monitor, UserFilled } from "@element-plus/icons-vue";
+import { Calendar, Location, Lock, Monitor, Phone, UserFilled } from "@element-plus/icons-vue";
+import { patientApi } from "../api/services";
 import { roleOptions } from "../config/menu";
 import { useAuthStore } from "../stores/auth";
 import { useWorkflowStore } from "../stores/workflow";
-import type { RoleCode } from "../types";
+import type { PatientDraft, RoleCode } from "../types";
 
 const router = useRouter();
 const auth = useAuthStore();
 const workflow = useWorkflowStore();
-const role = ref<RoleCode>("CASHIER");
+const role = ref<RoleCode>("PATIENT");
 const currentRole = computed(() => roleOptions.find((item) => item.code === role.value) || roleOptions[0]);
 const username = ref(currentRole.value.username);
-const password = ref("password");
+const password = ref(currentRole.value.password);
+const patientMode = ref<"login" | "register">("login");
 const loading = ref(false);
+
+const patientForm = reactive<PatientDraft>({
+  ...workflow.patient,
+  phone: currentRole.value.username
+});
 
 function chooseRole(code: RoleCode) {
   role.value = code;
   const option = roleOptions.find((item) => item.code === code) || roleOptions[0];
-  username.value = option.username;
+  username.value = code === "PATIENT" ? patientForm.phone : option.username;
   password.value = option.password;
+}
+
+function syncPatientDraft() {
+  workflow.patient = {
+    ...workflow.patient,
+    ...patientForm,
+    phone: username.value || patientForm.phone
+  };
+}
+
+async function enterPatientPortal() {
+  syncPatientDraft();
+  const data = await auth.login("PATIENT", username.value || patientForm.phone, password.value);
+  workflow.syncPatientSession(data.accessToken);
+  await workflow.loadPatientProfile(data.accessToken).catch(() => {
+    workflow.patientToken = data.accessToken;
+  });
+  await workflow.refreshPatientDashboard();
+  ElMessage.success("已进入患者端");
+  await router.push("/app/patient-portal");
+}
+
+async function registerPatientAndEnter() {
+  syncPatientDraft();
+  await patientApi.register(workflow.patient, password.value);
+  await enterPatientPortal();
 }
 
 async function submit() {
   loading.value = true;
   try {
+    if (role.value === "PATIENT") {
+      if (patientMode.value === "register") {
+        await registerPatientAndEnter();
+      } else {
+        await enterPatientPortal();
+      }
+      return;
+    }
     await auth.login(role.value, username.value, password.value);
     workflow.resetPatient();
     ElMessage.success(`已进入${auth.roleLabel}工作台`);
@@ -45,21 +86,19 @@ async function submit() {
         <span>东软云医院 HIS 系统</span>
       </div>
       <h1>门诊全流程工作台</h1>
-      <p>覆盖挂号收费、门诊诊疗、检查检验、处置、药房、AI 辅助和运维管理。</p>
+      <p>患者端与工作人员端共用统一入口，覆盖 AI 预问诊、线上挂号、候诊、缴费、处方、发药和病历归档。</p>
       <div class="flow-strip">
-        <span>挂号</span>
-        <span>接诊</span>
-        <span>医嘱</span>
-        <span>缴费</span>
-        <span>执行</span>
-        <span>发药</span>
-        <span>归档</span>
+        <span>患者登录</span>
+        <span>AI 问诊</span>
+        <span>推荐挂号</span>
+        <span>候诊缴费</span>
+        <span>取药病历</span>
       </div>
     </section>
 
     <section class="login-panel surface">
-      <h2>角色登录</h2>
-      <p class="muted">选择原型角色后可直接使用演示账号进入对应菜单。</p>
+      <h2>登录入口</h2>
+      <p class="muted">患者可注册后直接进入手机端门户，工作人员选择角色后进入对应工作台。</p>
       <div class="role-grid">
         <button
           v-for="item in roleOptions"
@@ -72,7 +111,52 @@ async function submit() {
           {{ item.label }}
         </button>
       </div>
-      <el-form label-position="top" @submit.prevent>
+
+      <div v-if="role === 'PATIENT'" class="patient-login-box">
+        <el-segmented
+          v-model="patientMode"
+          class="full-width"
+          :options="[
+            { label: '患者登录', value: 'login' },
+            { label: '患者注册', value: 'register' }
+          ]"
+        />
+        <el-form class="login-form" label-position="top" @submit.prevent>
+          <el-form-item label="手机号">
+            <el-input v-model="username" :prefix-icon="Phone" placeholder="请输入患者手机号" @input="patientForm.phone = username" />
+          </el-form-item>
+          <el-form-item label="密码">
+            <el-input v-model="password" type="password" :prefix-icon="Lock" show-password />
+          </el-form-item>
+          <template v-if="patientMode === 'register'">
+            <el-form-item label="姓名">
+              <el-input v-model="patientForm.realName" :prefix-icon="UserFilled" />
+            </el-form-item>
+            <div class="form-grid">
+              <el-form-item label="性别">
+                <el-radio-group v-model="patientForm.gender">
+                  <el-radio-button value="MALE">男</el-radio-button>
+                  <el-radio-button value="FEMALE">女</el-radio-button>
+                </el-radio-group>
+              </el-form-item>
+              <el-form-item label="出生日期">
+                <el-date-picker v-model="patientForm.birthDate" value-format="YYYY-MM-DD" type="date" :prefix-icon="Calendar" class="full-width" />
+              </el-form-item>
+            </div>
+            <el-form-item label="身份证号">
+              <el-input v-model="patientForm.idDocumentNo" />
+            </el-form-item>
+            <el-form-item label="联系地址">
+              <el-input v-model="patientForm.address" :prefix-icon="Location" />
+            </el-form-item>
+          </template>
+          <el-button class="full-width" type="primary" size="large" :loading="loading" @click="submit">
+            {{ patientMode === 'register' ? '注册并进入患者端' : '进入患者端' }}
+          </el-button>
+        </el-form>
+      </div>
+
+      <el-form v-else class="login-form" label-position="top" @submit.prevent>
         <el-form-item label="账号">
           <el-input v-model="username" :prefix-icon="UserFilled" />
         </el-form-item>
@@ -91,7 +175,7 @@ async function submit() {
 .login-shell {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) 420px;
+  grid-template-columns: minmax(0, 1.2fr) 460px;
   gap: 32px;
   align-items: center;
   padding: 44px;
@@ -177,6 +261,22 @@ async function submit() {
   font-weight: 700;
 }
 
+.patient-login-box {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.login-form {
+  margin-top: 16px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr);
+  gap: 10px;
+}
+
 @media (max-width: 900px) {
   .login-shell {
     grid-template-columns: 1fr;
@@ -185,6 +285,13 @@ async function submit() {
 
   .login-visual h1 {
     font-size: 34px;
+  }
+}
+
+@media (max-width: 520px) {
+  .role-grid,
+  .form-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

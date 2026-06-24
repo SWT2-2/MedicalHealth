@@ -24,6 +24,7 @@ import {
 import type { MenuItemConfig, RoleOption } from "../types";
 
 export const roleOptions: RoleOption[] = [
+  { code: "PATIENT", label: "患者端", username: "13924000001", password: "password" },
   { code: "CASHIER", label: "挂号收费员", username: "cashier_demo", password: "password" },
   { code: "DOCTOR", label: "门诊医生", username: "doctor_resp_demo", password: "password" },
   { code: "EXAM_DOCTOR", label: "检查医生", username: "exam_doctor_demo", password: "password" },
@@ -35,6 +36,8 @@ export const roleOptions: RoleOption[] = [
 ];
 
 export const menuItems: MenuItemConfig[] = [
+  { key: "patient-portal", title: "患者门户", path: "/app/patient-portal", role: "PATIENT", group: "患者端", icon: User, kind: "patient-portal" },
+
   { key: "cashier-register", title: "窗口挂号", path: "/app/cashier-register", role: "CASHIER", group: "挂号收费", icon: Tickets, kind: "cashier-registration", prototypeImage: "/prototype/image_010.png" },
   { key: "cashier-cancel", title: "窗口退号", path: "/app/cashier-cancel", role: "CASHIER", group: "挂号收费", icon: Operation, kind: "cashier-billing", prototypeImage: "/prototype/image_037.png" },
   { key: "cashier-charge", title: "收费", path: "/app/cashier-charge", role: "CASHIER", group: "挂号收费", icon: Wallet, kind: "cashier-billing", prototypeImage: "/prototype/image_018.png" },

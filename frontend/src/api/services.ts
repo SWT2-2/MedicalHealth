@@ -55,6 +55,28 @@ export const patientApi = {
       data: { username: phone, password }
     });
   },
+  info(token?: string) {
+    return request<any>({
+      method: "GET",
+      url: "/api/patient/info",
+      headers: withBearer(token)
+    });
+  },
+  profile(token?: string) {
+    return request<any>({
+      method: "GET",
+      url: "/api/patient/profile",
+      headers: withBearer(token)
+    });
+  },
+  updateProfile(token: string | undefined, data: any) {
+    return request<any>({
+      method: "PUT",
+      url: "/api/patient/profile",
+      headers: withBearer(token),
+      data
+    });
+  },
   triage(token: string, data: any) {
     return request<any>({
       method: "POST",
@@ -205,6 +227,13 @@ export const outpatientApi = {
       params: { registrationId }
     });
   },
+  mine(token?: string) {
+    return request<any[]>({
+      method: "GET",
+      url: "/api/outpatient/visit-overviews/mine",
+      headers: withBearer(token)
+    });
+  },
   visitOverviews() {
     return request<any[]>({ method: "GET", url: "/api/outpatient/doctor/visit-overviews" });
   },
@@ -230,6 +259,13 @@ export const outpatientApi = {
 export const medicalTechApi = {
   tasks(taskType?: string) {
     return request<MedicalTask[]>({ method: "GET", url: "/api/medical-tech/tasks", params: taskType ? { taskType } : undefined });
+  },
+  mine(token?: string) {
+    return request<MedicalTask[]>({
+      method: "GET",
+      url: "/api/medical-tech/tasks/mine",
+      headers: withBearer(token)
+    });
   },
   visitResults(visitCaseId: number) {
     return request<any[]>({ method: "GET", url: "/api/medical-tech/visit-results", params: { visitCaseId } });
@@ -267,6 +303,13 @@ export const treatmentApi = {
   tasks() {
     return request<TreatmentTask[]>({ method: "GET", url: "/api/treatment/tasks", params: { taskType: "TREATMENT" } });
   },
+  mine(token?: string) {
+    return request<TreatmentTask[]>({
+      method: "GET",
+      url: "/api/treatment/tasks/mine",
+      headers: withBearer(token)
+    });
+  },
   accept(id: number) {
     return request<any>({ method: "POST", url: `/api/treatment/tasks/${id}/accept` });
   },
@@ -300,6 +343,13 @@ export const pharmacyApi = {
   orders() {
     return request<DispenseOrder[]>({ method: "GET", url: "/api/pharmacy/dispense-orders" });
   },
+  mine(token?: string) {
+    return request<DispenseOrder[]>({
+      method: "GET",
+      url: "/api/pharmacy/dispense-orders/mine",
+      headers: withBearer(token)
+    });
+  },
   inventory() {
     return request<any[]>({ method: "GET", url: "/api/pharmacy/inventory" });
   },
@@ -324,6 +374,22 @@ export const medicalRecordApi = {
       url: "/api/medical-record/save",
       headers: { "Idempotency-Key": idempotency("save-record") },
       data
+    });
+  },
+  list(params: Record<string, any> = {}, token?: string) {
+    return request<any[]>({
+      method: "GET",
+      url: "/api/medical-record/list",
+      params,
+      headers: withBearer(token)
+    });
+  },
+  detail(recordId: number, token?: string) {
+    return request<any>({
+      method: "GET",
+      url: "/api/medical-record/detail",
+      params: { recordId },
+      headers: withBearer(token)
     });
   },
   check(visitCaseId: number, data: any) {

@@ -63,7 +63,11 @@ interface WorkflowState {
   labTasks: MedicalTask[];
   treatmentTasks: TreatmentTask[];
   prescription?: PrescriptionRecord;
+  prescriptions: PrescriptionRecord[];
   dispenseOrders: DispenseOrder[];
+  medicalRecords: any[];
+  visitOverviews: any[];
+  patientProfile?: any;
   record?: any;
   archive?: any;
   aiRecords: any[];
@@ -93,7 +97,11 @@ export const useWorkflowStore = defineStore("workflow", {
     labTasks: [],
     treatmentTasks: [],
     prescription: undefined,
+    prescriptions: [],
     dispenseOrders: [],
+    medicalRecords: [],
+    visitOverviews: [],
+    patientProfile: undefined,
     record: undefined,
     archive: undefined,
     aiRecords: [],
@@ -131,7 +139,11 @@ export const useWorkflowStore = defineStore("workflow", {
       this.labTasks = [];
       this.treatmentTasks = [];
       this.prescription = undefined;
+      this.prescriptions = [];
       this.dispenseOrders = [];
+      this.medicalRecords = [];
+      this.visitOverviews = [];
+      this.patientProfile = undefined;
       this.record = undefined;
       this.archive = undefined;
       this.aiRecords = [];
@@ -149,6 +161,45 @@ export const useWorkflowStore = defineStore("workflow", {
         this.busy = false;
       }
     },
+    applyPatientProfile(profile: any) {
+      if (!profile) return;
+      this.patientProfile = profile;
+      this.patient = {
+        ...this.patient,
+        patientId: profile.patientId ?? this.patient.patientId,
+        recordNo: profile.patientNo || this.patient.recordNo,
+        realName: profile.realName || this.patient.realName,
+        phone: profile.phone || this.patient.phone,
+        gender: profile.gender === "FEMALE" ? "FEMALE" : "MALE",
+        birthDate: profile.birthDate || this.patient.birthDate,
+        idDocumentNo: profile.idDocumentNo || this.patient.idDocumentNo,
+        address: profile.address || this.patient.address
+      };
+    },
+    syncPatientSession(token?: string, profile?: any) {
+      if (token) this.patientToken = token;
+      if (profile) this.applyPatientProfile(profile);
+    },
+    async loadPatientProfile(token?: string) {
+      const activeToken = token || this.patientToken;
+      const profile = await this.run(() => patientApi.profile(activeToken));
+      this.applyPatientProfile(profile);
+      return profile;
+    },
+    async updatePatientProfile(data: Partial<PatientDraft>) {
+      const profile = await this.run(() => patientApi.updateProfile(this.patientToken, {
+        realName: data.realName || this.patient.realName,
+        gender: data.gender || this.patient.gender,
+        birthDate: data.birthDate || this.patient.birthDate,
+        phone: data.phone || this.patient.phone,
+        idDocumentType: "ID_CARD",
+        idDocumentNo: data.idDocumentNo || this.patient.idDocumentNo,
+        address: data.address || this.patient.address,
+        emergencyContactName: "家属",
+        emergencyContactPhone: "13924000002"
+      }), "患者资料已更新");
+      this.applyPatientProfile(profile);
+    },
     async ensurePatient() {
       if (this.patient.patientId && this.patientToken) return;
       await this.run(async () => {
@@ -156,11 +207,17 @@ export const useWorkflowStore = defineStore("workflow", {
         this.patient.patientId = registered.patientId;
         const login = await patientApi.login(this.patient.phone);
         this.patientToken = login.accessToken;
+        await this.loadPatientProfile(this.patientToken);
       }, "患者档案已建立");
     },
-    async triageConsult() {
+    async triageConsult(input?: {
+      chiefComplaint: string;
+      symptomDescription: string;
+      medicalHistory: string;
+      visitPurpose: string;
+    }) {
       await this.ensurePatient();
-      this.triage = await this.run(() => patientApi.triage(this.patientToken, {
+      this.triage = await this.run(() => patientApi.triage(this.patientToken, input || {
         chiefComplaint: "咳嗽、咽痛两天，低热",
         symptomDescription: "受凉后出现咽痛、鼻塞、干咳，体温37.8℃，无胸闷气促。",
         medicalHistory: "既往体健，无药物过敏史。",
@@ -170,8 +227,10 @@ export const useWorkflowStore = defineStore("workflow", {
     async loadSchedules() {
       const startDate = dayjs().format("YYYY-MM-DD");
       const endDate = dayjs().add(6, "day").format("YYYY-MM-DD");
+      const recommendedDoctor = this.triage?.recommendedDoctors?.find((item: any) => item.canRegister !== false)
+        || this.triage?.recommendedDoctors?.[0];
       this.schedules = await this.run(() => catalogApi.schedules({
-        doctorProfileId: 101,
+        doctorProfileId: recommendedDoctor?.doctorProfileId || this.registration?.doctorProfileId || 101,
         startDate,
         endDate
       }));
@@ -196,6 +255,41 @@ export const useWorkflowStore = defineStore("workflow", {
       if (this.registration) {
         this.registration = this.registrations.find((item) => item.id === this.registration?.id) || this.registration;
       }
+    },
+    async refreshPatientArtifacts() {
+      const token = this.patientToken || undefined;
+      const [prescriptions, dispenseOrders, medicalRecords, visitOverviews, medicalTasks, treatmentTasks] = await Promise.allSettled([
+        prescriptionApi.mine(token),
+        pharmacyApi.mine(token),
+        medicalRecordApi.list({ patientId: this.patient.patientId }, token),
+        outpatientApi.mine(token),
+        medicalTechApi.mine(token),
+        treatmentApi.mine(token)
+      ]);
+      if (prescriptions.status === "fulfilled") {
+        this.prescriptions = prescriptions.value;
+        this.prescription = prescriptions.value[0] || this.prescription;
+      }
+      if (dispenseOrders.status === "fulfilled") this.dispenseOrders = dispenseOrders.value;
+      if (medicalRecords.status === "fulfilled") {
+        this.medicalRecords = medicalRecords.value;
+        this.record = medicalRecords.value[0] || this.record;
+      }
+      if (visitOverviews.status === "fulfilled") this.visitOverviews = visitOverviews.value;
+      if (medicalTasks.status === "fulfilled") {
+        this.examTasks = medicalTasks.value.filter((task) => task.taskType === "EXAMINATION");
+        this.labTasks = medicalTasks.value.filter((task) => task.taskType === "LAB_TEST");
+      }
+      if (treatmentTasks.status === "fulfilled") this.treatmentTasks = treatmentTasks.value;
+    },
+    async refreshPatientDashboard() {
+      await Promise.allSettled([
+        this.patientToken ? this.loadPatientProfile(this.patientToken) : Promise.resolve(),
+        this.refreshPatientRegistrations(),
+        this.refreshBills(true),
+        this.refreshPatientArtifacts(),
+        this.loadNotifications()
+      ]);
     },
     async refreshBills(usePatient = false) {
       this.bills = await billingApi.bills(usePatient ? this.patientToken : undefined);
@@ -440,6 +534,24 @@ export const useWorkflowStore = defineStore("workflow", {
       });
       await aiApi.appendStream(session.streamSessionNo, "患者主诉咳嗽、咽痛两天，", false);
       await aiApi.appendStream(session.streamSessionNo, "考虑急性上呼吸道感染。", true);
+      return aiApi.finalStream(session.streamSessionNo);
+    },
+    async runPatientStreamDemo() {
+      await this.ensurePatient();
+      const session = await aiApi.createStream({
+        scenario: "PRE_CONSULTATION_CHAT",
+        businessType: "PRE_CONSULTATION",
+        businessId: String(this.patient.patientId || "patient"),
+        patientId: this.patient.patientId,
+        input: {
+          chiefComplaint: this.triage?.summary || "咳嗽、咽痛、低热",
+          visitPurpose: "患者端预问诊流式展示"
+        },
+        streamMode: "MANUAL",
+        ragEnabled: true
+      });
+      await aiApi.appendStream(session.streamSessionNo, "已根据症状整理预问诊摘要：", false);
+      await aiApi.appendStream(session.streamSessionNo, "建议优先选择呼吸内科或全科门诊，并关注发热变化。", true);
       return aiApi.finalStream(session.streamSessionNo);
     },
     async loadNotifications() {

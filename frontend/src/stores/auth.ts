@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { authApi } from "../api/services";
+import { authApi, patientApi } from "../api/services";
 import { apiBaseUrl } from "../api/http";
 import { roleOptions } from "../config/menu";
 import type { RoleCode } from "../types";
@@ -21,7 +21,7 @@ function loadState(): AuthState {
   }
   return {
     token: "",
-    role: "CASHIER",
+    role: "PATIENT",
     username: "",
     displayName: "未登录",
     apiBaseUrl
@@ -40,12 +40,29 @@ export const useAuthStore = defineStore("auth", {
     },
     async login(role: RoleCode, username?: string, password?: string) {
       const option = roleOptions.find((item) => item.code === role) || roleOptions[0];
+      if (role === "PATIENT") {
+        const data = await patientApi.login(username || option.username, password || option.password);
+        this.token = data.accessToken;
+        this.role = role;
+        this.username = username || option.username;
+        this.displayName = option.label;
+        this.persist();
+        return data;
+      }
       const activeRole = role === "ROOT" ? "ADMIN" : role;
       const data = await authApi.login(username || option.username, password || option.password, activeRole);
       this.token = data.accessToken;
       this.role = role;
       this.username = username || option.username;
       this.displayName = option.label;
+      this.persist();
+      return data;
+    },
+    setSession(role: RoleCode, token: string, username: string, displayName?: string) {
+      this.token = token;
+      this.role = role;
+      this.username = username;
+      this.displayName = displayName || roleOptions.find((item) => item.code === role)?.label || role;
       this.persist();
     },
     logout() {

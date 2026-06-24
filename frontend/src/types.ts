@@ -2,6 +2,7 @@ import type { Component } from "vue";
 
 export type RoleCode =
   | "ROOT"
+  | "PATIENT"
   | "CASHIER"
   | "DOCTOR"
   | "EXAM_DOCTOR"
@@ -11,6 +12,7 @@ export type RoleCode =
   | "ADMIN";
 
 export type PageKind =
+  | "patient-portal"
   | "cashier-registration"
   | "cashier-billing"
   | "doctor-queue"
