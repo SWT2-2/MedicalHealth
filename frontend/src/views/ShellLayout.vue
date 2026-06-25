@@ -25,6 +25,7 @@ const grouped = computed(() => {
 
 function logout() {
   auth.logout();
+  workflow.resetPatient();
   router.push("/login");
 }
 </script>
@@ -69,7 +70,7 @@ function logout() {
           </div>
         </div>
         <div class="toolbar">
-          <el-tag type="success" effect="light">患者 {{ workflow.patient.realName }}</el-tag>
+          <el-tag v-if="auth.role === 'PATIENT'" type="success" effect="light">患者 {{ workflow.patient.realName }}</el-tag>
           <el-button :icon="Bell" @click="workflow.loadNotifications()">通知</el-button>
           <el-button :icon="FullScreen" @click="router.push('/app')">总览</el-button>
           <el-button :icon="SwitchButton" type="danger" plain @click="logout">退出</el-button>

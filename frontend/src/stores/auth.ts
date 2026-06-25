@@ -17,7 +17,7 @@ function loadState(): AuthState {
     const saved = localStorage.getItem("cloudclinic.auth");
     if (saved) return JSON.parse(saved);
   } catch {
-    // ignore invalid storage
+    // Ignore invalid local storage.
   }
   return {
     token: "",

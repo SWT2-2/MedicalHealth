@@ -14,20 +14,25 @@ const auth = useAuthStore();
 const workflow = useWorkflowStore();
 const role = ref<RoleCode>("PATIENT");
 const currentRole = computed(() => roleOptions.find((item) => item.code === role.value) || roleOptions[0]);
-const username = ref(currentRole.value.username);
-const password = ref(currentRole.value.password);
-const patientMode = ref<"login" | "register">("login");
+const username = ref("");
+const password = ref("password");
+const patientMode = ref<"register" | "login">("register");
 const loading = ref(false);
 
 const patientForm = reactive<PatientDraft>({
-  ...workflow.patient,
-  phone: currentRole.value.username
+  ...workflow.patient
 });
 
 function chooseRole(code: RoleCode) {
   role.value = code;
   const option = roleOptions.find((item) => item.code === code) || roleOptions[0];
-  username.value = code === "PATIENT" ? patientForm.phone : option.username;
+  if (code === "PATIENT") {
+    patientMode.value = "register";
+    username.value = patientForm.phone;
+    password.value = option.password;
+    return;
+  }
+  username.value = option.username;
   password.value = option.password;
 }
 
@@ -39,7 +44,20 @@ function syncPatientDraft() {
   };
 }
 
+function validatePatientLogin() {
+  if (!username.value.trim()) throw new Error("请输入患者手机号");
+  if (!password.value.trim()) throw new Error("请输入密码");
+}
+
+function validatePatientRegister() {
+  validatePatientLogin();
+  if (!patientForm.realName.trim()) throw new Error("请输入患者姓名");
+  if (!patientForm.birthDate) throw new Error("请选择出生日期");
+  if (!patientForm.idDocumentNo.trim()) throw new Error("请输入身份证号");
+}
+
 async function enterPatientPortal() {
+  validatePatientLogin();
   syncPatientDraft();
   const data = await auth.login("PATIENT", username.value || patientForm.phone, password.value);
   workflow.syncPatientSession(data.accessToken);
@@ -52,6 +70,7 @@ async function enterPatientPortal() {
 }
 
 async function registerPatientAndEnter() {
+  validatePatientRegister();
   syncPatientDraft();
   await patientApi.register(workflow.patient, password.value);
   await enterPatientPortal();
@@ -72,10 +91,14 @@ async function submit() {
     workflow.resetPatient();
     ElMessage.success(`已进入${auth.roleLabel}工作台`);
     await router.push("/app");
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.message || error?.message || "登录失败，请检查账号和密码");
   } finally {
     loading.value = false;
   }
 }
+
+chooseRole("PATIENT");
 </script>
 
 <template>
@@ -86,9 +109,11 @@ async function submit() {
         <span>东软云医院 HIS 系统</span>
       </div>
       <h1>门诊全流程工作台</h1>
-      <p>患者端与工作人员端共用统一入口，覆盖 AI 预问诊、线上挂号、候诊、缴费、处方、发药和病历归档。</p>
+      <p>
+        患者端与工作人员端共用统一入口，覆盖 AI 预问诊、线上挂号、候诊、缴费、处方、发药和电子病历归档。
+      </p>
       <div class="flow-strip">
-        <span>患者登录</span>
+        <span>患者建档</span>
         <span>AI 问诊</span>
         <span>推荐挂号</span>
         <span>候诊缴费</span>
@@ -98,7 +123,7 @@ async function submit() {
 
     <section class="login-panel surface">
       <h2>登录入口</h2>
-      <p class="muted">患者可注册后直接进入手机端门户，工作人员选择角色后进入对应工作台。</p>
+      <p class="muted">患者可快速注册进入手机端门户；工作人员选择角色后进入对应工作台。</p>
       <div class="role-grid">
         <button
           v-for="item in roleOptions"
@@ -113,12 +138,19 @@ async function submit() {
       </div>
 
       <div v-if="role === 'PATIENT'" class="patient-login-box">
+        <el-alert
+          v-if="patientMode === 'register'"
+          type="info"
+          :closable="false"
+          show-icon
+          title="推荐使用快速注册进入患者端；注册成功后会自动登录。"
+        />
         <el-segmented
           v-model="patientMode"
           class="full-width"
           :options="[
-            { label: '患者登录', value: 'login' },
-            { label: '患者注册', value: 'register' }
+            { label: '快速注册', value: 'register' },
+            { label: '已有账号登录', value: 'login' }
           ]"
         />
         <el-form class="login-form" label-position="top" @submit.prevent>
@@ -130,7 +162,7 @@ async function submit() {
           </el-form-item>
           <template v-if="patientMode === 'register'">
             <el-form-item label="姓名">
-              <el-input v-model="patientForm.realName" :prefix-icon="UserFilled" />
+              <el-input v-model="patientForm.realName" :prefix-icon="UserFilled" placeholder="请输入真实姓名" />
             </el-form-item>
             <div class="form-grid">
               <el-form-item label="性别">

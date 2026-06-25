@@ -1,6 +1,5 @@
 import {
   Bell,
-  Calendar,
   Coin,
   Collection,
   DataLine,
@@ -24,7 +23,7 @@ import {
 import type { MenuItemConfig, RoleOption } from "../types";
 
 export const roleOptions: RoleOption[] = [
-  { code: "PATIENT", label: "患者端", username: "13924000001", password: "password" },
+  { code: "PATIENT", label: "患者端", username: "", password: "password" },
   { code: "CASHIER", label: "挂号收费员", username: "cashier_demo", password: "password" },
   { code: "DOCTOR", label: "门诊医生", username: "doctor_resp_demo", password: "password" },
   { code: "EXAM_DOCTOR", label: "检查医生", username: "exam_doctor_demo", password: "password" },
@@ -32,7 +31,7 @@ export const roleOptions: RoleOption[] = [
   { code: "PHARMACY", label: "药房管理员", username: "pharmacy_demo", password: "password" },
   { code: "TREATMENT", label: "处置医生", username: "treatment_demo", password: "password" },
   { code: "ADMIN", label: "管理员", username: "admin_demo", password: "password" },
-  { code: "ROOT", label: "root 全功能查看", username: "admin_demo", password: "password" }
+  { code: "ROOT", label: "全功能查看", username: "admin_demo", password: "password" }
 ];
 
 export const menuItems: MenuItemConfig[] = [
@@ -44,7 +43,7 @@ export const menuItems: MenuItemConfig[] = [
   { key: "cashier-refund", title: "退费", path: "/app/cashier-refund", role: "CASHIER", group: "挂号收费", icon: Money, kind: "cashier-billing", prototypeImage: "/prototype/image_036.png" },
   { key: "cashier-records", title: "费用记录查询", path: "/app/cashier-records", role: "CASHIER", group: "挂号收费", icon: Search, kind: "cashier-billing", prototypeImage: "/prototype/image_038.png" },
 
-  { key: "doctor-queue", title: "患者查看", path: "/app/doctor-queue", role: "DOCTOR", group: "门诊医生", icon: User, kind: "doctor-queue", prototypeImage: "/prototype/image_012.png" },
+  { key: "doctor-queue", title: "患者队列", path: "/app/doctor-queue", role: "DOCTOR", group: "门诊医生", icon: User, kind: "doctor-queue", prototypeImage: "/prototype/image_012.png" },
   { key: "doctor-home", title: "病历首页", path: "/app/doctor-home", role: "DOCTOR", group: "医生诊疗", icon: Notebook, kind: "doctor-record", prototypeImage: "/prototype/image_014.png" },
   { key: "doctor-exam-order", title: "检查申请", path: "/app/doctor-exam-order", role: "DOCTOR", group: "医生诊疗", icon: FirstAidKit, kind: "doctor-order", orderType: "EXAMINATION", prototypeImage: "/prototype/image_016.png" },
   { key: "doctor-lab-order", title: "检验申请", path: "/app/doctor-lab-order", role: "DOCTOR", group: "医生诊疗", icon: DataLine, kind: "doctor-order", orderType: "LAB_TEST", prototypeImage: "/prototype/image_039.png" },
@@ -52,7 +51,7 @@ export const menuItems: MenuItemConfig[] = [
   { key: "doctor-exam-results", title: "检查结果", path: "/app/doctor-exam-results", role: "DOCTOR", group: "医生诊疗", icon: Files, kind: "doctor-results", serviceMode: "EXAMINATION", prototypeImage: "/prototype/image_027.png" },
   { key: "doctor-lab-results", title: "检验结果", path: "/app/doctor-lab-results", role: "DOCTOR", group: "医生诊疗", icon: Files, kind: "doctor-results", serviceMode: "LAB_TEST", prototypeImage: "/prototype/image_027.png" },
   { key: "doctor-diagnosis", title: "门诊确诊", path: "/app/doctor-diagnosis", role: "DOCTOR", group: "医生诊疗", icon: Memo, kind: "doctor-record", prototypeImage: "/prototype/image_028.png" },
-  { key: "doctor-prescription", title: "开设处方", path: "/app/doctor-prescription", role: "DOCTOR", group: "医生诊疗", icon: Collection, kind: "doctor-prescription", prototypeImage: "/prototype/image_031.png" },
+  { key: "doctor-prescription", title: "开立处方", path: "/app/doctor-prescription", role: "DOCTOR", group: "医生诊疗", icon: Collection, kind: "doctor-prescription", prototypeImage: "/prototype/image_031.png" },
   { key: "doctor-treatment-order", title: "处置申请", path: "/app/doctor-treatment-order", role: "DOCTOR", group: "医生诊疗", icon: SetUp, kind: "doctor-order", orderType: "TREATMENT", prototypeImage: "/prototype/image_040.png" },
   { key: "doctor-fees", title: "费用查询", path: "/app/doctor-fees", role: "DOCTOR", group: "医生诊疗", icon: Coin, kind: "cashier-billing", prototypeImage: "/prototype/image_038.png" },
 
