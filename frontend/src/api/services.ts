@@ -4,6 +4,7 @@ import type {
   DispenseOrder,
   LoginResponse,
   MedicalItem,
+  MedicalRecordHome,
   MedicalTask,
   MedicineItem,
   PageResult,
@@ -224,6 +225,12 @@ export const outpatientApi = {
     return request<VisitCase>({
       method: "GET",
       url: `/api/outpatient/visit-cases/${visitCaseId}`
+    });
+  },
+  medicalRecordHome(visitCaseId: number) {
+    return request<MedicalRecordHome>({
+      method: "GET",
+      url: `/api/outpatient/visit-cases/${visitCaseId}/medical-record-home`
     });
   },
   byRegistration(registrationId: number) {
