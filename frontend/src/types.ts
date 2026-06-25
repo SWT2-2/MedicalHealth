@@ -134,6 +134,7 @@ export interface VisitCase {
   visitNo: string;
   registrationId: number;
   patientId: number;
+  patientName?: string;
   departmentId: number;
   departmentName: string;
   doctorProfileId: number;
@@ -142,6 +143,74 @@ export interface VisitCase {
   appointmentDate: string;
   chargeBillId?: number;
   status: string;
+}
+
+export interface PatientSummaryResponse {
+  patientId: number;
+  patientName?: string;
+}
+
+export interface InitialConsultationResponse {
+  id: number;
+  visitCaseId: number;
+  chiefComplaint: string;
+  presentIllness?: string;
+  physicalExam?: string;
+  version?: number;
+}
+
+export interface DiagnosisResponse {
+  id: number;
+  visitCaseId: number;
+  diagnosisCode?: string;
+  diagnosisName: string;
+  primaryDiagnosis: boolean;
+  doctorStaffId?: number;
+  version?: number;
+}
+
+export interface AiSuggestionDraftResponse {
+  id: number;
+  visitCaseId: number;
+  suggestionType: "DIAGNOSIS" | "ORDER";
+  contentJson: string;
+  source?: string;
+  status: string;
+  version?: number;
+}
+
+export interface MedicalOrderResponse {
+  id: number;
+  visitCaseId: number;
+  orderType: "EXAMINATION" | "LAB_TEST" | "TREATMENT" | "PRESCRIPTION";
+  itemId?: number;
+  itemName: string;
+  quantity: number;
+  instructions?: string;
+  confirmedByStaffId?: number;
+  chargeBillId?: number;
+  version?: number;
+}
+
+export interface MedicalRecordHomeStatus {
+  hasInitialConsultation: boolean;
+  hasDiagnosis: boolean;
+  hasMedicalOrder: boolean;
+  archived: boolean;
+  registrationFeeLinked: boolean;
+  orderChargeLinked: boolean;
+  registrationChargeBillId?: number;
+  pendingChargeLinkCount: number;
+}
+
+export interface MedicalRecordHome {
+  visitCase: VisitCase;
+  patientSummary: PatientSummaryResponse;
+  initialConsultation?: InitialConsultationResponse | null;
+  diagnoses: DiagnosisResponse[];
+  medicalOrders: MedicalOrderResponse[];
+  aiSuggestions: AiSuggestionDraftResponse[];
+  workflowStatus: MedicalRecordHomeStatus;
 }
 
 export interface MedicalItem {
@@ -186,6 +255,23 @@ export interface MedicalTask {
   itemName: string;
   taskType?: "EXAMINATION" | "LAB_TEST";
   status: string;
+}
+
+export interface VisitOverview {
+  visitCaseId: number;
+  visitNo: string;
+  registrationId: number;
+  patientId: number;
+  patientName?: string;
+  departmentId: number;
+  departmentName: string;
+  doctorProfileId: number;
+  doctorName: string;
+  appointmentDate: string;
+  status: string;
+  hasInitialConsultation: boolean;
+  diagnosisCount: number;
+  orderCount: number;
 }
 
 export interface TreatmentTask {

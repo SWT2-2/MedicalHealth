@@ -19,6 +19,7 @@ import type {
   ChargeBill,
   DispenseOrder,
   MedicalItem,
+  MedicalRecordHome,
   MedicalTask,
   MedicineItem,
   PatientDraft,
@@ -27,6 +28,7 @@ import type {
   RegistrationRecord,
   ScheduleItem,
   TreatmentTask,
+  VisitOverview,
   VisitCase
 } from "../types";
 
@@ -55,6 +57,7 @@ interface WorkflowState {
   queue: QueueTicket[];
   queueTicket?: QueueTicket;
   visitCase?: VisitCase;
+  recordHome?: MedicalRecordHome;
   medicalItems: MedicalItem[];
   medicines: MedicineItem[];
   bills: ChargeBill[];
@@ -66,7 +69,7 @@ interface WorkflowState {
   prescriptions: PrescriptionRecord[];
   dispenseOrders: DispenseOrder[];
   medicalRecords: any[];
-  visitOverviews: any[];
+  visitOverviews: VisitOverview[];
   patientProfile?: any;
   record?: any;
   archive?: any;
@@ -89,6 +92,7 @@ export const useWorkflowStore = defineStore("workflow", {
     queue: [],
     queueTicket: undefined,
     visitCase: undefined,
+    recordHome: undefined,
     medicalItems: [],
     medicines: [],
     bills: [],
@@ -131,6 +135,7 @@ export const useWorkflowStore = defineStore("workflow", {
       this.queue = [];
       this.queueTicket = undefined;
       this.visitCase = undefined;
+      this.recordHome = undefined;
       this.medicalItems = [];
       this.medicines = [];
       this.bills = [];
@@ -321,30 +326,97 @@ export const useWorkflowStore = defineStore("workflow", {
         appointmentDate: this.selectedSchedule?.scheduleDate || this.registration?.appointmentDate
       });
     },
+    async loadDoctorVisitOverviews() {
+      this.visitOverviews = await this.run(() => outpatientApi.visitOverviews());
+      return this.visitOverviews;
+    },
+    async selectDoctorVisit(overview: VisitOverview) {
+      this.visitCase = await this.run(() => outpatientApi.visitCase(overview.visitCaseId));
+      await this.loadMedicalRecordHome(this.visitCase.id);
+      this.registration = {
+        id: this.visitCase.registrationId,
+        registrationNo: `REG-${this.visitCase.registrationId}`,
+        patientId: this.visitCase.patientId,
+        scheduleId: 0,
+        departmentId: this.visitCase.departmentId,
+        departmentName: this.visitCase.departmentName,
+        doctorProfileId: this.visitCase.doctorProfileId,
+        doctorStaffId: this.visitCase.doctorStaffId,
+        doctorName: this.visitCase.doctorName,
+        doctorTitle: "",
+        appointmentDate: this.visitCase.appointmentDate,
+        timeSlot: "",
+        registrationFee: 0,
+        status: this.visitCase.status,
+        paymentStatus: "PAID",
+        chargeBillId: this.visitCase.chargeBillId
+      };
+      this.patient = {
+        ...this.patient,
+        patientId: this.visitCase.patientId,
+        realName: overview.patientName || this.patient.realName,
+        recordNo: `P${this.visitCase.patientId}`
+      };
+      const records = await medicalRecordApi.list({ visitCaseId: this.visitCase.id });
+      this.medicalRecords = records;
+      this.record = records[0] || undefined;
+      await Promise.allSettled([
+        this.refreshBills(false),
+        this.refreshTasks(),
+        this.loadNotifications()
+      ]);
+      return this.visitCase;
+    },
     async loadVisitCase() {
       if (!this.registration) throw new Error("请先完成挂号");
       this.visitCase = await this.run(() => outpatientApi.byRegistration(this.registration!.id));
+      await this.loadMedicalRecordHome(this.visitCase.id);
     },
-    async saveInitialRecord() {
+    async loadMedicalRecordHome(visitCaseId?: number) {
+      const id = visitCaseId || this.visitCase?.id;
+      if (!id) return undefined;
+      this.recordHome = await this.run(() => outpatientApi.medicalRecordHome(id));
+      this.visitCase = this.recordHome.visitCase;
+      this.orders = this.recordHome.medicalOrders;
+      this.patient = {
+        ...this.patient,
+        patientId: this.recordHome.patientSummary.patientId || this.recordHome.visitCase.patientId,
+        realName: this.recordHome.patientSummary.patientName || this.recordHome.visitCase.patientName || this.patient.realName,
+        recordNo: `P${this.recordHome.visitCase.patientId}`
+      };
+      return this.recordHome;
+    },
+    async saveInitialRecord(data?: { chiefComplaint: string; presentIllness?: string; physicalExam?: string }) {
       if (!this.visitCase) await this.loadVisitCase();
       const id = this.visitCase!.id;
       await this.run(async () => {
         await outpatientApi.initial(id, {
-          chiefComplaint: "咳嗽、咽痛两天，低热",
-          presentIllness: "受凉后出现咽痛、鼻塞、干咳，低热，无胸闷气促。",
-          physicalExam: "体温37.8℃，咽部充血，双肺呼吸音清，未闻及明显啰音。"
-        });
-        await outpatientApi.diagnosis(id, {
-          diagnosisCode: "J06.900",
-          diagnosisName: "急性上呼吸道感染",
-          primaryDiagnosis: true
-        });
-        return outpatientApi.aiSuggestion(id, {
-          suggestionType: "DIAGNOSIS",
-          contentJson: JSON.stringify({ input: "咳嗽咽痛低热", requirement: "给出辅助诊断、检查、检验、处置和用药建议" }),
-          source: "SPRING_AI"
+          chiefComplaint: data?.chiefComplaint || this.recordHome?.initialConsultation?.chiefComplaint || "",
+          presentIllness: data?.presentIllness || this.recordHome?.initialConsultation?.presentIllness || "",
+          physicalExam: data?.physicalExam || this.recordHome?.initialConsultation?.physicalExam || ""
         });
       }, "病历首页已保存");
+      await this.loadMedicalRecordHome(id);
+    },
+    async saveDiagnosisRecord(data: { diagnosisCode?: string; diagnosisName: string; primaryDiagnosis?: boolean }) {
+      if (!this.visitCase) await this.loadVisitCase();
+      const id = this.visitCase!.id;
+      await this.run(() => outpatientApi.diagnosis(id, {
+        diagnosisCode: data.diagnosisCode || "",
+        diagnosisName: data.diagnosisName,
+        primaryDiagnosis: data.primaryDiagnosis ?? true
+      }), "诊断已保存");
+      await this.loadMedicalRecordHome(id);
+    },
+    async createAiSuggestionDraft(content: Record<string, any>, suggestionType: "DIAGNOSIS" | "ORDER" = "DIAGNOSIS") {
+      if (!this.visitCase) await this.loadVisitCase();
+      const id = this.visitCase!.id;
+      await this.run(() => outpatientApi.aiSuggestion(id, {
+        suggestionType,
+        contentJson: JSON.stringify(content),
+        source: "WEB"
+      }), "AI 建议已生成");
+      await this.loadMedicalRecordHome(id);
     },
     async loadCatalogItems() {
       const [medicalItems, medicines] = await Promise.all([
@@ -368,6 +440,7 @@ export const useWorkflowStore = defineStore("workflow", {
         instructions: orderType === "TREATMENT" ? "咽痛咳嗽对症雾化。" : "根据初诊情况完成项目检查。"
       }), "申请提交成功");
       this.orders.push(order);
+      await this.loadMedicalRecordHome(this.visitCase!.id);
       await this.refreshBills(true);
     },
     async refreshTasks() {

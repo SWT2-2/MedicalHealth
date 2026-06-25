@@ -19,12 +19,16 @@ import com.neusoft.cloudclinic.outpatient.dto.CreateAiSuggestionDraftRequest;
 import com.neusoft.cloudclinic.outpatient.dto.CreateChargeBillCommand;
 import com.neusoft.cloudclinic.outpatient.dto.DiagnosisResponse;
 import com.neusoft.cloudclinic.outpatient.dto.InitialConsultationResponse;
+import com.neusoft.cloudclinic.outpatient.dto.MedicalRecordHomeResponse;
+import com.neusoft.cloudclinic.outpatient.dto.MedicalRecordHomeStatusResponse;
 import com.neusoft.cloudclinic.outpatient.dto.MedicalOrderResponse;
+import com.neusoft.cloudclinic.outpatient.dto.PatientSummaryResponse;
 import com.neusoft.cloudclinic.outpatient.dto.SaveDiagnosisRequest;
 import com.neusoft.cloudclinic.outpatient.dto.SaveInitialConsultationRequest;
 import com.neusoft.cloudclinic.outpatient.dto.VisitCaseResponse;
 import com.neusoft.cloudclinic.outpatient.dto.VisitOverviewResponse;
 import com.neusoft.cloudclinic.outpatient.infrastructure.ai.AiSceneClient;
+import com.neusoft.cloudclinic.outpatient.infrastructure.patient.PatientServiceClient;
 import com.neusoft.cloudclinic.outpatient.repository.AiSuggestionDraftRepository;
 import com.neusoft.cloudclinic.outpatient.repository.DiagnosisRecordRepository;
 import com.neusoft.cloudclinic.outpatient.repository.InitialConsultationRecordRepository;
@@ -50,6 +54,7 @@ public class OutpatientApplicationService {
     private final MedicalOrderRepository medicalOrderRepository;
     private final OutpatientOutboxEventPublisher outboxEventPublisher;
     private final BillingServiceClient billingServiceClient;
+    private final PatientServiceClient patientServiceClient;
     private final IdempotencyService idempotencyService;
     private final AiSceneClient aiSceneClient;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
@@ -61,6 +66,7 @@ public class OutpatientApplicationService {
             MedicalOrderRepository medicalOrderRepository,
             OutpatientOutboxEventPublisher outboxEventPublisher,
             BillingServiceClient billingServiceClient,
+            PatientServiceClient patientServiceClient,
             IdempotencyService idempotencyService,
             AiSceneClient aiSceneClient,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
@@ -71,6 +77,7 @@ public class OutpatientApplicationService {
         this.medicalOrderRepository = medicalOrderRepository;
         this.outboxEventPublisher = outboxEventPublisher;
         this.billingServiceClient = billingServiceClient;
+        this.patientServiceClient = patientServiceClient;
         this.idempotencyService = idempotencyService;
         this.aiSceneClient = aiSceneClient;
         this.objectMapper = objectMapper;
@@ -88,6 +95,29 @@ public class OutpatientApplicationService {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseReadAccess(currentUser, visitCase);
         return toVisitCaseResponse(visitCase);
+    }
+
+    @Transactional(readOnly = true)
+    public MedicalRecordHomeResponse getMedicalRecordHome(CurrentUserInfo currentUser, Long visitCaseId) {
+        VisitCase visitCase = requireVisitCase(visitCaseId);
+        requireVisitCaseReadAccess(currentUser, visitCase);
+        PatientSummaryResponse patientSummary = patientServiceClient.getSummary(visitCase.getId(),
+                visitCase.getPatientId(), null);
+        InitialConsultationResponse initial = initialRepository.findByVisitCaseId(visitCaseId)
+                .map(this::toInitialResponse)
+                .orElse(null);
+        List<DiagnosisResponse> diagnoses = diagnosisRepository.findByVisitCaseIdOrderByIdAsc(visitCaseId).stream()
+                .map(this::toDiagnosisResponse)
+                .toList();
+        List<MedicalOrderResponse> orders = medicalOrderRepository.findByVisitCaseIdOrderByIdAsc(visitCaseId).stream()
+                .map(this::toMedicalOrderResponse)
+                .toList();
+        List<AiSuggestionDraftResponse> suggestions = aiSuggestionRepository.findByVisitCaseIdOrderByIdDesc(visitCaseId)
+                .stream()
+                .map(this::toAiSuggestionResponse)
+                .toList();
+        return new MedicalRecordHomeResponse(toVisitCaseResponse(visitCase), patientSummary, initial, diagnoses,
+                orders, suggestions, toMedicalRecordHomeStatus(visitCase, initial, diagnoses, orders));
     }
 
     @Transactional(readOnly = true)
@@ -443,8 +473,10 @@ public class OutpatientApplicationService {
     }
 
     private VisitOverviewResponse toOverview(VisitCase visitCase) {
+        PatientSummaryResponse patientSummary = patientServiceClient.getSummary(visitCase.getId(),
+                visitCase.getPatientId(), null);
         return new VisitOverviewResponse(visitCase.getId(), visitCase.getVisitNo(), visitCase.getRegistrationId(),
-                visitCase.getPatientId(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
+                visitCase.getPatientId(), patientSummary.patientName(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
                 visitCase.getDoctorProfileId(), visitCase.getDoctorName(), visitCase.getAppointmentDate(),
                 visitCase.getStatus(), initialRepository.findByVisitCaseId(visitCase.getId()).isPresent(),
                 diagnosisRepository.findByVisitCaseIdOrderByIdAsc(visitCase.getId()).size(),
@@ -452,11 +484,23 @@ public class OutpatientApplicationService {
     }
 
     private VisitCaseResponse toVisitCaseResponse(VisitCase visitCase) {
+        PatientSummaryResponse patientSummary = patientServiceClient.getSummary(visitCase.getId(),
+                visitCase.getPatientId(), null);
         return new VisitCaseResponse(visitCase.getId(), visitCase.getVisitNo(), visitCase.getRegistrationId(),
-                visitCase.getPatientId(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
+                visitCase.getPatientId(), patientSummary.patientName(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
                 visitCase.getDoctorProfileId(), visitCase.getDoctorStaffId(), visitCase.getDoctorName(),
                 visitCase.getAppointmentDate(), visitCase.getChargeBillId(), visitCase.getStatus(),
                 visitCase.getVersion());
+    }
+
+    private MedicalRecordHomeStatusResponse toMedicalRecordHomeStatus(VisitCase visitCase,
+            InitialConsultationResponse initial, List<DiagnosisResponse> diagnoses, List<MedicalOrderResponse> orders) {
+        long unlinkedOrders = orders.stream()
+                .filter(order -> order.chargeBillId() == null)
+                .count();
+        return new MedicalRecordHomeStatusResponse(initial != null, !diagnoses.isEmpty(), !orders.isEmpty(),
+                visitCase.getStatus() == VisitCaseStatus.COMPLETED, visitCase.getChargeBillId() != null,
+                !orders.isEmpty() && unlinkedOrders == 0, visitCase.getChargeBillId(), (int) unlinkedOrders);
     }
 
     private InitialConsultationResponse toInitialResponse(InitialConsultationRecord record) {
