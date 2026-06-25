@@ -55,9 +55,9 @@ public class PatientInternalLoginService {
     public InternalPatientLoginResponse login(InternalPatientLoginRequest request) {
         captchaService.verify(request.getCaptchaId(), request.getCaptcha());
         UserAccount account = userAccountRepository.findByUsername(request.getAuthUsername())
-                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_REQUIRED));
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CREDENTIALS));
         if (!passwordEncoder.matches(request.getPassword(), account.getPasswordHash())) {
-            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+            throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
         }
         ensureActive(account);
         String defaultRole = resolveDefaultRole(account);

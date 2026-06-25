@@ -124,6 +124,7 @@ export interface LoginCredentials {
   account: string
   password: string
   captcha: string
+  captchaId?: string
   remember: boolean
   tenantId: string
 }

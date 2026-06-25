@@ -55,6 +55,24 @@ public class AuthServiceClient {
         }
     }
 
+    public void verifyCaptcha(VerifyCaptchaRequest request, String traceId) {
+        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE, "auth.captcha.verify",
+                traceId, null);
+        try {
+            authRestClient.post()
+                    .uri("/api/internal/auth/captcha/verify")
+                    .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
+                    .header(SecurityConstants.X_TRACE_ID, traceId == null ? "" : traceId)
+                    .body(request)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientResponseException e) {
+            throw mapAuthError(e);
+        } catch (RestClientException e) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE);
+        }
+    }
+
     public AuthPatientAccountResponse createPatientAccount(AuthPatientAccountRequest request, String traceId) {
         String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE,
                 "auth.patient.account.create", traceId, null);
@@ -85,8 +103,8 @@ public class AuthServiceClient {
                 || errorCode == ErrorCode.SERVICE_SCOPE_DENIED) {
             return new BusinessException(ErrorCode.SERVICE_AUTH_REQUIRED);
         }
-        if (errorCode == ErrorCode.AUTH_REQUIRED || errorCode == ErrorCode.FORBIDDEN
-                || errorCode == ErrorCode.CAPTCHA_INVALID
+        if (errorCode == ErrorCode.AUTH_REQUIRED || errorCode == ErrorCode.INVALID_CREDENTIALS
+                || errorCode == ErrorCode.CAPTCHA_INVALID || errorCode == ErrorCode.FORBIDDEN
                 || errorCode == ErrorCode.STATE_CONFLICT) {
             return new BusinessException(errorCode);
         }
@@ -113,6 +131,9 @@ public class AuthServiceClient {
 
     public record AuthLoginRequest(String authUsername, String password, Long patientId, String captchaId,
             String captcha) {
+    }
+
+    public record VerifyCaptchaRequest(String captchaId, String captcha) {
     }
 
     public record AuthLoginResponse(String accessToken, String refreshToken, String tokenType, long expiresIn,

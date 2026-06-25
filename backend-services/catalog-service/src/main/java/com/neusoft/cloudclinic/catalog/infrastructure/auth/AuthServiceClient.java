@@ -1,6 +1,7 @@
 package com.neusoft.cloudclinic.catalog.infrastructure.auth;
 
 import com.neusoft.cloudclinic.catalog.infrastructure.auth.dto.BindAccountRolesCommand;
+import com.neusoft.cloudclinic.catalog.infrastructure.auth.dto.CreateStaffAccountCommand;
 import com.neusoft.cloudclinic.catalog.infrastructure.auth.dto.DisableAccountCommand;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.api.Result;
@@ -30,6 +31,11 @@ public class AuthServiceClient {
     public void bindAccountRoles(Long accountId, BindAccountRolesCommand command, String traceId) {
         exchange("PUT", "/api/internal/auth/accounts/" + accountId + "/roles",
                 "auth.account.bind", command, traceId, command.tenant());
+    }
+
+    public CreatedStaffAccount createStaffAccount(CreateStaffAccountCommand command, String traceId) {
+        return exchangeForCreatedAccount("/api/internal/auth/staff/accounts",
+                "auth.account.create", command, traceId, command.tenant());
     }
 
     public void disableAccount(Long accountId, DisableAccountCommand command, String traceId) {
@@ -65,7 +71,42 @@ public class AuthServiceClient {
         }
     }
 
+    private CreatedStaffAccount exchangeForCreatedAccount(String path, String scope, Object body, String traceId, String tenant) {
+        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE, scope, traceId, tenant);
+        try {
+            Result<?> result = restClient.post()
+                    .uri(path)
+                    .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
+                    .header(SecurityConstants.X_TRACE_ID, nullToBlank(traceId))
+                    .header(SecurityConstants.X_CALLER_SERVICE, CALLER_SERVICE)
+                    .header(SecurityConstants.X_SERVICE_SCOPE, scope)
+                    .body(body)
+                    .retrieve()
+                    .onStatus(HttpStatusCode::is4xxClientError, (request, response) -> {
+                        throw new BusinessException(ErrorCode.STATE_CONFLICT);
+                    })
+                    .onStatus(HttpStatusCode::is5xxServerError, (request, response) -> {
+                        throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE);
+                    })
+                    .body(Result.class);
+            if (result == null || !"SUCCESS".equals(result.getCode()) || result.getData() == null) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT);
+            }
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, Object> data = (java.util.Map<String, Object>) result.getData();
+            return new CreatedStaffAccount(Long.valueOf(String.valueOf(data.get("accountId"))),
+                    String.valueOf(data.get("username")));
+        } catch (BusinessException e) {
+            throw e;
+        } catch (RestClientException | ClassCastException | NumberFormatException e) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE);
+        }
+    }
+
     private String nullToBlank(String value) {
         return value == null ? "" : value;
+    }
+
+    public record CreatedStaffAccount(Long accountId, String username) {
     }
 }

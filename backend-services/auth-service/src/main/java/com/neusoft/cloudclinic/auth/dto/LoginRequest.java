@@ -19,6 +19,7 @@ public class LoginRequest {
     private String captchaId;
 
     private String captcha;
+    private String captchaId;
 
     public String getUsername() {
         return username;

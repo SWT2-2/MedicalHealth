@@ -1,13 +1,17 @@
 package com.neusoft.cloudclinic.auth.controller;
 
 import com.neusoft.cloudclinic.auth.application.AuthApplicationService;
+import com.neusoft.cloudclinic.auth.application.CaptchaService;
 import com.neusoft.cloudclinic.auth.application.ServiceTokenGuard;
 import com.neusoft.cloudclinic.auth.dto.BindAccountRolesRequest;
+import com.neusoft.cloudclinic.auth.dto.CreateStaffAccountRequest;
+import com.neusoft.cloudclinic.auth.dto.CreateStaffAccountResponse;
 import com.neusoft.cloudclinic.auth.dto.DisableAccountRequest;
 import com.neusoft.cloudclinic.auth.dto.PermissionMutationResponse;
 import com.neusoft.cloudclinic.auth.dto.ReplaceRolePermissionsRequest;
 import com.neusoft.cloudclinic.auth.dto.TokenVersionValidationResponse;
 import com.neusoft.cloudclinic.auth.dto.ValidateTokenVersionRequest;
+import com.neusoft.cloudclinic.auth.dto.VerifyCaptchaRequest;
 import com.neusoft.cloudclinic.common.api.Result;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
@@ -25,11 +29,33 @@ public class InternalAuthController {
 
     private final ServiceTokenGuard serviceTokenGuard;
     private final AuthApplicationService authApplicationService;
+    private final CaptchaService captchaService;
 
     public InternalAuthController(ServiceTokenGuard serviceTokenGuard,
-            AuthApplicationService authApplicationService) {
+            AuthApplicationService authApplicationService,
+            CaptchaService captchaService) {
         this.serviceTokenGuard = serviceTokenGuard;
         this.authApplicationService = authApplicationService;
+        this.captchaService = captchaService;
+    }
+
+    @PostMapping("/captcha/verify")
+    public Result<Void> verifyCaptcha(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = "X-Trace-Id", required = false) String traceId,
+            @RequestBody @Valid VerifyCaptchaRequest request) {
+        serviceTokenGuard.requireScope(authorization, "auth.captcha.verify", traceId);
+        captchaService.verify(request.getCaptchaId(), request.getCaptcha());
+        return Result.success(null);
+    }
+
+    @PostMapping("/staff/accounts")
+    public Result<CreateStaffAccountResponse> createStaffAccount(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = "X-Trace-Id", required = false) String traceId,
+            @RequestBody @Valid CreateStaffAccountRequest request) {
+        serviceTokenGuard.requireScope(authorization, "auth.account.create", traceId);
+        return Result.success(authApplicationService.createStaffAccount(request));
     }
 
     @PutMapping("/accounts/{accountId}/roles")

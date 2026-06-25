@@ -20,6 +20,8 @@ public class StaffRequest {
     private String phone;
     private StaffStatus status = StaffStatus.ACTIVE;
     private Long authAccountId;
+    private String accountUsername;
+    private String accountPassword;
     private Set<String> roles;
     private String defaultRole;
     private String tenant;
@@ -40,6 +42,10 @@ public class StaffRequest {
     public void setStatus(StaffStatus status) { this.status = status; }
     public Long getAuthAccountId() { return authAccountId; }
     public void setAuthAccountId(Long authAccountId) { this.authAccountId = authAccountId; }
+    public String getAccountUsername() { return accountUsername; }
+    public void setAccountUsername(String accountUsername) { this.accountUsername = accountUsername; }
+    public String getAccountPassword() { return accountPassword; }
+    public void setAccountPassword(String accountPassword) { this.accountPassword = accountPassword; }
     public Set<String> getRoles() { return roles; }
     public void setRoles(Set<String> roles) { this.roles = roles; }
     public String getDefaultRole() { return defaultRole; }
