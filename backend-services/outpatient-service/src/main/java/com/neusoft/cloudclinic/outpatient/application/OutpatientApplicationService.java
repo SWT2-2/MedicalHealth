@@ -19,6 +19,8 @@ import com.neusoft.cloudclinic.outpatient.dto.CreateAiSuggestionDraftRequest;
 import com.neusoft.cloudclinic.outpatient.dto.CreateChargeBillCommand;
 import com.neusoft.cloudclinic.outpatient.dto.DiagnosisResponse;
 import com.neusoft.cloudclinic.outpatient.dto.InitialConsultationResponse;
+import com.neusoft.cloudclinic.outpatient.dto.MedicalRecordHomeResponse;
+import com.neusoft.cloudclinic.outpatient.dto.MedicalRecordHomeStatusResponse;
 import com.neusoft.cloudclinic.outpatient.dto.MedicalOrderResponse;
 import com.neusoft.cloudclinic.outpatient.dto.PatientSummaryResponse;
 import com.neusoft.cloudclinic.outpatient.dto.SaveDiagnosisRequest;
@@ -93,6 +95,29 @@ public class OutpatientApplicationService {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseReadAccess(currentUser, visitCase);
         return toVisitCaseResponse(visitCase);
+    }
+
+    @Transactional(readOnly = true)
+    public MedicalRecordHomeResponse getMedicalRecordHome(CurrentUserInfo currentUser, Long visitCaseId) {
+        VisitCase visitCase = requireVisitCase(visitCaseId);
+        requireVisitCaseReadAccess(currentUser, visitCase);
+        PatientSummaryResponse patientSummary = patientServiceClient.getSummary(visitCase.getId(),
+                visitCase.getPatientId(), null);
+        InitialConsultationResponse initial = initialRepository.findByVisitCaseId(visitCaseId)
+                .map(this::toInitialResponse)
+                .orElse(null);
+        List<DiagnosisResponse> diagnoses = diagnosisRepository.findByVisitCaseIdOrderByIdAsc(visitCaseId).stream()
+                .map(this::toDiagnosisResponse)
+                .toList();
+        List<MedicalOrderResponse> orders = medicalOrderRepository.findByVisitCaseIdOrderByIdAsc(visitCaseId).stream()
+                .map(this::toMedicalOrderResponse)
+                .toList();
+        List<AiSuggestionDraftResponse> suggestions = aiSuggestionRepository.findByVisitCaseIdOrderByIdDesc(visitCaseId)
+                .stream()
+                .map(this::toAiSuggestionResponse)
+                .toList();
+        return new MedicalRecordHomeResponse(toVisitCaseResponse(visitCase), patientSummary, initial, diagnoses,
+                orders, suggestions, toMedicalRecordHomeStatus(visitCase, initial, diagnoses, orders));
     }
 
     @Transactional(readOnly = true)
@@ -466,6 +491,16 @@ public class OutpatientApplicationService {
                 visitCase.getDoctorProfileId(), visitCase.getDoctorStaffId(), visitCase.getDoctorName(),
                 visitCase.getAppointmentDate(), visitCase.getChargeBillId(), visitCase.getStatus(),
                 visitCase.getVersion());
+    }
+
+    private MedicalRecordHomeStatusResponse toMedicalRecordHomeStatus(VisitCase visitCase,
+            InitialConsultationResponse initial, List<DiagnosisResponse> diagnoses, List<MedicalOrderResponse> orders) {
+        long unlinkedOrders = orders.stream()
+                .filter(order -> order.chargeBillId() == null)
+                .count();
+        return new MedicalRecordHomeStatusResponse(initial != null, !diagnoses.isEmpty(), !orders.isEmpty(),
+                visitCase.getStatus() == VisitCaseStatus.COMPLETED, visitCase.getChargeBillId() != null,
+                !orders.isEmpty() && unlinkedOrders == 0, visitCase.getChargeBillId(), (int) unlinkedOrders);
     }
 
     private InitialConsultationResponse toInitialResponse(InitialConsultationRecord record) {
