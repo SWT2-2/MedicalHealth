@@ -73,11 +73,15 @@ export interface PatientProfile {
 
 export interface TriageResult {
   recordId: string
+  sessionId: string
+  departmentId: string
   department: string
   urgency: '' | 'LOW' | 'MEDIUM' | 'HIGH'
   reason: string
   recommendedDoctor: string
+  recommendedDoctors: string[]
   ragHits: string[]
+  aiStatus: string
 }
 
 export interface QueueTicket {

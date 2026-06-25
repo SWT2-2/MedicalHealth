@@ -13,6 +13,7 @@ export interface ScheduleOption {
   timeSlot: string
   remainingQuota: number
   registrationFee: number
+  recommendationReason?: string
 }
 
 export interface RegistrationRow {
@@ -44,6 +45,37 @@ function normalizeSchedule(raw: Record<string, unknown>): ScheduleOption {
     timeSlot: String(raw.timeSlot || ''),
     remainingQuota: Number(raw.remainingQuota || 0),
     registrationFee: Number(raw.registrationFee || 0),
+  }
+}
+
+function rankSchedule(item: ScheduleOption, params: Record<string, unknown>) {
+  const departmentId = String(params.departmentId || '')
+  const doctorNames = Array.isArray(params.recommendedDoctors)
+    ? params.recommendedDoctors.map(String)
+    : String(params.recommendedDoctor || '').split(/[，,；;、]/).map((name) => name.trim()).filter(Boolean)
+  const departmentMatched = Boolean(departmentId && item.departmentId === departmentId)
+  const doctorMatched = doctorNames.some((name) => item.doctorName.includes(name) || name.includes(item.doctorName))
+  if (departmentMatched && doctorMatched) return 0
+  if (departmentMatched) return 1
+  if (doctorMatched) return 2
+  return 3
+}
+
+function withRecommendationReason(item: ScheduleOption, params: Record<string, unknown>): ScheduleOption {
+  const departmentId = String(params.departmentId || '')
+  const departmentName = String(params.departmentName || '')
+  const doctorNames = Array.isArray(params.recommendedDoctors)
+    ? params.recommendedDoctors.map(String)
+    : String(params.recommendedDoctor || '').split(/[，,；;、]/).map((name) => name.trim()).filter(Boolean)
+  const reasons: string[] = []
+  if (departmentId && item.departmentId === departmentId) reasons.push('匹配分诊推荐科室')
+  else if (departmentName && item.departmentName.includes(departmentName)) reasons.push('匹配分诊推荐科室')
+  if (doctorNames.some((name) => item.doctorName.includes(name) || name.includes(item.doctorName))) {
+    reasons.push('匹配推荐医生')
+  }
+  return {
+    ...item,
+    recommendationReason: reasons.join('，') || '同科室或近期可挂号排班',
   }
 }
 
@@ -88,8 +120,13 @@ export const useRegistrationQueueStore = defineStore('registrationQueue', {
       this.error = ''
       try {
         const result = await apiRequest<unknown[]>({ method: 'get', url: apiPaths.availableSchedules, params })
-        this.schedules = result.map((item) => normalizeSchedule(item as Record<string, unknown>))
-        if (!this.selectedScheduleId && this.schedules[0]) this.selectedScheduleId = this.schedules[0].scheduleId
+        this.schedules = result
+          .map((item) => normalizeSchedule(item as Record<string, unknown>))
+          .map((item) => withRecommendationReason(item, params))
+          .sort((left, right) => rankSchedule(left, params) - rankSchedule(right, params))
+        if (!this.schedules.some((item) => item.scheduleId === this.selectedScheduleId)) {
+          this.selectedScheduleId = this.schedules[0]?.scheduleId || ''
+        }
       } catch (error) {
         this.error = error instanceof Error ? error.message : '可挂号排班加载失败'
       } finally {

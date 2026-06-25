@@ -114,6 +114,21 @@ class RegistrationApplicationServiceTest {
     }
 
     @Test
+    void createRejectsDuplicateActiveRegistrationBeforeReservingSchedule() {
+        when(registrationRepository.existsByPatientIdAndScheduleIdAndStatusNotIn(eq(7L), eq(2L), any()))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> service.create(patientUser(), createRequest(), "idem-duplicate-1"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("请勿重复挂号");
+
+        verify(catalogServiceClient, never()).reserveSchedule(any(), any(), any());
+        verify(registrationRepository, never()).save(any());
+        verify(billingServiceClient, never()).createRegistrationBill(any(), any());
+        verify(patientServiceClient, never()).bindPreConsultationToRegistration(any(), any(), any());
+    }
+
+    @Test
     void cashierCanCreateOfflineRegistrationForRequestedPatient() {
         when(catalogServiceClient.reserveSchedule(eq(2L), any(), notNull()))
                 .thenReturn(new ReserveCatalogScheduleResult(true, null, catalogSchedule()));

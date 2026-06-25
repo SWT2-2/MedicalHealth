@@ -15,11 +15,15 @@ const emptyPatient: PatientProfile = {
 
 const emptyTriage: TriageResult = {
   recordId: '',
+  sessionId: '',
+  departmentId: '',
   department: '',
   urgency: '',
   reason: '',
   recommendedDoctor: '',
+  recommendedDoctors: [],
   ragHits: [],
+  aiStatus: '',
 }
 
 function idOf(raw: Record<string, unknown>, ...keys: string[]) {
@@ -37,6 +41,44 @@ function normalizeQueueTicket(raw: Record<string, unknown>): QueueTicket {
     department: String(raw.department || raw.departmentName || ''),
     status: String(raw.status || ''),
     eta: String(raw.eta || raw.appointmentDate || ''),
+  }
+}
+
+function compactStrings(value: unknown): string[] {
+  if (!value) return []
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => {
+        if (typeof item === 'string') return item
+        if (item && typeof item === 'object') {
+          const row = item as Record<string, unknown>
+          return String(row.doctorName || row.name || row.summary || row.reason || row.title || '').trim()
+        }
+        return String(item || '').trim()
+      })
+      .filter(Boolean)
+  }
+  return String(value)
+    .split(/[，,；;、\n]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function normalizeTriageResult(raw: unknown): TriageResult {
+  const row = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const recommendedDoctors = compactStrings(row.recommendedDoctors || row.recommendedDoctor || row.doctors)
+  const ragHits = compactStrings(row.ragHitSummary || row.ragHits || row.ragHit || row.evidenceSummary)
+  return {
+    recordId: idOf(row, 'recordId', 'triageRecordId', 'aiRecordId', 'sessionId', 'id'),
+    sessionId: idOf(row, 'sessionId', 'preConsultationSessionId'),
+    departmentId: idOf(row, 'departmentId', 'recommendedDepartmentId'),
+    department: String(row.departmentName || row.department || row.recommendedDepartment || ''),
+    urgency: String(row.urgency || row.urgencyLevel || '') as TriageResult['urgency'],
+    reason: String(row.reason || row.recommendReason || row.summary || '已生成分诊建议，请结合线下医生判断。'),
+    recommendedDoctor: recommendedDoctors[0] || String(row.recommendedDoctor || row.doctorName || ''),
+    recommendedDoctors,
+    ragHits,
+    aiStatus: String(row.aiStatus || row.status || (row.aiRecordId ? 'AI_COMPLETED' : '')),
   }
 }
 
@@ -224,7 +266,7 @@ export const useClinicStore = defineStore('clinic', {
         chargeBillId: String((first.registration as { chargeBillId?: string })?.chargeBillId || (first.chargeBill as { id?: string })?.id || this.registration.chargeBillId || ''),
       }
       this.prescription = { ...this.prescription, ...(first.prescription as typeof this.prescription || {}) }
-      this.triage = { ...this.triage, ...(first.triage as TriageResult || {}) }
+      this.triage = normalizeTriageResult(first.triage || this.triage)
       this.archive = { ...this.archive, ...(first.archive as typeof this.archive || {}) }
     },
     applyBills(data: unknown) {
@@ -281,7 +323,8 @@ export const useClinicStore = defineStore('clinic', {
       }
       this.setAction('triage', true)
       try {
-        this.triage = await apiRequest<TriageResult>({ method: 'post', url: apiPaths.triage, data: { chiefComplaint: this.chiefComplaint } })
+        const result = await apiRequest<unknown>({ method: 'post', url: apiPaths.triage, data: { chiefComplaint: this.chiefComplaint } })
+        this.triage = normalizeTriageResult(result)
         ElMessage.success('分诊提交成功')
       } catch (error) {
         this.setError(error, '分诊提交失败')
@@ -534,8 +577,9 @@ export const useClinicStore = defineStore('clinic', {
           url: apiPaths.payChargeBill.replace('{chargeBillId}', this.registration.chargeBillId),
           data: { paymentMethod: 'SIMULATED_CASH', operatorSource: 'cashier-demo', traceId: localStorage.getItem('cloudclinic.traceId') || undefined },
         })
+        this.registration.payment = 'PAID'
         await this.initialize()
-        ElMessage.success('收费已确认')
+        ElMessage.success('缴费已完成，请查看候诊提示并等待叫号')
       } catch (error) {
         this.setError(error, '收费确认失败')
       } finally {

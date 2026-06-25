@@ -9,12 +9,117 @@ const clinic = useClinicStore()
 const registrationQueue = useRegistrationQueueStore()
 const patientName = computed(() => clinic.patient.name || '就诊人')
 const firstQueueNo = computed(() => clinic.queue[0]?.no || '-')
-const examinationPayment = computed(() => clinic.orders.find((item) => item.type !== 'TREATMENT')?.payment || '-')
-const hasTriage = computed(() => Boolean(clinic.triage.recordId || clinic.triage.department))
+const hasTriage = computed(() => Boolean(clinic.triage.recordId || clinic.triage.department || clinic.triage.reason))
+const recommendedDoctorsText = computed(() => clinic.triage.recommendedDoctors.join('、') || clinic.triage.recommendedDoctor || '暂无指定医生')
+const triageStatusText = computed(() => formatAiStatus(clinic.triage.aiStatus, hasTriage.value))
+const registrationPaymentText = computed(() => {
+  if (!clinic.registration.chargeBillId && !clinic.registration.id) return '未挂号'
+  return formatPaymentStatus(clinic.registration.payment)
+})
+const examinationText = computed(() => {
+  const order = clinic.orders.find((item) => item.type !== 'TREATMENT')
+  if (!order) return '暂无检查检验医嘱'
+  return `${order.name || '检查检验'}：${formatPaymentStatus(order.payment)}，${formatOrderStatus(order.status)}`
+})
+const prescriptionFeeText = computed(() => clinic.bill.paid > 0 ? `${clinic.bill.paid} 元` : prescriptionStatusText.value)
+const prescriptionStatusText = computed(() => {
+  if (!clinic.prescription.id && !clinic.prescription.items.length) return '尚未开立处方'
+  return formatOrderStatus(clinic.prescription.status) || '处方处理中'
+})
+const pharmacyStatusText = computed(() => {
+  if (!clinic.pharmacy.orderId) return '暂无取药任务'
+  return `${formatPharmacyStatus(clinic.pharmacy.status)}${clinic.pharmacy.prepareLine ? `，${clinic.pharmacy.prepareLine}` : ''}`
+})
+const archiveStatusText = computed(() => {
+  if (!clinic.archive.recordId && !clinic.visitCaseId) return '尚未生成电子病历'
+  return formatArchiveStatus(clinic.archive.status) || '待医生完善病历'
+})
+const nextStepTitle = computed(() => {
+  if (!clinic.registration.id) return '选择推荐排班'
+  if (clinic.registration.payment !== 'PAID') return '完成缴费'
+  return clinic.queue.length ? '查看候诊状态' : '等待系统生成候诊号'
+})
+const nextStepDescription = computed(() => {
+  if (!clinic.registration.id) return '提交分诊后查询推荐科室排班并挂号。'
+  if (clinic.registration.payment !== 'PAID') return '缴费后系统会尝试生成候诊队列。'
+  if (clinic.queue.length) return `当前候诊号 ${firstQueueNo.value}，请留意叫号。`
+  return '当前后端未提供患者端队列查询结果，缴费已完成但无法在本页展示实时排队数据。'
+})
+
+function formatPaymentStatus(status: string) {
+  const map: Record<string, string> = {
+    UNPAID: '待支付',
+    PAID: '已支付',
+    CANCELLED: '已取消',
+    REFUNDING: '退款中',
+    REFUNDED: '已退款',
+  }
+  return map[status] || status || '待支付'
+}
+
+function formatOrderStatus(status: string) {
+  const map: Record<string, string> = {
+    DRAFT: '待确认',
+    WAITING_PAYMENT: '待支付',
+    PAID: '已支付',
+    READY: '待执行',
+    COMPLETED: '已完成',
+    CANCELLED: '已取消',
+    CONFIRMED: '已确认',
+  }
+  return map[status] || status || ''
+}
+
+function formatPharmacyStatus(status: string) {
+  const map: Record<string, string> = {
+    WAITING_PAYMENT: '待支付',
+    PENDING: '待配药',
+    PREPARING: '配药中',
+    READY: '待取药',
+    DISPENSED: '已发药',
+    RETURNED: '已退药',
+  }
+  return map[status] || status || '暂无取药状态'
+}
+
+function formatArchiveStatus(status: string) {
+  const map: Record<string, string> = {
+    DRAFT: '草稿',
+    SUBMITTED: '待归档',
+    ARCHIVED: '已归档',
+    REJECTED: '需补充',
+  }
+  return map[status] || status || ''
+}
+
+function formatUrgency(status: string) {
+  const map: Record<string, string> = {
+    LOW: '低',
+    MEDIUM: '中',
+    HIGH: '高',
+  }
+  return map[status] || status || '待评估'
+}
+
+function formatAiStatus(status: string, ready: boolean) {
+  if (!ready) return '待提交'
+  const map: Record<string, string> = {
+    AI_COMPLETED: 'AI 已完成',
+    COMPLETED: 'AI 已完成',
+    DEGRADED: '降级生成',
+    FALLBACK: '降级生成',
+    DISABLED: 'AI 未启用',
+    FAILED: 'AI 调用失败',
+  }
+  return map[status] || '已生成'
+}
 
 async function loadRecommendedSchedules() {
   await registrationQueue.loadSchedules({
-    departmentId: clinic.triage.department ? undefined : undefined,
+    departmentId: clinic.triage.departmentId || undefined,
+    departmentName: clinic.triage.department || undefined,
+    recommendedDoctor: clinic.triage.recommendedDoctor || undefined,
+    recommendedDoctors: clinic.triage.recommendedDoctors,
   })
 }
 
@@ -27,6 +132,7 @@ async function createRegistration() {
     clinic.registration.department = row.departmentName || clinic.triage.department
     clinic.registration.doctor = row.doctorName || clinic.triage.recommendedDoctor
     clinic.registration.time = `${row.appointmentDate || ''} ${row.timeSlot || ''}`.trim()
+    await clinic.initialize()
   }
 }
 </script>
@@ -55,9 +161,10 @@ async function createRegistration() {
 
         <section v-if="hasTriage" class="mobile-result">
           <span>推荐科室</span>
-          <strong>{{ clinic.triage.department }}</strong>
+          <strong>{{ clinic.triage.department || '待确认科室' }}</strong>
           <p>{{ clinic.triage.reason }}</p>
-          <el-tag type="warning">紧急程度 {{ clinic.triage.urgency }}</el-tag>
+          <el-tag type="warning">紧急程度 {{ formatUrgency(clinic.triage.urgency) }}</el-tag>
+          <el-tag effect="plain">{{ triageStatusText }}</el-tag>
         </section>
         <section v-else class="empty-inline">
           <strong>暂无分诊结果</strong>
@@ -71,8 +178,8 @@ async function createRegistration() {
         </section>
         <section class="mobile-card">
           <span>下一步</span>
-          <strong>{{ clinic.registration.chargeBillId ? '完成缴费进入候诊' : '选择推荐排班' }}</strong>
-          <p>{{ clinic.registration.chargeBillId || registrationQueue.selectedSchedule?.scheduleId || '-' }}</p>
+          <strong>{{ nextStepTitle }}</strong>
+          <p>{{ nextStepDescription }}</p>
         </section>
       </div>
     </section>
@@ -103,6 +210,10 @@ async function createRegistration() {
             <span>AI</span>
             <p>{{ clinic.triage.reason }}</p>
             <div class="tag-row">
+              <el-tag type="success" effect="plain">科室：{{ clinic.triage.department || '待确认' }}</el-tag>
+              <el-tag effect="plain">医生：{{ recommendedDoctorsText }}</el-tag>
+              <el-tag type="warning" effect="plain">紧急程度：{{ formatUrgency(clinic.triage.urgency) }}</el-tag>
+              <el-tag effect="plain">{{ triageStatusText }}</el-tag>
               <el-tag v-for="hit in clinic.triage.ragHits" :key="hit" effect="plain">{{ hit }}</el-tag>
             </div>
           </div>
@@ -119,7 +230,7 @@ async function createRegistration() {
             <el-button
               :icon="Tickets"
               :loading="registrationQueue.loading"
-              :disabled="registrationQueue.loading"
+              :disabled="registrationQueue.loading || !hasTriage"
               @click="loadRecommendedSchedules"
             >
               查询排班
@@ -138,7 +249,7 @@ async function createRegistration() {
           <el-option
             v-for="item in registrationQueue.schedules"
             :key="item.scheduleId"
-            :label="`${item.departmentName} / ${item.doctorName} / ${item.scheduleDate} ${item.timeSlot} / 余${item.remainingQuota}`"
+            :label="`${item.departmentName} / ${item.doctorName} / ${item.scheduleDate} ${item.timeSlot} / 余${item.remainingQuota} / ${item.recommendationReason}`"
             :value="item.scheduleId"
           />
         </el-select>
@@ -147,6 +258,7 @@ async function createRegistration() {
           <div><span>医生</span><strong>{{ registrationQueue.selectedSchedule.doctorName }}</strong></div>
           <div><span>号源</span><strong>{{ registrationQueue.selectedSchedule.remainingQuota }}</strong></div>
           <div><span>挂号费</span><strong>{{ registrationQueue.selectedSchedule.registrationFee }} 元</strong></div>
+          <div><span>推荐依据</span><strong>{{ registrationQueue.selectedSchedule.recommendationReason }}</strong></div>
         </div>
         <div v-else class="empty-panel compact mt">
           <strong>暂无排班</strong>
@@ -166,10 +278,11 @@ async function createRegistration() {
           </el-button>
         </PanelHeader>
         <div class="status-stack">
-          <div><span>挂号费</span><strong>{{ clinic.registration.payment }}</strong></div>
-          <div><span>检查检验</span><strong>{{ examinationPayment }}</strong></div>
-          <div><span>处方费用</span><strong>{{ clinic.bill.paid }} 元</strong></div>
-          <div><span>发票</span><strong>{{ clinic.bill.invoiceNo || '-' }}</strong></div>
+          <div><span>挂号费</span><strong>{{ registrationPaymentText }}</strong></div>
+          <div><span>检查检验</span><strong>{{ examinationText }}</strong></div>
+          <div><span>处方费用</span><strong>{{ prescriptionFeeText }}</strong></div>
+          <div><span>发票</span><strong>{{ clinic.bill.invoiceNo || '缴费后由收费系统生成' }}</strong></div>
+          <div><span>候诊提示</span><strong>{{ nextStepDescription }}</strong></div>
         </div>
       </section>
 
@@ -185,7 +298,7 @@ async function createRegistration() {
           <strong>暂无处方明细</strong>
           <span>医生确认处方并完成缴费后会显示取药信息。</span>
         </div>
-        <el-alert :title="`药房状态：${clinic.pharmacy.status || '-'}，${clinic.pharmacy.prepareLine || '-'}`" type="success" :closable="false" />
+        <el-alert :title="`药房状态：${pharmacyStatusText}`" type="success" :closable="false" />
       </section>
 
       <section class="work-card span-6">
@@ -200,9 +313,9 @@ async function createRegistration() {
           </el-button>
         </PanelHeader>
         <el-descriptions :column="1" border>
-          <el-descriptions-item label="病历号">{{ clinic.archive.recordId }}</el-descriptions-item>
-          <el-descriptions-item label="诊断">{{ clinic.diagnosis }}</el-descriptions-item>
-          <el-descriptions-item label="归档状态">{{ clinic.archive.status }}</el-descriptions-item>
+          <el-descriptions-item label="病历号">{{ clinic.archive.recordId || '尚未生成' }}</el-descriptions-item>
+          <el-descriptions-item label="诊断">{{ clinic.diagnosis || '医生接诊后填写' }}</el-descriptions-item>
+          <el-descriptions-item label="归档状态">{{ archiveStatusText }}</el-descriptions-item>
         </el-descriptions>
       </section>
     </section>

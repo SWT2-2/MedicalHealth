@@ -17,4 +17,7 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
             RegistrationStatus status);
 
     Optional<Registration> findByChargeBillId(Long chargeBillId);
+
+    boolean existsByPatientIdAndScheduleIdAndStatusNotIn(Long patientId, Long scheduleId,
+            List<RegistrationStatus> statuses);
 }

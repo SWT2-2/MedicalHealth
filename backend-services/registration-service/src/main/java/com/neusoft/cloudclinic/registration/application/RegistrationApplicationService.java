@@ -75,6 +75,10 @@ public class RegistrationApplicationService {
     private RegistrationResponse createRegistration(CurrentUserInfo currentUser, CreateRegistrationRequest request,
             Long patientId, String idempotencyKey) {
         String traceId = UUID.randomUUID().toString();
+        if (registrationRepository.existsByPatientIdAndScheduleIdAndStatusNotIn(patientId, request.scheduleId(),
+                List.of(RegistrationStatus.CANCELLED, RegistrationStatus.COMPLETED))) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "该患者已存在当前排班的有效挂号，请勿重复挂号");
+        }
         var reserveResult = catalogServiceClient.reserveSchedule(request.scheduleId(),
                 new ReserveCatalogScheduleCommand(patientId, null, currentUser.getTenant()), traceId);
         if (!Boolean.TRUE.equals(reserveResult.reserved()) || reserveResult.schedule() == null) {
