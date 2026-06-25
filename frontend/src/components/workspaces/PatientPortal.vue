@@ -318,20 +318,22 @@ onMounted(refreshAll);
         <el-tab-pane label="候诊" name="queue">
           <div class="tab-body">
             <h3>我的挂号与候诊</h3>
-            <div v-if="workflow.registrations.length" class="record-list">
-              <article v-for="item in workflow.registrations" :key="item.id">
-                <strong>{{ item.departmentName }} · {{ item.doctorName }}</strong>
-                <span>{{ item.appointmentDate }} {{ item.timeSlot }}</span>
-                <div class="record-tags">
-                  <el-tag>{{ item.status }}</el-tag>
-                  <el-tag :type="item.paymentStatus === 'PAID' ? 'success' : 'warning'">{{ formatPaymentStatus(item.paymentStatus) }}</el-tag>
-                </div>
-              </article>
-            </div>
-            <div class="selected-line">
-              <el-icon><Tickets /></el-icon>
-              <span>{{ nextStepTitle }}：{{ nextStepDescription }}</span>
-            </div>
+            <template v-if="workflow.registrations.length">
+              <div class="record-list">
+                <article v-for="item in workflow.registrations" :key="item.id">
+                  <strong>{{ item.departmentName }} · {{ item.doctorName }}</strong>
+                  <span>{{ item.appointmentDate }} {{ item.timeSlot }}</span>
+                  <div class="record-tags">
+                    <el-tag>{{ item.status }}</el-tag>
+                    <el-tag :type="item.paymentStatus === 'PAID' ? 'success' : 'warning'">{{ formatPaymentStatus(item.paymentStatus) }}</el-tag>
+                  </div>
+                </article>
+              </div>
+              <div class="selected-line">
+                <el-icon><Tickets /></el-icon>
+                <span>{{ nextStepTitle }}：{{ nextStepDescription }}</span>
+              </div>
+            </template>
             <el-empty v-else description="暂无挂号记录" />
           </div>
         </el-tab-pane>
