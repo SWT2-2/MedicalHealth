@@ -3,7 +3,10 @@ FROM maven:3.9.11-eclipse-temurin-17 AS build
 ARG SERVICE_DIR
 WORKDIR /workspace
 COPY . .
-RUN mvn -pl ${SERVICE_DIR} -am -DskipTests package
+RUN --mount=type=cache,target=/root/.m2,sharing=locked \
+    mvn -pl ${SERVICE_DIR} -am -DskipTests \
+    -Dmaven.wagon.http.retryHandler.count=5 \
+    package
 
 FROM eclipse-temurin:17-jre
 

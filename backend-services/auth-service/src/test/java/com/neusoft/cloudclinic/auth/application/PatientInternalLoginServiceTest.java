@@ -43,6 +43,8 @@ class PatientInternalLoginServiceTest {
     private PasswordEncoder passwordEncoder;
     @Mock
     private JwtTokenProvider jwtTokenProvider;
+    @Mock
+    private CaptchaService captchaService;
 
     private PatientInternalLoginService service;
 
@@ -52,7 +54,7 @@ class PatientInternalLoginServiceTest {
         jwtProperties.setAccessTokenTtlSeconds(1800L);
         jwtProperties.setRefreshTokenTtlSeconds(604800L);
         service = new PatientInternalLoginService(userAccountRepository, roleDefinitionRepository,
-                refreshTokenRepository, passwordEncoder, jwtTokenProvider, jwtProperties);
+                refreshTokenRepository, passwordEncoder, jwtTokenProvider, jwtProperties, captchaService);
     }
 
     @Test
@@ -182,6 +184,8 @@ class PatientInternalLoginServiceTest {
         request.setAuthUsername("patient_user");
         request.setPassword("pass");
         request.setPatientId(100L);
+        request.setCaptchaId("captcha-id");
+        request.setCaptcha("ABCD");
         return request;
     }
 
