@@ -2,6 +2,7 @@ import { idempotency, request, withBearer } from "./http";
 import type {
   ChargeBill,
   DispenseOrder,
+  InvoiceRecord,
   LoginResponse,
   MedicalItem,
   MedicalRecordHome,
@@ -12,6 +13,7 @@ import type {
   PrescriptionRecord,
   QueueTicket,
   RegistrationRecord,
+  RefundRecord,
   ScheduleItem,
   TreatmentTask,
   VisitCase
@@ -177,8 +179,8 @@ export const registrationApi = {
 };
 
 export const billingApi = {
-  bills(token?: string) {
-    return request<ChargeBill[]>({ method: "GET", url: "/api/billing/charge-bills", headers: withBearer(token) });
+  bills(token?: string, params: Record<string, any> = {}) {
+    return request<ChargeBill[]>({ method: "GET", url: "/api/billing/charge-bills", headers: withBearer(token), params });
   },
   pay(id: number, token?: string) {
     return request<any>({
@@ -188,22 +190,32 @@ export const billingApi = {
       data: { paymentMethod: "MOCK_PAY", operatorSource: token ? "PATIENT_PORTAL" : "CASHIER_WINDOW", traceId: idempotency("trace") }
     });
   },
-  refund(id: number, reason = "窗口退费") {
-    return request<any>({
+  refund(id: number, amount: number, reason = "窗口退费") {
+    return request<RefundRecord>({
       method: "POST",
       url: `/api/billing/charge-bills/${id}/refunds`,
-      data: { reason, operatorId: "cashier_demo" }
+      data: { amount, reason, operatorId: "cashier_demo" }
+    });
+  },
+  approveRefund(id: number) {
+    return request<RefundRecord>({
+      method: "POST",
+      url: `/api/billing/refunds/${id}/approve`,
+      data: { operatorId: "cashier_demo" }
     });
   },
   invoice(id: number) {
-    return request<any>({
+    return request<InvoiceRecord>({
       method: "POST",
       url: `/api/billing/charge-bills/${id}/invoices`,
       data: { operatorId: "cashier_demo" }
     });
   },
+  invoices(id: number) {
+    return request<InvoiceRecord[]>({ method: "GET", url: `/api/billing/charge-bills/${id}/invoices` });
+  },
   reprintInvoice(id: number) {
-    return request<any>({ method: "POST", url: `/api/billing/invoices/${id}/reprint` });
+    return request<InvoiceRecord>({ method: "POST", url: `/api/billing/invoices/${id}/reprint` });
   },
   settlements(params: Record<string, any> = {}) {
     return request<any[]>({ method: "GET", url: "/api/billing/settlements", params });
