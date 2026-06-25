@@ -4,7 +4,7 @@ ARG SERVICE_DIR
 WORKDIR /workspace
 COPY . .
 RUN --mount=type=cache,target=/root/.m2,sharing=locked \
-    mvn -pl ${SERVICE_DIR} -am -DskipTests \
+    mvn --settings .mvn/docker-settings.xml -pl ${SERVICE_DIR} -am -DskipTests \
     -Dmaven.wagon.http.retryHandler.count=5 \
     package
 
