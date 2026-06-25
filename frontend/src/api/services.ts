@@ -220,6 +220,12 @@ export const billingApi = {
 };
 
 export const outpatientApi = {
+  visitCase(visitCaseId: number) {
+    return request<VisitCase>({
+      method: "GET",
+      url: `/api/outpatient/visit-cases/${visitCaseId}`
+    });
+  },
   byRegistration(registrationId: number) {
     return request<VisitCase>({
       method: "GET",

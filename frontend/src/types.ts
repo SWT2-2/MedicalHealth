@@ -134,6 +134,7 @@ export interface VisitCase {
   visitNo: string;
   registrationId: number;
   patientId: number;
+  patientName?: string;
   departmentId: number;
   departmentName: string;
   doctorProfileId: number;
@@ -186,6 +187,23 @@ export interface MedicalTask {
   itemName: string;
   taskType?: "EXAMINATION" | "LAB_TEST";
   status: string;
+}
+
+export interface VisitOverview {
+  visitCaseId: number;
+  visitNo: string;
+  registrationId: number;
+  patientId: number;
+  patientName?: string;
+  departmentId: number;
+  departmentName: string;
+  doctorProfileId: number;
+  doctorName: string;
+  appointmentDate: string;
+  status: string;
+  hasInitialConsultation: boolean;
+  diagnosisCount: number;
+  orderCount: number;
 }
 
 export interface TreatmentTask {

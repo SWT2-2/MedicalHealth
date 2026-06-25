@@ -323,8 +323,8 @@ onMounted(refreshAll);
             </div>
             <el-empty v-else description="暂无电子病历" />
             <div v-if="workflow.visitOverviews.length" class="record-list">
-              <article v-for="item in workflow.visitOverviews" :key="`visit-${item.id || item.visitCaseId}`">
-                <strong>{{ item.visitNo || `就诊记录 #${item.id || item.visitCaseId}` }}</strong>
+              <article v-for="item in workflow.visitOverviews" :key="`visit-${item.visitCaseId}`">
+                <strong>{{ item.visitNo || `就诊记录 #${item.visitCaseId}` }}</strong>
                 <span>{{ item.departmentName }} · {{ item.doctorName }}</span>
                 <el-tag>{{ item.status }}</el-tag>
               </article>

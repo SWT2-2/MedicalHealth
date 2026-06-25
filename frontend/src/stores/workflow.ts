@@ -27,6 +27,7 @@ import type {
   RegistrationRecord,
   ScheduleItem,
   TreatmentTask,
+  VisitOverview,
   VisitCase
 } from "../types";
 
@@ -66,7 +67,7 @@ interface WorkflowState {
   prescriptions: PrescriptionRecord[];
   dispenseOrders: DispenseOrder[];
   medicalRecords: any[];
-  visitOverviews: any[];
+  visitOverviews: VisitOverview[];
   patientProfile?: any;
   record?: any;
   archive?: any;
@@ -320,6 +321,46 @@ export const useWorkflowStore = defineStore("workflow", {
         doctorProfileId: this.selectedSchedule?.doctorProfileId || this.registration?.doctorProfileId,
         appointmentDate: this.selectedSchedule?.scheduleDate || this.registration?.appointmentDate
       });
+    },
+    async loadDoctorVisitOverviews() {
+      this.visitOverviews = await this.run(() => outpatientApi.visitOverviews());
+      return this.visitOverviews;
+    },
+    async selectDoctorVisit(overview: VisitOverview) {
+      this.visitCase = await this.run(() => outpatientApi.visitCase(overview.visitCaseId));
+      this.registration = {
+        id: this.visitCase.registrationId,
+        registrationNo: `REG-${this.visitCase.registrationId}`,
+        patientId: this.visitCase.patientId,
+        scheduleId: 0,
+        departmentId: this.visitCase.departmentId,
+        departmentName: this.visitCase.departmentName,
+        doctorProfileId: this.visitCase.doctorProfileId,
+        doctorStaffId: this.visitCase.doctorStaffId,
+        doctorName: this.visitCase.doctorName,
+        doctorTitle: "",
+        appointmentDate: this.visitCase.appointmentDate,
+        timeSlot: "",
+        registrationFee: 0,
+        status: this.visitCase.status,
+        paymentStatus: "PAID",
+        chargeBillId: this.visitCase.chargeBillId
+      };
+      this.patient = {
+        ...this.patient,
+        patientId: this.visitCase.patientId,
+        realName: overview.patientName || this.patient.realName,
+        recordNo: `P${this.visitCase.patientId}`
+      };
+      const records = await medicalRecordApi.list({ visitCaseId: this.visitCase.id });
+      this.medicalRecords = records;
+      this.record = records[0] || undefined;
+      await Promise.allSettled([
+        this.refreshBills(false),
+        this.refreshTasks(),
+        this.loadNotifications()
+      ]);
+      return this.visitCase;
     },
     async loadVisitCase() {
       if (!this.registration) throw new Error("请先完成挂号");
