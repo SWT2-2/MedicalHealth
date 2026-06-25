@@ -1,216 +1,529 @@
-import type { Component } from "vue";
+import type { Component } from 'vue'
 
-export type RoleCode =
-  | "ROOT"
-  | "PATIENT"
-  | "CASHIER"
-  | "DOCTOR"
-  | "EXAM_DOCTOR"
-  | "LAB_DOCTOR"
-  | "PHARMACY"
-  | "TREATMENT"
-  | "ADMIN";
+export type Role =
+  | 'PATIENT'
+  | 'DOCTOR'
+  | 'MEDICAL_TECH'
+  | 'EXAM_DOCTOR'
+  | 'LAB_DOCTOR'
+  | 'TREATMENT'
+  | 'PHARMACY'
+  | 'CASHIER'
+  | 'ADMIN'
+
+export type RoleCode = Role | 'ROOT'
 
 export type PageKind =
-  | "patient-portal"
-  | "cashier-registration"
-  | "cashier-billing"
-  | "doctor-queue"
-  | "doctor-record"
-  | "doctor-order"
-  | "doctor-results"
-  | "doctor-prescription"
-  | "tech-workspace"
-  | "pharmacy-workspace"
-  | "treatment-workspace"
-  | "catalog-workspace"
-  | "ai-workspace"
-  | "ops-workspace";
+  | 'patient-portal'
+  | 'cashier-registration'
+  | 'cashier-billing'
+  | 'doctor-queue'
+  | 'doctor-record'
+  | 'doctor-order'
+  | 'doctor-results'
+  | 'doctor-prescription'
+  | 'tech-workspace'
+  | 'pharmacy-workspace'
+  | 'treatment-workspace'
+  | 'catalog-workspace'
+  | 'ai-workspace'
+  | 'ops-workspace'
 
 export interface RoleOption {
-  code: RoleCode;
-  label: string;
-  username: string;
-  password: string;
+  code: RoleCode
+  label: string
+  username: string
+  password: string
 }
 
 export interface MenuItemConfig {
-  key: string;
-  title: string;
-  path: string;
-  role: RoleCode;
-  group: string;
-  icon: Component;
-  kind: PageKind;
-  prototypeImage?: string;
-  serviceMode?: "EXAMINATION" | "LAB_TEST" | "TREATMENT" | "PHARMACY" | "CATALOG" | "AI" | "OPS";
-  orderType?: "EXAMINATION" | "LAB_TEST" | "TREATMENT";
+  key: string
+  title: string
+  path: string
+  role: RoleCode
+  group: string
+  icon: Component
+  kind: PageKind
+  prototypeImage?: string
+  serviceMode?: 'EXAMINATION' | 'LAB_TEST' | 'TREATMENT' | 'PHARMACY' | 'CATALOG' | 'AI' | 'OPS'
+  orderType?: 'EXAMINATION' | 'LAB_TEST' | 'TREATMENT'
 }
 
 export interface ApiResult<T> {
-  code: string;
-  message?: string;
-  data: T;
+  code: string
+  message?: string
+  data: T
 }
 
 export interface PageResult<T> {
-  items: T[];
-  total?: number;
-  page?: number;
-  size?: number;
+  items: T[]
+  total?: number
+  page?: number
+  size?: number
+}
+
+export interface TenantInfo {
+  id: string
+  name: string
+}
+
+export interface DepartmentInfo {
+  id: string
+  name: string
 }
 
 export interface PatientDraft {
-  patientId?: number;
-  realName: string;
-  phone: string;
-  gender: "MALE" | "FEMALE";
-  birthDate: string;
-  age: number;
-  idDocumentNo: string;
-  address: string;
-  recordNo: string;
+  patientId?: number
+  realName: string
+  phone: string
+  gender: 'MALE' | 'FEMALE'
+  birthDate: string
+  age: number
+  idDocumentType: 'ID_CARD' | 'PASSPORT' | 'OTHER'
+  idDocumentNo: string
+  address: string
+  recordNo: string
+}
+
+export interface CaptchaChallenge {
+  captchaId: string
+  imageDataUri: string
+  expiresInSeconds: number
+}
+
+export interface IdDocumentOption {
+  label: string
+  value: 'ID_CARD' | 'PASSPORT' | 'OTHER'
+  disabled?: boolean
 }
 
 export interface LoginResponse {
-  accessToken: string;
-  refreshToken?: string;
-  accountId?: number;
-  username?: string;
-  activeRole?: RoleCode;
-  roles?: RoleCode[];
-  patientId?: number;
+  accessToken: string
+  refreshToken?: string
+  accountId?: number
+  username?: string
+  activeRole?: RoleCode
+  roles?: RoleCode[]
+  patientId?: number
 }
 
-export interface ScheduleItem {
-  scheduleId: number;
-  departmentId: number;
-  departmentName: string;
-  doctorProfileId: number;
-  doctorStaffId: number;
-  doctorName: string;
-  doctorTitle: string;
-  scheduleDate: string;
-  timeSlot: string;
-  registrationFee: number;
-  remainingQuota: number;
-  status: string;
+export interface AuthUser {
+  id: string
+  account: string
+  name: string
+  phone?: string
+  avatar?: string
+  patientId?: string
+  staffId?: string
+  departmentId?: string
+  profileId?: string
 }
 
-export interface RegistrationRecord {
-  id: number;
-  registrationNo: string;
-  patientId: number;
-  preConsultationSessionId?: number;
-  scheduleId: number;
-  departmentId: number;
-  departmentName: string;
-  doctorProfileId: number;
-  doctorStaffId: number;
-  doctorName: string;
-  doctorTitle: string;
-  appointmentDate: string;
-  timeSlot: string;
-  registrationFee: number;
-  status: string;
-  paymentStatus: string;
-  chargeBillId?: number;
-  queueTicketId?: number;
+export interface LoginCredentials {
+  loginType: 'STAFF' | 'PATIENT'
+  account: string
+  password: string
+  captcha: string
+  remember: boolean
+  tenantId: string
+}
+
+export interface AuthSession {
+  accessToken: string
+  refreshToken?: string
+  user: AuthUser
+  roles: Role[]
+  permissions: string[]
+  department?: DepartmentInfo | null
+  tenant?: TenantInfo | null
+}
+
+export interface ApiErrorState {
+  status?: number
+  code?: string
+  message: string
+}
+
+export interface FlowStep {
+  key: string
+  label: string
+  status: 'wait' | 'process' | 'finish' | 'warning'
+}
+
+export interface PatientProfile {
+  id: string
+  name: string
+  gender: string
+  age: number
+  phone: string
+  allergy: string
+}
+
+export interface TriageResult {
+  recordId: string
+  department: string
+  urgency: '' | 'LOW' | 'MEDIUM' | 'HIGH'
+  reason: string
+  recommendedDoctor: string
+  ragHits: string[]
 }
 
 export interface QueueTicket {
-  id: number;
-  ticketNo?: string;
-  registrationId: number;
-  patientId?: number;
-  patientName?: string;
-  doctorProfileId?: number;
-  appointmentDate?: string;
-  status: string;
+  id: string
+  no?: string
+  ticketNo?: string
+  registrationId?: number
+  patientId?: number
+  patient?: string
+  patientName?: string
+  department?: string
+  doctorProfileId?: number
+  appointmentDate?: string
+  status: string
+  eta?: string
+}
+
+export interface MedicalOrder {
+  id: string
+  type: 'EXAMINATION' | 'LAB_TEST' | 'TREATMENT' | 'PRESCRIPTION'
+  name?: string
+  itemName?: string
+  payment: 'UNPAID' | 'PAID'
+  status: string
+}
+
+export interface PrescriptionItem {
+  name: string
+  dose: string
+  frequency: string
+  days: number
+}
+
+export interface NotificationItem {
+  id: string
+  cursor?: number
+  type: string
+  title: string
+  content: string
+  role: string
+  time: string
+  unread: boolean
+  severity: 'info' | 'success' | 'warning' | 'danger'
+}
+
+export interface AiRecordItem {
+  id: string
+  scene: string
+  businessObjectType: string
+  businessObjectId: string
+  promptVersion: string
+  mode: string
+  status: string
+  ragHit: boolean
+  completedAt: string
+  streamSessionNo?: string
+}
+
+export interface PromptTemplateItem {
+  id: string
+  scenario: string
+  templateVersion: string
+  title: string
+  active: boolean
+  status: string
+  activeVersion: string
+  latestVersion: string
+  owner: string
+  updatedAt: string
+  versionNote: string
+}
+
+export interface AiStreamFragment {
+  sequenceNo: number
+  eventType: string
+  content: string
+  finalChunk: boolean
+  checksum?: string
+}
+
+export interface OpsServiceEventResult {
+  serviceName: string
+  stream: string
+  status: 'OK' | 'DEGRADED' | 'DISABLED'
+  message: string
+  data?: unknown
+}
+
+export interface OpsAggregate {
+  stream: string
+  degraded: boolean
+  services: OpsServiceEventResult[]
+}
+
+export interface PatientDraft {
+  patientId?: number
+  realName: string
+  phone: string
+  gender: 'MALE' | 'FEMALE'
+  birthDate: string
+  age: number
+  idDocumentNo: string
+  address: string
+  recordNo: string
+}
+
+export interface LoginResponse {
+  accessToken: string
+  refreshToken?: string
+  accountId?: number
+  username?: string
+  activeRole?: RoleCode
+  roles?: RoleCode[]
+  patientId?: number
+}
+
+export interface ScheduleItem {
+  scheduleId: number
+  departmentId: number
+  departmentName: string
+  doctorProfileId: number
+  doctorStaffId: number
+  doctorName: string
+  doctorTitle: string
+  scheduleDate: string
+  timeSlot: string
+  registrationFee: number
+  remainingQuota: number
+  status: string
+}
+
+export interface RegistrationRecord {
+  id: number
+  registrationNo: string
+  patientId: number
+  preConsultationSessionId?: number
+  scheduleId: number
+  departmentId: number
+  departmentName: string
+  doctorProfileId: number
+  doctorStaffId: number
+  doctorName: string
+  doctorTitle: string
+  appointmentDate: string
+  timeSlot: string
+  registrationFee: number
+  status: string
+  paymentStatus: string
+  chargeBillId?: number
+  queueTicketId?: number
 }
 
 export interface VisitCase {
-  id: number;
-  visitNo: string;
-  registrationId: number;
-  patientId: number;
-  departmentId: number;
-  departmentName: string;
-  doctorProfileId: number;
-  doctorStaffId: number;
-  doctorName: string;
-  appointmentDate: string;
-  chargeBillId?: number;
-  status: string;
+  id: number
+  visitNo: string
+  registrationId: number
+  patientId: number
+  patientName?: string
+  departmentId: number
+  departmentName: string
+  doctorProfileId: number
+  doctorStaffId: number
+  doctorName: string
+  appointmentDate: string
+  chargeBillId?: number
+  status: string
+}
+
+export interface PatientSummaryResponse {
+  patientId: number
+  patientName?: string
+}
+
+export interface InitialConsultationResponse {
+  id: number
+  visitCaseId: number
+  chiefComplaint: string
+  presentIllness?: string
+  physicalExam?: string
+  version?: number
+}
+
+export interface DiagnosisResponse {
+  id: number
+  visitCaseId: number
+  diagnosisCode?: string
+  diagnosisName: string
+  primaryDiagnosis: boolean
+  doctorStaffId?: number
+  version?: number
+}
+
+export interface AiSuggestionDraftResponse {
+  id: number
+  visitCaseId: number
+  suggestionType: 'DIAGNOSIS' | 'ORDER'
+  contentJson: string
+  source?: string
+  status: string
+  version?: number
+}
+
+export interface MedicalOrderResponse {
+  id: number
+  visitCaseId: number
+  orderType: 'EXAMINATION' | 'LAB_TEST' | 'TREATMENT' | 'PRESCRIPTION'
+  itemId?: number
+  itemName: string
+  quantity: number
+  instructions?: string
+  confirmedByStaffId?: number
+  chargeBillId?: number
+  version?: number
+}
+
+export interface MedicalRecordHomeStatus {
+  hasInitialConsultation: boolean
+  hasDiagnosis: boolean
+  hasMedicalOrder: boolean
+  archived: boolean
+  registrationFeeLinked: boolean
+  orderChargeLinked: boolean
+  registrationChargeBillId?: number
+  pendingChargeLinkCount: number
+}
+
+export interface MedicalRecordHome {
+  visitCase: VisitCase
+  patientSummary: PatientSummaryResponse
+  initialConsultation?: InitialConsultationResponse | null
+  diagnoses: DiagnosisResponse[]
+  medicalOrders: MedicalOrderResponse[]
+  aiSuggestions: AiSuggestionDraftResponse[]
+  workflowStatus: MedicalRecordHomeStatus
 }
 
 export interface MedicalItem {
-  id: number;
-  code?: string;
-  name: string;
-  itemType: "EXAMINATION" | "LAB_TEST" | "TREATMENT";
-  specification?: string;
-  price?: number;
-  status?: string;
+  id: number
+  code?: string
+  name: string
+  itemType: 'EXAMINATION' | 'LAB_TEST' | 'TREATMENT'
+  specification?: string
+  price?: number
+  status?: string
 }
 
 export interface MedicineItem {
-  id: number;
-  medicineCode?: string;
-  genericName: string;
-  specification?: string;
-  manufacturer?: string;
-  packageUnit?: string;
-  dosageForm?: string;
-  price: number;
-  status?: string;
+  id: number
+  medicineCode?: string
+  genericName: string
+  specification?: string
+  manufacturer?: string
+  packageUnit?: string
+  dosageForm?: string
+  price: number
+  status?: string
 }
 
 export interface ChargeBill {
-  id: number;
-  billNo?: string;
-  patientId?: number;
-  businessType: string;
-  businessId?: number;
-  amount?: number;
-  totalAmount?: number;
-  status: string;
-  createdAt?: string;
+  id: number
+  billNo?: string
+  patientId?: number
+  businessType: string
+  businessId?: number
+  amount?: number
+  totalAmount?: number
+  paidAmount?: number
+  refundedAmount?: number
+  status: string
+  paidAt?: string
+  createdAt?: string
+  medicalOrderId?: number
+  visitCaseId?: number
+  registrationId?: number
+  itemId?: number
+  itemName?: string
+  doctorStaffId?: number
+  doctorProfileId?: number
+  departmentId?: number
+  departmentName?: string
+}
+
+export interface RefundRecord {
+  id: number
+  refundNo: string
+  chargeBillId: number
+  paymentRecordId?: number
+  businessType: string
+  businessId?: number
+  patientId?: number
+  amount: number
+  status: string
+  reason?: string
+  appliedAt?: string
+  processedAt?: string
+}
+
+export interface InvoiceRecord {
+  id: number
+  invoiceNo: string
+  chargeBillId: number
+  status: string
+  issuedAt?: string
+  printedCount: number
+  lastPrintedAt?: string
+  invoiceAmount: number
 }
 
 export interface MedicalTask {
-  id: number;
-  visitCaseId: number;
-  patientId?: number;
-  patientName?: string;
-  itemName: string;
-  taskType?: "EXAMINATION" | "LAB_TEST";
-  status: string;
+  id: number
+  visitCaseId: number
+  patientId?: number
+  patientName?: string
+  itemName: string
+  taskType?: 'EXAMINATION' | 'LAB_TEST'
+  status: string
+}
+
+export interface VisitOverview {
+  visitCaseId: number
+  visitNo: string
+  registrationId: number
+  patientId: number
+  patientName?: string
+  departmentId: number
+  departmentName: string
+  doctorProfileId: number
+  doctorName: string
+  appointmentDate: string
+  status: string
+  hasInitialConsultation: boolean
+  diagnosisCount: number
+  orderCount: number
 }
 
 export interface TreatmentTask {
-  id: number;
-  visitCaseId: number;
-  patientId?: number;
-  patientName?: string;
-  itemName: string;
-  taskType?: string;
-  status: string;
+  id: number
+  visitCaseId: number
+  patientId?: number
+  patientName?: string
+  itemName: string
+  taskType?: string
+  status: string
 }
 
 export interface PrescriptionRecord {
-  id: number;
-  visitCaseId: number;
-  patientId: number;
-  status: string;
-  chargeBillId?: number;
-  totalAmount?: number;
+  id: number
+  visitCaseId: number
+  patientId: number
+  status: string
+  chargeBillId?: number
+  totalAmount?: number
 }
 
 export interface DispenseOrder {
-  id: number;
-  prescriptionId: number;
-  patientId?: number;
-  patientName?: string;
-  status: string;
+  id: number
+  prescriptionId: number
+  patientId?: number
+  patientName?: string
+  status: string
 }

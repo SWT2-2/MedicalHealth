@@ -9,6 +9,7 @@ import com.neusoft.cloudclinic.outpatient.dto.ConfirmMedicalOrderRequest;
 import com.neusoft.cloudclinic.outpatient.dto.CreateAiSuggestionDraftRequest;
 import com.neusoft.cloudclinic.outpatient.dto.DiagnosisResponse;
 import com.neusoft.cloudclinic.outpatient.dto.InitialConsultationResponse;
+import com.neusoft.cloudclinic.outpatient.dto.MedicalRecordHomeResponse;
 import com.neusoft.cloudclinic.outpatient.dto.MedicalOrderResponse;
 import com.neusoft.cloudclinic.outpatient.dto.SaveDiagnosisRequest;
 import com.neusoft.cloudclinic.outpatient.dto.SaveInitialConsultationRequest;
@@ -40,6 +41,12 @@ public class OutpatientController {
     public Result<VisitCaseResponse> getVisitCase(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long visitCaseId) {
         return Result.success(outpatientApplicationService.getVisitCase(currentUser, visitCaseId));
+    }
+
+    @GetMapping("/visit-cases/{visitCaseId}/medical-record-home")
+    public Result<MedicalRecordHomeResponse> getMedicalRecordHome(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long visitCaseId) {
+        return Result.success(outpatientApplicationService.getMedicalRecordHome(currentUser, visitCaseId));
     }
 
     @GetMapping("/visit-cases/by-registration")

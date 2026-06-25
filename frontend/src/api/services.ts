@@ -1,9 +1,12 @@
 import { idempotency, request, withBearer } from "./http";
 import type {
   ChargeBill,
+  CaptchaChallenge,
   DispenseOrder,
+  InvoiceRecord,
   LoginResponse,
   MedicalItem,
+  MedicalRecordHome,
   MedicalTask,
   MedicineItem,
   PageResult,
@@ -11,17 +14,24 @@ import type {
   PrescriptionRecord,
   QueueTicket,
   RegistrationRecord,
+  RefundRecord,
   ScheduleItem,
   TreatmentTask,
   VisitCase
 } from "../types";
 
 export const authApi = {
-  login(username: string, password: string, activeRole: string) {
+  captcha() {
+    return request<CaptchaChallenge>({
+      method: "GET",
+      url: "/api/auth/captcha"
+    });
+  },
+  login(username: string, password: string, activeRole: string, captchaId?: string, captcha?: string) {
     return request<LoginResponse>({
       method: "POST",
       url: "/api/auth/login",
-      data: { username, password, activeRole }
+      data: { username, password, activeRole, captchaId, captcha }
     });
   },
   me() {
@@ -40,7 +50,7 @@ export const patientApi = {
         gender: patient.gender,
         password,
         birthDate: patient.birthDate,
-        idDocumentType: "ID_CARD",
+        idDocumentType: patient.idDocumentType,
         idDocumentNo: patient.idDocumentNo,
         address: patient.address,
         emergencyContactName: "家属",
@@ -48,11 +58,11 @@ export const patientApi = {
       }
     });
   },
-  login(phone: string, password = "password") {
+  login(phone: string, password = "password", captchaId?: string, captcha?: string) {
     return request<LoginResponse>({
       method: "POST",
       url: "/api/patient/login",
-      data: { username: phone, password }
+      data: { username: phone, password, captchaId, captcha }
     });
   },
   info(token?: string) {
@@ -176,8 +186,8 @@ export const registrationApi = {
 };
 
 export const billingApi = {
-  bills(token?: string) {
-    return request<ChargeBill[]>({ method: "GET", url: "/api/billing/charge-bills", headers: withBearer(token) });
+  bills(token?: string, params: Record<string, any> = {}) {
+    return request<ChargeBill[]>({ method: "GET", url: "/api/billing/charge-bills", headers: withBearer(token), params });
   },
   pay(id: number, token?: string) {
     return request<any>({
@@ -187,22 +197,32 @@ export const billingApi = {
       data: { paymentMethod: "MOCK_PAY", operatorSource: token ? "PATIENT_PORTAL" : "CASHIER_WINDOW", traceId: idempotency("trace") }
     });
   },
-  refund(id: number, reason = "窗口退费") {
-    return request<any>({
+  refund(id: number, amount: number, reason = "窗口退费") {
+    return request<RefundRecord>({
       method: "POST",
       url: `/api/billing/charge-bills/${id}/refunds`,
-      data: { reason, operatorId: "cashier_demo" }
+      data: { amount, reason, operatorId: "cashier_demo" }
+    });
+  },
+  approveRefund(id: number) {
+    return request<RefundRecord>({
+      method: "POST",
+      url: `/api/billing/refunds/${id}/approve`,
+      data: { operatorId: "cashier_demo" }
     });
   },
   invoice(id: number) {
-    return request<any>({
+    return request<InvoiceRecord>({
       method: "POST",
       url: `/api/billing/charge-bills/${id}/invoices`,
       data: { operatorId: "cashier_demo" }
     });
   },
+  invoices(id: number) {
+    return request<InvoiceRecord[]>({ method: "GET", url: `/api/billing/charge-bills/${id}/invoices` });
+  },
   reprintInvoice(id: number) {
-    return request<any>({ method: "POST", url: `/api/billing/invoices/${id}/reprint` });
+    return request<InvoiceRecord>({ method: "POST", url: `/api/billing/invoices/${id}/reprint` });
   },
   settlements(params: Record<string, any> = {}) {
     return request<any[]>({ method: "GET", url: "/api/billing/settlements", params });
@@ -220,6 +240,18 @@ export const billingApi = {
 };
 
 export const outpatientApi = {
+  visitCase(visitCaseId: number) {
+    return request<VisitCase>({
+      method: "GET",
+      url: `/api/outpatient/visit-cases/${visitCaseId}`
+    });
+  },
+  medicalRecordHome(visitCaseId: number) {
+    return request<MedicalRecordHome>({
+      method: "GET",
+      url: `/api/outpatient/visit-cases/${visitCaseId}/medical-record-home`
+    });
+  },
   byRegistration(registrationId: number) {
     return request<VisitCase>({
       method: "GET",

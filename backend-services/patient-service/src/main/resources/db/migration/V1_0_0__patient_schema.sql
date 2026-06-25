@@ -7,7 +7,7 @@ CREATE TABLE patient_profile (
     phone VARCHAR(32) NOT NULL,
     email VARCHAR(128),
     id_document_type VARCHAR(32),
-    id_document_no VARCHAR(64),
+    id_document_no VARCHAR(18),
     address VARCHAR(255),
     emergency_contact_name VARCHAR(64),
     emergency_contact_phone VARCHAR(32),

@@ -27,6 +27,7 @@ const profileForm = reactive({
   phone: workflow.patient.phone,
   gender: workflow.patient.gender,
   birthDate: workflow.patient.birthDate,
+  idDocumentType: workflow.patient.idDocumentType,
   idDocumentNo: workflow.patient.idDocumentNo,
   address: workflow.patient.address
 });
@@ -69,6 +70,7 @@ function syncProfileForm() {
     phone: workflow.patient.phone,
     gender: workflow.patient.gender,
     birthDate: workflow.patient.birthDate,
+    idDocumentType: workflow.patient.idDocumentType,
     idDocumentNo: workflow.patient.idDocumentNo,
     address: workflow.patient.address
   });
@@ -324,8 +326,8 @@ onMounted(refreshAll);
             </div>
             <el-empty v-else description="暂无电子病历" />
             <div v-if="workflow.visitOverviews.length" class="record-list">
-              <article v-for="item in workflow.visitOverviews" :key="`visit-${item.id || item.visitCaseId}`">
-                <strong>{{ item.visitNo || `就诊记录 #${item.id || item.visitCaseId}` }}</strong>
+              <article v-for="item in workflow.visitOverviews" :key="`visit-${item.visitCaseId}`">
+                <strong>{{ item.visitNo || `就诊记录 #${item.visitCaseId}` }}</strong>
                 <span>{{ item.departmentName }} · {{ item.doctorName }}</span>
                 <el-tag>{{ item.status }}</el-tag>
               </article>
@@ -367,6 +369,13 @@ onMounted(refreshAll);
               <el-date-picker v-model="profileForm.birthDate" value-format="YYYY-MM-DD" type="date" class="full-width" />
             </el-form-item>
           </div>
+          <el-form-item label="证件类型">
+            <el-select v-model="profileForm.idDocumentType" class="full-width">
+              <el-option label="居民身份证" value="ID_CARD" />
+              <el-option label="护照（暂不开放）" value="PASSPORT" disabled />
+              <el-option label="其他证件（暂不开放）" value="OTHER" disabled />
+            </el-select>
+          </el-form-item>
           <el-form-item label="身份证号">
             <el-input v-model="profileForm.idDocumentNo" />
           </el-form-item>

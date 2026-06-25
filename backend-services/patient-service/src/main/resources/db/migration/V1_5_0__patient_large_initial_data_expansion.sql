@@ -7,15 +7,15 @@ SELECT seed.id, seed.patient_no, seed.real_name, seed.gender, seed.birth_date, s
        'ACTIVE', 'COMPLETE', seed.auth_account_id, seed.auth_username, 'BOUND',
        seed.last_login_at, NOW(), NOW(), 'system', 'system', 0
 FROM (
-    SELECT 1011 AS id, 'P202606230011' AS patient_no, '严伟' AS real_name, 'MALE' AS gender, '1982-02-10' AS birth_date, '13920001011' AS phone, 'yanwei@example.com' AS email, '110101198202100111' AS id_document_no, '北京市朝阳区青年路 11 号' AS address, '严敏' AS emergency_contact_name, '13920002011' AS emergency_contact_phone, 100211 AS auth_account_id, 'patient_yan_wei' AS auth_username, '2026-06-23 08:10:00' AS last_login_at
-    UNION ALL SELECT 1012, 'P202606230012', '李娜', 'FEMALE', '1990-06-18', '13920001012', 'lina@example.com', '110101199006180122', '北京市海淀区知春路 12 号', '李晨', '13920002012', 100212, 'patient_li_na', '2026-06-23 08:25:00'
-    UNION ALL SELECT 1013, 'P202606230013', '张辉', 'MALE', '1975-12-03', '13920001013', 'zhanghui@example.com', '110101197512030133', '北京市西城区月坛南街 13 号', '张琳', '13920002013', 100213, 'patient_zhang_hui', '2026-06-23 09:05:00'
-    UNION ALL SELECT 1014, 'P202606230014', '刘洋', 'FEMALE', '1998-08-28', '13920001014', 'liuyang@example.com', '110101199808280144', '北京市丰台区丰台路 14 号', '刘明', '13920002014', 100214, 'patient_liu_yang', '2026-06-23 09:40:00'
-    UNION ALL SELECT 1015, 'P202606230015', '何军', 'MALE', '1966-04-16', '13920001015', 'hejun@example.com', '110101196604160155', '北京市东城区东四北大街 15 号', '何敏', '13920002015', 100215, 'patient_he_jun', '2026-06-23 10:00:00'
-    UNION ALL SELECT 1016, 'P202606230016', '谢彤', 'FEMALE', '2018-09-09', '13920001016', 'xietong@example.com', '110101201809090166', '北京市石景山区八角路 16 号', '谢宁', '13920002016', 100216, 'patient_xie_tong', '2026-06-23 10:15:00'
+    SELECT 1011 AS id, 'P202606230011' AS patient_no, '严伟' AS real_name, 'MALE' AS gender, '1982-02-10' AS birth_date, '13920001011' AS phone, 'yanwei@example.com' AS email, '110101198202100119' AS id_document_no, '北京市朝阳区青年路 11 号' AS address, '严敏' AS emergency_contact_name, '13920002011' AS emergency_contact_phone, 100211 AS auth_account_id, 'patient_yan_wei' AS auth_username, '2026-06-23 08:10:00' AS last_login_at
+    UNION ALL SELECT 1012, 'P202606230012', '李娜', 'FEMALE', '1990-06-18', '13920001012', 'lina@example.com', '110101199006180128', '北京市海淀区知春路 12 号', '李晨', '13920002012', 100212, 'patient_li_na', '2026-06-23 08:25:00'
+    UNION ALL SELECT 1013, 'P202606230013', '张辉', 'MALE', '1975-12-03', '13920001013', 'zhanghui@example.com', '110101197512030131', '北京市西城区月坛南街 13 号', '张琳', '13920002013', 100213, 'patient_zhang_hui', '2026-06-23 09:05:00'
+    UNION ALL SELECT 1014, 'P202606230014', '刘洋', 'FEMALE', '1998-08-28', '13920001014', 'liuyang@example.com', '110101199808280147', '北京市丰台区丰台路 14 号', '刘明', '13920002014', 100214, 'patient_liu_yang', '2026-06-23 09:40:00'
+    UNION ALL SELECT 1015, 'P202606230015', '何军', 'MALE', '1966-04-16', '13920001015', 'hejun@example.com', '110101196604160158', '北京市东城区东四北大街 15 号', '何敏', '13920002015', 100215, 'patient_he_jun', '2026-06-23 10:00:00'
+    UNION ALL SELECT 1016, 'P202606230016', '谢彤', 'FEMALE', '2018-09-09', '13920001016', 'xietong@example.com', '110101201809090169', '北京市石景山区八角路 16 号', '谢宁', '13920002016', 100216, 'patient_xie_tong', '2026-06-23 10:15:00'
     UNION ALL SELECT 1017, 'P202606230017', '谭悦', 'FEMALE', '1989-10-25', '13920001017', 'tanyue@example.com', '110101198910250177', '北京市通州区梨园 17 号', '谭立', '13920002017', 100217, 'patient_tan_yue', '2026-06-23 10:40:00'
-    UNION ALL SELECT 1018, 'P202606230018', '郭林', 'MALE', '1993-05-07', '13920001018', 'guolin@example.com', '110101199305070188', '北京市昌平区立汤路 18 号', '郭芳', '13920002018', 100218, 'patient_guo_lin', '2026-06-23 11:00:00'
-    UNION ALL SELECT 1019, 'P202606230019', '潘敏' AS real_name, 'FEMALE', '1980-01-31', '13920001019', 'panmin@example.com', '110101198001310199', '北京市顺义区双兴街 19 号', '潘涛', '13920002019', 100219, 'patient_pan_min', '2026-06-23 11:20:00'
+    UNION ALL SELECT 1018, 'P202606230018', '郭林', 'MALE', '1993-05-07', '13920001018', 'guolin@example.com', '110101199305070180', '北京市昌平区立汤路 18 号', '郭芳', '13920002018', 100218, 'patient_guo_lin', '2026-06-23 11:00:00'
+    UNION ALL SELECT 1019, 'P202606230019', '潘敏' AS real_name, 'FEMALE', '1980-01-31', '13920001019', 'panmin@example.com', '110101198001310195', '北京市顺义区双兴街 19 号', '潘涛', '13920002019', 100219, 'patient_pan_min', '2026-06-23 11:20:00'
     UNION ALL SELECT 1020, 'P202606230020', '宋可', 'MALE', '2002-03-14', '13920001020', 'songke@example.com', '110101200203140200', '北京市大兴区兴华路 20 号', '宋佳', '13920002020', 100220, 'patient_song_ke', NULL
 ) seed
 WHERE NOT EXISTS (

@@ -44,7 +44,8 @@ public class PatientLoginApplicationService {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "患者档案尚未绑定账号");
         }
         AuthServiceClient.AuthLoginResponse response = authServiceClient.loginPatient(
-                new AuthServiceClient.AuthLoginRequest(profile.getAuthUsername(), request.password(), profile.getId()),
+                new AuthServiceClient.AuthLoginRequest(profile.getAuthUsername(), request.password(), profile.getId(),
+                        request.captchaId(), request.captcha()),
                 UUID.randomUUID().toString());
         profile.setLastLoginAt(LocalDateTime.now());
         return new PatientLoginResponse(response.accessToken(), response.refreshToken(), response.tokenType(),

@@ -41,6 +41,7 @@ import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -104,13 +105,31 @@ public class BillingApplicationService {
 
     @Transactional(readOnly = true)
     public List<ChargeBillResponse> listForCurrentPatient(CurrentUserInfo currentUser) {
+        return listForCurrentPatient(currentUser, null, null, null, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ChargeBillResponse> listForCurrentPatient(CurrentUserInfo currentUser, Long patientId,
+            ChargeBillStatus status, BillingBusinessType businessType, LocalDate dateFrom, LocalDate dateTo) {
+        if (dateFrom != null && dateTo != null && dateFrom.isAfter(dateTo)) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "dateFrom must be before or equal dateTo");
+        }
         if (isBillingOperator(currentUser)) {
-            return chargeBillRepository.findAllByOrderByCreatedAtDesc().stream()
+            if (isUnfiltered(status, businessType, dateFrom, dateTo) && patientId == null) {
+                return chargeBillRepository.findAllByOrderByCreatedAtDesc().stream()
+                        .map(this::toChargeBillResponse).toList();
+            }
+            return searchChargeBills(patientId, status, businessType, dateFrom, dateTo);
+        }
+        Long currentPatientId = requirePatientId(currentUser);
+        if (patientId != null && !currentPatientId.equals(patientId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (isUnfiltered(status, businessType, dateFrom, dateTo)) {
+            return chargeBillRepository.findByPatientIdOrderByCreatedAtDesc(currentPatientId).stream()
                     .map(this::toChargeBillResponse).toList();
         }
-        Long patientId = requirePatientId(currentUser);
-        return chargeBillRepository.findByPatientIdOrderByCreatedAtDesc(patientId).stream()
-                .map(this::toChargeBillResponse).toList();
+        return searchChargeBills(currentPatientId, status, businessType, dateFrom, dateTo);
     }
 
     @Transactional(readOnly = true)
@@ -218,6 +237,37 @@ public class BillingApplicationService {
     public List<ChargeBillResponse> listByPatient(Long patientId) {
         return chargeBillRepository.findByPatientIdOrderByCreatedAtDesc(patientId).stream()
                 .map(this::toChargeBillResponse).toList();
+    }
+
+    private List<ChargeBillResponse> searchChargeBills(Long patientId, ChargeBillStatus status,
+            BillingBusinessType businessType, LocalDate dateFrom, LocalDate dateTo) {
+        LocalDateTime start = dateFrom == null ? null : dateFrom.atStartOfDay();
+        LocalDateTime endExclusive = dateTo == null ? null : dateTo.plusDays(1).atStartOfDay();
+        return chargeBillRepository.findAll((root, query, cb) -> {
+            var predicates = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();
+            if (patientId != null) {
+                predicates.add(cb.equal(root.get("patientId"), patientId));
+            }
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (businessType != null) {
+                predicates.add(cb.equal(root.get("businessType"), businessType));
+            }
+            if (start != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), start));
+            }
+            if (endExclusive != null) {
+                predicates.add(cb.lessThan(root.get("createdAt"), endExclusive));
+            }
+            return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
+        }, Sort.by(Sort.Direction.DESC, "createdAt", "id")).stream()
+                .map(this::toChargeBillResponse).toList();
+    }
+
+    private boolean isUnfiltered(ChargeBillStatus status, BillingBusinessType businessType,
+            LocalDate dateFrom, LocalDate dateTo) {
+        return status == null && businessType == null && dateFrom == null && dateTo == null;
     }
 
     @Transactional(readOnly = true)
@@ -762,7 +812,10 @@ public class BillingApplicationService {
 
     private ChargeBillResponse toChargeBillResponse(ChargeBill bill) {
         return new ChargeBillResponse(bill.getId(), bill.getBillNo(), bill.getBusinessType(), bill.getBusinessId(),
-                bill.getPatientId(), bill.getTotalAmount(), bill.getPaidAmount(), bill.getStatus(), bill.getPaidAt(),
+                bill.getPatientId(), bill.getTotalAmount(), bill.getPaidAmount(), bill.getRefundedAmount(),
+                bill.getStatus(), bill.getPaidAt(), bill.getCreatedAt(), bill.getMedicalOrderId(),
+                bill.getVisitCaseId(), bill.getRegistrationId(), bill.getItemId(), bill.getItemName(),
+                bill.getDoctorStaffId(), bill.getDoctorProfileId(), bill.getDepartmentId(), bill.getDepartmentName(),
                 bill.getVersion());
     }
 

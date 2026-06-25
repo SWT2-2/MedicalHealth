@@ -86,6 +86,7 @@ public class AuthServiceClient {
             return new BusinessException(ErrorCode.SERVICE_AUTH_REQUIRED);
         }
         if (errorCode == ErrorCode.AUTH_REQUIRED || errorCode == ErrorCode.FORBIDDEN
+                || errorCode == ErrorCode.CAPTCHA_INVALID
                 || errorCode == ErrorCode.STATE_CONFLICT) {
             return new BusinessException(errorCode);
         }
@@ -110,7 +111,8 @@ public class AuthServiceClient {
         }
     }
 
-    public record AuthLoginRequest(String authUsername, String password, Long patientId) {
+    public record AuthLoginRequest(String authUsername, String password, Long patientId, String captchaId,
+            String captcha) {
     }
 
     public record AuthLoginResponse(String accessToken, String refreshToken, String tokenType, long expiresIn,

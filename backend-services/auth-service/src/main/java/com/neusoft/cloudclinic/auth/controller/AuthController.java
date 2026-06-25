@@ -1,7 +1,9 @@
 package com.neusoft.cloudclinic.auth.controller;
 
 import com.neusoft.cloudclinic.auth.application.AuthApplicationService;
+import com.neusoft.cloudclinic.auth.application.CaptchaService;
 import com.neusoft.cloudclinic.auth.dto.BindAccountRolesRequest;
+import com.neusoft.cloudclinic.auth.dto.CaptchaChallengeResponse;
 import com.neusoft.cloudclinic.auth.dto.CurrentUserResponse;
 import com.neusoft.cloudclinic.auth.dto.LoginRequest;
 import com.neusoft.cloudclinic.auth.dto.LoginResponse;
@@ -34,9 +36,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthApplicationService authApplicationService;
+    private final CaptchaService captchaService;
 
-    public AuthController(AuthApplicationService authApplicationService) {
+    public AuthController(AuthApplicationService authApplicationService, CaptchaService captchaService) {
         this.authApplicationService = authApplicationService;
+        this.captchaService = captchaService;
+    }
+
+    @GetMapping("/captcha")
+    public Result<CaptchaChallengeResponse> captcha() {
+        return Result.success(captchaService.createChallenge());
     }
 
     @PostMapping("/login")
