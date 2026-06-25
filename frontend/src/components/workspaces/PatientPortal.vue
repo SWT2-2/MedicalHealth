@@ -33,7 +33,7 @@ const profileForm = reactive({
 
 const triageForm = reactive({
   chiefComplaint: "咳嗽、咽痛两天，低热",
-  symptomDescription: "受凉后出现咽痛、鼻塞、干咳，体温37.8℃，无胸闷气促。",
+  symptomDescription: "受凉后出现咽痛、鼻塞、干咳，体温 37.8℃，无胸闷气促。",
   medicalHistory: "既往体健，无药物过敏史。",
   visitPurpose: "希望完成 AI 预问诊并预约合适医生。"
 });
@@ -41,19 +41,6 @@ const triageForm = reactive({
 const unpaidBills = computed(() => workflow.bills.filter((bill) => bill.status === "UNPAID"));
 const paidBills = computed(() => workflow.bills.filter((bill) => bill.status === "PAID"));
 const recommendedDoctors = computed(() => workflow.triage?.recommendedDoctors || []);
-const selectedScheduleText = computed(() => {
-  const schedule = workflow.selectedSchedule;
-  if (!schedule) return "未选择排班";
-  return `${schedule.departmentName} · ${schedule.doctorName} · ${schedule.scheduleDate} ${schedule.timeSlot}`;
-});
-const patientTimeline = computed(() => [
-  { label: "AI问诊", done: Boolean(workflow.triage), icon: ChatDotRound },
-  { label: "线上挂号", done: Boolean(workflow.registration || workflow.registrations.length), icon: Tickets },
-  { label: "模拟缴费", done: workflow.bills.length > 0 && unpaidBills.value.length === 0, icon: Wallet },
-  { label: "处方取药", done: Boolean(workflow.prescriptions.length || workflow.dispenseOrders.length), icon: FirstAidKit },
-  { label: "病历归档", done: Boolean(workflow.medicalRecords.length || workflow.record || workflow.visitOverviews.length), icon: Document }
-]);
-
 const hasCareTasks = computed(() => Boolean(
   workflow.prescriptions.length
   || workflow.dispenseOrders.length
@@ -61,6 +48,20 @@ const hasCareTasks = computed(() => Boolean(
   || workflow.labTasks.length
   || workflow.treatmentTasks.length
 ));
+
+const selectedScheduleText = computed(() => {
+  const schedule = workflow.selectedSchedule;
+  if (!schedule) return "未选择排班";
+  return `${schedule.departmentName} · ${schedule.doctorName} · ${schedule.scheduleDate} ${schedule.timeSlot}`;
+});
+
+const patientTimeline = computed(() => [
+  { label: "AI 问诊", done: Boolean(workflow.triage), icon: ChatDotRound },
+  { label: "线上挂号", done: Boolean(workflow.registration || workflow.registrations.length), icon: Tickets },
+  { label: "缴费", done: workflow.bills.length > 0 && unpaidBills.value.length === 0, icon: Wallet },
+  { label: "诊疗结果", done: hasCareTasks.value, icon: FirstAidKit },
+  { label: "病历归档", done: Boolean(workflow.medicalRecords.length || workflow.record || workflow.visitOverviews.length), icon: Document }
+]);
 
 function syncProfileForm() {
   Object.assign(profileForm, {
@@ -277,7 +278,7 @@ onMounted(refreshAll);
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="处方" name="medicine">
+        <el-tab-pane label="诊疗" name="medicine">
           <div class="tab-body">
             <h3>处方、检查检验、取药和处置状态</h3>
             <div class="record-list">
