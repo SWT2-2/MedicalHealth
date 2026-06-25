@@ -161,11 +161,15 @@ export interface PatientProfile {
 
 export interface TriageResult {
   recordId: string
+  sessionId: string
+  departmentId: string
   department: string
   urgency: '' | 'LOW' | 'MEDIUM' | 'HIGH'
   reason: string
   recommendedDoctor: string
+  recommendedDoctors: string[]
   ragHits: string[]
+  aiStatus: string
 }
 
 export interface QueueTicket {
@@ -260,28 +264,6 @@ export interface OpsAggregate {
   services: OpsServiceEventResult[]
 }
 
-export interface PatientDraft {
-  patientId?: number
-  realName: string
-  phone: string
-  gender: 'MALE' | 'FEMALE'
-  birthDate: string
-  age: number
-  idDocumentNo: string
-  address: string
-  recordNo: string
-}
-
-export interface LoginResponse {
-  accessToken: string
-  refreshToken?: string
-  accountId?: number
-  username?: string
-  activeRole?: RoleCode
-  roles?: RoleCode[]
-  patientId?: number
-}
-
 export interface ScheduleItem {
   scheduleId: number
   departmentId: number
@@ -295,6 +277,7 @@ export interface ScheduleItem {
   registrationFee: number
   remainingQuota: number
   status: string
+  recommendationReason?: string
 }
 
 export interface RegistrationRecord {

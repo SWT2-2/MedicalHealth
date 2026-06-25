@@ -42,6 +42,16 @@ const triageForm = reactive({
 const unpaidBills = computed(() => workflow.bills.filter((bill) => bill.status === "UNPAID"));
 const paidBills = computed(() => workflow.bills.filter((bill) => bill.status === "PAID"));
 const recommendedDoctors = computed(() => workflow.triage?.recommendedDoctors || []);
+const hasTriage = computed(() => Boolean(workflow.triage?.sessionId || workflow.triage?.departmentName || workflow.triage?.department || workflow.triage?.reason || workflow.triage?.summary));
+const recommendedDoctorsText = computed(() => recommendedDoctors.value
+  .map((doctor: any) => doctor.doctorName || doctor.name || doctor.title || "")
+  .filter(Boolean)
+  .join("、") || "暂无指定医生");
+const triageStatusText = computed(() => formatAiStatus(workflow.triage?.aiStatus || workflow.triage?.status, hasTriage.value));
+const registrationPaymentText = computed(() => {
+  if (!workflow.registration && !workflow.registrations.length) return "未挂号";
+  return formatPaymentStatus((workflow.registration || workflow.registrations[0])?.paymentStatus);
+});
 const hasCareTasks = computed(() => Boolean(
   workflow.prescriptions.length
   || workflow.dispenseOrders.length
@@ -54,6 +64,20 @@ const selectedScheduleText = computed(() => {
   const schedule = workflow.selectedSchedule;
   if (!schedule) return "未选择排班";
   return `${schedule.departmentName} · ${schedule.doctorName} · ${schedule.scheduleDate} ${schedule.timeSlot}`;
+});
+
+const nextStepTitle = computed(() => {
+  if (!workflow.registration && !workflow.registrations.length) return "选择推荐排班";
+  if (unpaidBills.value.length) return "完成缴费";
+  return workflow.queue.length ? "查看候诊状态" : "等待系统生成候诊号";
+});
+
+const nextStepDescription = computed(() => {
+  const ticket = workflow.queue[0]?.ticketNo || workflow.queue[0]?.no;
+  if (!workflow.registration && !workflow.registrations.length) return "提交分诊后查询推荐科室排班并挂号。";
+  if (unpaidBills.value.length) return "缴费后系统会尝试生成候诊队列。";
+  if (ticket) return `当前候诊号 ${ticket}，请留意叫号。`;
+  return "缴费已完成，请等待候诊队列刷新。";
 });
 
 const patientTimeline = computed(() => [
@@ -88,6 +112,52 @@ function billTitle(bill: ChargeBill) {
     TREATMENT: "处置费"
   };
   return map[bill.businessType] || bill.businessType || "费用";
+}
+
+function formatPaymentStatus(status?: string) {
+  const map: Record<string, string> = {
+    UNPAID: "待支付",
+    PAID: "已支付",
+    CANCELLED: "已取消",
+    REFUNDING: "退款中",
+    REFUNDED: "已退款"
+  };
+  return map[status || ""] || status || "待支付";
+}
+
+function formatOrderStatus(status?: string) {
+  const map: Record<string, string> = {
+    DRAFT: "待确认",
+    WAITING_PAYMENT: "待支付",
+    PAID: "已支付",
+    READY: "待执行",
+    COMPLETED: "已完成",
+    CANCELLED: "已取消",
+    CONFIRMED: "已确认"
+  };
+  return map[status || ""] || status || "";
+}
+
+function formatUrgency(status?: string) {
+  const map: Record<string, string> = {
+    LOW: "低",
+    MEDIUM: "中",
+    HIGH: "高"
+  };
+  return map[status || ""] || status || "待评估";
+}
+
+function formatAiStatus(status: string | undefined, ready: boolean) {
+  if (!ready) return "待提交";
+  const map: Record<string, string> = {
+    AI_COMPLETED: "AI 已完成",
+    COMPLETED: "AI 已完成",
+    DEGRADED: "降级生成",
+    FALLBACK: "降级生成",
+    DISABLED: "AI 未启用",
+    FAILED: "AI 调用失败"
+  };
+  return map[status || ""] || "已生成";
 }
 
 function selectSchedule(schedule: ScheduleItem) {
@@ -199,11 +269,13 @@ onMounted(refreshAll);
 
             <div v-if="workflow.triage" class="result-card">
               <div class="result-head">
-                <strong>{{ workflow.triage.departmentName || "推荐科室" }}</strong>
-                <el-tag type="warning">{{ workflow.triage.urgency || "常规" }}</el-tag>
+                <strong>{{ workflow.triage.departmentName || workflow.triage.department || "推荐科室" }}</strong>
+                <el-tag type="warning">紧急程度 {{ formatUrgency(workflow.triage.urgency) }}</el-tag>
+                <el-tag effect="plain">{{ triageStatusText }}</el-tag>
               </div>
               <p>{{ workflow.triage.reason || workflow.triage.summary || "AI 已完成分诊建议。" }}</p>
               <p v-if="workflow.triage.ragHitSummary" class="muted">RAG：{{ workflow.triage.ragHitSummary }}</p>
+              <p class="muted">推荐医生：{{ recommendedDoctorsText }}</p>
               <div class="doctor-list">
                 <button v-for="doctor in recommendedDoctors" :key="doctor.doctorProfileId" type="button" @click="loadSchedules">
                   {{ doctor.doctorName }} · {{ doctor.title || "医生" }}
@@ -237,6 +309,7 @@ onMounted(refreshAll);
               >
                 <strong>{{ schedule.departmentName }} · {{ schedule.doctorName }}</strong>
                 <span>{{ schedule.scheduleDate }} {{ schedule.timeSlot }} · 余号 {{ schedule.remainingQuota }}</span>
+                <span v-if="schedule.recommendationReason" class="muted">{{ schedule.recommendationReason }}</span>
               </button>
             </div>
           </div>
@@ -251,9 +324,13 @@ onMounted(refreshAll);
                 <span>{{ item.appointmentDate }} {{ item.timeSlot }}</span>
                 <div class="record-tags">
                   <el-tag>{{ item.status }}</el-tag>
-                  <el-tag :type="item.paymentStatus === 'PAID' ? 'success' : 'warning'">{{ item.paymentStatus }}</el-tag>
+                  <el-tag :type="item.paymentStatus === 'PAID' ? 'success' : 'warning'">{{ formatPaymentStatus(item.paymentStatus) }}</el-tag>
                 </div>
               </article>
+            </div>
+            <div class="selected-line">
+              <el-icon><Tickets /></el-icon>
+              <span>{{ nextStepTitle }}：{{ nextStepDescription }}</span>
             </div>
             <el-empty v-else description="暂无挂号记录" />
           </div>
@@ -266,12 +343,16 @@ onMounted(refreshAll);
               <div><span class="muted">待缴费</span><strong>{{ unpaidBills.length }}</strong></div>
               <div><span class="muted">已支付</span><strong>{{ paidBills.length }}</strong></div>
             </div>
+            <div class="selected-line">
+              <el-icon><Wallet /></el-icon>
+              <span>挂号费：{{ registrationPaymentText }}</span>
+            </div>
             <div v-if="workflow.bills.length" class="record-list">
               <article v-for="bill in workflow.bills" :key="bill.id">
                 <strong>{{ billTitle(bill) }} · ￥{{ amount(bill) }}</strong>
                 <span>{{ bill.billNo || `费用单 ${bill.id}` }}</span>
                 <div class="record-tags">
-                  <el-tag :type="bill.status === 'PAID' ? 'success' : 'warning'">{{ bill.status }}</el-tag>
+                  <el-tag :type="bill.status === 'PAID' ? 'success' : 'warning'">{{ formatPaymentStatus(bill.status) }}</el-tag>
                   <el-button v-if="bill.status === 'UNPAID'" size="small" type="primary" @click="payBill(bill)">模拟支付</el-button>
                 </div>
               </article>
@@ -287,22 +368,22 @@ onMounted(refreshAll);
               <article v-for="item in workflow.examTasks" :key="`exam-${item.id}`">
                 <strong>检查任务 #{{ item.id }}</strong>
                 <span>{{ item.itemName }}</span>
-                <el-tag>{{ item.status }}</el-tag>
+                <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
               </article>
               <article v-for="item in workflow.labTasks" :key="`lab-${item.id}`">
                 <strong>检验任务 #{{ item.id }}</strong>
                 <span>{{ item.itemName }}</span>
-                <el-tag>{{ item.status }}</el-tag>
+                <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
               </article>
               <article v-for="item in workflow.treatmentTasks" :key="`treatment-${item.id}`">
                 <strong>处置任务 #{{ item.id }}</strong>
                 <span>{{ item.itemName }}</span>
-                <el-tag>{{ item.status }}</el-tag>
+                <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
               </article>
               <article v-for="item in workflow.prescriptions" :key="`rx-${item.id}`">
                 <strong>处方 #{{ item.id }}</strong>
                 <span>金额 ￥{{ Number(item.totalAmount || 0).toFixed(2) }}</span>
-                <el-tag>{{ item.status }}</el-tag>
+                <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
               </article>
               <article v-for="item in workflow.dispenseOrders" :key="`drug-${item.id}`">
                 <strong>发药单 #{{ item.id }}</strong>

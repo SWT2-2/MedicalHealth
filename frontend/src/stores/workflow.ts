@@ -81,6 +81,62 @@ interface WorkflowState {
   busy: boolean;
 }
 
+function compactStrings(value: unknown): string[] {
+  if (!value) return [];
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object") {
+          const row = item as Record<string, unknown>;
+          return String(row.doctorName || row.name || row.summary || row.reason || row.title || "").trim();
+        }
+        return String(item || "").trim();
+      })
+      .filter(Boolean);
+  }
+  return String(value)
+    .split(/[，,；;、\n]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function recommendedDoctorNames(triage: any): string[] {
+  return compactStrings(triage?.recommendedDoctors || triage?.recommendedDoctor || triage?.doctorName || triage?.doctors);
+}
+
+function rankSchedule(item: ScheduleItem, triage: any) {
+  const departmentId = Number(triage?.departmentId || triage?.recommendedDepartmentId || 0);
+  const departmentName = String(triage?.departmentName || triage?.department || triage?.recommendedDepartment || "");
+  const doctorNames = recommendedDoctorNames(triage);
+  const departmentMatched = Boolean(
+    (departmentId && item.departmentId === departmentId)
+    || (departmentName && item.departmentName.includes(departmentName))
+  );
+  const doctorMatched = doctorNames.some((name) => item.doctorName.includes(name) || name.includes(item.doctorName));
+  if (departmentMatched && doctorMatched) return 0;
+  if (departmentMatched) return 1;
+  if (doctorMatched) return 2;
+  return 3;
+}
+
+function withRecommendationReason(item: ScheduleItem, triage: any): ScheduleItem {
+  const departmentId = Number(triage?.departmentId || triage?.recommendedDepartmentId || 0);
+  const departmentName = String(triage?.departmentName || triage?.department || triage?.recommendedDepartment || "");
+  const doctorNames = recommendedDoctorNames(triage);
+  const reasons: string[] = [];
+  if ((departmentId && item.departmentId === departmentId) || (departmentName && item.departmentName.includes(departmentName))) {
+    reasons.push("匹配分诊推荐科室");
+  }
+  if (doctorNames.some((name) => item.doctorName.includes(name) || name.includes(item.doctorName))) {
+    reasons.push("匹配推荐医生");
+  }
+  return {
+    ...item,
+    recommendationReason: reasons.join("，") || "同科室或近期可挂号排班"
+  };
+}
+
 export const useWorkflowStore = defineStore("workflow", {
   state: (): WorkflowState => ({
     patient: defaultPatient(),
@@ -240,8 +296,15 @@ export const useWorkflowStore = defineStore("workflow", {
         : undefined;
       const params: Record<string, any> = { startDate, endDate };
       if (recommendedDoctor?.doctorProfileId) params.doctorProfileId = recommendedDoctor.doctorProfileId;
-      this.schedules = await this.run(() => catalogApi.schedules(params));
-      this.selectedSchedule = this.schedules.find((item) => item.remainingQuota > 0 && item.status === "OPEN")
+      const schedules = await this.run(() => catalogApi.schedules(params));
+      this.schedules = schedules
+        .map((item) => withRecommendationReason(item, this.triage))
+        .sort((left, right) => rankSchedule(left, this.triage) - rankSchedule(right, this.triage));
+      if (this.selectedSchedule && !this.schedules.some((item) => item.scheduleId === this.selectedSchedule?.scheduleId)) {
+        this.selectedSchedule = undefined;
+      }
+      this.selectedSchedule = this.selectedSchedule
+        || this.schedules.find((item) => item.remainingQuota > 0 && item.status === "OPEN")
         || this.schedules.find((item) => item.remainingQuota > 0)
         || this.schedules[0];
     },
