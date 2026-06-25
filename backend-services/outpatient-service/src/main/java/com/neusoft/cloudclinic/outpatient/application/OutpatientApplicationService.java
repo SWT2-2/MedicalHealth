@@ -20,11 +20,13 @@ import com.neusoft.cloudclinic.outpatient.dto.CreateChargeBillCommand;
 import com.neusoft.cloudclinic.outpatient.dto.DiagnosisResponse;
 import com.neusoft.cloudclinic.outpatient.dto.InitialConsultationResponse;
 import com.neusoft.cloudclinic.outpatient.dto.MedicalOrderResponse;
+import com.neusoft.cloudclinic.outpatient.dto.PatientSummaryResponse;
 import com.neusoft.cloudclinic.outpatient.dto.SaveDiagnosisRequest;
 import com.neusoft.cloudclinic.outpatient.dto.SaveInitialConsultationRequest;
 import com.neusoft.cloudclinic.outpatient.dto.VisitCaseResponse;
 import com.neusoft.cloudclinic.outpatient.dto.VisitOverviewResponse;
 import com.neusoft.cloudclinic.outpatient.infrastructure.ai.AiSceneClient;
+import com.neusoft.cloudclinic.outpatient.infrastructure.patient.PatientServiceClient;
 import com.neusoft.cloudclinic.outpatient.repository.AiSuggestionDraftRepository;
 import com.neusoft.cloudclinic.outpatient.repository.DiagnosisRecordRepository;
 import com.neusoft.cloudclinic.outpatient.repository.InitialConsultationRecordRepository;
@@ -50,6 +52,7 @@ public class OutpatientApplicationService {
     private final MedicalOrderRepository medicalOrderRepository;
     private final OutpatientOutboxEventPublisher outboxEventPublisher;
     private final BillingServiceClient billingServiceClient;
+    private final PatientServiceClient patientServiceClient;
     private final IdempotencyService idempotencyService;
     private final AiSceneClient aiSceneClient;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
@@ -61,6 +64,7 @@ public class OutpatientApplicationService {
             MedicalOrderRepository medicalOrderRepository,
             OutpatientOutboxEventPublisher outboxEventPublisher,
             BillingServiceClient billingServiceClient,
+            PatientServiceClient patientServiceClient,
             IdempotencyService idempotencyService,
             AiSceneClient aiSceneClient,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
@@ -71,6 +75,7 @@ public class OutpatientApplicationService {
         this.medicalOrderRepository = medicalOrderRepository;
         this.outboxEventPublisher = outboxEventPublisher;
         this.billingServiceClient = billingServiceClient;
+        this.patientServiceClient = patientServiceClient;
         this.idempotencyService = idempotencyService;
         this.aiSceneClient = aiSceneClient;
         this.objectMapper = objectMapper;
@@ -443,8 +448,10 @@ public class OutpatientApplicationService {
     }
 
     private VisitOverviewResponse toOverview(VisitCase visitCase) {
+        PatientSummaryResponse patientSummary = patientServiceClient.getSummary(visitCase.getId(),
+                visitCase.getPatientId(), null);
         return new VisitOverviewResponse(visitCase.getId(), visitCase.getVisitNo(), visitCase.getRegistrationId(),
-                visitCase.getPatientId(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
+                visitCase.getPatientId(), patientSummary.patientName(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
                 visitCase.getDoctorProfileId(), visitCase.getDoctorName(), visitCase.getAppointmentDate(),
                 visitCase.getStatus(), initialRepository.findByVisitCaseId(visitCase.getId()).isPresent(),
                 diagnosisRepository.findByVisitCaseIdOrderByIdAsc(visitCase.getId()).size(),
@@ -452,8 +459,10 @@ public class OutpatientApplicationService {
     }
 
     private VisitCaseResponse toVisitCaseResponse(VisitCase visitCase) {
+        PatientSummaryResponse patientSummary = patientServiceClient.getSummary(visitCase.getId(),
+                visitCase.getPatientId(), null);
         return new VisitCaseResponse(visitCase.getId(), visitCase.getVisitNo(), visitCase.getRegistrationId(),
-                visitCase.getPatientId(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
+                visitCase.getPatientId(), patientSummary.patientName(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
                 visitCase.getDoctorProfileId(), visitCase.getDoctorStaffId(), visitCase.getDoctorName(),
                 visitCase.getAppointmentDate(), visitCase.getChargeBillId(), visitCase.getStatus(),
                 visitCase.getVersion());
