@@ -8,7 +8,7 @@ const props = defineProps<{ pageKey: string }>();
 const workflow = useWorkflowStore();
 const title = computed(() => props.pageKey.includes("management") ? "处置管理" : props.pageKey.includes("result") ? "录入处置结果" : "处置申请");
 
-onMounted(() => workflow.refreshTasks());
+onMounted(() => workflow.refreshTreatmentTasks());
 </script>
 
 <template>
@@ -18,7 +18,7 @@ onMounted(() => workflow.refreshTasks());
         <h2 class="section-title">{{ title }}</h2>
         <el-input placeholder="请输入患者病历号" style="max-width: 220px" />
         <el-input placeholder="请输入患者姓名" style="max-width: 220px" />
-        <el-button :icon="Refresh" @click="workflow.refreshTasks()">查询</el-button>
+        <el-button :icon="Refresh" @click="workflow.refreshTreatmentTasks()">查询</el-button>
         <el-button :icon="VideoPlay" type="primary" @click="workflow.completeTreatmentTask()">执行处置</el-button>
         <el-button :icon="DocumentChecked" type="success" @click="workflow.completeTreatmentTask()">录入结果</el-button>
       </div>

@@ -14,7 +14,11 @@ async function complete() {
   await workflow.completeMedicalTask(isLab.value ? "LAB_TEST" : "EXAMINATION");
 }
 
-onMounted(() => workflow.refreshTasks());
+function refreshCurrentTasks() {
+  return workflow.refreshMedicalTechTasks(isLab.value ? "LAB_TEST" : "EXAMINATION");
+}
+
+onMounted(() => refreshCurrentTasks());
 </script>
 
 <template>
@@ -43,7 +47,7 @@ onMounted(() => workflow.refreshTasks());
         <h2 class="section-title">{{ pageTitle }}</h2>
         <el-input placeholder="请输入患者病历号" style="max-width: 220px" />
         <el-input placeholder="请输入患者姓名" style="max-width: 220px" />
-        <el-button :icon="Refresh" @click="workflow.refreshTasks()">查询</el-button>
+        <el-button :icon="Refresh" @click="refreshCurrentTasks">查询</el-button>
         <el-button :icon="VideoPlay" type="primary" @click="complete">执行{{ isLab ? '检验' : '检查' }}</el-button>
         <el-button :icon="MagicStick" type="warning" @click="complete">AI 报告并提交结果</el-button>
       </div>
