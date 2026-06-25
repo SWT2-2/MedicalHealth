@@ -380,8 +380,19 @@ export const useWorkflowStore = defineStore("workflow", {
       this.labTasks = lab;
       this.treatmentTasks = treatment;
     },
+    async refreshMedicalTechTasks(mode: "EXAMINATION" | "LAB_TEST") {
+      const tasks = await medicalTechApi.tasks(mode);
+      if (mode === "EXAMINATION") {
+        this.examTasks = tasks;
+      } else {
+        this.labTasks = tasks;
+      }
+    },
+    async refreshTreatmentTasks() {
+      this.treatmentTasks = await treatmentApi.tasks();
+    },
     async completeMedicalTask(mode: "EXAMINATION" | "LAB_TEST") {
-      await this.refreshTasks();
+      await this.refreshMedicalTechTasks(mode);
       const task = mode === "EXAMINATION" ? this.selectedExamTask : this.selectedLabTask;
       if (!task) throw new Error("暂无任务");
       await this.run(async () => {
@@ -400,10 +411,10 @@ export const useWorkflowStore = defineStore("workflow", {
           conclusion: mode === "EXAMINATION" ? "未见明显异常" : "考虑上呼吸道感染"
         });
       }, mode === "EXAMINATION" ? "检查结果已提交" : "检验结果已提交");
-      await this.refreshTasks();
+      await this.refreshMedicalTechTasks(mode);
     },
     async completeTreatmentTask() {
-      await this.refreshTasks();
+      await this.refreshTreatmentTasks();
       const task = this.selectedTreatmentTask;
       if (!task) throw new Error("暂无处置任务");
       await this.run(async () => {
@@ -412,7 +423,7 @@ export const useWorkflowStore = defineStore("workflow", {
         await treatmentApi.record(task.id, { executionContent: "完成雾化吸入一次，患者耐受良好。", materialsUsed: "雾化面罩、雾化药液" });
         return treatmentApi.complete(task.id, { executionSummary: "雾化吸入处置完成。", materialsUsed: "雾化面罩、雾化药液" });
       }, "处置结果已录入");
-      await this.refreshTasks();
+      await this.refreshTreatmentTasks();
     },
     async createPrescription() {
       if (!this.visitCase) await this.loadVisitCase();
