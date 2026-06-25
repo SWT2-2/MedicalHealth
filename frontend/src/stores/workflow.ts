@@ -40,7 +40,8 @@ function defaultPatient(): PatientDraft {
     gender: "MALE",
     birthDate: "1990-01-01",
     age: 36,
-    idDocumentNo: `ID${dayjs().format("YYYYMMDDHHmmss")}`,
+    idDocumentType: "ID_CARD",
+    idDocumentNo: "110101199001010007",
     address: "沈阳市和平区智慧云医院门诊",
     recordNo: `MR${dayjs().format("HHmmss")}`
   };
@@ -177,6 +178,7 @@ export const useWorkflowStore = defineStore("workflow", {
         phone: profile.phone || this.patient.phone,
         gender: profile.gender === "FEMALE" ? "FEMALE" : "MALE",
         birthDate: profile.birthDate || this.patient.birthDate,
+        idDocumentType: profile.idDocumentType || this.patient.idDocumentType,
         idDocumentNo: profile.idDocumentNo || this.patient.idDocumentNo,
         address: profile.address || this.patient.address
       };
@@ -197,7 +199,7 @@ export const useWorkflowStore = defineStore("workflow", {
         gender: data.gender || this.patient.gender,
         birthDate: data.birthDate || this.patient.birthDate,
         phone: data.phone || this.patient.phone,
-        idDocumentType: "ID_CARD",
+        idDocumentType: data.idDocumentType || this.patient.idDocumentType,
         idDocumentNo: data.idDocumentNo || this.patient.idDocumentNo,
         address: data.address || this.patient.address,
         emergencyContactName: "家属",

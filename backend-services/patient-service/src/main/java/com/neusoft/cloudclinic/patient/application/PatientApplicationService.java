@@ -4,6 +4,7 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.patient.domain.AccountBindingStatus;
+import com.neusoft.cloudclinic.patient.domain.IdDocumentType;
 import com.neusoft.cloudclinic.patient.domain.PatientProfile;
 import com.neusoft.cloudclinic.patient.domain.PatientStatus;
 import com.neusoft.cloudclinic.patient.domain.PreConsultationSession;
@@ -16,6 +17,7 @@ import com.neusoft.cloudclinic.patient.dto.PatientRegisterResponse;
 import com.neusoft.cloudclinic.patient.dto.RecentPreConsultationHint;
 import com.neusoft.cloudclinic.patient.infrastructure.auth.AuthServiceClient;
 import com.neusoft.cloudclinic.patient.repository.PatientProfileRepository;
+import com.neusoft.cloudclinic.common.validation.ChineseResidentIdCardUtils;
 import com.neusoft.cloudclinic.patient.repository.PreConsultationSessionRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,13 +47,14 @@ public class PatientApplicationService {
 
     @Transactional
     public PatientRegisterResponse register(PatientRegisterRequest request) {
+        String normalizedIdDocumentNo = requireCurrentSupportedIdDocument(request.idDocumentType(),
+                request.idDocumentNo(), true);
         if (patientProfileRepository.existsByPhone(request.phone())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "患者手机号已存在");
         }
-        if (request.idDocumentType() != null && request.idDocumentNo() != null
-                && !request.idDocumentNo().isBlank()
+        if (request.idDocumentType() != null && normalizedIdDocumentNo != null
                 && patientProfileRepository.existsByIdDocumentTypeAndIdDocumentNo(
-                        request.idDocumentType(), request.idDocumentNo())) {
+                        request.idDocumentType(), normalizedIdDocumentNo)) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "患者证件已存在");
         }
         PatientProfile profile = new PatientProfile();
@@ -61,7 +64,7 @@ public class PatientApplicationService {
         profile.setGender(request.gender());
         profile.setBirthDate(request.birthDate());
         profile.setIdDocumentType(request.idDocumentType());
-        profile.setIdDocumentNo(request.idDocumentNo());
+        profile.setIdDocumentNo(normalizedIdDocumentNo);
         profile.setAddress(request.address());
         profile.setEmergencyContactName(request.emergencyContactName());
         profile.setEmergencyContactPhone(request.emergencyContactPhone());
@@ -98,6 +101,8 @@ public class PatientApplicationService {
     @Transactional
     public PatientProfileResponse updateProfile(CurrentUserInfo currentUser, PatientProfileUpdateRequest request) {
         PatientProfile profile = loadCurrentProfile(currentUser);
+        String normalizedIdDocumentNo = requireCurrentSupportedIdDocument(request.idDocumentType(),
+                request.idDocumentNo(), false);
         if (request.expectedProfileVersion() != null
                 && !Objects.equals(request.expectedProfileVersion(), profile.getVersion())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
@@ -111,7 +116,7 @@ public class PatientApplicationService {
         profile.setPhone(request.phone());
         profile.setEmail(request.email());
         profile.setIdDocumentType(request.idDocumentType());
-        profile.setIdDocumentNo(request.idDocumentNo());
+        profile.setIdDocumentNo(normalizedIdDocumentNo);
         profile.setAddress(request.address());
         profile.setEmergencyContactName(request.emergencyContactName());
         profile.setEmergencyContactPhone(request.emergencyContactPhone());
@@ -159,6 +164,24 @@ public class PatientApplicationService {
         String timestamp = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
         String suffix = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
         return "P" + timestamp + suffix;
+    }
+
+    private String requireCurrentSupportedIdDocument(IdDocumentType idDocumentType, String idDocumentNo,
+            boolean required) {
+        boolean noProvided = idDocumentNo != null && !idDocumentNo.isBlank();
+        if (idDocumentType == null && !noProvided) {
+            if (required) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED, "请选择居民身份证并填写身份证号");
+            }
+            return null;
+        }
+        if (idDocumentType == null || !noProvided) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "证件类型和证件号码必须同时填写");
+        }
+        if (idDocumentType != IdDocumentType.ID_CARD) {
+            throw new BusinessException(ErrorCode.CAPABILITY_NOT_READY, "当前阶段仅支持居民身份证注册");
+        }
+        return ChineseResidentIdCardUtils.requireValid(idDocumentNo);
     }
 
     private RecentPreConsultationHint toHint(PreConsultationSession session) {

@@ -1,104 +1,169 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, onMounted, reactive, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
-import { Calendar, Location, Lock, Monitor, Phone, UserFilled } from "@element-plus/icons-vue";
-import { patientApi } from "../api/services";
+import { Calendar, Location, Lock, Monitor, Phone, Refresh, UserFilled } from "@element-plus/icons-vue";
+import { authApi, patientApi } from "../api/services";
 import { roleOptions } from "../config/menu";
 import { useAuthStore } from "../stores/auth";
 import { useWorkflowStore } from "../stores/workflow";
-import type { PatientDraft, RoleCode } from "../types";
+import type { CaptchaChallenge, PatientDraft, RoleCode } from "../types";
+import { isValidResidentIdCard, normalizeResidentIdCard } from "../utils/idCard";
 
 const router = useRouter();
+const route = useRoute();
 const auth = useAuthStore();
 const workflow = useWorkflowStore();
-const role = ref<RoleCode>("PATIENT");
-const currentRole = computed(() => roleOptions.find((item) => item.code === role.value) || roleOptions[0]);
-const username = ref("");
-const password = ref("password");
+
+const remembered = (() => {
+  try {
+    return JSON.parse(localStorage.getItem("cloudclinic.rememberedLogin") || "{}") as Partial<{
+      account: string;
+      loginScope: "PATIENT" | "STAFF";
+      staffRole: RoleCode;
+      tenantId: string;
+    }>;
+  } catch {
+    return {};
+  }
+})();
+
+const loginScope = ref<"PATIENT" | "STAFF">(remembered.loginScope || "PATIENT");
+const staffRole = ref<RoleCode>(remembered.staffRole || "DOCTOR");
 const patientMode = ref<"register" | "login">("register");
 const loading = ref(false);
-
-const patientForm = reactive<PatientDraft>({
-  ...workflow.patient
+const captchaLoading = ref(false);
+const captcha = reactive<CaptchaChallenge>({
+  captchaId: "",
+  imageDataUri: "",
+  expiresInSeconds: 0
+});
+const loginForm = reactive({
+  account: remembered.account || "",
+  password: "",
+  tenantId: remembered.tenantId || "default",
+  remember: true,
+  captcha: ""
+});
+const registerPassword = ref("");
+const registerForm = reactive<PatientDraft>({
+  ...workflow.patient,
+  idDocumentType: workflow.patient.idDocumentType || "ID_CARD"
 });
 
-function chooseRole(code: RoleCode) {
-  role.value = code;
-  const option = roleOptions.find((item) => item.code === code) || roleOptions[0];
-  if (code === "PATIENT") {
-    patientMode.value = "register";
-    username.value = patientForm.phone;
-    password.value = option.password;
-    return;
+const staffRoleOptions = computed(() => roleOptions.filter((item) => item.code !== "PATIENT"));
+const currentStaffRole = computed(() => staffRoleOptions.value.find((item) => item.code === staffRole.value) || staffRoleOptions.value[0]);
+
+async function refreshCaptcha() {
+  captchaLoading.value = true;
+  try {
+    const result = await authApi.captcha();
+    captcha.captchaId = result.captchaId;
+    captcha.imageDataUri = result.imageDataUri;
+    captcha.expiresInSeconds = result.expiresInSeconds;
+    loginForm.captcha = "";
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "验证码加载失败");
+  } finally {
+    captchaLoading.value = false;
   }
-  username.value = option.username;
-  password.value = option.password;
 }
 
-function syncPatientDraft() {
+function syncRegisterDraft() {
   workflow.patient = {
     ...workflow.patient,
-    ...patientForm,
-    phone: username.value || patientForm.phone
+    ...registerForm,
+    phone: registerForm.phone || workflow.patient.phone,
+    idDocumentType: registerForm.idDocumentType,
+    idDocumentNo: registerForm.idDocumentNo
   };
 }
 
-function validatePatientLogin() {
-  if (!username.value.trim()) throw new Error("请输入患者手机号");
-  if (!password.value.trim()) throw new Error("请输入密码");
+function validateResidentIdCard() {
+  if (registerForm.idDocumentType !== "ID_CARD") {
+    throw new Error("当前阶段仅支持居民身份证注册");
+  }
+  if (!isValidResidentIdCard(registerForm.idDocumentNo)) {
+    throw new Error("请输入有效的居民身份证号");
+  }
+  registerForm.idDocumentNo = normalizeResidentIdCard(registerForm.idDocumentNo);
 }
 
-function validatePatientRegister() {
-  validatePatientLogin();
-  if (!patientForm.realName.trim()) throw new Error("请输入患者姓名");
-  if (!patientForm.birthDate) throw new Error("请选择出生日期");
-  if (!patientForm.idDocumentNo.trim()) throw new Error("请输入身份证号");
+function persistRememberedLogin() {
+  if (!loginForm.remember) {
+    localStorage.removeItem("cloudclinic.rememberedLogin");
+    return;
+  }
+  localStorage.setItem("cloudclinic.rememberedLogin", JSON.stringify({
+    account: loginForm.account,
+    loginScope: loginScope.value,
+    staffRole: staffRole.value,
+    tenantId: loginForm.tenantId
+  }));
 }
 
-async function enterPatientPortal() {
-  validatePatientLogin();
-  syncPatientDraft();
-  const data = await auth.login("PATIENT", username.value || patientForm.phone, password.value);
-  workflow.syncPatientSession(data.accessToken);
-  await workflow.loadPatientProfile(data.accessToken).catch(() => {
-    workflow.patientToken = data.accessToken;
-  });
-  await workflow.refreshPatientDashboard();
-  ElMessage.success("已进入患者端");
-  await router.push("/app/patient-portal");
+async function submitPatientLogin() {
+  if (!loginForm.account.trim()) throw new Error("请输入患者手机号");
+  if (!loginForm.password.trim()) throw new Error("请输入密码");
+  if (!captcha.captchaId || !loginForm.captcha.trim()) throw new Error("请填写验证码");
+  await auth.login("PATIENT", loginForm.account.trim(), loginForm.password, captcha.captchaId, loginForm.captcha);
 }
 
-async function registerPatientAndEnter() {
-  validatePatientRegister();
-  syncPatientDraft();
-  await patientApi.register(workflow.patient, password.value);
-  await enterPatientPortal();
+async function submitPatientRegister() {
+  if (!registerForm.realName.trim()) throw new Error("请输入患者姓名");
+  if (!registerForm.phone.trim()) throw new Error("请输入患者手机号");
+  if (!registerPassword.value.trim()) throw new Error("请输入密码");
+  if (!registerForm.birthDate) throw new Error("请选择出生日期");
+  validateResidentIdCard();
+  syncRegisterDraft();
+  await patientApi.register(workflow.patient, registerPassword.value);
+  loginForm.account = registerForm.phone.trim();
+  loginForm.password = registerPassword.value;
+  await auth.login("PATIENT", registerForm.phone.trim(), registerPassword.value, captcha.captchaId, loginForm.captcha);
 }
 
-async function submit() {
+async function submitStaffLogin() {
+  if (!loginForm.account.trim()) throw new Error("请输入账号");
+  if (!loginForm.password.trim()) throw new Error("请输入密码");
+  if (!captcha.captchaId || !loginForm.captcha.trim()) throw new Error("请填写验证码");
+  await auth.login(staffRole.value, loginForm.account.trim(), loginForm.password, captcha.captchaId, loginForm.captcha);
+}
+
+async function submitLogin() {
   loading.value = true;
   try {
-    if (role.value === "PATIENT") {
+    if (loginScope.value === "PATIENT") {
       if (patientMode.value === "register") {
-        await registerPatientAndEnter();
+        await submitPatientRegister();
       } else {
-        await enterPatientPortal();
+        await submitPatientLogin();
       }
+      persistRememberedLogin();
+      workflow.syncPatientSession(auth.token);
+      await workflow.loadPatientProfile(auth.token).catch(() => {
+        workflow.patientToken = auth.token;
+      });
+      await workflow.refreshPatientDashboard();
+      await router.push("/app/patient-portal");
       return;
     }
-    await auth.login(role.value, username.value, password.value);
+
+    await submitStaffLogin();
+    persistRememberedLogin();
     workflow.resetPatient();
-    ElMessage.success(`已进入${auth.roleLabel}工作台`);
-    await router.push("/app");
+    const redirect = typeof route.query.redirect === "string" ? route.query.redirect : auth.nextLanding();
+    await router.push(redirect);
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || "登录失败，请检查账号和密码");
+    ElMessage.error(error?.response?.data?.message || error?.message || "登录失败，请检查账号、密码和验证码");
+    await refreshCaptcha();
   } finally {
     loading.value = false;
   }
 }
 
-chooseRole("PATIENT");
+onMounted(() => {
+  refreshCaptcha();
+});
 </script>
 
 <template>
@@ -123,80 +188,93 @@ chooseRole("PATIENT");
 
     <section class="login-panel surface">
       <h2>登录入口</h2>
-      <p class="muted">患者可快速注册进入手机端门户；工作人员选择角色后进入对应工作台。</p>
-      <div class="role-grid">
-        <button
-          v-for="item in roleOptions"
-          :key="item.code"
-          class="role-button"
-          :class="{ active: item.code === role }"
-          type="button"
-          @click="chooseRole(item.code)"
-        >
-          {{ item.label }}
-        </button>
-      </div>
+      <p class="muted">患者和工作人员通过同一入口登录；患者注册仅开放居民身份证。</p>
+      <el-alert v-if="route.query.reason === 'expired'" type="warning" :closable="false" show-icon title="登录已失效，请重新登录" />
 
-      <div v-if="role === 'PATIENT'" class="patient-login-box">
-        <el-alert
-          v-if="patientMode === 'register'"
-          type="info"
-          :closable="false"
-          show-icon
-          title="推荐使用快速注册进入患者端；注册成功后会自动登录。"
-        />
-        <el-segmented
-          v-model="patientMode"
-          class="full-width"
-          :options="[
-            { label: '快速注册', value: 'register' },
-            { label: '已有账号登录', value: 'login' }
-          ]"
-        />
-        <el-form class="login-form" label-position="top" @submit.prevent>
-          <el-form-item label="手机号">
-            <el-input v-model="username" :prefix-icon="Phone" placeholder="请输入患者手机号" @input="patientForm.phone = username" />
-          </el-form-item>
-          <el-form-item label="密码">
-            <el-input v-model="password" type="password" :prefix-icon="Lock" show-password />
-          </el-form-item>
-          <template v-if="patientMode === 'register'">
-            <el-form-item label="姓名">
-              <el-input v-model="patientForm.realName" :prefix-icon="UserFilled" placeholder="请输入真实姓名" />
-            </el-form-item>
-            <div class="form-grid">
+      <el-form class="login-form" label-position="top" @submit.prevent>
+        <el-form-item label="入口类型">
+          <el-segmented v-model="loginScope" class="full-width" :options="[{ label: '患者', value: 'PATIENT' }, { label: '工作人员', value: 'STAFF' }]" />
+        </el-form-item>
+
+        <el-form-item v-if="loginScope === 'STAFF'" label="工作角色">
+          <el-select v-model="staffRole" class="full-width">
+            <el-option v-for="item in staffRoleOptions" :key="item.code" :label="item.label" :value="item.code" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item v-else label="患者模式">
+          <el-segmented v-model="patientMode" class="full-width" :options="[{ label: '快速注册', value: 'register' }, { label: '已有账号登录', value: 'login' }]" />
+        </el-form-item>
+
+        <el-form-item :label="loginScope === 'PATIENT' ? '手机号' : '账号'">
+          <el-input
+            v-model="loginForm.account"
+            :prefix-icon="loginScope === 'PATIENT' ? Phone : UserFilled"
+            :placeholder="loginScope === 'PATIENT' ? '请输入患者手机号' : `请输入${currentStaffRole?.label || '账号'}`"
+            autocomplete="username"
+          />
+        </el-form-item>
+
+        <el-form-item label="密码">
+          <el-input v-model="loginForm.password" :prefix-icon="Lock" type="password" show-password placeholder="请输入密码" autocomplete="current-password" />
+        </el-form-item>
+
+        <el-form-item label="验证码">
+          <div class="captcha-row">
+            <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
+            <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
+              <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
+              <span v-else>{{ captchaLoading ? "..." : "刷新" }}</span>
+            </button>
+          </div>
+        </el-form-item>
+
+        <div class="login-options">
+          <el-checkbox v-model="loginForm.remember">记住登录</el-checkbox>
+          <span><el-icon><Refresh /></el-icon> {{ loginScope === 'PATIENT' ? '患者端' : currentStaffRole?.label }}</span>
+        </div>
+
+        <template v-if="loginScope === 'PATIENT' && patientMode === 'register'">
+          <section class="register-mini-panel">
+            <div class="mini-form-grid">
+              <el-form-item label="姓名">
+                <el-input v-model="registerForm.realName" placeholder="患者真实姓名" />
+              </el-form-item>
+              <el-form-item label="手机号">
+                <el-input v-model="registerForm.phone" placeholder="用于患者登录" />
+              </el-form-item>
+              <el-form-item label="密码">
+                <el-input v-model="registerPassword" type="password" show-password placeholder="用于患者登录" />
+              </el-form-item>
               <el-form-item label="性别">
-                <el-radio-group v-model="patientForm.gender">
-                  <el-radio-button value="MALE">男</el-radio-button>
-                  <el-radio-button value="FEMALE">女</el-radio-button>
-                </el-radio-group>
+                <el-select v-model="registerForm.gender" class="full-width">
+                  <el-option label="女" value="FEMALE" />
+                  <el-option label="男" value="MALE" />
+                  <el-option label="未知" value="UNKNOWN" />
+                </el-select>
               </el-form-item>
               <el-form-item label="出生日期">
-                <el-date-picker v-model="patientForm.birthDate" value-format="YYYY-MM-DD" type="date" :prefix-icon="Calendar" class="full-width" />
+                <el-date-picker v-model="registerForm.birthDate" type="date" value-format="YYYY-MM-DD" class="full-width" />
+              </el-form-item>
+              <el-form-item label="证件类型">
+                <el-select v-model="registerForm.idDocumentType" class="full-width">
+                  <el-option label="居民身份证" value="ID_CARD" />
+                  <el-option label="护照（暂不开放）" value="PASSPORT" disabled />
+                  <el-option label="其他证件（暂不开放）" value="OTHER" disabled />
+                </el-select>
               </el-form-item>
             </div>
-            <el-form-item label="身份证号">
-              <el-input v-model="patientForm.idDocumentNo" />
+            <el-form-item label="居民身份证号">
+              <el-input v-model="registerForm.idDocumentNo" placeholder="18位身份证号" />
             </el-form-item>
-            <el-form-item label="联系地址">
-              <el-input v-model="patientForm.address" :prefix-icon="Location" />
+            <el-form-item label="地址">
+              <el-input v-model="registerForm.address" placeholder="可选" :prefix-icon="Location" />
             </el-form-item>
-          </template>
-          <el-button class="full-width" type="primary" size="large" :loading="loading" @click="submit">
-            {{ patientMode === 'register' ? '注册并进入患者端' : '进入患者端' }}
-          </el-button>
-        </el-form>
-      </div>
+          </section>
+        </template>
 
-      <el-form v-else class="login-form" label-position="top" @submit.prevent>
-        <el-form-item label="账号">
-          <el-input v-model="username" :prefix-icon="UserFilled" />
-        </el-form-item>
-        <el-form-item label="密码">
-          <el-input v-model="password" type="password" :prefix-icon="Lock" show-password />
-        </el-form-item>
-        <el-button class="full-width" type="primary" size="large" :loading="loading" @click="submit">
-          进入系统
+        <el-button type="primary" size="large" class="login-submit" :loading="loading" :disabled="loading" @click="submitLogin">
+          {{ loginScope === 'PATIENT' ? (patientMode === 'register' ? '注册并进入患者端' : '进入患者端') : '登录' }}
         </el-button>
       </el-form>
     </section>
@@ -258,72 +336,112 @@ chooseRole("PATIENT");
   border-radius: 8px;
   background: #fff;
   color: #26536b;
-  font-weight: 700;
 }
 
 .login-panel {
-  padding: 24px;
+  padding: 28px;
+  border: 1px solid #d7e3ea;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 16px 32px rgba(24, 42, 60, 0.08);
 }
 
 .login-panel h2 {
   margin: 0 0 6px;
-  font-size: 22px;
+  color: #173447;
+  font-size: 24px;
 }
 
-.role-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin: 18px 0;
-}
-
-.role-button {
-  min-height: 42px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #f8fbfd;
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.role-button.active {
-  border-color: var(--brand);
-  background: #e3f4fa;
-  color: var(--brand-deep);
-  font-weight: 700;
-}
-
-.patient-login-box {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.muted {
+  margin: 0 0 18px;
+  color: #697a86;
 }
 
 .login-form {
-  margin-top: 16px;
-}
-
-.form-grid {
   display: grid;
-  grid-template-columns: 118px minmax(0, 1fr);
-  gap: 10px;
+  gap: 14px;
 }
 
-@media (max-width: 900px) {
+.full-width,
+.full-select {
+  width: 100%;
+}
+
+.captcha-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px;
+  gap: 10px;
+  align-items: center;
+}
+
+.captcha-box {
+  height: 44px;
+  border: 1px solid #cfe0ec;
+  border-radius: 8px;
+  background: #f8fbfd;
+  color: #3b556a;
+  padding: 0;
+  overflow: hidden;
+}
+
+.captcha-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.login-options {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #60707c;
+}
+
+.login-submit {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.register-mini-panel {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid #d9e5ec;
+  border-radius: 8px;
+  background: #f9fcfd;
+}
+
+.mini-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 1100px) {
   .login-shell {
     grid-template-columns: 1fr;
-    padding: 22px;
-  }
-
-  .login-visual h1 {
-    font-size: 34px;
   }
 }
 
-@media (max-width: 520px) {
-  .role-grid,
-  .form-grid {
+@media (max-width: 720px) {
+  .login-shell {
+    padding: 18px;
+  }
+
+  .login-panel {
+    padding: 20px;
+  }
+
+  .mini-form-grid,
+  .captcha-row {
     grid-template-columns: 1fr;
+  }
+
+  .login-options {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
   }
 }
 </style>

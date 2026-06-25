@@ -35,21 +35,25 @@ public class PatientInternalLoginService {
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
     private final JwtProperties jwtProperties;
+    private final CaptchaService captchaService;
 
     public PatientInternalLoginService(UserAccountRepository userAccountRepository,
             RoleDefinitionRepository roleDefinitionRepository,
             RefreshTokenRepository refreshTokenRepository,
-            PasswordEncoder passwordEncoder, JwtTokenProvider jwtTokenProvider, JwtProperties jwtProperties) {
+            PasswordEncoder passwordEncoder, JwtTokenProvider jwtTokenProvider, JwtProperties jwtProperties,
+            CaptchaService captchaService) {
         this.userAccountRepository = userAccountRepository;
         this.roleDefinitionRepository = roleDefinitionRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
         this.jwtProperties = jwtProperties;
+        this.captchaService = captchaService;
     }
 
     @Transactional
     public InternalPatientLoginResponse login(InternalPatientLoginRequest request) {
+        captchaService.verify(request.getCaptchaId(), request.getCaptcha());
         UserAccount account = userAccountRepository.findByUsername(request.getAuthUsername())
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_REQUIRED));
         if (!passwordEncoder.matches(request.getPassword(), account.getPasswordHash())) {

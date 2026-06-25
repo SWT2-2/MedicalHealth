@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { authApi, patientApi } from "../api/services";
 import { apiBaseUrl } from "../api/http";
-import { roleOptions } from "../config/menu";
+import { roleOptions, visibleMenus } from "../config/menu";
 import type { RoleCode } from "../types";
 
 interface AuthState {
@@ -38,10 +38,10 @@ export const useAuthStore = defineStore("auth", {
     persist() {
       localStorage.setItem("cloudclinic.auth", JSON.stringify(this.$state));
     },
-    async login(role: RoleCode, username?: string, password?: string) {
+    async login(role: RoleCode, username?: string, password?: string, captchaId?: string, captcha?: string) {
       const option = roleOptions.find((item) => item.code === role) || roleOptions[0];
       if (role === "PATIENT") {
-        const data = await patientApi.login(username || option.username, password || option.password);
+        const data = await patientApi.login(username || option.username, password || option.password, captchaId, captcha);
         this.token = data.accessToken;
         this.role = role;
         this.username = username || option.username;
@@ -50,7 +50,7 @@ export const useAuthStore = defineStore("auth", {
         return data;
       }
       const activeRole = role === "ROOT" ? "ADMIN" : role;
-      const data = await authApi.login(username || option.username, password || option.password, activeRole);
+      const data = await authApi.login(username || option.username, password || option.password, activeRole, captchaId, captcha);
       this.token = data.accessToken;
       this.role = role;
       this.username = username || option.username;
@@ -64,6 +64,10 @@ export const useAuthStore = defineStore("auth", {
       this.username = username;
       this.displayName = displayName || roleOptions.find((item) => item.code === role)?.label || role;
       this.persist();
+    },
+    nextLanding() {
+      const role = this.role === "ROOT" ? "ADMIN" : this.role;
+      return visibleMenus(role).find((item) => item.role === role || (role === "ADMIN" && item.role === "ADMIN"))?.path || "/app/patient-portal";
     },
     logout() {
       this.token = "";

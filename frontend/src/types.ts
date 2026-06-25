@@ -72,6 +72,41 @@ export interface DepartmentInfo {
   name: string
 }
 
+export interface PatientDraft {
+  patientId?: number
+  realName: string
+  phone: string
+  gender: 'MALE' | 'FEMALE'
+  birthDate: string
+  age: number
+  idDocumentType: 'ID_CARD' | 'PASSPORT' | 'OTHER'
+  idDocumentNo: string
+  address: string
+  recordNo: string
+}
+
+export interface CaptchaChallenge {
+  captchaId: string
+  imageDataUri: string
+  expiresInSeconds: number
+}
+
+export interface IdDocumentOption {
+  label: string
+  value: 'ID_CARD' | 'PASSPORT' | 'OTHER'
+  disabled?: boolean
+}
+
+export interface LoginResponse {
+  accessToken: string
+  refreshToken?: string
+  accountId?: number
+  username?: string
+  activeRole?: RoleCode
+  roles?: RoleCode[]
+  patientId?: number
+}
+
 export interface AuthUser {
   id: string
   account: string

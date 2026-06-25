@@ -1,6 +1,7 @@
 import { idempotency, request, withBearer } from "./http";
 import type {
   ChargeBill,
+  CaptchaChallenge,
   DispenseOrder,
   InvoiceRecord,
   LoginResponse,
@@ -20,11 +21,17 @@ import type {
 } from "../types";
 
 export const authApi = {
-  login(username: string, password: string, activeRole: string) {
+  captcha() {
+    return request<CaptchaChallenge>({
+      method: "GET",
+      url: "/api/auth/captcha"
+    });
+  },
+  login(username: string, password: string, activeRole: string, captchaId?: string, captcha?: string) {
     return request<LoginResponse>({
       method: "POST",
       url: "/api/auth/login",
-      data: { username, password, activeRole }
+      data: { username, password, activeRole, captchaId, captcha }
     });
   },
   me() {
@@ -43,7 +50,7 @@ export const patientApi = {
         gender: patient.gender,
         password,
         birthDate: patient.birthDate,
-        idDocumentType: "ID_CARD",
+        idDocumentType: patient.idDocumentType,
         idDocumentNo: patient.idDocumentNo,
         address: patient.address,
         emergencyContactName: "家属",
@@ -51,11 +58,11 @@ export const patientApi = {
       }
     });
   },
-  login(phone: string, password = "password") {
+  login(phone: string, password = "password", captchaId?: string, captcha?: string) {
     return request<LoginResponse>({
       method: "POST",
       url: "/api/patient/login",
-      data: { username: phone, password }
+      data: { username: phone, password, captchaId, captcha }
     });
   },
   info(token?: string) {

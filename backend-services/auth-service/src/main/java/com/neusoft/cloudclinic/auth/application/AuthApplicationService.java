@@ -74,6 +74,7 @@ public class AuthApplicationService {
     private final JwtProperties jwtProperties;
     private final PasswordEncoder passwordEncoder;
     private final ObjectMapper objectMapper;
+    private final CaptchaService captchaService;
 
     public AuthApplicationService(UserAccountRepository userAccountRepository,
             RoleDefinitionRepository roleDefinitionRepository,
@@ -84,7 +85,8 @@ public class AuthApplicationService {
             JwtTokenProvider jwtTokenProvider,
             JwtProperties jwtProperties,
             PasswordEncoder passwordEncoder,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            CaptchaService captchaService) {
         this.userAccountRepository = userAccountRepository;
         this.roleDefinitionRepository = roleDefinitionRepository;
         this.permissionDefinitionRepository = permissionDefinitionRepository;
@@ -95,10 +97,12 @@ public class AuthApplicationService {
         this.jwtProperties = jwtProperties;
         this.passwordEncoder = passwordEncoder;
         this.objectMapper = objectMapper;
+        this.captchaService = captchaService;
     }
 
     @Transactional
     public LoginResponse login(LoginRequest request) {
+        captchaService.verify(request.getCaptchaId(), request.getCaptcha());
         UserAccount account = userAccountRepository.findByUsername(request.getUsername())
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_REQUIRED));
         if (!passwordEncoder.matches(request.getPassword(), account.getPasswordHash())) {

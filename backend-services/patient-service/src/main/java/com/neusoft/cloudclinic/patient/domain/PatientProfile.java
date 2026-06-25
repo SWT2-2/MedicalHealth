@@ -40,7 +40,7 @@ public class PatientProfile extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "id_document_type", length = 32)
     private IdDocumentType idDocumentType;
-    @Column(name = "id_document_no", length = 64)
+    @Column(name = "id_document_no", length = 18)
     private String idDocumentNo;
     @Column(name = "address", length = 255)
     private String address;

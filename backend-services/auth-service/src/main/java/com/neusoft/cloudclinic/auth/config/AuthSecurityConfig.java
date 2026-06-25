@@ -29,6 +29,7 @@ public class AuthSecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
                                 "/api/auth/login",
+                                "/api/auth/captcha",
                                 "/api/auth/refresh",
                                 "/api/auth/internal/patient/**",
                                 "/api/internal/auth/**",
