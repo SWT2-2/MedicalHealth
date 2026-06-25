@@ -20,6 +20,8 @@ class ErrorCodeTest {
     @DisplayName("message() 返回描述消息")
     void messageReturnsDescription() {
         assertThat(ErrorCode.AUTH_REQUIRED.message()).isEqualTo("未登录或登录已过期");
+        assertThat(ErrorCode.INVALID_CREDENTIALS.message()).isEqualTo("账号或密码错误");
+        assertThat(ErrorCode.CAPTCHA_INVALID.message()).isEqualTo("验证码错误或已失效");
         assertThat(ErrorCode.TOKEN_EXPIRED.message()).isEqualTo("令牌已过期");
         assertThat(ErrorCode.FORBIDDEN.message()).isEqualTo("无权访问");
         assertThat(ErrorCode.NOT_FOUND.message()).isEqualTo("资源不存在");
@@ -37,6 +39,8 @@ class ErrorCodeTest {
     @DisplayName("httpStatus() 返回正确的 HTTP 状态码")
     void httpStatusReturnsCorrectValue() {
         assertThat(ErrorCode.AUTH_REQUIRED.httpStatus()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(ErrorCode.INVALID_CREDENTIALS.httpStatus()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(ErrorCode.CAPTCHA_INVALID.httpStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(ErrorCode.TOKEN_EXPIRED.httpStatus()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(ErrorCode.TOKEN_REVOKED.httpStatus()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(ErrorCode.PERMISSION_VERSION_EXPIRED.httpStatus()).isEqualTo(HttpStatus.UNAUTHORIZED);
@@ -57,8 +61,10 @@ class ErrorCodeTest {
     }
 
     @Test
-    @DisplayName("枚举包含全部 18 个常量")
+    @DisplayName("枚举包含全部 20 个常量")
     void allConstantsPresent() {
-        assertThat(ErrorCode.values()).hasSize(18);
+        assertThat(ErrorCode.values()).hasSize(20);
     }
 }
+
+

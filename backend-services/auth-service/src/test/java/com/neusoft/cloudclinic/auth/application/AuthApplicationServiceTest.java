@@ -79,6 +79,8 @@ class AuthApplicationServiceTest {
     private JwtTokenProvider jwtTokenProvider;
     @Mock
     private PasswordEncoder passwordEncoder;
+    @Mock
+    private CaptchaService captchaService;
 
     private AuthApplicationService service;
     private ObjectMapper objectMapper;
@@ -91,7 +93,7 @@ class AuthApplicationServiceTest {
         objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
         service = new AuthApplicationService(userAccountRepository, roleDefinitionRepository,
                 permissionDefinitionRepository, rolePermissionBindingRepository, refreshTokenRepository,
-                outboxEventRepository, jwtTokenProvider, jwtProperties, passwordEncoder, objectMapper);
+                outboxEventRepository, jwtTokenProvider, jwtProperties, passwordEncoder, objectMapper, captchaService);
     }
 
     @Test
@@ -229,7 +231,7 @@ class AuthApplicationServiceTest {
     }
 
     @Test
-    void loginPasswordMismatchThrowsAuthRequired() {
+    void loginPasswordMismatchThrowsInvalidCredentials() {
         UserAccount account = activeAccount();
         LoginRequest request = new LoginRequest();
         request.setUsername("doctor_demo");
@@ -241,7 +243,7 @@ class AuthApplicationServiceTest {
         assertThatThrownBy(() -> service.login(request))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
-                .isEqualTo(ErrorCode.AUTH_REQUIRED);
+                .isEqualTo(ErrorCode.INVALID_CREDENTIALS);
     }
 
     @Test

@@ -26,6 +26,9 @@ export const useAdminOpsStore = defineStore('adminOps', {
     departments: [] as Array<Record<string, unknown>>,
     medicines: [] as Array<Record<string, unknown>>,
     medicalItems: [] as Array<Record<string, unknown>>,
+    staffMembers: [] as Array<Record<string, unknown>>,
+    authRoles: [] as Array<Record<string, unknown>>,
+    authPermissions: [] as Array<Record<string, unknown>>,
     templates: [] as Array<Record<string, unknown>>,
     knowledgeDocuments: [] as Array<Record<string, unknown>>,
     vectorIndexes: [] as Array<Record<string, unknown>>,
@@ -43,10 +46,13 @@ export const useAdminOpsStore = defineStore('adminOps', {
     async initialize() {
       this.loading = true
       try {
-        const [departments, medicines, medicalItems, templates, documents, indexes, drafts] = await Promise.allSettled([
+        const [departments, medicines, medicalItems, staffMembers, roles, permissions, templates, documents, indexes, drafts] = await Promise.allSettled([
           apiRequest<unknown>({ method: 'get', url: apiPaths.departments }),
           apiRequest<unknown>({ method: 'get', url: apiPaths.medicines }),
           apiRequest<unknown>({ method: 'get', url: apiPaths.medicalItems }),
+          apiRequest<unknown>({ method: 'get', url: apiPaths.staff }),
+          apiRequest<unknown>({ method: 'get', url: apiPaths.adminRoles }),
+          apiRequest<unknown>({ method: 'get', url: apiPaths.adminPermissions }),
           apiRequest<unknown>({ method: 'get', url: apiPaths.prescriptionTemplates }),
           apiRequest<unknown>({ method: 'get', url: apiPaths.knowledgeDocuments }),
           apiRequest<unknown>({ method: 'get', url: apiPaths.vectorIndexes }),
@@ -55,12 +61,48 @@ export const useAdminOpsStore = defineStore('adminOps', {
         if (departments.status === 'fulfilled') this.departments = rowsOf(departments.value)
         if (medicines.status === 'fulfilled') this.medicines = rowsOf(medicines.value)
         if (medicalItems.status === 'fulfilled') this.medicalItems = rowsOf(medicalItems.value)
+        if (staffMembers.status === 'fulfilled') this.staffMembers = rowsOf(staffMembers.value)
+        if (roles.status === 'fulfilled') this.authRoles = rowsOf(roles.value)
+        if (permissions.status === 'fulfilled') this.authPermissions = rowsOf(permissions.value)
         if (templates.status === 'fulfilled') this.templates = rowsOf(templates.value)
         if (documents.status === 'fulfilled') this.knowledgeDocuments = rowsOf(documents.value)
         if (indexes.status === 'fulfilled') this.vectorIndexes = rowsOf(indexes.value)
         if (drafts.status === 'fulfilled') this.scheduleDrafts = rowsOf(drafts.value)
       } finally {
         this.loading = false
+      }
+    },
+    async createStaffAccount(payload: Record<string, unknown>) {
+      this.setAction('staffAccount', true)
+      try {
+        const departmentId = Number(payload.departmentId || idOf(this.departments[0] || {}, 'id', 'departmentId'))
+        const response = await apiRequest<Record<string, unknown>>({
+          method: 'post',
+          url: apiPaths.staff,
+          data: {
+            staffNo: payload.staffNo,
+            name: payload.name,
+            staffRole: payload.staffRole,
+            departmentId,
+            title: payload.title || '',
+            phone: payload.phone || '',
+            status: 'ACTIVE',
+            accountUsername: payload.accountUsername,
+            accountPassword: payload.accountPassword,
+            roles: payload.roles,
+            defaultRole: payload.defaultRole,
+            tenant: payload.tenant || 'default',
+          },
+        })
+        this.staffMembers = [response, ...this.staffMembers]
+        ElMessage.success('院内账号已创建')
+        return response
+      } catch (error) {
+        this.error = error instanceof Error ? error.message : '院内账号创建失败'
+        ElMessage.error(this.error)
+        return null
+      } finally {
+        this.setAction('staffAccount', false)
       }
     },
     async createDepartment() {

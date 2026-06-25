@@ -178,8 +178,8 @@ export const useAuthStore = defineStore('auth', {
       try {
         const path = credentials.loginType === 'PATIENT' ? apiPaths.patientLogin : apiPaths.staffLogin
         const payload = credentials.loginType === 'PATIENT'
-          ? { username: credentials.account, password: credentials.password, captcha: credentials.captcha, tenant: credentials.tenantId }
-          : { username: credentials.account, password: credentials.password, captcha: credentials.captcha, tenant: credentials.tenantId, loginType: credentials.loginType }
+          ? { username: credentials.account, password: credentials.password, captcha: credentials.captcha, captchaId: credentials.captchaId, tenant: credentials.tenantId }
+          : { username: credentials.account, password: credentials.password, captcha: credentials.captcha, captchaId: credentials.captchaId, tenant: credentials.tenantId, loginType: credentials.loginType }
         const result = await apiRequest<Record<string, unknown>>({ method: 'post', url: path, data: payload, skipAuth: true })
         this.applySession(normalizeSession(result), credentials.remember)
         await this.hydrateCurrentUser()

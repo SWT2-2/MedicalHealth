@@ -5,6 +5,8 @@ import org.springframework.http.HttpStatus;
 public enum ErrorCode {
 
     AUTH_REQUIRED(HttpStatus.UNAUTHORIZED, "未登录或登录已过期"),
+    INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "账号或密码错误"),
+    CAPTCHA_INVALID(HttpStatus.BAD_REQUEST, "验证码错误或已失效"),
     TOKEN_EXPIRED(HttpStatus.UNAUTHORIZED, "令牌已过期"),
     TOKEN_REVOKED(HttpStatus.UNAUTHORIZED, "令牌已撤销"),
     PERMISSION_VERSION_EXPIRED(HttpStatus.UNAUTHORIZED, "权限版本已过期"),

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, reactive } from 'vue'
 import { Connection, DataBoard, MagicStick, Refresh } from '@element-plus/icons-vue'
 import PanelHeader from '../components/PanelHeader.vue'
 import { useAiStore } from '../stores/ai'
@@ -8,6 +9,41 @@ import { useOpsStore } from '../stores/ops'
 const ai = useAiStore()
 const adminOps = useAdminOpsStore()
 const ops = useOpsStore()
+
+const staffAccountForm = reactive({
+  staffNo: `STAFF${Date.now().toString().slice(-5)}`,
+  name: '',
+  staffRole: 'DOCTOR',
+  departmentId: '',
+  title: '',
+  phone: '',
+  accountUsername: '',
+  accountPassword: '',
+  roles: ['DOCTOR'],
+  defaultRole: 'DOCTOR',
+  tenant: 'default',
+})
+
+const roleOptions = computed(() => {
+  const fallback = ['DOCTOR', 'EXAM_DOCTOR', 'LAB_DOCTOR', 'TREATMENT', 'PHARMACY', 'CASHIER', 'ADMIN']
+  const roles = adminOps.authRoles.map((item) => String(item.roleCode || '')).filter(Boolean)
+  return roles.length ? roles : fallback
+})
+
+function syncDefaultRole() {
+  if (!staffAccountForm.roles.includes(staffAccountForm.defaultRole)) {
+    staffAccountForm.defaultRole = staffAccountForm.roles[0] || 'DOCTOR'
+  }
+}
+
+async function submitStaffAccount() {
+  await adminOps.createStaffAccount({ ...staffAccountForm })
+  staffAccountForm.staffNo = `STAFF${Date.now().toString().slice(-5)}`
+  staffAccountForm.name = ''
+  staffAccountForm.phone = ''
+  staffAccountForm.accountUsername = ''
+  staffAccountForm.accountPassword = ''
+}
 </script>
 
 <template>
@@ -167,6 +203,81 @@ const ops = useOpsStore()
         <article><span>检查检验处置</span><strong>{{ adminOps.medicalItems.length || 'Medical Tech' }}</strong><p>项目价格与执行科室以服务端配置为准。</p></article>
         <article><span>权限点</span><strong>Auth</strong><p>菜单和操作权限来自登录会话与后端权限版本。</p></article>
       </div>
+    </section>
+
+    <section class="work-card span-12">
+      <PanelHeader eyebrow="Auth" title="院内账号与权限">
+        <el-button
+          type="primary"
+          :loading="adminOps.actionLoading.staffAccount"
+          :disabled="adminOps.actionLoading.staffAccount"
+          @click="submitStaffAccount"
+        >
+          创建院内账号
+        </el-button>
+      </PanelHeader>
+      <div class="account-admin-grid">
+        <el-form class="account-form" label-position="top" @submit.prevent>
+          <div class="mini-form-grid">
+            <el-form-item label="员工编号">
+              <el-input v-model="staffAccountForm.staffNo" />
+            </el-form-item>
+            <el-form-item label="姓名">
+              <el-input v-model="staffAccountForm.name" />
+            </el-form-item>
+            <el-form-item label="岗位">
+              <el-select v-model="staffAccountForm.staffRole" class="full-select">
+                <el-option label="门诊医生" value="DOCTOR" />
+                <el-option label="检查检验医生" value="MEDICAL_TECHNICIAN" />
+                <el-option label="处置执行人员" value="TREATMENT_OPERATOR" />
+                <el-option label="药房人员" value="PHARMACIST" />
+                <el-option label="收费员" value="CASHIER" />
+                <el-option label="管理员" value="ADMIN" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="科室">
+              <el-select v-model="staffAccountForm.departmentId" class="full-select">
+                <el-option
+                  v-for="item in adminOps.departments"
+                  :key="String(item.id || item.departmentId)"
+                  :label="String(item.name || item.departmentName || item.code)"
+                  :value="String(item.id || item.departmentId)"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="账号">
+              <el-input v-model="staffAccountForm.accountUsername" />
+            </el-form-item>
+            <el-form-item label="初始密码">
+              <el-input v-model="staffAccountForm.accountPassword" type="password" show-password />
+            </el-form-item>
+          </div>
+          <div class="mini-form-grid">
+            <el-form-item label="角色">
+              <el-select v-model="staffAccountForm.roles" multiple class="full-select" @change="syncDefaultRole">
+                <el-option v-for="role in roleOptions" :key="role" :label="role" :value="role" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="默认角色">
+              <el-select v-model="staffAccountForm.defaultRole" class="full-select">
+                <el-option v-for="role in staffAccountForm.roles" :key="role" :label="role" :value="role" />
+              </el-select>
+            </el-form-item>
+          </div>
+        </el-form>
+        <div class="permission-summary">
+          <article><span>院内账号</span><strong>{{ adminOps.staffMembers.length }}</strong><p>员工档案与认证账号绑定状态。</p></article>
+          <article><span>角色</span><strong>{{ adminOps.authRoles.length }}</strong><p>来自认证服务的角色定义。</p></article>
+          <article><span>权限点</span><strong>{{ adminOps.authPermissions.length }}</strong><p>菜单和操作权限由认证服务维护。</p></article>
+        </div>
+      </div>
+      <el-table :data="adminOps.staffMembers.slice(0, 8)" size="small" class="clean-table mt">
+        <el-table-column prop="staffNo" label="员工编号" width="120" />
+        <el-table-column prop="name" label="姓名" width="120" />
+        <el-table-column prop="staffRole" label="岗位" />
+        <el-table-column prop="authAccountId" label="账号ID" width="120" />
+        <el-table-column prop="accountBindingStatus" label="绑定状态" width="140" />
+      </el-table>
     </section>
 
     <section class="work-card span-12">

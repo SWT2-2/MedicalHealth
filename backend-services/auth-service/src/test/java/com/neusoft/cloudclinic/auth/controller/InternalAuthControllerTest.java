@@ -1,6 +1,7 @@
 package com.neusoft.cloudclinic.auth.controller;
 
 import com.neusoft.cloudclinic.auth.application.AuthApplicationService;
+import com.neusoft.cloudclinic.auth.application.CaptchaService;
 import com.neusoft.cloudclinic.auth.application.ServiceTokenGuard;
 import com.neusoft.cloudclinic.auth.dto.PermissionMutationResponse;
 import com.neusoft.cloudclinic.auth.dto.TokenVersionValidationResponse;
@@ -48,6 +49,9 @@ class InternalAuthControllerTest {
 
     @MockBean
     private AuthApplicationService authApplicationService;
+
+    @MockBean
+    private CaptchaService captchaService;
 
     @Test
     void missingHeaderOnBindRolesReachesGuardInsteadOfMvcRequiredHeaderFailure() throws Exception {

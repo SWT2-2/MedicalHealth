@@ -107,6 +107,7 @@ cloudclinic:
         - /v3/api-docs
         - /v3/api-docs/**
         - /api/auth/login
+        - /api/auth/captcha
         - /api/auth/refresh
         - /api/patient/login
         - /api/patient/register

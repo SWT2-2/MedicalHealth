@@ -159,6 +159,7 @@ export async function apiRequest<T>(config: ApiRequestConfig): Promise<T> {
 
 export const apiPaths = {
   staffLogin: '/api/auth/login',
+  captcha: '/api/auth/captcha',
   patientLogin: '/api/patient/login',
   me: '/api/auth/me',
   permissions: '/api/auth/permissions',
@@ -250,6 +251,8 @@ export const apiPaths = {
   department: '/api/catalog/departments/{id}',
   staff: '/api/catalog/staff',
   staffMember: '/api/catalog/staff/{id}',
+  adminRoles: '/api/auth/admin/roles',
+  adminPermissions: '/api/auth/admin/permissions',
   medicines: '/api/catalog/medicines',
   medicine: '/api/catalog/medicines/{id}',
   medicalItems: '/api/catalog/medical-items',

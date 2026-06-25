@@ -1,6 +1,7 @@
 package com.neusoft.cloudclinic.auth.controller;
 
 import com.neusoft.cloudclinic.auth.application.AuthApplicationService;
+import com.neusoft.cloudclinic.auth.application.CaptchaService;
 import com.neusoft.cloudclinic.auth.dto.CurrentUserResponse;
 import com.neusoft.cloudclinic.auth.dto.LoginRequest;
 import com.neusoft.cloudclinic.auth.dto.LoginResponse;
@@ -63,6 +64,9 @@ class AuthControllerTest {
 
     @MockBean
     private AuthApplicationService authApplicationService;
+
+    @MockBean
+    private CaptchaService captchaService;
 
     @Test
     void loginEndpointBindsPostBodyValidatesAndWrapsResult() throws Exception {

@@ -9,6 +9,8 @@ import com.neusoft.cloudclinic.auth.domain.RoleDefinition;
 import com.neusoft.cloudclinic.auth.domain.RolePermissionBinding;
 import com.neusoft.cloudclinic.auth.domain.UserAccount;
 import com.neusoft.cloudclinic.auth.dto.BindAccountRolesRequest;
+import com.neusoft.cloudclinic.auth.dto.CreateStaffAccountRequest;
+import com.neusoft.cloudclinic.auth.dto.CreateStaffAccountResponse;
 import com.neusoft.cloudclinic.auth.dto.CurrentUserResponse;
 import com.neusoft.cloudclinic.auth.dto.DisableAccountRequest;
 import com.neusoft.cloudclinic.auth.dto.LoginRequest;
@@ -74,6 +76,7 @@ public class AuthApplicationService {
     private final JwtProperties jwtProperties;
     private final PasswordEncoder passwordEncoder;
     private final ObjectMapper objectMapper;
+    private final CaptchaService captchaService;
 
     public AuthApplicationService(UserAccountRepository userAccountRepository,
             RoleDefinitionRepository roleDefinitionRepository,
@@ -84,7 +87,8 @@ public class AuthApplicationService {
             JwtTokenProvider jwtTokenProvider,
             JwtProperties jwtProperties,
             PasswordEncoder passwordEncoder,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            CaptchaService captchaService) {
         this.userAccountRepository = userAccountRepository;
         this.roleDefinitionRepository = roleDefinitionRepository;
         this.permissionDefinitionRepository = permissionDefinitionRepository;
@@ -95,14 +99,16 @@ public class AuthApplicationService {
         this.jwtProperties = jwtProperties;
         this.passwordEncoder = passwordEncoder;
         this.objectMapper = objectMapper;
+        this.captchaService = captchaService;
     }
 
     @Transactional
     public LoginResponse login(LoginRequest request) {
+        captchaService.verify(request.getCaptchaId(), request.getCaptcha());
         UserAccount account = userAccountRepository.findByUsername(request.getUsername())
-                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_REQUIRED));
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CREDENTIALS));
         if (!passwordEncoder.matches(request.getPassword(), account.getPasswordHash())) {
-            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+            throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
         }
         ensureActive(account);
         validateLoginTenant(account, request);
@@ -120,6 +126,39 @@ public class AuthApplicationService {
         response.setPermissionsVersion(valueOrZero(account.getPermissionsVersion()));
         response.setTokenVersion(valueOrZero(account.getTokenVersion()));
         return response;
+    }
+
+    @Transactional
+    public CreateStaffAccountResponse createStaffAccount(CreateStaffAccountRequest request) {
+        validateEnabledRoles(request.getRoles());
+        if (!request.getRoles().contains(request.getDefaultRole())) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "默认角色必须包含在账号角色内");
+        }
+        String username = request.getUsername().trim();
+        if (userAccountRepository.existsByUsername(username)) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "院内账号已存在");
+        }
+        if (request.getStaffId() != null && userAccountRepository.findByStaffId(request.getStaffId()).isPresent()) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "员工已绑定院内账号");
+        }
+
+        UserAccount account = new UserAccount();
+        account.setAccountId(nextAccountId());
+        account.setUsername(username);
+        account.setPasswordHash(passwordEncoder.encode(request.getPassword()));
+        account.setAccountStatus(AccountStatus.ACTIVE);
+        account.setDefaultRole(request.getDefaultRole());
+        account.setRoles(request.getRoles());
+        account.setStaffId(request.getStaffId());
+        account.setDepartmentId(request.getDepartmentId());
+        account.setProfileId(request.getProfileId());
+        account.setTenant(normalizeTenant(request.getTenant()) == null ? "default" : normalizeTenant(request.getTenant()));
+        account.setTokenVersion(0L);
+        account.setPermissionsVersion(0L);
+        userAccountRepository.save(account);
+        return new CreateStaffAccountResponse(account.getAccountId(), account.getUsername(),
+                new LinkedHashSet<>(account.getRoles()), account.getDefaultRole(), account.getStaffId(),
+                account.getDepartmentId(), account.getProfileId(), account.getTenant());
     }
 
     @Transactional
@@ -382,6 +421,14 @@ public class AuthApplicationService {
         refreshToken.setRevoked(false);
         refreshToken.setTokenVersion(valueOrZero(account.getTokenVersion()));
         return refreshTokenRepository.save(refreshToken);
+    }
+
+    private Long nextAccountId() {
+        long candidate = 300000L + Math.abs(UUID.randomUUID().getMostSignificantBits() % 700000000L);
+        while (userAccountRepository.existsByAccountId(candidate)) {
+            candidate = 300000L + Math.abs(UUID.randomUUID().getMostSignificantBits() % 700000000L);
+        }
+        return candidate;
     }
 
     private void publishPermissionChanged(UserAccount account, Set<String> affectedRoles,

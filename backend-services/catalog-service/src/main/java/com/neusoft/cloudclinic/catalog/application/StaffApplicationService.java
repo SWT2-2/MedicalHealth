@@ -14,6 +14,7 @@ import com.neusoft.cloudclinic.catalog.dto.StaffRequest;
 import com.neusoft.cloudclinic.catalog.dto.StaffResponse;
 import com.neusoft.cloudclinic.catalog.infrastructure.auth.AuthServiceClient;
 import com.neusoft.cloudclinic.catalog.infrastructure.auth.dto.BindAccountRolesCommand;
+import com.neusoft.cloudclinic.catalog.infrastructure.auth.dto.CreateStaffAccountCommand;
 import com.neusoft.cloudclinic.catalog.infrastructure.auth.dto.DisableAccountCommand;
 import com.neusoft.cloudclinic.catalog.repository.DepartmentRepository;
 import com.neusoft.cloudclinic.catalog.repository.DoctorProfileRepository;
@@ -176,7 +177,11 @@ public class StaffApplicationService {
     }
 
     private void bindAccountIfNeeded(StaffProfile staff, StaffRequest request, Long profileId, String traceId) {
-        if (request.getAuthAccountId() == null) {
+        Long authAccountId = request.getAuthAccountId();
+        if (authAccountId == null && StringUtils.hasText(request.getAccountUsername())) {
+            authAccountId = createAuthAccount(staff, request, profileId, traceId);
+        }
+        if (authAccountId == null) {
             return;
         }
         if (request.getRoles() == null || request.getRoles().isEmpty()) {
@@ -185,13 +190,42 @@ public class StaffApplicationService {
         if (!StringUtils.hasText(request.getDefaultRole())) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "绑定账号时 defaultRole 必填");
         }
-        if (staffRepository.existsByAuthAccountIdAndIdNot(request.getAuthAccountId(), staff.getId())) {
+        if (staffRepository.existsByAuthAccountIdAndIdNot(authAccountId, staff.getId())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "账号已绑定其他员工");
         }
-        staff.setAuthAccountId(request.getAuthAccountId());
+        staff.setAuthAccountId(authAccountId);
         staff.setTenant(request.getTenant());
         flushStaffBinding();
-        bindAccountRoles(staff, request, profileId, traceId);
+        bindAccountRoles(staff, request, authAccountId, profileId, traceId);
+    }
+
+    private Long createAuthAccount(StaffProfile staff, StaffRequest request, Long profileId, String traceId) {
+        if (!StringUtils.hasText(request.getAccountPassword())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "创建院内账号时 accountPassword 必填");
+        }
+        if (request.getRoles() == null || request.getRoles().isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "创建院内账号时 roles 必填");
+        }
+        if (!StringUtils.hasText(request.getDefaultRole())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "创建院内账号时 defaultRole 必填");
+        }
+        try {
+            var account = authServiceClient.createStaffAccount(
+                    new CreateStaffAccountCommand(request.getAccountUsername(), request.getAccountPassword(),
+                            request.getRoles(), request.getDefaultRole(), staff.getId(), staff.getDepartmentId(),
+                            profileId, request.getTenant()),
+                    traceId);
+            staff.setAccountBindingStatus(AccountBindingStatus.BOUND);
+            staff.setBindingFailureReason(null);
+            return account.accountId();
+        } catch (BusinessException ex) {
+            staff.setBindingFailureReason(ex.getMessage());
+            staff.setAccountBindingStatus(ex.getErrorCode() == ErrorCode.DOWNSTREAM_UNAVAILABLE
+                    ? AccountBindingStatus.AUTH_TIMEOUT_RETRYABLE
+                    : AccountBindingStatus.ACCOUNT_BIND_FAILED);
+            staffRepository.saveAndFlush(staff);
+            throw ex;
+        }
     }
 
     private void flushStaffBinding() {
@@ -202,9 +236,9 @@ public class StaffApplicationService {
         }
     }
 
-    private void bindAccountRoles(StaffProfile staff, StaffRequest request, Long profileId, String traceId) {
+    private void bindAccountRoles(StaffProfile staff, StaffRequest request, Long authAccountId, Long profileId, String traceId) {
         try {
-            authServiceClient.bindAccountRoles(request.getAuthAccountId(),
+            authServiceClient.bindAccountRoles(authAccountId,
                     new BindAccountRolesCommand(request.getRoles(), request.getDefaultRole(), staff.getId(),
                             staff.getDepartmentId(), profileId, request.getTenant()),
                     traceId);

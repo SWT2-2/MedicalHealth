@@ -67,7 +67,7 @@ class PatientLoginApplicationServiceTest {
     void loginRejectsNonexistentPhone() {
         when(patientProfileRepository.findByPhone("13800000001")).thenReturn(Optional.empty());
 
-        assertBusinessError(() -> service.login(request()), ErrorCode.AUTH_REQUIRED);
+        assertBusinessError(() -> service.login(request()), ErrorCode.INVALID_CREDENTIALS);
     }
 
     @Test

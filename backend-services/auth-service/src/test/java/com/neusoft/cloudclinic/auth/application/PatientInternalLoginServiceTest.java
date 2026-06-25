@@ -68,11 +68,11 @@ class PatientInternalLoginServiceTest {
     }
 
     @Test
-    void loginPasswordMismatchThrowsAuthRequired() {
+    void loginPasswordMismatchThrowsInvalidCredentials() {
         when(userAccountRepository.findByUsername("patient_user")).thenReturn(Optional.of(activePatientAccount()));
         when(passwordEncoder.matches("pass", "hash")).thenReturn(false);
 
-        assertBusinessError(() -> service.login(request()), ErrorCode.AUTH_REQUIRED);
+        assertBusinessError(() -> service.login(request()), ErrorCode.INVALID_CREDENTIALS);
     }
 
     @Test

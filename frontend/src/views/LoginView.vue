@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Lock, OfficeBuilding, Phone, UserFilled } from '@element-plus/icons-vue'
@@ -10,15 +10,25 @@ import type { LoginCredentials } from '../types'
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
+const remembered = (() => {
+  try {
+    return JSON.parse(localStorage.getItem('cloudclinic.rememberedLogin') || '{}') as Partial<LoginCredentials>
+  } catch {
+    return {}
+  }
+})()
 
 const loginForm = reactive<LoginCredentials>({
-  loginType: 'STAFF',
-  account: '',
+  loginType: remembered.loginType || 'STAFF',
+  account: remembered.account || '',
   password: '',
   captcha: '',
+  captchaId: '',
   remember: true,
-  tenantId: 'default',
+  tenantId: remembered.tenantId || 'default',
 })
+const captchaText = ref('')
+const captchaLoading = ref(false)
 const registerVisible = ref(false)
 const registerSubmitting = ref(false)
 const registerForm = reactive({
@@ -39,17 +49,47 @@ const tenants = [
   { id: 'WEST', name: '西院区' },
 ]
 
+async function refreshCaptcha() {
+  captchaLoading.value = true
+  try {
+    const result = await apiRequest<{ captchaId: string; imageText: string }>({
+      method: 'get',
+      url: apiPaths.captcha,
+      skipAuth: true,
+      skipAuthRefresh: true,
+    })
+    loginForm.captchaId = result.captchaId
+    captchaText.value = result.imageText
+    loginForm.captcha = ''
+  } catch (error) {
+    captchaText.value = '刷新'
+    ElMessage.error(error instanceof Error ? error.message : '验证码加载失败')
+  } finally {
+    captchaLoading.value = false
+  }
+}
+
 async function submitLogin() {
-  if (!loginForm.account || !loginForm.password || !loginForm.captcha) {
+  if (!loginForm.account || !loginForm.password || !loginForm.captcha || !loginForm.captchaId) {
     ElMessage.warning('请填写账号、密码和验证码')
     return
   }
   try {
     await auth.login(loginForm)
+    if (loginForm.remember) {
+      localStorage.setItem('cloudclinic.rememberedLogin', JSON.stringify({
+        loginType: loginForm.loginType,
+        account: loginForm.account,
+        tenantId: loginForm.tenantId,
+      }))
+    } else {
+      localStorage.removeItem('cloudclinic.rememberedLogin')
+    }
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : auth.nextLanding()
     router.push(redirect)
   } catch {
     ElMessage.error(auth.error || '登录失败，请核对账号信息')
+    await refreshCaptcha()
   }
 }
 
@@ -88,6 +128,10 @@ async function submitPatientRegister() {
     registerSubmitting.value = false
   }
 }
+
+onMounted(() => {
+  refreshCaptcha()
+})
 </script>
 
 <template>
@@ -136,7 +180,9 @@ async function submitPatientRegister() {
         <el-form-item label="验证码">
           <div class="captcha-row">
             <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
-            <span class="captcha-box" aria-label="当前验证码">7K4D</span>
+            <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
+              {{ captchaLoading ? '...' : captchaText || '刷新' }}
+            </button>
           </div>
         </el-form-item>
         <div class="login-options">
