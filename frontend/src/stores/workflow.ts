@@ -229,31 +229,35 @@ export const useWorkflowStore = defineStore("workflow", {
         visitPurpose: "希望获得门诊诊疗建议并挂号。"
       }), "AI 分诊完成");
     },
-    async loadSchedules() {
+    async loadSchedules(useRecommendation = true) {
       const startDate = dayjs().format("YYYY-MM-DD");
       const endDate = dayjs().add(6, "day").format("YYYY-MM-DD");
-      const recommendedDoctor = this.triage?.recommendedDoctors?.find((item: any) => item.canRegister !== false)
-        || this.triage?.recommendedDoctors?.[0];
-      this.schedules = await this.run(() => catalogApi.schedules({
-        doctorProfileId: recommendedDoctor?.doctorProfileId || this.registration?.doctorProfileId || 101,
-        startDate,
-        endDate
-      }));
+      const recommendedDoctor = useRecommendation
+        ? this.triage?.recommendedDoctors?.find((item: any) => item.canRegister !== false)
+          || this.triage?.recommendedDoctors?.[0]
+        : undefined;
+      const params: Record<string, any> = { startDate, endDate };
+      if (recommendedDoctor?.doctorProfileId) params.doctorProfileId = recommendedDoctor.doctorProfileId;
+      this.schedules = await this.run(() => catalogApi.schedules(params));
       this.selectedSchedule = this.schedules.find((item) => item.remainingQuota > 0 && item.status === "OPEN")
         || this.schedules.find((item) => item.remainingQuota > 0)
         || this.schedules[0];
     },
-    async createRegistration() {
+    async createRegistration(asCashier = false) {
       await this.ensurePatient();
       if (!this.triage) await this.triageConsult();
       if (!this.selectedSchedule) await this.loadSchedules();
       if (!this.selectedSchedule) throw new Error("没有可用排班");
-      this.registration = await this.run(() => registrationApi.createAsPatient(this.patientToken, {
+      const request = {
+        patientId: asCashier ? this.patient.patientId : undefined,
         preConsultationSessionId: this.triage?.sessionId,
         scheduleId: this.selectedSchedule!.scheduleId
-      }), "挂号完成");
+      };
+      this.registration = await this.run(() => asCashier
+        ? registrationApi.create(request)
+        : registrationApi.createAsPatient(this.patientToken, request), "挂号完成");
       await this.refreshPatientRegistrations();
-      await this.refreshBills(true);
+      await this.refreshBills(!asCashier, asCashier ? { patientId: this.patient.patientId } : {});
     },
     async refreshPatientRegistrations() {
       this.registrations = await registrationApi.list(this.patientToken);
@@ -296,8 +300,8 @@ export const useWorkflowStore = defineStore("workflow", {
         this.loadNotifications()
       ]);
     },
-    async refreshBills(usePatient = false) {
-      this.bills = await billingApi.bills(usePatient ? this.patientToken : undefined);
+    async refreshBills(usePatient = false, params: Record<string, any> = {}) {
+      this.bills = await billingApi.bills(usePatient ? this.patientToken : undefined, params);
     },
     async payBill(bill?: ChargeBill, usePatient = true) {
       const target = bill || this.unpaidBills[0];
@@ -317,7 +321,10 @@ export const useWorkflowStore = defineStore("workflow", {
         doctorProfileId: schedule?.doctorProfileId || this.registration?.doctorProfileId,
         appointmentDate: schedule?.scheduleDate || this.registration?.appointmentDate
       }), "叫号完成");
-      this.queueTicket = await this.run(() => registrationApi.accept(called.id || this.registration!.queueTicketId!), "接诊完成");
+      this.queueTicket = await this.run(
+        () => registrationApi.accept(Number(called.id || this.registration!.queueTicketId!)),
+        "接诊完成"
+      );
       await this.loadVisitCase();
     },
     async refreshQueue() {
