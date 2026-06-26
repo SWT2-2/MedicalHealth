@@ -13,14 +13,22 @@ Use this skill to make a role workspace demonstrably usable instead of fixing on
 
 1. Read the project `AGENTS.md` and the project guidance it points to.
 2. Confirm the target role workflow, for example `pharmacy`.
-3. Run the harness before editing:
+3. Before editing, run the workflow guard after creating or checking out the feature branch:
+
+```bash
+node tools/agent-harness/src/cli.mjs guard --task pharmacy-closed-loop --mode single
+```
+
+Use `--mode parallel` when multiple Agents or multiple modules are being developed at the same time. In parallel mode, do not develop inside the main `SWT2-2-MedicalHealth` directory; create a separate `git worktree add` directory first.
+
+4. Run the harness before editing role workflow files:
 
 ```bash
 node tools/agent-harness/src/cli.mjs audit --module pharmacy
 ```
 
-4. Use the report as a work queue. Do not begin from manual page clicking unless the harness cannot inspect the target.
-5. Reconnect these layers in order:
+5. Use the report as a work queue. Do not begin from manual page clicking unless the harness cannot inspect the target.
+6. Reconnect these layers in order:
    - Requirement and role responsibility.
    - Backend controller routes and DTOs.
    - `frontend/src/api/services.ts`.
@@ -28,14 +36,14 @@ node tools/agent-harness/src/cli.mjs audit --module pharmacy
    - Pinia store state/actions.
    - Workspace component controls, loading, error, empty, and success states.
    - Menu/route entry.
-6. Prefer existing backend contracts over inventing duplicate endpoints.
-7. After edits, run:
+7. Prefer existing backend contracts over inventing duplicate endpoints.
+8. After edits, run:
 
 ```bash
 node tools/agent-harness/src/cli.mjs verify --module pharmacy
 ```
 
-8. If verification fails, fix the root cause before asking the user to manually test.
+9. If verification fails, fix the root cause before asking the user to manually test.
 
 ## Harness Commands
 
@@ -43,6 +51,8 @@ Run from the repository root.
 
 ```bash
 node tools/agent-harness/src/cli.mjs list
+node tools/agent-harness/src/cli.mjs guard --task pharmacy-closed-loop --mode single
+node tools/agent-harness/src/cli.mjs guard --task pharmacy-closed-loop --mode parallel
 node tools/agent-harness/src/cli.mjs audit --module pharmacy
 node tools/agent-harness/src/cli.mjs audit --module pharmacy --format json
 node tools/agent-harness/src/cli.mjs verify --module pharmacy
@@ -50,7 +60,7 @@ node tools/agent-harness/src/cli.mjs verify --module pharmacy --skip-build
 node tools/agent-harness/src/cli.mjs verify --module pharmacy --fail-on-warn
 ```
 
-`audit` reports missing workflow connections and exits successfully unless `--strict` is passed. `verify` fails on P0 failures, prints a warning when P1 warnings remain, and then runs `npm run build` in `frontend` unless `--skip-build` is passed. Use `--fail-on-warn` only when the task goal is full role closure, not just P0 safety.
+`guard` prevents protected-branch edits and enforces separate worktrees in parallel mode. `audit` reports missing workflow connections and exits successfully unless `--strict` is passed. `verify` fails on P0 failures, prints a warning when P1 warnings remain, and then runs `npm run build` in `frontend` unless `--skip-build` is passed. Use `--fail-on-warn` only when the task goal is full role closure, not just P0 safety.
 
 ## Report Interpretation
 

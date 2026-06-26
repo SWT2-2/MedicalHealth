@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "node:fs";
-import { resolve, relative } from "node:path";
+import { basename, resolve, relative } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const ROOT = resolve(new URL("../../..", import.meta.url).pathname);
@@ -150,6 +150,7 @@ function usage(exitCode = 0) {
 
 Usage:
   node tools/agent-harness/src/cli.mjs list
+  node tools/agent-harness/src/cli.mjs guard --task <task-name> [--mode single|parallel]
   node tools/agent-harness/src/cli.mjs audit --module <name> [--format markdown|json] [--strict]
   node tools/agent-harness/src/cli.mjs verify --module <name> [--skip-build] [--fail-on-warn]
 
@@ -159,10 +160,12 @@ Modules: ${moduleNames}
 }
 
 function parseArgs(argv) {
-  const args = { command: argv[2], format: "markdown", strict: false, skipBuild: false, failOnWarn: false };
+  const args = { command: argv[2], format: "markdown", strict: false, skipBuild: false, failOnWarn: false, mode: "single" };
   for (let index = 3; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--module") args.module = argv[++index];
+    else if (arg === "--task") args.task = argv[++index];
+    else if (arg === "--mode") args.mode = argv[++index];
     else if (arg === "--format") args.format = argv[++index];
     else if (arg === "--strict") args.strict = true;
     else if (arg === "--skip-build") args.skipBuild = true;
@@ -171,6 +174,69 @@ function parseArgs(argv) {
     else throw new Error(`Unknown argument: ${arg}`);
   }
   return args;
+}
+
+function runGit(args) {
+  const result = spawnSync("git", args, {
+    cwd: ROOT,
+    encoding: "utf8"
+  });
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${result.stderr.trim() || result.stdout.trim()}`);
+  }
+  return result.stdout.trim();
+}
+
+function guard(task, mode) {
+  if (!task) throw new Error("--task is required for guard");
+  if (!["single", "parallel"].includes(mode)) throw new Error("--mode must be single or parallel");
+
+  const branch = runGit(["branch", "--show-current"]);
+  const root = runGit(["rev-parse", "--show-toplevel"]);
+  const status = runGit(["status", "--short"]);
+  const expectedBranch = task.startsWith("meilingluo/") ? task : `meilingluo/${task}`;
+  const failures = [];
+  const warnings = [];
+
+  if (!branch) failures.push("detached HEAD is not allowed for workflow repair tasks");
+  if (branch === "main" || branch === "meilingluo-fix") {
+    failures.push(`current branch '${branch}' is protected; create a feature branch first`);
+  }
+  if (branch && !branch.startsWith("meilingluo/")) {
+    failures.push(`current branch '${branch}' does not match meilingluo/<task>`);
+  }
+  if (branch && branch !== expectedBranch) {
+    warnings.push(`expected branch '${expectedBranch}', current branch is '${branch}'`);
+  }
+  if (mode === "parallel" && basename(root).toLowerCase() === "swt2-2-medicalhealth") {
+    failures.push("parallel mode requires a separate git worktree; do not develop in the main SWT2-2-MedicalHealth directory");
+  }
+  if (status) {
+    warnings.push("working tree is not clean; make sure existing changes belong to this task before editing");
+  }
+
+  console.log(`# Workflow guard`);
+  console.log("");
+  console.log(`Mode: ${mode}`);
+  console.log(`Task: ${task}`);
+  console.log(`Root: \`${root}\``);
+  console.log(`Branch: \`${branch || "(detached)"}\``);
+  console.log(`Expected branch: \`${expectedBranch}\``);
+  console.log(`Status: ${status ? "dirty" : "clean"}`);
+  if (warnings.length) {
+    console.log("");
+    console.log("Warnings:");
+    for (const warning of warnings) console.log(`- ${warning}`);
+  }
+  if (failures.length) {
+    console.error("");
+    console.error("Failures:");
+    for (const failure of failures) console.error(`- ${failure}`);
+    return 1;
+  }
+  console.log("");
+  console.log("Guard passed.");
+  return 0;
 }
 
 function readProjectFile(path) {
@@ -316,6 +382,9 @@ function main() {
     if (args.command === "list") {
       for (const [name, mod] of Object.entries(modules)) console.log(`${name}\t${mod.label}`);
       return;
+    }
+    if (args.command === "guard") {
+      process.exit(guard(args.task, args.mode));
     }
     if (!["audit", "verify"].includes(args.command)) usage(1);
     if (!args.module) throw new Error("--module is required");
