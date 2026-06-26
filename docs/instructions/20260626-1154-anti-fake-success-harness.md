@@ -96,3 +96,17 @@
 - 注意事项：
   - 当前 anti-fake-success audit 结果为 1 pass、19 warn、0 fail。
   - 为运行 pharmacy verify，在新 worktree 的 `frontend` 安装了本地 `node_modules`；未产生 Git 跟踪文件改动。
+
+### 2026-06-26 12:12
+
+- 操作人：Codex
+- 当前分支：meilingluo/anti-fake-success-harness
+- 当前状态：按用户要求准备合并到 `meilingluo-fix`
+- 已做事项：
+  - 已保留原 `tools/agent-skills/medicalhealth-frontend-reconnector` skill 版本。
+  - 已新增 `tools/agent-skills/medicalhealth-frontend-reconnector-anti-fake-success` 作为带 anti-fake-success workflow 的新版本。
+  - 已分别验证两个 skill 均通过 quick validate。
+- 下一步：
+  - 提交并推送功能分支，然后合并到 `meilingluo-fix`。
+- 注意事项：
+  - 不删除功能分支，不删除原 skill。
