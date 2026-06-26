@@ -1,0 +1,13 @@
+{
+  "name": "medicalhealth-agent-harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "medicalhealth-harness": "./src/cli.mjs"
+  },
+  "scripts": {
+    "audit:pharmacy": "node src/cli.mjs audit --module pharmacy",
+    "verify:pharmacy": "node src/cli.mjs verify --module pharmacy"
+  }
+}

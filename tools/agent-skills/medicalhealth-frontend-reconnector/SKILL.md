@@ -1,0 +1,75 @@
+---
+name: medicalhealth-frontend-reconnector
+description: Audit and repair MedicalHealth frontend role workflows by reconnecting requirements, backend controllers, frontend API clients, Pinia stores, routes, and workspace pages. Use when Codex is asked to fix missing or non-interactive MedicalHealth frontend features, complete a role workspace such as pharmacy/cashier/doctor/patient/medical-tech, run the agent harness, or turn a requirements item into an end-to-end usable workflow.
+---
+
+# MedicalHealth Frontend Reconnector
+
+## Overview
+
+Use this skill to make a role workspace demonstrably usable instead of fixing one reported button at a time. The expected loop is: audit the role workflow with the harness, repair the smallest coherent set of frontend/backend contract gaps, verify with the harness and build, then record workflow-level lessons.
+
+## Operating Loop
+
+1. Read the project `AGENTS.md` and the project guidance it points to.
+2. Confirm the target role workflow, for example `pharmacy`.
+3. Run the harness before editing:
+
+```bash
+node tools/agent-harness/src/cli.mjs audit --module pharmacy
+```
+
+4. Use the report as a work queue. Do not begin from manual page clicking unless the harness cannot inspect the target.
+5. Reconnect these layers in order:
+   - Requirement and role responsibility.
+   - Backend controller routes and DTOs.
+   - `frontend/src/api/services.ts`.
+   - `frontend/src/types.ts`.
+   - Pinia store state/actions.
+   - Workspace component controls, loading, error, empty, and success states.
+   - Menu/route entry.
+6. Prefer existing backend contracts over inventing duplicate endpoints.
+7. After edits, run:
+
+```bash
+node tools/agent-harness/src/cli.mjs verify --module pharmacy
+```
+
+8. If verification fails, fix the root cause before asking the user to manually test.
+
+## Harness Commands
+
+Run from the repository root.
+
+```bash
+node tools/agent-harness/src/cli.mjs list
+node tools/agent-harness/src/cli.mjs audit --module pharmacy
+node tools/agent-harness/src/cli.mjs audit --module pharmacy --format json
+node tools/agent-harness/src/cli.mjs verify --module pharmacy
+node tools/agent-harness/src/cli.mjs verify --module pharmacy --skip-build
+```
+
+`audit` reports missing workflow connections and exits successfully unless `--strict` is passed. `verify` runs audit in strict mode and then runs `npm run build` in `frontend` unless `--skip-build` is passed.
+
+## Report Interpretation
+
+- `fail`: Required P0 workflow connection is absent or likely non-functional.
+- `warn`: P1 capability, weak evidence, or incomplete interaction state.
+- `pass`: Expected evidence was found.
+
+Fix all P0 failures before widening scope. Warnings can remain only when they are explicitly outside the current role closure.
+
+## Recording Lessons
+
+Use `references/failure-patterns.md` only for skill and harness workflow lessons, for example:
+
+- The agent skipped audit and overfit to one visible page symptom.
+- The harness produced a false positive because it searched for a route string too broadly.
+- Verify required seed data but preflight did not check it.
+
+Use the project notes section in the same file sparingly for high-repeat implementation lessons. Keep entries short and actionable.
+
+## References
+
+- Read `references/role-closure-checklist.md` before working on a new role workflow.
+- Read `references/failure-patterns.md` when verification fails in a way that looks procedural rather than purely project-specific.

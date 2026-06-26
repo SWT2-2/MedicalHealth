@@ -1,0 +1,4 @@
+interface:
+  display_name: "MedicalHealth Frontend Reconnector"
+  short_description: "Reconnect MedicalHealth frontend role workflows"
+  default_prompt: "Use $medicalhealth-frontend-reconnector to audit and repair a MedicalHealth role workflow."
