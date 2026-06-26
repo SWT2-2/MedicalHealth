@@ -94,7 +94,8 @@ public class CaptchaService {
                         letter-spacing="5" fill="#1f3342">%s</text>
                 </svg>
                 """.formatted(code);
-        return "data:image/svg+xml;charset=UTF-8," + java.net.URLEncoder.encode(svg, StandardCharsets.UTF_8);
+        String encoded = Base64.getEncoder().encodeToString(svg.getBytes(StandardCharsets.UTF_8));
+        return "data:image/svg+xml;base64," + encoded;
     }
 
     private String hash(String captchaId, String captcha) {

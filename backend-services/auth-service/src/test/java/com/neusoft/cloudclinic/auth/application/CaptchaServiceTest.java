@@ -10,7 +10,9 @@ import com.neusoft.cloudclinic.auth.domain.LoginCaptchaChallenge;
 import com.neusoft.cloudclinic.auth.dto.CaptchaChallengeResponse;
 import com.neusoft.cloudclinic.auth.repository.LoginCaptchaChallengeRepository;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.Base64;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,11 +39,16 @@ class CaptchaServiceTest {
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         CaptchaChallengeResponse response = captchaService.createChallenge();
+        String svg = decodeSvg(response.imageDataUri());
 
         assertThat(response.captchaId()).isNotBlank();
-        assertThat(response.imageDataUri()).startsWith("data:image/svg+xml;charset=UTF-8,");
+        assertThat(response.imageDataUri()).startsWith("data:image/svg+xml;base64,");
         assertThat(response.expiresInSeconds()).isEqualTo(300);
         assertThat(response.imageDataUri()).doesNotContain("imageText");
+        assertThat(svg).startsWith("<svg ");
+        assertThat(svg).contains("xmlns=\"http://www.w3.org/2000/svg\"");
+        assertThat(svg).contains("width=\"130\"");
+        assertThat(svg).doesNotContain("+width=");
         verify(challengeRepository).save(any(LoginCaptchaChallenge.class));
     }
 
@@ -77,5 +84,11 @@ class CaptchaServiceTest {
                 .hasMessage("验证码错误或已失效");
         verify(challengeRepository).delete(challenge);
         verify(challengeRepository).flush();
+    }
+
+    private String decodeSvg(String dataUri) {
+        String prefix = "data:image/svg+xml;base64,";
+        assertThat(dataUri).startsWith(prefix);
+        return new String(Base64.getDecoder().decode(dataUri.substring(prefix.length())), StandardCharsets.UTF_8);
     }
 }
