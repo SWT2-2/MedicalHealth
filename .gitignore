@@ -3,11 +3,12 @@ opencode2.json
 
 .codex/*
 .opencode/*
-AGENTS.md
 .playwright-cli/
 .cache/
 .vscode/
-instructions/
+/instructions/
+!docs/instructions/
+!docs/instructions/**
 diags/
 prompt.md
 redeliberations/
