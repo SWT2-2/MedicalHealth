@@ -1,44 +1,203 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { Refresh } from "@element-plus/icons-vue";
+import { computed, onMounted, reactive, ref } from "vue";
+import { Refresh, Search, VideoPlay, Warning } from "@element-plus/icons-vue";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { opsApi } from "../../api/services";
-import DataTable from "../common/DataTable.vue";
+import type { OpsAggregate, OpsEventRow } from "../../types";
 
-const targets = ref<any[]>([]);
-const outbox = ref<any[]>([]);
-const inbox = ref<any[]>([]);
+const loading = ref(false);
+const actionLoading = ref("");
+const error = ref("");
+const targets = ref<string[]>([]);
+const activeStream = ref<"outbox" | "inbox" | "dead-letters">("outbox");
+const aggregates = reactive<Record<string, OpsAggregate | null>>({
+  outbox: null,
+  inbox: null,
+  "dead-letters": null
+});
+const detail = ref<OpsEventRow | null>(null);
+const drawer = ref(false);
 
-async function load() {
-  const result = await Promise.allSettled([opsApi.targets(), opsApi.outbox(), opsApi.inbox()]);
-  targets.value = result[0].status === "fulfilled" ? result[0].value : [];
-  outbox.value = result[1].status === "fulfilled" ? result[1].value : [];
-  inbox.value = result[2].status === "fulfilled" ? result[2].value : [];
+const rows = computed(() => flattenAggregate(aggregates[activeStream.value]));
+
+function flattenAggregate(aggregate: OpsAggregate | null) {
+  if (!aggregate?.services) return [];
+  return aggregate.services.flatMap((service) => {
+    const payload = service.data as any;
+    const events = Array.isArray(payload) ? payload : Array.isArray(payload?.items) ? payload.items : Array.isArray(payload?.events) ? payload.events : [];
+    if (!events.length) {
+      return [{
+        serviceName: service.serviceName,
+        stream: service.stream || activeStream.value,
+        status: service.status,
+        lastError: service.message,
+        eventType: "NO_EVENTS"
+      }];
+    }
+    return events.map((event: any) => ({
+      ...event,
+      serviceName: service.serviceName,
+      stream: service.stream || activeStream.value
+    }));
+  });
 }
 
-onMounted(load);
+async function load() {
+  loading.value = true;
+  error.value = "";
+  try {
+    const [targetList, outbox, inbox, deadLetters] = await Promise.all([
+      opsApi.targets(),
+      opsApi.outbox(),
+      opsApi.inbox(),
+      opsApi.deadLetters()
+    ]);
+    targets.value = targetList;
+    aggregates.outbox = outbox;
+    aggregates.inbox = inbox;
+    aggregates["dead-letters"] = deadLetters;
+  } catch (err: any) {
+    error.value = err?.response?.data?.message || err?.message || "加载运维事件失败";
+  } finally {
+    loading.value = false;
+  }
+}
+
+function openDetail(row: OpsEventRow) {
+  detail.value = row;
+  drawer.value = true;
+}
+
+function rowId(row: OpsEventRow) {
+  return Number(row.id || row.eventId || 0);
+}
+
+function canCommand(row: OpsEventRow) {
+  return rowId(row) > 0 && row.eventType !== "NO_EVENTS" && Boolean(row.serviceName);
+}
+
+async function command(action: "replay" | "skip", row: OpsEventRow) {
+  if (!canCommand(row)) return;
+  const title = action === "replay" ? "重放事件" : "人工跳过";
+  const { value } = await ElMessageBox.prompt("请输入操作原因", title, {
+    inputPattern: /.+/,
+    inputErrorMessage: "原因必填",
+    inputValue: action === "replay" ? "管理员确认重放失败事件" : "管理员确认该事件可人工跳过"
+  });
+  await ElMessageBox.confirm("该操作会调用 ops-service 并影响事件治理状态，确认继续？", title, { type: "warning" });
+  actionLoading.value = `${action}-${rowId(row)}`;
+  try {
+    const payload = {
+      serviceName: row.serviceName,
+      reason: value,
+      operator: "admin_demo",
+      subscriberService: row.subscriberService,
+      handlerName: row.handlerName,
+      archiveImpact: action === "skip" ? "NON_BLOCKING" : undefined,
+      skipReason: action === "skip" ? value : undefined
+    };
+    if (action === "replay") {
+      await opsApi.replay(String(row.stream || activeStream.value), rowId(row), payload);
+      ElMessage.success("重放命令已提交");
+    } else {
+      await opsApi.skip(String(row.stream || activeStream.value), rowId(row), payload);
+      ElMessage.success("跳过命令已提交");
+    }
+    await load();
+  } finally {
+    actionLoading.value = "";
+  }
+}
+
+function statusType(status?: string) {
+  if (["OK", "PUBLISHED", "PROCESSED", "SUCCESS"].includes(status || "")) return "success";
+  if (["FAILED", "DEAD_LETTERED", "DEGRADED"].includes(status || "")) return "danger";
+  if (["NEW", "PUBLISHING", "RETRYING", "PARTIAL_FAILED"].includes(status || "")) return "warning";
+  return "info";
+}
 </script>
 
 <template>
-  <div class="page">
+  <div class="page" v-loading="loading">
+    <el-alert v-if="error" :title="error" type="error" show-icon class="mb-12" />
     <section class="surface section">
       <div class="toolbar">
-        <h2 class="section-title">运维事件中心</h2>
+        <h2 class="section-title">运维事件</h2>
         <el-button :icon="Refresh" type="primary" @click="load">刷新</el-button>
       </div>
+      <el-tabs v-model="activeStream">
+        <el-tab-pane label="Outbox" name="outbox" />
+        <el-tab-pane label="Inbox" name="inbox" />
+        <el-tab-pane label="死信" name="dead-letters" />
+      </el-tabs>
+      <el-alert
+        v-if="aggregates[activeStream]?.degraded"
+        title="部分服务运维端点降级，列表只展示可读取结果"
+        type="warning"
+        show-icon
+        class="mb-12"
+      />
+      <el-table :data="rows" empty-text="暂无事件">
+        <el-table-column prop="serviceName" label="服务" width="150" />
+        <el-table-column prop="eventType" label="事件类型" min-width="190" />
+        <el-table-column label="业务对象" min-width="180">
+          <template #default="{ row }">{{ row.aggregateType || row.sourceService || '-' }} / {{ row.aggregateId || row.eventId || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="150">
+          <template #default="{ row }">
+            <el-tag :type="statusType(row.status || row.deliveryStatus)">{{ row.status || row.deliveryStatus || '-' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="重试" width="80">
+          <template #default="{ row }">{{ row.retryCount ?? row.attemptCount ?? 0 }}</template>
+        </el-table-column>
+        <el-table-column prop="lastError" label="最后错误" min-width="220" show-overflow-tooltip />
+        <el-table-column label="更新时间" width="180">
+          <template #default="{ row }">{{ row.updatedAt || row.createdAt || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="260" fixed="right">
+          <template #default="{ row }">
+            <el-button :icon="Search" link type="primary" @click="openDetail(row)">详情</el-button>
+            <el-button :icon="VideoPlay" link type="warning" :disabled="!canCommand(row)" :loading="actionLoading === `replay-${rowId(row)}`" @click="command('replay', row)">重放</el-button>
+            <el-button :icon="Warning" link type="danger" :disabled="!canCommand(row)" :loading="actionLoading === `skip-${rowId(row)}`" @click="command('skip', row)">跳过</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </section>
-    <section class="grid-3">
-      <div class="surface section">
-        <h2 class="section-title">目标服务</h2>
-        <DataTable :rows="targets" :columns="[{ prop: 'serviceName', label: '服务' }, { prop: 'status', label: '状态' }]" />
-      </div>
-      <div class="surface section">
-        <h2 class="section-title">Outbox</h2>
-        <DataTable :rows="outbox" :columns="[{ prop: 'id', label: '编号', width: 80 }, { prop: 'eventType', label: '事件' }, { prop: 'status', label: '状态' }]" />
-      </div>
-      <div class="surface section">
-        <h2 class="section-title">Inbox</h2>
-        <DataTable :rows="inbox" :columns="[{ prop: 'id', label: '编号', width: 80 }, { prop: 'eventType', label: '事件' }, { prop: 'status', label: '状态' }]" />
-      </div>
+
+    <section class="surface section">
+      <h2 class="section-title">目标服务</h2>
+      <el-space wrap>
+        <el-tag v-for="target in targets" :key="target">{{ target }}</el-tag>
+      </el-space>
     </section>
+
+    <el-drawer v-model="drawer" title="事件详情" size="60%">
+      <el-descriptions v-if="detail" :column="2" border>
+        <el-descriptions-item label="服务">{{ detail.serviceName }}</el-descriptions-item>
+        <el-descriptions-item label="流">{{ detail.stream }}</el-descriptions-item>
+        <el-descriptions-item label="事件">{{ detail.eventType }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ detail.status || detail.deliveryStatus }}</el-descriptions-item>
+        <el-descriptions-item label="业务对象">{{ detail.aggregateType }} / {{ detail.aggregateId }}</el-descriptions-item>
+        <el-descriptions-item label="重试">{{ detail.retryCount ?? detail.attemptCount ?? 0 }}</el-descriptions-item>
+        <el-descriptions-item label="订阅方">{{ detail.subscriberService || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="Handler">{{ detail.handlerName || '-' }}</el-descriptions-item>
+      </el-descriptions>
+      <el-divider />
+      <h3>Payload / Raw</h3>
+      <pre class="json-box">{{ JSON.stringify(detail, null, 2) }}</pre>
+    </el-drawer>
   </div>
 </template>
+
+<style scoped>
+.mb-12 { margin-bottom: 12px; }
+.json-box {
+  max-height: 520px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 8px;
+  background: #17212b;
+  color: #eef6f8;
+}
+</style>

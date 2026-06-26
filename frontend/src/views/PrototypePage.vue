@@ -44,8 +44,8 @@ const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-regis
     <TechWorkspace v-else-if="menu.kind === 'tech-workspace'" :mode="menu.serviceMode || 'EXAMINATION'" :page-key="menu.key" />
     <PharmacyWorkspace v-else-if="menu.kind === 'pharmacy-workspace'" :page-key="menu.key" />
     <TreatmentWorkspace v-else-if="menu.kind === 'treatment-workspace'" :page-key="menu.key" />
-    <CatalogWorkspace v-else-if="menu.kind === 'catalog-workspace'" />
-    <AiWorkspace v-else-if="menu.kind === 'ai-workspace'" />
+    <CatalogWorkspace v-else-if="menu.kind === 'catalog-workspace'" :mode="menu.serviceMode" />
+    <AiWorkspace v-else-if="menu.kind === 'ai-workspace'" :mode="menu.serviceMode" />
     <OpsWorkspace v-else-if="menu.kind === 'ops-workspace'" />
 
     <el-drawer v-model="drawer" size="72%" title="原型截图参考">

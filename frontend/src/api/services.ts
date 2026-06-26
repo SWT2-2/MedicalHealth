@@ -2,24 +2,39 @@ import { idempotency, request, withBearer } from "./http";
 import type {
   ChargeBill,
   CaptchaChallenge,
+  AuthPermissionDefinition,
+  AuthRoleDefinition,
+  DepartmentCatalogItem,
   DispenseOrder,
+  EmbeddingJobItem,
   InvoiceRecord,
+  KnowledgeChunkItem,
+  KnowledgeDocumentItem,
   LoginResponse,
+  MedicalCatalogItem,
   MedicalItem,
   MedicalRecordHome,
   MedicalTask,
+  MedicineCatalogItem,
   MedicineItem,
+  OpsAggregate,
   PageResult,
   PatientDraft,
   PharmacyInventory,
   PharmacyInventoryDraft,
+  PrescriptionTemplateCatalogItem,
+  PromptTemplateItem,
+  PromptTemplateVersionItem,
+  RagQueryResult,
   PharmacyReturn,
   PrescriptionRecord,
   QueueTicket,
   RegistrationRecord,
   RefundRecord,
+  ScheduleSuggestionDraft,
   ScheduleItem,
   TreatmentTask,
+  VectorIndexItem,
   VisitCase
 } from "../types";
 
@@ -39,6 +54,22 @@ export const authApi = {
   },
   me() {
     return request<any>({ method: "GET", url: "/api/auth/me" });
+  },
+  adminRoles() {
+    return request<AuthRoleDefinition[]>({ method: "GET", url: "/api/auth/admin/roles" });
+  },
+  adminPermissions() {
+    return request<AuthPermissionDefinition[]>({ method: "GET", url: "/api/auth/admin/permissions" });
+  },
+  bindAccountRoles(accountId: number, data: any) {
+    return request<any>({ method: "PUT", url: `/api/auth/admin/accounts/${accountId}/roles`, data });
+  },
+  replaceRolePermissions(roleCode: string, permissionCodes: string[]) {
+    return request<any>({
+      method: "PUT",
+      url: `/api/auth/admin/roles/${roleCode}/permissions`,
+      data: { permissionCodes }
+    });
   }
 };
 
@@ -118,21 +149,86 @@ export const catalogApi = {
       params: { status: "ENABLED", size: 50, ...params }
     });
   },
-  departments() {
-    return request<any[]>({ method: "GET", url: "/api/catalog/departments" });
+  departments(params: Record<string, any> = {}) {
+    return request<DepartmentCatalogItem[]>({ method: "GET", url: "/api/catalog/departments", params });
+  },
+  createDepartment(data: any) {
+    return request<DepartmentCatalogItem>({ method: "POST", url: "/api/catalog/departments", data });
+  },
+  updateDepartment(id: number, data: any) {
+    return request<DepartmentCatalogItem>({ method: "PUT", url: `/api/catalog/departments/${id}`, data });
+  },
+  staff(params: Record<string, any> = {}) {
+    return request<PageResult<any>>({ method: "GET", url: "/api/catalog/staff", params: { size: 100, ...params } });
+  },
+  staffDetail(id: number) {
+    return request<any>({ method: "GET", url: `/api/catalog/staff/${id}` });
+  },
+  createStaff(data: any) {
+    return request<any>({ method: "POST", url: "/api/catalog/staff", data });
+  },
+  updateStaff(id: number, data: any) {
+    return request<any>({ method: "PUT", url: `/api/catalog/staff/${id}`, data });
+  },
+  disableStaff(id: number, reason: string) {
+    return request<any>({ method: "POST", url: `/api/catalog/staff/${id}/disable`, data: { reason } });
   },
   prescriptionTemplates(params: Record<string, any> = {}) {
-    return request<PageResult<any>>({
+    return request<PageResult<PrescriptionTemplateCatalogItem>>({
       method: "GET",
       url: "/api/catalog/prescription-templates",
-      params: { size: 50, status: "ENABLED", ...params }
+      params: { size: 50, ...params }
     });
   },
+  prescriptionTemplateDetail(id: number) {
+    return request<PrescriptionTemplateCatalogItem>({ method: "GET", url: `/api/catalog/prescription-templates/${id}` });
+  },
+  createPrescriptionTemplate(data: any) {
+    return request<PrescriptionTemplateCatalogItem>({ method: "POST", url: "/api/catalog/prescription-templates", data });
+  },
+  updatePrescriptionTemplate(id: number, data: any) {
+    return request<PrescriptionTemplateCatalogItem>({ method: "PUT", url: `/api/catalog/prescription-templates/${id}`, data });
+  },
+  disablePrescriptionTemplate(id: number) {
+    return request<PrescriptionTemplateCatalogItem>({ method: "POST", url: `/api/catalog/prescription-templates/${id}/disable` });
+  },
+  createMedicine(data: any) {
+    return request<MedicineCatalogItem>({ method: "POST", url: "/api/catalog/medicines", data });
+  },
+  updateMedicine(id: number, data: any) {
+    return request<MedicineCatalogItem>({ method: "PUT", url: `/api/catalog/medicines/${id}`, data });
+  },
+  disableMedicine(id: number) {
+    return request<MedicineCatalogItem>({ method: "POST", url: `/api/catalog/medicines/${id}/disable` });
+  },
+  createMedicalItem(data: any) {
+    return request<MedicalCatalogItem>({ method: "POST", url: "/api/catalog/medical-items", data });
+  },
+  updateMedicalItem(id: number, data: any) {
+    return request<MedicalCatalogItem>({ method: "PUT", url: `/api/catalog/medical-items/${id}`, data });
+  },
+  disableMedicalItem(id: number) {
+    return request<MedicalCatalogItem>({ method: "POST", url: `/api/catalog/medical-items/${id}/disable` });
+  },
   createScheduleSuggestion(data: any) {
-    return request<any>({ method: "POST", url: "/api/catalog/schedule-suggestions", data });
+    return request<ScheduleSuggestionDraft>({ method: "POST", url: "/api/catalog/schedule-suggestions", data });
+  },
+  scheduleSuggestions(params: Record<string, any> = {}) {
+    return request<ScheduleSuggestionDraft[]>({ method: "GET", url: "/api/catalog/schedule-suggestions", params });
+  },
+  scheduleSuggestion(id: number) {
+    return request<ScheduleSuggestionDraft>({ method: "GET", url: `/api/catalog/schedule-suggestions/${id}` });
   },
   checkScheduleConflicts(id: number) {
     return request<any>({ method: "POST", url: `/api/catalog/schedule-suggestions/${id}/conflicts/check` });
+  },
+  applyScheduleSuggestion(id: number, data: any) {
+    return request<ScheduleSuggestionDraft>({
+      method: "POST",
+      url: `/api/catalog/schedule-suggestions/${id}/apply`,
+      headers: { "Idempotency-Key": idempotency("schedule-apply") },
+      data
+    });
   }
 };
 
@@ -463,16 +559,83 @@ export const medicalRecordApi = {
 
 export const aiApi = {
   promptTemplates() {
-    return request<any[]>({ method: "GET", url: "/api/ai/prompt-templates" });
+    return request<PromptTemplateItem[]>({ method: "GET", url: "/api/ai/prompt-templates" });
+  },
+  createPromptTemplate(data: any) {
+    return request<PromptTemplateItem>({
+      method: "POST",
+      url: "/api/ai/prompt-templates",
+      headers: { "Idempotency-Key": idempotency("prompt-create") },
+      data
+    });
+  },
+  patchPromptTemplate(id: number, data: any) {
+    return request<PromptTemplateItem>({
+      method: "PATCH",
+      url: `/api/ai/prompt-templates/${id}`,
+      headers: { "Idempotency-Key": idempotency("prompt-patch") },
+      data
+    });
+  },
+  promptTemplateVersions(id: number, params: Record<string, any> = {}) {
+    return request<PromptTemplateVersionItem[]>({ method: "GET", url: `/api/ai/prompt-templates/${id}/versions`, params });
+  },
+  publishPromptTemplate(id: number, data: any) {
+    return request<PromptTemplateItem>({
+      method: "POST",
+      url: `/api/ai/prompt-templates/${id}/publish`,
+      headers: { "Idempotency-Key": idempotency("prompt-publish") },
+      data
+    });
+  },
+  rollbackPromptTemplate(id: number, data: any) {
+    return request<PromptTemplateItem>({
+      method: "POST",
+      url: `/api/ai/prompt-templates/${id}/rollback`,
+      headers: { "Idempotency-Key": idempotency("prompt-rollback") },
+      data
+    });
+  },
+  disablePromptTemplate(id: number, data: any) {
+    return request<PromptTemplateItem>({
+      method: "POST",
+      url: `/api/ai/prompt-templates/${id}/disable`,
+      headers: { "Idempotency-Key": idempotency("prompt-disable") },
+      data
+    });
   },
   records(params: Record<string, any> = {}) {
     return request<any[]>({ method: "GET", url: "/api/ai/records", params: { size: 20, ...params } });
   },
-  knowledgeDocs() {
-    return request<any[]>({ method: "GET", url: "/api/ai/knowledge/documents" });
+  knowledgeDocs(params: Record<string, any> = {}) {
+    return request<KnowledgeDocumentItem[]>({ method: "GET", url: "/api/ai/knowledge/documents", params });
+  },
+  importKnowledgeDocument(data: any) {
+    return request<KnowledgeDocumentItem>({ method: "POST", url: "/api/ai/knowledge/documents", data });
+  },
+  setKnowledgeDocumentEnabled(id: number, enabled: boolean) {
+    return request<KnowledgeDocumentItem>({ method: "PUT", url: `/api/ai/knowledge/documents/${id}/enabled`, params: { enabled } });
+  },
+  knowledgeChunks(id: number) {
+    return request<KnowledgeChunkItem[]>({ method: "GET", url: `/api/ai/knowledge/documents/${id}/chunks` });
+  },
+  createEmbeddingJob(documentId: number) {
+    return request<EmbeddingJobItem>({ method: "POST", url: `/api/ai/knowledge/documents/${documentId}/embedding-jobs` });
+  },
+  executeEmbeddingJob(jobNo: string) {
+    return request<EmbeddingJobItem>({ method: "POST", url: `/api/ai/knowledge/embedding-jobs/${jobNo}/execute` });
+  },
+  vectorIndexes() {
+    return request<VectorIndexItem[]>({ method: "GET", url: "/api/ai/knowledge/vector-indexes" });
+  },
+  activateVectorIndex(indexVersion: string) {
+    return request<VectorIndexItem>({ method: "POST", url: `/api/ai/knowledge/vector-indexes/${indexVersion}/activate` });
+  },
+  setVectorIndexEnabled(indexVersion: string, enabled: boolean) {
+    return request<VectorIndexItem>({ method: "PUT", url: `/api/ai/knowledge/vector-indexes/${indexVersion}/enabled`, params: { enabled } });
   },
   rag(data: any) {
-    return request<any>({ method: "POST", url: "/api/ai/knowledge/rag/query", data });
+    return request<RagQueryResult>({ method: "POST", url: "/api/ai/knowledge/rag/query", data });
   },
   createStream(data: any) {
     return request<any>({
@@ -503,12 +666,31 @@ export const notificationApi = {
 
 export const opsApi = {
   targets() {
-    return request<any[]>({ method: "GET", url: "/api/ops/targets" });
+    return request<string[]>({ method: "GET", url: "/api/ops/targets" });
   },
   outbox() {
-    return request<any[]>({ method: "GET", url: "/api/ops/events/outbox" });
+    return request<OpsAggregate>({ method: "GET", url: "/api/ops/events/outbox" });
   },
   inbox() {
-    return request<any[]>({ method: "GET", url: "/api/ops/events/inbox" });
+    return request<OpsAggregate>({ method: "GET", url: "/api/ops/events/inbox" });
+  },
+  deadLetters() {
+    return request<OpsAggregate>({ method: "GET", url: "/api/ops/events/dead-letters" });
+  },
+  replay(stream: string, eventId: number, data: any) {
+    return request<any>({
+      method: "POST",
+      url: `/api/ops/events/${stream}/${eventId}/replay`,
+      headers: { "Idempotency-Key": idempotency("ops-replay") },
+      data
+    });
+  },
+  skip(stream: string, eventId: number, data: any) {
+    return request<any>({
+      method: "POST",
+      url: `/api/ops/events/${stream}/${eventId}/skip`,
+      headers: { "Idempotency-Key": idempotency("ops-skip") },
+      data
+    });
   }
 };

@@ -46,6 +46,8 @@ export interface MenuItemConfig {
   kind: PageKind
   prototypeImage?: string
   serviceMode?: 'EXAMINATION' | 'LAB_TEST' | 'TREATMENT' | 'PHARMACY' | 'CATALOG' | 'AI' | 'OPS'
+    | 'CATALOG_MASTER' | 'CATALOG_DOCTORS' | 'CATALOG_ACCESS' | 'CATALOG_TEMPLATES'
+    | 'AI_KNOWLEDGE' | 'AI_PROMPTS' | 'AI_SCHEDULING'
   orderType?: 'EXAMINATION' | 'LAB_TEST' | 'TREATMENT'
 }
 
@@ -241,6 +243,256 @@ export interface PromptTemplateItem {
   owner: string
   updatedAt: string
   versionNote: string
+}
+
+export type CatalogStatus = 'ENABLED' | 'DISABLED'
+export type StaffRoleCode = 'DOCTOR' | 'NURSE' | 'CASHIER' | 'PHARMACIST' | 'MEDICAL_TECHNICIAN' | 'TREATMENT_OPERATOR' | 'ADMIN'
+export type StaffStatus = 'ACTIVE' | 'DISABLED'
+
+export interface DepartmentCatalogItem {
+  id: number
+  code: string
+  name: string
+  departmentType: string
+  location?: string
+  triageEnabled?: boolean
+  triageKeywords?: string
+  description?: string
+  sortOrder?: number
+  status: CatalogStatus
+  version?: number
+}
+
+export interface StaffCatalogItem {
+  id: number
+  staffNo: string
+  name: string
+  staffRole: StaffRoleCode
+  departmentId: number
+  departmentName?: string
+  title?: string
+  phone?: string
+  status: StaffStatus
+  authAccountId?: number
+  accountBindingStatus?: string
+  bindingFailureReason?: string
+  tenant?: string
+  version?: number
+}
+
+export interface MedicineCatalogItem {
+  id: number
+  medicineCode: string
+  genericName: string
+  tradeName?: string
+  specification?: string
+  dosageForm?: string
+  unit?: string
+  price?: number
+  stockUnit?: string
+  status: CatalogStatus
+  version?: number
+}
+
+export interface MedicalCatalogItem {
+  id: number
+  itemCode: string
+  name: string
+  itemType: 'EXAMINATION' | 'LAB_TEST' | 'TREATMENT'
+  price?: number
+  executionDepartmentId?: number
+  executionDepartmentName?: string
+  sampleRequirement?: string
+  bodyPart?: string
+  treatmentInstruction?: string
+  status: CatalogStatus
+  version?: number
+}
+
+export interface PrescriptionTemplateCatalogItem {
+  id: number
+  templateCode: string
+  name: string
+  scope: 'PUBLIC' | 'DEPARTMENT' | 'DOCTOR'
+  departmentId?: number
+  doctorProfileId?: number
+  description?: string
+  status: CatalogStatus
+  version?: number
+  items?: PrescriptionTemplateDrugItem[]
+}
+
+export interface PrescriptionTemplateDrugItem {
+  medicineId?: number
+  medicineCode?: string
+  medicineName: string
+  specification?: string
+  dosageForm?: string
+  unitPrice?: number
+  quantity?: number
+  unit?: string
+  dosage?: string
+  frequency?: string
+  usageMethod?: string
+  days?: number
+  sortOrder?: number
+}
+
+export interface AuthRoleDefinition {
+  roleCode: string
+  roleName: string
+  description?: string
+  roleType?: string
+  enabled: boolean
+  permissions: string[]
+}
+
+export interface AuthPermissionDefinition {
+  permissionCode: string
+  permissionName: string
+  description?: string
+  permissionType?: string
+  parentCode?: string
+  sortOrder?: number
+  enabled: boolean
+}
+
+export interface KnowledgeDocumentItem {
+  id: number
+  documentNo: string
+  title: string
+  scenario?: string
+  sourceType?: string
+  sourceKey?: string
+  versionLabel?: string
+  knowledgeVersion: number
+  keywords?: string[]
+  enabled: boolean
+  chunkCount: number
+}
+
+export interface KnowledgeChunkItem {
+  id: number
+  chunkNo: string
+  documentId: number
+  sequenceNo: number
+  scenario?: string
+  content: string
+  keywordText?: string
+  indexVersion?: string
+  enabled: boolean
+}
+
+export interface EmbeddingJobItem {
+  id: number
+  jobNo: string
+  documentId: number
+  status: string
+  chunkCount: number
+  indexVersion?: string
+  failureReason?: string
+}
+
+export interface VectorIndexItem {
+  id: number
+  indexNo: string
+  indexVersion: string
+  provider?: string
+  status: string
+  chunkCount: number
+  active: boolean
+  enabled: boolean
+  description?: string
+}
+
+export interface RagQueryResult {
+  scenario?: string
+  keyword: string
+  hit: boolean
+  warnings: string[]
+  hits: Array<{
+    chunkId: number
+    chunkNo: string
+    documentId: number
+    documentNo: string
+    documentTitle: string
+    content: string
+    score: number
+    indexVersion?: string
+  }>
+  metadata?: Record<string, unknown>
+}
+
+export interface PromptTemplateVersionItem {
+  id: number
+  version: string
+  status: string
+  title: string
+  variables?: string[]
+  outputSchema?: Record<string, unknown>
+  safetyRules?: string[]
+  content: string
+  versionNote?: string
+  validationReport?: Record<string, unknown>
+  publishedBy?: string
+  publishedAt?: string
+  disabledAt?: string
+  rollbackFrom?: string
+}
+
+export interface ScheduleSuggestionDraft {
+  id: number
+  draftNo: string
+  departmentId?: number
+  departmentName?: string
+  startDate: string
+  endDate: string
+  status: string
+  aiRecordId?: number
+  constraintsJson?: string
+  createdByStaffId?: number
+  appliedByStaffId?: number
+  appliedAt?: string
+  items: ScheduleSuggestionItem[]
+}
+
+export interface ScheduleSuggestionItem {
+  id: number
+  doctorProfileId: number
+  staffId: number
+  doctorName: string
+  departmentId: number
+  departmentName: string
+  scheduleDate: string
+  timeSlot: string
+  totalQuota: number
+  registrationFee: number
+  appliedScheduleId?: number
+  itemStatus: string
+  conflictReason?: string
+  aiReason?: string
+}
+
+export interface OpsEventRow {
+  id?: number
+  eventId?: string
+  eventType?: string
+  aggregateType?: string
+  aggregateId?: string | number
+  status?: string
+  retryCount?: number
+  attemptCount?: number
+  lastError?: string
+  updatedAt?: string
+  createdAt?: string
+  payloadJson?: unknown
+  headersJson?: unknown
+  subscriberService?: string
+  handlerName?: string
+  deliveryStatus?: string
+  sourceService?: string
+  serviceName?: string
+  stream?: string
 }
 
 export interface AiStreamFragment {

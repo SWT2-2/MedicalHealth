@@ -1,69 +1,425 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { MagicStick, Refresh, Search } from "@element-plus/icons-vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
+import { Check, Edit, Plus, Refresh, Remove, Search, Upload } from "@element-plus/icons-vue";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { aiApi } from "../../api/services";
-import { useWorkflowStore } from "../../stores/workflow";
-import DataTable from "../common/DataTable.vue";
+import type {
+  KnowledgeChunkItem,
+  KnowledgeDocumentItem,
+  PromptTemplateItem,
+  PromptTemplateVersionItem,
+  RagQueryResult,
+  VectorIndexItem
+} from "../../types";
 
-const workflow = useWorkflowStore();
-const ragResult = ref<any>();
-const streamText = ref("");
+const props = defineProps<{ mode?: string }>();
 
-async function rag() {
-  ragResult.value = await aiApi.rag({ scenario: "TRIAGE", keyword: "咳嗽 咽痛 低热", topK: 3 });
+const activeMode = computed(() => props.mode || "AI_KNOWLEDGE");
+const loading = ref(false);
+const actionLoading = ref("");
+const error = ref("");
+
+const documents = ref<KnowledgeDocumentItem[]>([]);
+const chunks = ref<KnowledgeChunkItem[]>([]);
+const chunkDrawer = ref(false);
+const vectorIndexes = ref<VectorIndexItem[]>([]);
+const ragResult = ref<RagQueryResult | null>(null);
+const ragForm = reactive({ scenario: "TRIAGE", keyword: "咳嗽 咽痛 低热", topK: 3 });
+
+const prompts = ref<PromptTemplateItem[]>([]);
+const versions = ref<PromptTemplateVersionItem[]>([]);
+const selectedPrompt = ref<PromptTemplateItem | null>(null);
+const promptDialog = ref(false);
+const promptActionDialog = ref<"publish" | "rollback" | "disable" | "edit" | "create" | "">("");
+const form = reactive<Record<string, any>>({});
+
+const scenarioOptions = [
+  "TRIAGE",
+  "PRE_CONSULTATION_CHAT",
+  "DIAGNOSTIC_ASSIST",
+  "ORDER_SUGGESTION",
+  "PRESCRIPTION_REVIEW",
+  "MEDICAL_RECORD_DRAFT",
+  "EXAMINATION_REPORT_ASSIST",
+  "LAB_REPORT_ASSIST",
+  "IMAGE_ANALYSIS",
+  "SCHEDULE_SUGGESTION"
+];
+
+function resetForm(data: Record<string, any>) {
+  Object.keys(form).forEach((key) => delete form[key]);
+  Object.assign(form, data);
 }
 
-async function streamDemo() {
-  const final = await workflow.runStreamDemo();
-  streamText.value = final.finalText || "";
+async function runAction(key: string, fn: () => Promise<void>, success?: string) {
+  actionLoading.value = key;
+  try {
+    await fn();
+    if (success) ElMessage.success(success);
+  } finally {
+    actionLoading.value = "";
+  }
 }
+
+async function loadKnowledge() {
+  [documents.value, vectorIndexes.value] = await Promise.all([aiApi.knowledgeDocs(), aiApi.vectorIndexes()]);
+}
+
+async function loadPrompts() {
+  prompts.value = await aiApi.promptTemplates();
+  if (selectedPrompt.value) {
+    const refreshed = prompts.value.find((item) => item.id === selectedPrompt.value?.id);
+    selectedPrompt.value = refreshed || null;
+  }
+}
+
+async function load() {
+  loading.value = true;
+  error.value = "";
+  try {
+    if (activeMode.value === "AI_KNOWLEDGE") await loadKnowledge();
+    if (activeMode.value === "AI_PROMPTS") await loadPrompts();
+  } catch (err: any) {
+    error.value = err?.response?.data?.message || err?.message || "加载失败";
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function openChunks(row: KnowledgeDocumentItem) {
+  await runAction(`chunks-${row.id}`, async () => {
+    chunks.value = await aiApi.knowledgeChunks(row.id);
+    chunkDrawer.value = true;
+  });
+}
+
+function openImport() {
+  promptActionDialog.value = "create";
+  resetForm({
+    title: "",
+    scenario: "TRIAGE",
+    sourceType: "ADMIN_IMPORT",
+    sourceKey: "",
+    versionLabel: "v1",
+    keywordsText: "",
+    content: ""
+  });
+  promptDialog.value = true;
+}
+
+async function submitKnowledgeImport() {
+  await runAction("knowledge-import", async () => {
+    await aiApi.importKnowledgeDocument({
+      title: form.title,
+      scenario: form.scenario,
+      sourceType: form.sourceType,
+      sourceKey: form.sourceKey,
+      versionLabel: form.versionLabel,
+      keywords: String(form.keywordsText || "").split(/[,\s，]+/).filter(Boolean),
+      content: form.content
+    });
+    promptDialog.value = false;
+    await loadKnowledge();
+  }, "知识文档已导入");
+}
+
+async function setDocumentEnabled(row: KnowledgeDocumentItem, enabled: boolean) {
+  await ElMessageBox.confirm(enabled ? "确认启用该知识文档？" : "确认停用该知识文档？", "知识库状态", { type: "warning" });
+  await runAction(`doc-${row.id}-${enabled}`, async () => {
+    await aiApi.setKnowledgeDocumentEnabled(row.id, enabled);
+    await loadKnowledge();
+  }, enabled ? "文档已启用" : "文档已停用");
+}
+
+async function createAndExecuteJob(row: KnowledgeDocumentItem) {
+  await runAction(`embed-${row.id}`, async () => {
+    const job = await aiApi.createEmbeddingJob(row.id);
+    await aiApi.executeEmbeddingJob(job.jobNo);
+    await loadKnowledge();
+  }, "索引任务已执行");
+}
+
+async function activateIndex(row: VectorIndexItem) {
+  await runAction(`activate-${row.indexVersion}`, async () => {
+    await aiApi.activateVectorIndex(row.indexVersion);
+    await loadKnowledge();
+  }, "向量索引已激活");
+}
+
+async function runRag() {
+  await runAction("rag", async () => {
+    ragResult.value = await aiApi.rag({ scenario: ragForm.scenario, keyword: ragForm.keyword, topK: ragForm.topK });
+  });
+}
+
+async function selectPrompt(row: PromptTemplateItem) {
+  selectedPrompt.value = row;
+  versions.value = await aiApi.promptTemplateVersions(Number(row.id));
+}
+
+function openPromptCreate() {
+  selectedPrompt.value = null;
+  promptActionDialog.value = "create";
+  resetForm({
+    scene: "TRIAGE",
+    name: "",
+    variablesText: "chiefComplaint,patientAge",
+    safetyRulesText: "不得替代医生诊断",
+    content: "",
+    versionNote: ""
+  });
+  promptDialog.value = true;
+}
+
+function openPromptEdit(row: PromptTemplateItem) {
+  selectedPrompt.value = row;
+  promptActionDialog.value = "edit";
+  resetForm({
+    name: row.title,
+    baseVersion: row.latestVersion || row.templateVersion,
+    content: "",
+    editNote: ""
+  });
+  promptDialog.value = true;
+}
+
+function openPromptAction(action: "publish" | "rollback" | "disable", row: PromptTemplateItem) {
+  selectedPrompt.value = row;
+  promptActionDialog.value = action;
+  resetForm({
+    version: row.latestVersion || row.templateVersion,
+    targetVersion: row.activeVersion || row.templateVersion,
+    reason: "",
+    publishNote: "",
+    publishedBy: "admin_demo"
+  });
+  promptDialog.value = true;
+}
+
+async function submitPromptAction() {
+  if (!selectedPrompt.value && promptActionDialog.value !== "create") return;
+  await runAction(`prompt-${promptActionDialog.value}`, async () => {
+    if (promptActionDialog.value === "create") {
+      await aiApi.createPromptTemplate({
+        scene: form.scene,
+        name: form.name,
+        variables: String(form.variablesText || "").split(/[,\s，]+/).filter(Boolean),
+        safetyRules: String(form.safetyRulesText || "").split(/\n/).filter(Boolean),
+        content: form.content,
+        versionNote: form.versionNote
+      });
+    } else if (promptActionDialog.value === "edit") {
+      await aiApi.patchPromptTemplate(Number(selectedPrompt.value!.id), {
+        name: form.name,
+        content: form.content,
+        editNote: form.editNote,
+        baseVersion: form.baseVersion
+      });
+    } else if (promptActionDialog.value === "publish") {
+      await aiApi.publishPromptTemplate(Number(selectedPrompt.value!.id), {
+        version: form.version,
+        publishNote: form.publishNote,
+        publishedBy: form.publishedBy
+      });
+    } else if (promptActionDialog.value === "rollback") {
+      await aiApi.rollbackPromptTemplate(Number(selectedPrompt.value!.id), {
+        targetVersion: form.targetVersion,
+        reason: form.reason
+      });
+    } else if (promptActionDialog.value === "disable") {
+      await aiApi.disablePromptTemplate(Number(selectedPrompt.value!.id), {
+        version: form.version,
+        reason: form.reason
+      });
+    }
+    promptDialog.value = false;
+    await loadPrompts();
+    if (selectedPrompt.value) await selectPrompt(selectedPrompt.value);
+  }, "Prompt 操作已提交");
+}
+
+function tagType(value?: string | boolean) {
+  if (value === true || ["ACTIVE", "PUBLISHED", "READY", "COMPLETED"].includes(String(value))) return "success";
+  if (value === false || ["DISABLED", "FAILED"].includes(String(value))) return "danger";
+  if (["DRAFT", "RUNNING", "CREATED"].includes(String(value))) return "warning";
+  return "info";
+}
+
+watch(activeMode, load);
+onMounted(load);
 </script>
 
 <template>
-  <div class="page">
-    <section class="surface section">
+  <div class="page" v-loading="loading">
+    <el-alert v-if="error" :title="error" type="error" show-icon class="mb-12" />
+
+    <section v-if="activeMode === 'AI_KNOWLEDGE'" class="surface section">
       <div class="toolbar">
-        <h2 class="section-title">AI 知识库与 Prompt 工程</h2>
-        <el-button :icon="Refresh" @click="workflow.loadAiResources()">刷新</el-button>
-        <el-button :icon="Search" type="primary" @click="rag">RAG 检索</el-button>
-        <el-button :icon="MagicStick" type="success" @click="streamDemo">流式响应演示</el-button>
+        <h2 class="section-title">知识库/RAG</h2>
+        <div class="toolbar">
+          <el-button :icon="Refresh" @click="load">刷新</el-button>
+          <el-button :icon="Upload" type="primary" @click="openImport">导入文档</el-button>
+        </div>
       </div>
+      <el-table :data="documents" empty-text="暂无知识文档">
+        <el-table-column prop="documentNo" label="文档号" width="150" />
+        <el-table-column prop="title" label="标题" />
+        <el-table-column prop="scenario" label="场景" width="190" />
+        <el-table-column prop="sourceType" label="来源" width="140" />
+        <el-table-column prop="versionLabel" label="版本" width="110" />
+        <el-table-column prop="chunkCount" label="片段" width="90" />
+        <el-table-column prop="enabled" label="状态" width="100">
+          <template #default="{ row }"><el-tag :type="tagType(row.enabled)">{{ row.enabled ? '启用' : '停用' }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="操作" width="300">
+          <template #default="{ row }">
+            <el-button :icon="Search" link type="primary" @click="openChunks(row)">片段</el-button>
+            <el-button :icon="Check" link type="success" @click="createAndExecuteJob(row)">索引</el-button>
+            <el-button v-if="row.enabled" :icon="Remove" link type="danger" @click="setDocumentEnabled(row, false)">停用</el-button>
+            <el-button v-else :icon="Check" link type="success" @click="setDocumentEnabled(row, true)">启用</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-divider />
+      <div class="grid-2">
+        <div>
+          <div class="toolbar">
+            <h3>向量索引</h3>
+          </div>
+          <el-table :data="vectorIndexes" empty-text="暂无索引">
+            <el-table-column prop="indexVersion" label="索引版本" />
+            <el-table-column prop="provider" label="Provider" />
+            <el-table-column prop="chunkCount" label="片段" width="90" />
+            <el-table-column label="状态" width="140">
+              <template #default="{ row }">
+                <el-tag :type="tagType(row.status)">{{ row.status }}</el-tag>
+                <el-tag v-if="row.active" class="ml-8" type="success">当前</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="110">
+              <template #default="{ row }"><el-button link type="primary" :disabled="row.active || row.status !== 'READY'" @click="activateIndex(row)">激活</el-button></template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div>
+          <h3>RAG 检索测试</h3>
+          <el-form label-width="80px" :model="ragForm">
+            <el-form-item label="场景"><el-select v-model="ragForm.scenario"><el-option v-for="item in scenarioOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item>
+            <el-form-item label="关键词"><el-input v-model="ragForm.keyword" /></el-form-item>
+            <el-form-item label="TopK"><el-input-number v-model="ragForm.topK" :min="1" :max="10" /></el-form-item>
+            <el-button :icon="Search" type="primary" :loading="actionLoading === 'rag'" @click="runRag">真实检索</el-button>
+          </el-form>
+          <el-empty v-if="!ragResult" description="尚未检索" />
+          <el-alert v-else-if="!ragResult.hit" title="无命中，未构造假结果" type="warning" show-icon class="mt-12" />
+          <el-table v-else class="mt-12" :data="ragResult.hits">
+            <el-table-column prop="documentTitle" label="文档" width="160" />
+            <el-table-column prop="score" label="分数" width="80" />
+            <el-table-column prop="content" label="命中片段" />
+          </el-table>
+        </div>
+      </div>
+
+      <el-drawer v-model="chunkDrawer" title="知识片段" size="60%" @closed="chunks = []">
+        <el-table :data="chunks">
+          <el-table-column prop="sequenceNo" label="#" width="70" />
+          <el-table-column prop="content" label="片段内容" />
+          <el-table-column prop="indexVersion" label="索引版本" width="180" />
+        </el-table>
+      </el-drawer>
     </section>
-    <section class="grid-3">
-      <div class="surface section">
+
+    <section v-else class="surface section">
+      <div class="toolbar">
         <h2 class="section-title">Prompt 模板</h2>
-        <DataTable :rows="workflow.promptTemplates" :columns="[{ prop: 'id', label: '编号', width: 80 }, { prop: 'scenario', label: '场景' }, { prop: 'status', label: '状态' }]" />
+        <div class="toolbar">
+          <el-button :icon="Refresh" @click="load">刷新</el-button>
+          <el-button :icon="Plus" type="primary" @click="openPromptCreate">新增模板</el-button>
+        </div>
       </div>
-      <div class="surface section">
-        <h2 class="section-title">AI 调用记录</h2>
-        <DataTable :rows="workflow.aiRecords" :columns="[{ prop: 'id', label: '编号', width: 80 }, { prop: 'scenario', label: '场景' }, { prop: 'status', label: '状态' }]" />
-      </div>
-      <div class="surface section">
-        <h2 class="section-title">知识库</h2>
-        <DataTable :rows="workflow.knowledgeDocs" :columns="[{ prop: 'id', label: '编号', width: 80 }, { prop: 'title', label: '标题' }, { prop: 'scenario', label: '场景' }]" />
-      </div>
+      <el-table :data="prompts" empty-text="暂无 Prompt 模板">
+        <el-table-column prop="scenario" label="场景" width="210" />
+        <el-table-column prop="title" label="模板名称" />
+        <el-table-column prop="activeVersion" label="生效版本" width="130" />
+        <el-table-column prop="latestVersion" label="最新版本" width="130" />
+        <el-table-column prop="status" label="状态" width="110">
+          <template #default="{ row }"><el-tag :type="tagType(row.status)">{{ row.status }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="操作" width="330">
+          <template #default="{ row }">
+            <el-button :icon="Search" link type="primary" @click="selectPrompt(row)">版本</el-button>
+            <el-button :icon="Edit" link type="primary" @click="openPromptEdit(row)">编辑</el-button>
+            <el-button :icon="Check" link type="success" @click="openPromptAction('publish', row)">发布</el-button>
+            <el-button link type="warning" @click="openPromptAction('rollback', row)">回滚</el-button>
+            <el-button :icon="Remove" link type="danger" @click="openPromptAction('disable', row)">禁用</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-table v-if="selectedPrompt" class="mt-12" :data="versions" empty-text="暂无版本">
+        <el-table-column prop="version" label="版本" width="130" />
+        <el-table-column prop="status" label="状态" width="120">
+          <template #default="{ row }"><el-tag :type="tagType(row.status)">{{ row.status }}</el-tag></template>
+        </el-table-column>
+        <el-table-column prop="title" label="标题" />
+        <el-table-column prop="publishedBy" label="发布人" width="120" />
+        <el-table-column prop="publishedAt" label="发布时间" width="180" />
+        <el-table-column type="expand">
+          <template #default="{ row }">
+            <el-input :model-value="row.content" type="textarea" :rows="8" readonly />
+          </template>
+        </el-table-column>
+      </el-table>
     </section>
-    <section class="grid-2">
-      <div class="surface section">
-        <h2 class="section-title">RAG 命中</h2>
-        <pre class="json-box">{{ JSON.stringify(ragResult, null, 2) }}</pre>
-      </div>
-      <div class="surface section">
-        <h2 class="section-title">流式最终文本</h2>
-        <el-input v-model="streamText" type="textarea" :rows="8" />
-      </div>
-    </section>
+
+    <el-dialog v-model="promptDialog" :title="promptActionDialog === 'create' ? (activeMode === 'AI_KNOWLEDGE' ? '导入知识文档' : '新增 Prompt') : 'Prompt 操作'" width="760px">
+      <el-form label-width="120px" :model="form">
+        <template v-if="activeMode === 'AI_KNOWLEDGE'">
+          <el-form-item label="标题"><el-input v-model="form.title" /></el-form-item>
+          <el-form-item label="场景"><el-select v-model="form.scenario"><el-option v-for="item in scenarioOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item>
+          <el-form-item label="来源类型"><el-input v-model="form.sourceType" /></el-form-item>
+          <el-form-item label="来源键"><el-input v-model="form.sourceKey" /></el-form-item>
+          <el-form-item label="关键词"><el-input v-model="form.keywordsText" placeholder="逗号或空格分隔" /></el-form-item>
+          <el-form-item label="内容"><el-input v-model="form.content" type="textarea" :rows="8" /></el-form-item>
+        </template>
+        <template v-else-if="promptActionDialog === 'create'">
+          <el-form-item label="场景"><el-select v-model="form.scene"><el-option v-for="item in scenarioOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item>
+          <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
+          <el-form-item label="变量"><el-input v-model="form.variablesText" /></el-form-item>
+          <el-form-item label="安全规则"><el-input v-model="form.safetyRulesText" type="textarea" :rows="3" /></el-form-item>
+          <el-form-item label="内容"><el-input v-model="form.content" type="textarea" :rows="8" /></el-form-item>
+          <el-form-item label="版本说明"><el-input v-model="form.versionNote" /></el-form-item>
+        </template>
+        <template v-else-if="promptActionDialog === 'edit'">
+          <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
+          <el-form-item label="基线版本"><el-input v-model="form.baseVersion" /></el-form-item>
+          <el-form-item label="内容"><el-input v-model="form.content" type="textarea" :rows="8" placeholder="后端会创建新版本，不能为空" /></el-form-item>
+          <el-form-item label="编辑说明"><el-input v-model="form.editNote" /></el-form-item>
+        </template>
+        <template v-else-if="promptActionDialog === 'publish'">
+          <el-form-item label="发布版本"><el-input v-model="form.version" /></el-form-item>
+          <el-form-item label="发布人"><el-input v-model="form.publishedBy" /></el-form-item>
+          <el-form-item label="说明"><el-input v-model="form.publishNote" /></el-form-item>
+        </template>
+        <template v-else-if="promptActionDialog === 'rollback'">
+          <el-form-item label="目标版本"><el-input v-model="form.targetVersion" /></el-form-item>
+          <el-form-item label="原因"><el-input v-model="form.reason" /></el-form-item>
+        </template>
+        <template v-else-if="promptActionDialog === 'disable'">
+          <el-form-item label="禁用版本"><el-input v-model="form.version" /></el-form-item>
+          <el-form-item label="原因"><el-input v-model="form.reason" /></el-form-item>
+        </template>
+      </el-form>
+      <template #footer>
+        <el-button @click="promptDialog = false">取消</el-button>
+        <el-button type="primary" :loading="Boolean(actionLoading)" @click="activeMode === 'AI_KNOWLEDGE' ? submitKnowledgeImport() : submitPromptAction()">提交</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
-.json-box {
-  min-height: 190px;
-  max-height: 320px;
-  overflow: auto;
-  padding: 12px;
-  border-radius: 8px;
-  background: #0e2635;
-  color: #e8f6fb;
-}
+.mb-12 { margin-bottom: 12px; }
+.mt-12 { margin-top: 12px; }
+.ml-8 { margin-left: 8px; }
 </style>

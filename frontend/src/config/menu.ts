@@ -1,5 +1,6 @@
 import {
   Bell,
+  Calendar,
   Coin,
   Collection,
   DataLine,
@@ -75,8 +76,13 @@ export const menuItems: MenuItemConfig[] = [
   { key: "treatment-result-entry", title: "处置录入", path: "/app/treatment-result-entry", role: "TREATMENT", group: "处置管理", icon: Document, kind: "treatment-workspace", prototypeImage: "/prototype/image_051.png" },
   { key: "treatment-management", title: "处置管理", path: "/app/treatment-management", role: "TREATMENT", group: "处置管理", icon: Histogram, kind: "treatment-workspace", prototypeImage: "/prototype/image_052.png" },
 
-  { key: "admin-catalog", title: "基础数据", path: "/app/admin-catalog", role: "ADMIN", group: "管理端", icon: SetUp, kind: "catalog-workspace", serviceMode: "CATALOG" },
-  { key: "admin-ai", title: "AI 知识库", path: "/app/admin-ai", role: "ADMIN", group: "管理端", icon: DataLine, kind: "ai-workspace", serviceMode: "AI" },
+  { key: "admin-catalog", title: "基础资料", path: "/app/admin-catalog", role: "ADMIN", group: "管理端", icon: SetUp, kind: "catalog-workspace", serviceMode: "CATALOG_MASTER" },
+  { key: "admin-doctors", title: "医生/排班", path: "/app/admin-doctors", role: "ADMIN", group: "管理端", icon: Calendar, kind: "catalog-workspace", serviceMode: "CATALOG_DOCTORS" },
+  { key: "admin-access", title: "权限账号/岗位管理", path: "/app/admin-access", role: "ADMIN", group: "管理端", icon: User, kind: "catalog-workspace", serviceMode: "CATALOG_ACCESS" },
+  { key: "admin-prescription-templates", title: "处方模板", path: "/app/admin-prescription-templates", role: "ADMIN", group: "管理端", icon: Collection, kind: "catalog-workspace", serviceMode: "CATALOG_TEMPLATES" },
+  { key: "admin-knowledge", title: "知识库/RAG", path: "/app/admin-knowledge", role: "ADMIN", group: "管理端", icon: DataLine, kind: "ai-workspace", serviceMode: "AI_KNOWLEDGE" },
+  { key: "admin-prompts", title: "Prompt 模板", path: "/app/admin-prompts", role: "ADMIN", group: "管理端", icon: Memo, kind: "ai-workspace", serviceMode: "AI_PROMPTS" },
+  { key: "admin-ai-scheduling", title: "AI 排班", path: "/app/admin-ai-scheduling", role: "ADMIN", group: "管理端", icon: Calendar, kind: "catalog-workspace", serviceMode: "AI_SCHEDULING" },
   { key: "admin-ops", title: "运维事件", path: "/app/admin-ops", role: "ADMIN", group: "管理端", icon: Operation, kind: "ops-workspace", serviceMode: "OPS" }
 ];
 
