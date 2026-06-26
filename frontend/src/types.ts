@@ -506,8 +506,82 @@ export interface PrescriptionRecord {
 
 export interface DispenseOrder {
   id: number
+  dispenseNo?: string
   prescriptionId: number
+  prescriptionNo?: string
+  medicalOrderId?: number
+  visitCaseId?: number
+  registrationId?: number
   patientId?: number
   patientName?: string
+  doctorStaffId?: number
+  departmentId?: number
+  chargeBillId?: number
+  paymentRecordId?: number
+  paidAmount?: number
+  paidAt?: string
+  preparedByStaffId?: number
+  preparedAt?: string
+  dispensedByStaffId?: number
+  dispensedAt?: string
+  returnStatus?: string
+  remarks?: string
+  version?: number
   status: string
+  items?: DispenseItem[]
+}
+
+export interface DispenseItem {
+  id: number
+  drugId: number
+  drugName: string
+  dosage?: string
+  usageMethod?: string
+  frequency?: string
+  durationDays?: number
+  quantity: number
+  unitPrice?: number
+  amount?: number
+  remarks?: string
+}
+
+export interface PharmacyInventory {
+  id: number
+  drugId: number
+  drugName: string
+  stockQuantity: number
+  lockedQuantity: number
+  availableQuantity?: number
+  unit?: string
+  autoDispenseEnabled?: boolean
+  status: string
+  version?: number
+}
+
+export interface PharmacyInventoryDraft {
+  drugId: number
+  drugName: string
+  stockQuantity: number
+  lockedQuantity: number
+  unit?: string
+  autoDispenseEnabled?: boolean
+  status?: string
+}
+
+export interface PharmacyReturn {
+  id: number
+  returnNo: string
+  dispenseOrderId: number
+  prescriptionId?: number
+  patientId?: number
+  chargeBillId?: number
+  paymentRecordId?: number
+  refundRecordId?: number
+  reason: string
+  status: string
+  requestedByStaffId?: number
+  requestedAt?: string
+  completedByStaffId?: number
+  completedAt?: string
+  version?: number
 }

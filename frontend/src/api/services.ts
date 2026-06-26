@@ -11,6 +11,9 @@ import type {
   MedicineItem,
   PageResult,
   PatientDraft,
+  PharmacyInventory,
+  PharmacyInventoryDraft,
+  PharmacyReturn,
   PrescriptionRecord,
   QueueTicket,
   RegistrationRecord,
@@ -375,6 +378,12 @@ export const pharmacyApi = {
   orders() {
     return request<DispenseOrder[]>({ method: "GET", url: "/api/pharmacy/dispense-orders" });
   },
+  ordersByStatus(status: string) {
+    return request<DispenseOrder[]>({ method: "GET", url: "/api/pharmacy/dispense-orders", params: { status } });
+  },
+  detail(id: number) {
+    return request<DispenseOrder>({ method: "GET", url: `/api/pharmacy/dispense-orders/${id}` });
+  },
   mine(token?: string) {
     return request<DispenseOrder[]>({
       method: "GET",
@@ -383,16 +392,31 @@ export const pharmacyApi = {
     });
   },
   inventory() {
-    return request<any[]>({ method: "GET", url: "/api/pharmacy/inventory" });
+    return request<PharmacyInventory[]>({ method: "GET", url: "/api/pharmacy/inventory" });
+  },
+  createInventory(data: PharmacyInventoryDraft) {
+    return request<PharmacyInventory>({ method: "POST", url: "/api/pharmacy/inventory", data });
+  },
+  updateInventory(id: number, data: PharmacyInventoryDraft) {
+    return request<PharmacyInventory>({ method: "PUT", url: `/api/pharmacy/inventory/${id}`, data });
+  },
+  disableInventory(id: number) {
+    return request<PharmacyInventory>({ method: "POST", url: `/api/pharmacy/inventory/${id}/disable` });
   },
   prepare(id: number) {
-    return request<any>({ method: "POST", url: `/api/pharmacy/dispense-orders/${id}/prepare`, data: { remarks: "备药完成。" } });
+    return request<DispenseOrder>({ method: "POST", url: `/api/pharmacy/dispense-orders/${id}/prepare`, data: { remarks: "备药完成。" } });
   },
   dispense(id: number) {
-    return request<any>({ method: "POST", url: `/api/pharmacy/dispense-orders/${id}/dispense`, data: { remarks: "发药完成。" } });
+    return request<DispenseOrder>({ method: "POST", url: `/api/pharmacy/dispense-orders/${id}/dispense`, data: { remarks: "发药完成。" } });
   },
-  returnOrder(id: number) {
-    return request<any>({ method: "POST", url: `/api/pharmacy/dispense-orders/${id}/returns`, data: { reason: "窗口退药" } });
+  returnOrder(id: number, reason = "窗口退药") {
+    return request<PharmacyReturn>({ method: "POST", url: `/api/pharmacy/dispense-orders/${id}/returns`, data: { reason } });
+  },
+  listReturns(id: number) {
+    return request<PharmacyReturn[]>({ method: "GET", url: `/api/pharmacy/dispense-orders/${id}/returns` });
+  },
+  completeReturn(id: number, data: Record<string, any> = {}) {
+    return request<PharmacyReturn>({ method: "POST", url: `/api/pharmacy/returns/${id}/complete`, data });
   }
 };
 
