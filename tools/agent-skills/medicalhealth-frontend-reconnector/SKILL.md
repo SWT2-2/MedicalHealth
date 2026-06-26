@@ -44,6 +44,14 @@ node tools/agent-harness/src/cli.mjs verify --module pharmacy
 ```
 
 9. If verification fails, fix the root cause before asking the user to manually test.
+10. After closing any role workflow, run the generic anti-fake-success guard when the change touches user-facing actions, success feedback, admin tools, billing, pharmacy, medical record archive, AI, or ops workflows:
+
+```bash
+node tools/agent-harness/src/cli.mjs audit --module anti-fake-success
+node tools/agent-harness/src/cli.mjs verify --module anti-fake-success --fail-on-warn
+```
+
+This harness is static/semistatic and does not start Docker or run the frontend build. It is intended to catch obvious fake success, mock results presented as real outcomes, missing backend side effects, not-ready capabilities that still show success, dangerous actions without confirmation, and weak error handling around success paths.
 
 ## Harness Commands
 
@@ -58,9 +66,14 @@ node tools/agent-harness/src/cli.mjs audit --module pharmacy --format json
 node tools/agent-harness/src/cli.mjs verify --module pharmacy
 node tools/agent-harness/src/cli.mjs verify --module pharmacy --skip-build
 node tools/agent-harness/src/cli.mjs verify --module pharmacy --fail-on-warn
+node tools/agent-harness/src/cli.mjs audit --module anti-fake-success
+node tools/agent-harness/src/cli.mjs audit --module anti-fake-success --format json
+node tools/agent-harness/src/cli.mjs verify --module anti-fake-success --fail-on-warn
 ```
 
 `guard` prevents protected-branch edits and enforces separate worktrees in parallel mode. `audit` reports missing workflow connections and exits successfully unless `--strict` is passed. `verify` fails on P0 failures, prints a warning when P1 warnings remain, and then runs `npm run build` in `frontend` unless `--skip-build` is passed. Use `--fail-on-warn` only when the task goal is full role closure, not just P0 safety.
+
+`anti-fake-success` is a static guard, so its `verify` path does not run `npm run build`. Its findings should be read as workflow risk: P0 means a high-risk success likely lacks a real API side effect or uses local simulation; P1 means a human should inspect confirmation, error handling, or refresh/validation evidence.
 
 ## Report Interpretation
 
@@ -84,3 +97,4 @@ Use the project notes section in the same file sparingly for high-repeat impleme
 
 - Read `references/role-closure-checklist.md` before working on a new role workflow.
 - Read `references/failure-patterns.md` when verification fails in a way that looks procedural rather than purely project-specific.
+- Read `references/anti-fake-success-checklist.md` before adding success feedback to admin, billing, pharmacy, doctor archive, AI, ops, or patient-facing workflows.
