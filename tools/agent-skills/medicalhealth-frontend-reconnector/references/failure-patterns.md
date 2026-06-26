@@ -8,6 +8,7 @@ This file is for concise lessons that improve the skill or harness. Keep entries
 - Initial rule: separate audit mode from verify mode; audit should reveal gaps without requiring a live server or seed data.
 - Initial rule: verify mode may require runtime data, so it must make preflight requirements explicit instead of silently passing.
 - 2026-06-26: verify build must preflight Node.js version and try the repo user's nvm default Node before invoking Vite; otherwise agents may chase a Vite stack trace instead of the environment mismatch.
+- 2026-06-26: verify must distinguish P0-safe from full closure; default verify may pass with P1 warnings, while `--fail-on-warn` should be used when warnings must block completion.
 
 ## High-repeat project implementation lessons
 

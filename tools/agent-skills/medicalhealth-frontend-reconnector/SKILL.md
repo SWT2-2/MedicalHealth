@@ -47,9 +47,10 @@ node tools/agent-harness/src/cli.mjs audit --module pharmacy
 node tools/agent-harness/src/cli.mjs audit --module pharmacy --format json
 node tools/agent-harness/src/cli.mjs verify --module pharmacy
 node tools/agent-harness/src/cli.mjs verify --module pharmacy --skip-build
+node tools/agent-harness/src/cli.mjs verify --module pharmacy --fail-on-warn
 ```
 
-`audit` reports missing workflow connections and exits successfully unless `--strict` is passed. `verify` runs audit in strict mode and then runs `npm run build` in `frontend` unless `--skip-build` is passed.
+`audit` reports missing workflow connections and exits successfully unless `--strict` is passed. `verify` fails on P0 failures, prints a warning when P1 warnings remain, and then runs `npm run build` in `frontend` unless `--skip-build` is passed. Use `--fail-on-warn` only when the task goal is full role closure, not just P0 safety.
 
 ## Report Interpretation
 
@@ -57,7 +58,7 @@ node tools/agent-harness/src/cli.mjs verify --module pharmacy --skip-build
 - `warn`: P1 capability, weak evidence, or incomplete interaction state.
 - `pass`: Expected evidence was found.
 
-Fix all P0 failures before widening scope. Warnings can remain only when they are explicitly outside the current role closure.
+Fix all P0 failures before widening scope. Warnings can remain only when they are explicitly outside the current role closure; use `verify --fail-on-warn` when warnings should block completion.
 
 ## Recording Lessons
 

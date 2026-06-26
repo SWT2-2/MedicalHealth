@@ -151,7 +151,7 @@ function usage(exitCode = 0) {
 Usage:
   node tools/agent-harness/src/cli.mjs list
   node tools/agent-harness/src/cli.mjs audit --module <name> [--format markdown|json] [--strict]
-  node tools/agent-harness/src/cli.mjs verify --module <name> [--skip-build]
+  node tools/agent-harness/src/cli.mjs verify --module <name> [--skip-build] [--fail-on-warn]
 
 Modules: ${moduleNames}
 `);
@@ -159,13 +159,14 @@ Modules: ${moduleNames}
 }
 
 function parseArgs(argv) {
-  const args = { command: argv[2], format: "markdown", strict: false, skipBuild: false };
+  const args = { command: argv[2], format: "markdown", strict: false, skipBuild: false, failOnWarn: false };
   for (let index = 3; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--module") args.module = argv[++index];
     else if (arg === "--format") args.format = argv[++index];
     else if (arg === "--strict") args.strict = true;
     else if (arg === "--skip-build") args.skipBuild = true;
+    else if (arg === "--fail-on-warn") args.failOnWarn = true;
     else if (arg === "--help" || arg === "-h") usage(0);
     else throw new Error(`Unknown argument: ${arg}`);
   }
@@ -325,8 +326,16 @@ function main() {
     else throw new Error(`Unsupported format: ${args.format}`);
 
     const hasFailure = result.summary.fail > 0;
+    const hasWarning = result.summary.warn > 0;
     if (args.command === "verify") {
       if (hasFailure) process.exit(1);
+      if (hasWarning && args.failOnWarn) {
+        console.error("Verification failed because --fail-on-warn was set and warnings remain.");
+        process.exit(1);
+      }
+      if (hasWarning) {
+        console.error("Verification passed with warnings. Treat this as P0-safe, not full role closure.");
+      }
       if (!args.skipBuild) process.exit(runFrontendBuild());
     }
     if (args.strict && hasFailure) process.exit(1);
