@@ -147,3 +147,22 @@
 - 下一步：
   - 进入 extended runtime 实现前，先确认使用现有公开 API 还是新增受控 test-only fixture/internal API 来稳定构造医嘱和执行任务。
   - Extended 第一段建议从医生保存初诊/诊断、确认一个检查/检验或处置医嘱开始。
+
+### 2026-06-27 16:10
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：开始 Extended-A
+- 已做事项：
+  - 已重新执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 用户要求后续 E2E 串行开发期间提高提交粒度，避免把整个阶段或整个 E2E 压成一次大提交。
+- 本次目标：
+  - 基于已通过的 MVP 链路继续实现 Extended-A：`visitCaseId -> 初诊 -> 诊断 -> 医嘱确认 -> 医嘱账单可查`。
+  - 优先使用现有公开 API，不直接 SQL 写终态，不新增未受控 fixture。
+- 预期提交拆分：
+  - `docs(wave2): record extended-a execution plan`：记录 Extended-A 目标、边界和提交策略。
+  - `feat(smoke): add extended-a diagnosis and order steps`：新增 Extended-A smoke 步骤和报告证据。
+  - 如发现业务接口缺口，再按模块最小修复单独提交。
+- 下一步：
+  - 读取 outpatient、catalog medical-items、billing 相关 DTO 和 API。
+  - 先实现只覆盖初诊/诊断/一个医嘱确认/账单查询的最小闭环。
