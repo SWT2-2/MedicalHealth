@@ -20,6 +20,7 @@ import type {
   OpsAggregate,
   PageResult,
   PatientDraft,
+  PaymentRecord,
   PharmacyInventory,
   PharmacyInventoryDraft,
   PrescriptionTemplateCatalogItem,
@@ -33,6 +34,7 @@ import type {
   RefundRecord,
   ScheduleSuggestionDraft,
   ScheduleItem,
+  SettlementRecord,
   TreatmentTask,
   VectorIndexItem,
   VisitCase
@@ -289,7 +291,7 @@ export const billingApi = {
     return request<ChargeBill[]>({ method: "GET", url: "/api/billing/charge-bills", headers: withBearer(token), params });
   },
   pay(id: number, token?: string) {
-    return request<any>({
+    return request<PaymentRecord>({
       method: "POST",
       url: `/api/billing/charge-bills/${id}/pay`,
       headers: withBearer(token, { "Idempotency-Key": idempotency("pay") }),
@@ -300,6 +302,7 @@ export const billingApi = {
     return request<RefundRecord>({
       method: "POST",
       url: `/api/billing/charge-bills/${id}/refunds`,
+      headers: { "Idempotency-Key": idempotency("refund") },
       data: { amount, reason, operatorId: "cashier_demo" }
     });
   },
@@ -307,6 +310,7 @@ export const billingApi = {
     return request<RefundRecord>({
       method: "POST",
       url: `/api/billing/refunds/${id}/approve`,
+      headers: { "Idempotency-Key": idempotency("approve-refund") },
       data: { operatorId: "cashier_demo" }
     });
   },
@@ -314,6 +318,7 @@ export const billingApi = {
     return request<InvoiceRecord>({
       method: "POST",
       url: `/api/billing/charge-bills/${id}/invoices`,
+      headers: { "Idempotency-Key": idempotency("invoice") },
       data: { operatorId: "cashier_demo" }
     });
   },
@@ -321,18 +326,28 @@ export const billingApi = {
     return request<InvoiceRecord[]>({ method: "GET", url: `/api/billing/charge-bills/${id}/invoices` });
   },
   reprintInvoice(id: number) {
-    return request<InvoiceRecord>({ method: "POST", url: `/api/billing/invoices/${id}/reprint` });
+    return request<InvoiceRecord>({
+      method: "POST",
+      url: `/api/billing/invoices/${id}/reprint`,
+      headers: { "Idempotency-Key": idempotency("invoice-reprint") }
+    });
   },
   settlements(params: Record<string, any> = {}) {
-    return request<any[]>({ method: "GET", url: "/api/billing/settlements", params });
+    return request<SettlementRecord[]>({ method: "GET", url: "/api/billing/settlements", params });
   },
   createSettlement(settlementDate: string) {
-    return request<any>({ method: "POST", url: "/api/billing/settlements", data: { settlementDate } });
+    return request<SettlementRecord>({
+      method: "POST",
+      url: "/api/billing/settlements",
+      headers: { "Idempotency-Key": idempotency("settlement") },
+      data: { settlementDate }
+    });
   },
   confirmSettlement(id: number) {
-    return request<any>({
+    return request<SettlementRecord>({
       method: "POST",
       url: `/api/billing/settlements/${id}/confirm`,
+      headers: { "Idempotency-Key": idempotency("settlement-confirm") },
       data: { operatorId: "cashier_demo" }
     });
   }

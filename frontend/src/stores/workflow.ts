@@ -369,14 +369,21 @@ export const useWorkflowStore = defineStore("workflow", {
       this.bills = await billingApi.bills(usePatient ? this.patientToken : undefined, params);
     },
     async payBill(bill?: ChargeBill, usePatient = true) {
-      const target = bill || this.unpaidBills[0];
-      if (!target) {
-        ElMessage.info("没有待缴费项目");
-        return;
+      try {
+        const target = bill || this.unpaidBills[0];
+        if (!target) {
+          ElMessage.info("没有待缴费项目");
+          return;
+        }
+        const payment = await this.run(() => billingApi.pay(target.id, usePatient ? this.patientToken : undefined));
+        await this.refreshBills(usePatient);
+        await this.refreshPatientRegistrations();
+        ElMessage.success(`收费结算完成，流水号 ${payment.paymentNo}`);
+        return payment;
+      } catch (error) {
+        if (error instanceof Error && error.message) ElMessage.error(error.message);
+        throw error;
       }
-      await this.run(() => billingApi.pay(target.id, usePatient ? this.patientToken : undefined), "收费结算完成");
-      await this.refreshBills(usePatient);
-      await this.refreshPatientRegistrations();
     },
     async callAndAccept() {
       if (!this.registration) await this.refreshPatientRegistrations();
