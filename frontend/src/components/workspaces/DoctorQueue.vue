@@ -49,8 +49,8 @@ async function refreshAll() {
   }
 }
 
-async function callAndAccept() {
-  await workflow.callAndAccept();
+async function callAndAccept(registration?: any) {
+  await workflow.callAndAccept(registration);
   await refreshAll();
 }
 
@@ -94,7 +94,7 @@ onMounted(refreshAll);
           <el-input placeholder="请输入患者病历号" style="max-width: 220px" />
           <el-input v-model="workflow.patient.realName" placeholder="请输入患者姓名" style="max-width: 220px" />
           <el-button :icon="Refresh" :loading="workflow.busy" @click="refreshAll">查询</el-button>
-          <el-button :icon="Phone" type="primary" :loading="workflow.busy" @click="callAndAccept">叫号并接诊</el-button>
+          <el-button :icon="Phone" type="primary" :loading="workflow.busy" @click="callAndAccept()">叫号并接诊</el-button>
         </div>
       </section>
 
@@ -138,8 +138,8 @@ onMounted(refreshAll);
           ]"
         >
           <el-table-column label="操作" width="170">
-            <template #default>
-              <el-button size="small" :icon="User" type="primary" @click="callAndAccept">接诊</el-button>
+            <template #default="{ row }">
+              <el-button size="small" :icon="User" type="primary" @click="callAndAccept(row)">接诊</el-button>
             </template>
           </el-table-column>
         </DataTable>

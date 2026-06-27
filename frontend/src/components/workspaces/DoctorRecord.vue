@@ -163,7 +163,7 @@ onMounted(load);
             生成 AI 建议
           </el-button>
           <el-button :icon="DocumentChecked" :loading="workflow.busy" @click="archive">
-            AI 生成病历并归档
+            归档检查并生成病历
           </el-button>
           <el-button :icon="Refresh" @click="clear">清空</el-button>
         </div>
