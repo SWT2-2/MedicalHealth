@@ -63,8 +63,8 @@ export const doctorModule = {
       requirementKeywords: ["处方", "审核", "开立"],
       backend: ["prescriptions", "review", "confirm"],
       frontendApi: ["prescriptionApi.create", "prescriptionApi.aiReview", "prescriptionApi.confirm"],
-      store: ["createPrescription", "reviewAndConfirmPrescription"],
-      page: ["createPrescription", "reviewAndConfirmPrescription", "开立处方"]
+      store: ["createPrescription", "generatePrescriptionAiReview", "confirmReviewedPrescription", "prescriptionApi.confirm"],
+      page: ["createPrescription", "generatePrescriptionAiReview", "confirmReviewedPrescription", "开立处方"]
     }
   ],
   checks: [

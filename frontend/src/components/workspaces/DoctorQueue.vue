@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { Document, Phone, Refresh, Search, User } from "@element-plus/icons-vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { useWorkflowStore } from "../../stores/workflow";
 import DataTable from "../common/DataTable.vue";
 import PatientSummary from "../common/PatientSummary.vue";
@@ -50,6 +50,13 @@ async function refreshAll() {
 }
 
 async function callAndAccept(registration?: any) {
+  await ElMessageBox.confirm(
+    registration
+      ? `确认接诊挂号单 ${registration.registrationNo || registration.id}？接诊后将创建或绑定真实就诊记录。`
+      : "确认叫号并接诊下一位患者？该操作会推进候诊队列并创建或绑定真实就诊记录。",
+    "确认接诊",
+    { type: "warning", confirmButtonText: "确认接诊", cancelButtonText: "取消" }
+  );
   await workflow.callAndAccept(registration);
   await refreshAll();
 }

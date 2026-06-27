@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch, onMounted } from "vue";
 import { DocumentChecked, Refresh, Select, VideoPlay } from "@element-plus/icons-vue";
+import { ElMessageBox } from "element-plus";
 import { treatmentApi } from "../../api/services";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { TreatmentTask } from "../../types";
@@ -46,10 +47,20 @@ async function acceptTask() {
 }
 
 async function startTask() {
+  await ElMessageBox.confirm(
+    `确认开始处置任务 ${selectedTask.value?.id} / ${selectedTask.value?.itemName}？`,
+    "确认开始处置",
+    { type: "warning", confirmButtonText: "确认开始", cancelButtonText: "取消" }
+  );
   await runForSelected(() => treatmentApi.start(selectedTask.value!.id), "处置已开始");
 }
 
 async function saveRecord() {
+  await ElMessageBox.confirm(
+    "确认处置内容和材料使用来自本次真实执行记录？",
+    "确认保存处置记录",
+    { type: "warning", confirmButtonText: "确认保存", cancelButtonText: "取消" }
+  );
   await runForSelected(() => treatmentApi.record(selectedTask.value!.id, {
     executionContent: form.executionContent.trim(),
     materialsUsed: form.materialsUsed.trim()
@@ -57,6 +68,11 @@ async function saveRecord() {
 }
 
 async function completeTask() {
+  await ElMessageBox.confirm(
+    "确认处置已完成并允许结果回流医生端和病案材料？",
+    "确认完成处置",
+    { type: "warning", confirmButtonText: "确认完成", cancelButtonText: "取消" }
+  );
   await runForSelected(() => treatmentApi.complete(selectedTask.value!.id, {
     executionSummary: form.executionSummary.trim(),
     materialsUsed: form.materialsUsed.trim()

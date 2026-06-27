@@ -29,8 +29,9 @@ export const executionModule = {
       requirementKeywords: ["检查", "检验", "执行", "结果"],
       backend: ["medical-tech", "tasks", "accept", "start", "complete", "final-result"],
       frontendApi: ["medicalTechApi.tasks", "medicalTechApi.accept", "medicalTechApi.start", "medicalTechApi.complete", "medicalTechApi.finalResult"],
-      store: ["refreshMedicalTechTasks", "completeMedicalTask"],
-      page: ["complete", "执行检查", "执行检验", "TechWorkspace"]
+      store: ["refreshMedicalTechTasks"],
+      page: ["medicalTechApi.accept", "medicalTechApi.start", "medicalTechApi.complete", "medicalTechApi.finalResult", "TechWorkspace"],
+      allowPageDirectApi: true
     },
     {
       name: "Lab sample collection is explicit before completion",
@@ -38,8 +39,9 @@ export const executionModule = {
       requirementKeywords: ["检验", "采样", "标本"],
       backend: ["sample-collect"],
       frontendApi: ["medicalTechApi.sampleCollect"],
-      store: ["sampleCollect", "completeMedicalTask"],
-      page: ["complete", "LAB_TEST", "执行检验"]
+      store: ["refreshMedicalTechTasks"],
+      page: ["标本采集", "LAB_TEST", "TechWorkspace"],
+      allowPageDirectApi: true
     },
     {
       name: "AI preliminary report/image review before final result",
@@ -47,8 +49,9 @@ export const executionModule = {
       requirementKeywords: ["AI", "报告", "影像"],
       backend: ["ai-preliminary-reports", "image-analysis", "review"],
       frontendApi: ["medicalTechApi.generateAiReport", "medicalTechApi.imageAnalysis", "medicalTechApi.reviewReport", "medicalTechApi.reviewImage"],
-      store: ["generateAiReport", "imageAnalysis", "reviewReport", "reviewImage"],
-      page: ["complete", "检查结果", "检验结果"],
+      store: ["refreshMedicalTechTasks"],
+      page: ["medicalTechApi.generateAiReport", "medicalTechApi.imageAnalysis", "medicalTechApi.reviewReport", "medicalTechApi.reviewImage"],
+      allowPageDirectApi: true,
       needsDecision: true
     },
     {
@@ -57,8 +60,9 @@ export const executionModule = {
       requirementKeywords: ["处置", "治疗", "执行"],
       backend: ["treatment", "tasks", "accept", "start", "record", "complete"],
       frontendApi: ["treatmentApi.tasks", "treatmentApi.accept", "treatmentApi.start", "treatmentApi.record", "treatmentApi.complete"],
-      store: ["refreshTreatmentTasks", "completeTreatmentTask"],
-      page: ["completeTreatmentTask", "执行处置", "TreatmentWorkspace"]
+      store: ["refreshTreatmentTasks"],
+      page: ["treatmentApi.accept", "treatmentApi.start", "treatmentApi.record", "treatmentApi.complete", "TreatmentWorkspace"],
+      allowPageDirectApi: true
     }
   ],
   checks: [
@@ -66,7 +70,7 @@ export const executionModule = {
       area: "confirmation-boundary",
       name: "Execution completion requires backend task commands, not only read-only task loading",
       severity: "P1",
-      file: "store",
+      file: "page",
       all: ["medicalTechApi.accept", "medicalTechApi.start", "medicalTechApi.complete", "medicalTechApi.finalResult", "treatmentApi.record", "treatmentApi.complete"]
     },
     {

@@ -60,10 +60,20 @@ async function acceptTask() {
 }
 
 async function startTask() {
+  await ElMessageBox.confirm(
+    `确认开始执行任务 ${selectedTask.value?.id} / ${selectedTask.value?.itemName}？`,
+    "确认开始执行",
+    { type: "warning", confirmButtonText: "确认开始", cancelButtonText: "取消" }
+  );
   await runForSelected(() => medicalTechApi.start(selectedTask.value!.id), "任务已开始执行");
 }
 
 async function completeExecution() {
+  await ElMessageBox.confirm(
+    "确认执行摘要已来自真实检查/检验过程，并将任务推进为已完成执行状态？",
+    "确认完成执行",
+    { type: "warning", confirmButtonText: "确认完成", cancelButtonText: "取消" }
+  );
   await runForSelected(
     () => medicalTechApi.complete(selectedTask.value!.id, form.executionSummary.trim()),
     "执行状态已完成"
