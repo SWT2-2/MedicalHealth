@@ -755,6 +755,12 @@ export interface MedicalTask {
   itemName: string
   taskType?: 'EXAMINATION' | 'LAB_TEST'
   status: string
+  executionSummary?: string
+  finalResult?: {
+    id: number
+    resultContent: string
+    conclusion: string
+  }
 }
 
 export interface VisitOverview {
@@ -782,6 +788,7 @@ export interface TreatmentTask {
   itemName: string
   taskType?: string
   status: string
+  executionSummary?: string
 }
 
 export interface PrescriptionRecord {

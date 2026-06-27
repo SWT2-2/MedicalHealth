@@ -543,40 +543,6 @@ export const useWorkflowStore = defineStore("workflow", {
     async refreshTreatmentTasks() {
       this.treatmentTasks = await treatmentApi.tasks();
     },
-    async completeMedicalTask(mode: "EXAMINATION" | "LAB_TEST") {
-      await this.refreshMedicalTechTasks(mode);
-      const task = mode === "EXAMINATION" ? this.selectedExamTask : this.selectedLabTask;
-      if (!task) throw new Error("暂无任务");
-      await this.run(async () => {
-        if (mode === "LAB_TEST") await medicalTechApi.sampleCollect(task.id);
-        await medicalTechApi.accept(task.id);
-        await medicalTechApi.start(task.id);
-        await medicalTechApi.complete(task.id, mode === "EXAMINATION" ? "检查已完成，图像质量可用于判读。" : "标本检测完成。");
-        const report = await medicalTechApi.generateAiReport(task.id, { symptom: "低热咽痛", itemName: task.itemName });
-        if (mode === "EXAMINATION") {
-          const image = await medicalTechApi.imageAnalysis(task.id, { imageId: "demo-image-001", itemName: task.itemName });
-          await medicalTechApi.reviewImage(image.id);
-        }
-        await medicalTechApi.reviewReport(report.id);
-        return medicalTechApi.finalResult(task.id, {
-          resultContent: mode === "EXAMINATION" ? "未见明显急性异常。" : "白细胞计数轻度升高，结合临床。",
-          conclusion: mode === "EXAMINATION" ? "未见明显异常" : "考虑上呼吸道感染"
-        });
-      }, mode === "EXAMINATION" ? "检查结果已提交" : "检验结果已提交");
-      await this.refreshMedicalTechTasks(mode);
-    },
-    async completeTreatmentTask() {
-      await this.refreshTreatmentTasks();
-      const task = this.selectedTreatmentTask;
-      if (!task) throw new Error("暂无处置任务");
-      await this.run(async () => {
-        await treatmentApi.accept(task.id);
-        await treatmentApi.start(task.id);
-        await treatmentApi.record(task.id, { executionContent: "完成雾化吸入一次，患者耐受良好。", materialsUsed: "雾化面罩、雾化药液" });
-        return treatmentApi.complete(task.id, { executionSummary: "雾化吸入处置完成。", materialsUsed: "雾化面罩、雾化药液" });
-      }, "处置结果已录入");
-      await this.refreshTreatmentTasks();
-    },
     async createPrescription() {
       if (!this.visitCase) await this.loadVisitCase();
       if (!this.medicines.length) await this.loadCatalogItems();
