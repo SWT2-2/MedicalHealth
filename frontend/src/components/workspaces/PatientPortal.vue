@@ -13,10 +13,12 @@ import {
   Wallet
 } from "@element-plus/icons-vue";
 import { useAuthStore } from "../../stores/auth";
+import { useNotificationStore } from "../../stores/notification";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { ChargeBill, ScheduleItem } from "../../types";
 
 const auth = useAuthStore();
+const notifications = useNotificationStore();
 const workflow = useWorkflowStore();
 const activeTab = ref("triage");
 const streamText = ref("");
@@ -173,7 +175,10 @@ async function refreshAll() {
   refreshing.value = true;
   try {
     if (auth.token && !workflow.patientToken) workflow.syncPatientSession(auth.token);
-    await workflow.refreshPatientDashboard();
+    await Promise.allSettled([
+      workflow.refreshPatientDashboard(),
+      notifications.loadLatest()
+    ]);
     syncProfileForm();
   } finally {
     refreshing.value = false;
@@ -425,10 +430,13 @@ onMounted(refreshAll);
               <el-icon><Bell /></el-icon>
               <strong>实时通知</strong>
             </div>
-            <div v-if="workflow.notifications.length" class="record-list">
-              <article v-for="item in workflow.notifications" :key="item.id || item.notificationId">
-                <strong>{{ item.title || item.eventType || "通知" }}</strong>
-                <span>{{ item.content || item.message || item.status }}</span>
+            <div v-if="notifications.items.length" class="record-list">
+              <article v-for="item in notifications.items" :key="item.notificationId">
+                <strong>{{ item.title || "通知" }}</strong>
+                <span>{{ item.content || item.status }}</span>
+                <el-tag size="small" :type="item.status === 'UNREAD' ? 'warning' : 'info'">
+                  {{ item.status === "UNREAD" ? "未读" : "已读" }}
+                </el-tag>
               </article>
             </div>
             <el-empty v-else description="暂无通知" />

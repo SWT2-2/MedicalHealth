@@ -7,7 +7,6 @@ import {
   catalogApi,
   medicalRecordApi,
   medicalTechApi,
-  notificationApi,
   outpatientApi,
   patientApi,
   pharmacyApi,
@@ -79,7 +78,6 @@ interface WorkflowState {
   aiRecords: any[];
   promptTemplates: any[];
   knowledgeDocs: any[];
-  notifications: any[];
   busy: boolean;
 }
 
@@ -185,7 +183,6 @@ export const useWorkflowStore = defineStore("workflow", {
     aiRecords: [],
     promptTemplates: [],
     knowledgeDocs: [],
-    notifications: [],
     busy: false
   }),
   getters: {
@@ -229,7 +226,6 @@ export const useWorkflowStore = defineStore("workflow", {
       this.aiRecords = [];
       this.promptTemplates = [];
       this.knowledgeDocs = [];
-      this.notifications = [];
     },
     async run<T>(fn: () => Promise<T>, success?: string) {
       this.busy = true;
@@ -379,8 +375,7 @@ export const useWorkflowStore = defineStore("workflow", {
         this.patientToken ? this.loadPatientProfile(this.patientToken) : Promise.resolve(),
         this.refreshPatientRegistrations(),
         this.refreshBills(true),
-        this.refreshPatientArtifacts(),
-        this.loadNotifications()
+        this.refreshPatientArtifacts()
       ]);
     },
     async refreshBills(usePatient = false, params: Record<string, any> = {}) {
@@ -465,8 +460,7 @@ export const useWorkflowStore = defineStore("workflow", {
       this.record = records[0] || undefined;
       await Promise.allSettled([
         this.refreshBills(false),
-        this.refreshTasks(),
-        this.loadNotifications()
+        this.refreshTasks()
       ]);
       return this.visitCase;
     },
@@ -746,8 +740,7 @@ export const useWorkflowStore = defineStore("workflow", {
       if (this.archive?.status !== "ARCHIVED") throw new Error("归档未完成");
       await Promise.allSettled([
         this.loadMedicalRecordHome(this.visitCase!.id),
-        this.refreshPatientArtifacts(),
-        this.loadNotifications()
+        this.refreshPatientArtifacts()
       ]);
       return this.archive;
     },
@@ -795,8 +788,5 @@ export const useWorkflowStore = defineStore("workflow", {
       await aiApi.appendStream(session.streamSessionNo, "建议优先选择呼吸内科或全科门诊，并关注发热变化。", true);
       return aiApi.finalStream(session.streamSessionNo);
     },
-    async loadNotifications() {
-      this.notifications = await notificationApi.list();
-    }
   }
 });
