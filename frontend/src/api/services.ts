@@ -419,11 +419,19 @@ export const medicalTechApi = {
   imageAnalysis(id: number, extraInput: any) {
     return request<any>({ method: "POST", url: `/api/medical-tech/tasks/${id}/image-analysis`, data: { extraInput } });
   },
-  reviewReport(id: number) {
-    return request<any>({ method: "POST", url: `/api/medical-tech/ai-preliminary-reports/${id}/review`, data: { action: "ADOPT", reviewComment: "已复核采纳。" } });
+  reviewReport(id: number, data: Record<string, any> = {}) {
+    return request<any>({
+      method: "POST",
+      url: `/api/medical-tech/ai-preliminary-reports/${id}/review`,
+      data: { action: "ADOPT", reviewComment: "已复核采纳。", ...data }
+    });
   },
-  reviewImage(id: number) {
-    return request<any>({ method: "POST", url: `/api/medical-tech/image-analysis/${id}/review`, data: { action: "ADOPT", reviewComment: "影像分析已复核。" } });
+  reviewImage(id: number, data: Record<string, any> = {}) {
+    return request<any>({
+      method: "POST",
+      url: `/api/medical-tech/image-analysis/${id}/review`,
+      data: { action: "ADOPT", reviewComment: "影像分析已复核。", ...data }
+    });
   },
   finalResult(id: number, data: any) {
     return request<any>({ method: "POST", url: `/api/medical-tech/tasks/${id}/final-result`, data });
@@ -449,6 +457,9 @@ export const treatmentApi = {
   },
   record(id: number, data: any) {
     return request<any>({ method: "POST", url: `/api/treatment/tasks/${id}/execution-records`, data });
+  },
+  records(id: number) {
+    return request<any[]>({ method: "GET", url: `/api/treatment/tasks/${id}/execution-records` });
   },
   complete(id: number, data: any) {
     return request<any>({ method: "POST", url: `/api/treatment/tasks/${id}/complete`, data });
