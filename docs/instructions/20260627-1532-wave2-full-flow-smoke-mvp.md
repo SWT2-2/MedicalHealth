@@ -166,3 +166,29 @@
 - 下一步：
   - 读取 outpatient、catalog medical-items、billing 相关 DTO 和 API。
   - 先实现只覆盖初诊/诊断/一个医嘱确认/账单查询的最小闭环。
+
+### 2026-06-27 16:20
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：Extended-A 已真实跑通
+- 已发现问题：
+  - Extended-A 初版从 catalog `EXAMINATION` 列表直接选第一个项目，真实运行选中了 CT 类检查。
+  - outpatient-service 对普通感冒/急性鼻咽炎场景有业务校验：无红旗征象说明时不能直接确认 CT 检查。
+  - 这是 smoke fixture 选择不合理，不是后端故障。
+- 修复记录：
+  - `tools/full-flow-smoke/src/steps/extendedA.mjs` 改为按业务低风险顺序选择医技项目：优先 `LAB_TEST`，再低风险 `EXAMINATION`，再 `TREATMENT`。
+  - 过滤 CT、MRI、增强、造影等高风险检查项。
+  - 失败 evidence 中补充已获得的业务 ID，避免后续排障缺少上下文。
+- 验证结果：
+  - `npm --prefix tools/full-flow-smoke run check` 通过。
+  - `node tools/full-flow-smoke/src/cli.mjs --mode extended --gateway http://localhost:18080 --frontend http://localhost:15173 --report-dir reports/full-flow-smoke --triage required --compose-project swt2-2-medicalhealth-wave2-full-flow-smoke-mvp` 通过。
+  - 最新 Extended-A evidence：`reports/full-flow-smoke/wave2-full-flow-20260627-162009-8c5283.evidence.json` 和 `.md`。
+  - 报告 source：commit `12a451a`，dirty `false`。
+  - 总计：13 passed / 0 failed / 0 skipped / 0 needs-decision。
+- 已覆盖步骤：
+  - MVP：gateway health、患者注册登录、triage、排班查询、创建挂号、挂号账单支付、队列叫号/接诊、按 registrationId 查询 visitCaseId。
+  - Extended-A：医生登录、保存初诊、保存诊断、确认一个 `LAB_TEST` 医技医嘱、患者侧查询医嘱账单。
+- 下一步：
+  - Extended-B 建议继续从医嘱账单支付、医技执行任务生成/查询、医技结果回传、医生侧查看结果开始。
+  - 若公开 API 不足，按最小范围新增受控 test-only fixture/internal API，并在 evidence 中标记真实后端事实来源。
