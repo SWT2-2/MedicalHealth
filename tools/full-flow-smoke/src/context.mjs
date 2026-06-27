@@ -33,6 +33,8 @@ export function parseArgs(argv) {
     labPassword: process.env.SMOKE_LAB_PASSWORD || process.env.SMOKE_DEFAULT_PASSWORD || "password",
     examUser: process.env.SMOKE_EXAM_USER || "exam_doctor_demo",
     examPassword: process.env.SMOKE_EXAM_PASSWORD || process.env.SMOKE_DEFAULT_PASSWORD || "password",
+    pharmacyUser: process.env.SMOKE_PHARMACY_USER || "pharmacy_demo",
+    pharmacyPassword: process.env.SMOKE_PHARMACY_PASSWORD || process.env.SMOKE_DEFAULT_PASSWORD || "password",
     patientPassword: process.env.SMOKE_PATIENT_PASSWORD || process.env.SMOKE_DEFAULT_PASSWORD || "password"
   };
 

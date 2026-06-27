@@ -35,10 +35,11 @@ Useful options:
 - `--doctor-user doctor_demo --doctor-password <password>`
 - `--lab-user lab_doctor_demo --lab-password <password>`
 - `--exam-user exam_doctor_demo --exam-password <password>`
+- `--pharmacy-user pharmacy_demo --pharmacy-password <password>`
 - `--triage optional|skip|required`
 - `--fail-on-skip`
 
-Passwords can also come from `SMOKE_PATIENT_PASSWORD`, `SMOKE_DOCTOR_PASSWORD`, `SMOKE_LAB_PASSWORD`, `SMOKE_EXAM_PASSWORD`, or `SMOKE_DEFAULT_PASSWORD`.
+Passwords can also come from `SMOKE_PATIENT_PASSWORD`, `SMOKE_DOCTOR_PASSWORD`, `SMOKE_LAB_PASSWORD`, `SMOKE_EXAM_PASSWORD`, `SMOKE_PHARMACY_PASSWORD`, or `SMOKE_DEFAULT_PASSWORD`.
 
 ## Extended Preparation
 
@@ -58,3 +59,6 @@ Running `--mode extended` without `--dry-run` currently executes Extended-A and 
 - billing-to-medical-tech task creation
 - LAB_TEST sample collection, accept/start, completion, final result
 - doctor-visible medical-tech visit result query
+- prescription draft, AI review, confirmation, and prescription bill payment
+- billing-to-prescription-to-pharmacy event chain
+- pharmacy prepare/dispense and patient-visible dispensed order query
