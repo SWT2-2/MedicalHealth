@@ -322,3 +322,36 @@
   - `docs(wave2): record extended-d execution plan`：记录 Extended-D 入口。
   - `feat(smoke): add extended-d treatment steps`：新增 treatment runtime smoke。
   - 如暴露真实后端缺口，再按模块最小修复单独提交。
+
+### 2026-06-27 23:07
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：Extended-D 已真实跑通
+- 环境记录：
+  - Compose 项目：`swt2-2-medicalhealth-wave2-full-flow-smoke-mvp`。
+  - 实际端口：gateway `http://localhost:18080`，frontend `http://localhost:15173`。
+  - 本轮仅修改 smoke 工具，未重建业务容器，未清理数据库卷。
+- 已覆盖步骤：
+  - `S29_CONFIRM_TREATMENT_ORDER`：医生确认 `TREATMENT` 医嘱，选择 catalog 启用项目 `门诊护理观察`。
+  - `S30_PAY_TREATMENT_BILL`：患者支付处置收费单，billing 返回 payment record。
+  - `S31_QUERY_TREATMENT_TASK`：治疗角色查询到 billing 事件生成的 treatment task。
+  - `S32_ACCEPT_START_TREATMENT_TASK`：治疗角色接收并开始处置任务。
+  - `S33_COMPLETE_TREATMENT_TASK`：治疗角色完成处置，任务进入 `COMPLETED`。
+  - `S34_QUERY_COMPLETED_TREATMENT_FACTS`：后端查询到 completed task、execution record，患者侧也可见 completed task。
+- 验证结果：
+  - `npm --prefix tools/full-flow-smoke run check` 通过。
+  - `node tools/full-flow-smoke/src/cli.mjs --mode extended --triage required --gateway http://localhost:18080 --frontend http://localhost:15173 --compose-project swt2-2-medicalhealth-wave2-full-flow-smoke-mvp` 通过。
+  - 最新 Extended-D evidence：`reports/full-flow-smoke/wave2-full-flow-20260627-230430-0abc65.evidence.json` 和 `.md`。
+  - 报告 source：commit `c3b5c0a`，dirty `false`。
+  - 总计：34 passed / 0 failed / 0 skipped / 0 needs-decision。
+- 实际修复/实现：
+  - smoke 工具新增 treatment 角色登录参数。
+  - 新增 Extended-D treatment runtime smoke 步骤。
+  - `--mode extended` 现在覆盖 MVP、Extended-A、Extended-B、Extended-C、Extended-D。
+- 当前遗留：
+  - 尚未覆盖 medical-record archive/readiness。
+  - 尚未覆盖退费、退药、取消、负向补偿链路。
+  - dry-run extended 仍是计划/占位报告形态，不作为 runtime 成功证据。
+- 下一步：
+  - Extended-E 建议进入 medical-record archive/readiness：基于 registration、diagnosis、medical-tech final result、prescription/pharmacy dispense、treatment completed 等事实，验证病历归档前置条件与归档结果。
