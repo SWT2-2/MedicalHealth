@@ -57,6 +57,16 @@ export interface ApiResult<T> {
   data: T
 }
 
+export type NotificationSeverity = 'INFO' | 'SUCCESS' | 'WARNING' | 'ERROR' | 'CRITICAL'
+
+export type NotificationStatus = 'UNREAD' | 'READ'
+
+export interface NotificationPullResponse {
+  nextCursor: number
+  hasMore: boolean
+  notifications: NotificationItem[]
+}
+
 export interface PageResult<T> {
   items: T[]
   total?: number
@@ -207,15 +217,24 @@ export interface PrescriptionItem {
 }
 
 export interface NotificationItem {
-  id: string
+  notificationId: number
+  id?: string
   cursor?: number
-  type: string
+  type?: string
   title: string
   content: string
-  role: string
-  time: string
-  unread: boolean
-  severity: 'info' | 'success' | 'warning' | 'danger'
+  role?: string
+  time?: string
+  unread?: boolean
+  severity: NotificationSeverity | 'info' | 'success' | 'warning' | 'danger' | string
+  status: NotificationStatus | string
+  businessType?: string
+  businessId?: string
+  primaryTopic?: string
+  topics?: string[]
+  readAt?: string
+  createdAt?: string
+  version?: number
 }
 
 export interface AiRecordItem {

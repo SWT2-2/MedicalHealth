@@ -37,7 +37,9 @@ import type {
   SettlementRecord,
   TreatmentTask,
   VectorIndexItem,
-  VisitCase
+  VisitCase,
+  NotificationItem,
+  NotificationPullResponse
 } from "../types";
 
 export const authApi = {
@@ -692,7 +694,22 @@ export const aiApi = {
 
 export const notificationApi = {
   list(params: Record<string, any> = {}) {
-    return request<any[]>({ method: "GET", url: "/api/notifications", params: { size: 20, ...params } });
+    return request<NotificationItem[]>({ method: "GET", url: "/api/notifications", params: { size: 20, ...params } });
+  },
+  pull(params: { afterCursor?: number; size?: number } = {}) {
+    return request<NotificationPullResponse>({
+      method: "GET",
+      url: "/api/notifications/pull",
+      params: { afterCursor: 0, size: 50, ...params }
+    });
+  },
+  markRead(notificationIds: number[]) {
+    return request<NotificationItem[]>({
+      method: "PATCH",
+      url: "/api/notifications/read",
+      headers: { "Idempotency-Key": idempotency("notification-read") },
+      data: { notificationIds }
+    });
   }
 };
 
