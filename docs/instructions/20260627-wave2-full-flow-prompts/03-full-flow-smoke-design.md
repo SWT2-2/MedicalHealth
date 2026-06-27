@@ -66,3 +66,31 @@
 - 推荐脚手架路径。
 - 第一版 MVP 范围。
 - 后续需要哪些 fixture / internal API 支持。
+
+### 2026-06-27 13:43
+
+- 操作人：Codex / Wave2 Full-flow Smoke 脚本设计子 Agent
+- 当前分支：meilingluo/wave2-full-flow-smoke-design
+- 当前 worktree：/mnt/e/Dev/Projects/MedicalHealth/SWT2-2-MedicalHealth-wave2-full-flow-smoke-design
+- 当前状态：进行中
+- 已做事项：
+  - 已读取 AGENTS.md 与三份项目必读文档。
+  - 已在主 worktree 执行 git status、git branch --show-current、git fetch origin。
+  - 已从 origin/meilingluo-fix 创建独立 worktree 与功能分支。
+- 下一步：
+  - 读取本 prompt 与相关仓库脚手架/现有 harness 代码，编写 full-flow smoke 设计文档。
+- 注意事项：
+  - 不 push、不 merge、不 force push、不触碰 main、不执行破坏性 Docker、不删除数据库卷。
+
+### 2026-06-27 14:00
+
+- 操作人：Codex / Wave2 Full-flow Smoke 脚本设计子 Agent
+- 当前分支：meilingluo/wave2-full-flow-smoke-design
+- 当前状态：已完成，未提交
+- 已做事项：
+  - 已新增 docs/instructions/20260627-wave2-full-flow/full-flow-smoke-design.md。
+  - 已运行 agent-harness-v2 guard 与 list 验证。
+- 下一步：
+  - 等待主 Agent 决定是否提交、集成或继续落地脚手架。
+- 注意事项：
+  - 本轮未 push、未 merge、未执行 Docker、未改业务代码。
