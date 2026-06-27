@@ -55,3 +55,34 @@
   - 需要产品/架构决策
   - 暂不建议 fixture
 - 最高优先级的 3-5 个 fixture 能力。
+### 2026-06-27 13:44
+
+- 操作人：Codex Wave2 Fixture / Internal API 可行性审查 Agent
+- 当前 worktree：`/mnt/e/Dev/Projects/MedicalHealth/SWT2-2-MedicalHealth-wave2-fixture-api-audit`
+- 当前分支：`meilingluo/wave2-fixture-api-audit`
+- 当前状态：进行中
+- 已做事项：
+  - 已在源仓库读取 `AGENTS.md`、`docs/docker-build-runbook-for-agents.md`、`docs/instructions-writing-standard.md`、`docs/meilingluo-development-management.md`。
+  - 已在源仓库执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 已从 `origin/meilingluo-fix` 创建独立 worktree 和分支。
+  - 已在本 worktree 执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+- 下一步：
+  - 读取本 prompt，按要求新增 `docs/instructions/20260627-wave2-full-flow/fixture-api-audit.md`。
+  - 只读检索各模块 fixture 与内部 API 能力，不改业务代码、不新增接口。
+- 注意事项：
+  - 不 push、不 merge、不 force push、不触碰 `main`。
+  - 不执行 Docker、不删除数据库卷。
+
+### 2026-06-27 13:47
+
+- 操作人：Codex Wave2 Fixture / Internal API 可行性审查 Agent
+- 当前分支：`meilingluo/wave2-fixture-api-audit`
+- 当前状态：已完成
+- 已做事项：
+  - 已新增审查报告：`docs/instructions/20260627-wave2-full-flow/fixture-api-audit.md`。
+  - 已完成 registration、billing、outpatient、medical-tech、treatment、prescription、pharmacy、medical-record、notification 模块的只读 internal API / fixture 可行性审查。
+- 下一步：
+  - 等待主 Agent 或用户决定是否进入 fixture/harness 实现阶段。
+- 注意事项：
+  - 未修改业务代码，未新增接口。
+  - 未执行 Docker，未 push，未 merge。
