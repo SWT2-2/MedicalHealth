@@ -92,3 +92,27 @@
 - 注意事项：
   - 本阶段未执行 Docker。
   - 本阶段未改 backend/frontend 业务实现。
+
+### 2026-06-27 14:29
+
+- 操作人：Codex
+- 当前分支：`meilingluo/wave2-prep-integration`
+- 当前状态：验证完成，等待用户确认是否合入 `meilingluo-fix`
+- 已做事项：
+  - `git diff --check` 通过。
+  - `git diff --check origin/meilingluo-fix..HEAD` 通过。
+  - `node tools/agent-harness-v2/src/cli.mjs list` 通过，输出包含 `fullFlow`。
+  - Wave1 harness 模块回归均通过：
+    - `patient`：0 fail, 0 warn, 0 info, 2 pass
+    - `billing`：0 fail, 0 warn, 0 info, 0 pass
+    - `doctor`：0 fail, 0 warn, 0 info, 2 pass
+    - `execution`：0 fail, 0 warn, 0 info, 2 pass
+    - `medicalRecordArchive`：0 fail, 0 warn, 0 info, 3 pass
+  - `for f in tools/agent-harness-v2/src/**/*.mjs; do node --check "$f" || exit 1; done` 通过。
+  - `node tools/agent-harness-v2/src/cli.mjs verify --module fullFlow --skip-build` 返回 0 fail, 4 warn, 0 info, 4 pass。
+- 未执行事项：
+  - 未执行 frontend build，因为没有修改 `frontend/package*` 或前端源码。
+  - 未执行 Maven test，因为没有修改后端代码。
+  - 未执行 Docker，因为本阶段是 prep 文档和静态 harness 集成。
+- 注意事项：
+  - `fullFlow` 的 4 个 warning 是既有 `PharmacyWorkspace.vue` 发药/退药弱确认风险，属于后续正式业务阶段处理项，不在 prep 集成阶段隐藏或修复。
