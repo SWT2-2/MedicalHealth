@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { DocumentChecked, MagicStick, Refresh } from "@element-plus/icons-vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { useWorkflowStore } from "../../stores/workflow";
 import PatientSummary from "../common/PatientSummary.vue";
 
@@ -81,8 +81,19 @@ async function generateAiSuggestion() {
 }
 
 async function archive() {
-  await workflow.generateRecordAndArchive();
-  if (workflow.visitCase?.id) await workflow.loadMedicalRecordHome(workflow.visitCase.id);
+  await ElMessageBox.confirm("确认基于后端材料检查结果生成正式病历并归档？", "确认归档", {
+    type: "warning",
+    confirmButtonText: "确认归档",
+    cancelButtonText: "取消"
+  });
+  try {
+    await workflow.generateRecordAndArchive();
+    if (workflow.visitCase?.id) await workflow.loadMedicalRecordHome(workflow.visitCase.id);
+    ElMessage.success("病案已归档");
+  } catch (error: any) {
+    ElMessage.error(error?.message || "归档失败，请查看材料检查结果");
+    throw error;
+  }
 }
 
 function clear() {

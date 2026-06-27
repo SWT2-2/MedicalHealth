@@ -8,6 +8,8 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.domain.InboxEvent;
 import com.neusoft.cloudclinic.common.domain.InboxStatus;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.medicalrecord.domain.ArchiveIssue;
@@ -37,16 +39,20 @@ import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveReadinessRepo
 import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordDraftRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordRepository;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class MedicalRecordApplicationService {
 
+    private static final Logger log = LoggerFactory.getLogger(MedicalRecordApplicationService.class);
     private static final TypeReference<List<ArchiveIssueResponse>> ISSUE_LIST_TYPE = new TypeReference<>() {
     };
     private static final String AI_STREAM_COMPLETED_HANDLER = "medical-record.ai-stream-completed";
@@ -61,12 +67,14 @@ public class MedicalRecordApplicationService {
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
     private final AiSceneClient aiSceneClient;
+    private final NotificationPublishClient notificationPublishClient;
 
     public MedicalRecordApplicationService(MedicalRecordDraftRepository draftRepository,
             MedicalRecordRepository recordRepository, CaseArchiveRepository archiveRepository,
             CaseArchiveReadinessRepository readinessRepository, InboxEventRepository inboxEventRepository,
             MedicalRecordOutboxEventPublisher outboxEventPublisher, IdempotencyService idempotencyService,
-            ObjectMapper objectMapper, AiSceneClient aiSceneClient) {
+            ObjectMapper objectMapper, AiSceneClient aiSceneClient,
+            NotificationPublishClient notificationPublishClient) {
         this.draftRepository = draftRepository;
         this.recordRepository = recordRepository;
         this.archiveRepository = archiveRepository;
@@ -76,6 +84,7 @@ public class MedicalRecordApplicationService {
         this.idempotencyService = idempotencyService;
         this.objectMapper = objectMapper;
         this.aiSceneClient = aiSceneClient;
+        this.notificationPublishClient = notificationPublishClient;
     }
 
     @Transactional
@@ -311,7 +320,7 @@ public class MedicalRecordApplicationService {
         MedicalRecord record = recordRepository.findByVisitCaseId(visitCaseId).orElse(null);
         CaseArchiveReadiness readiness = readinessRepository.findByVisitCaseId(visitCaseId).orElse(null);
         List<ArchiveIssueResponse> blocking = blockingIssues(record, readiness);
-        List<ArchiveIssueResponse> warnings = warningIssues(checklist);
+        List<ArchiveIssueResponse> warnings = warningIssues(checklist, record, visitCaseId);
         CaseArchive archive = archiveRepository.findByVisitCaseId(visitCaseId).orElseGet(CaseArchive::new);
         if (archive.getId() == null) {
             archive.setArchiveNo("CA" + UUID.randomUUID().toString().replace("-", "").substring(0, 22));
@@ -350,6 +359,10 @@ public class MedicalRecordApplicationService {
         archive.setArchivedAt(LocalDateTime.now());
         record.setStatus(MedicalRecordStatus.ARCHIVED);
         publishCaseArchived(archive, record);
+        if (!publishCaseArchivedNotification(archive, record)) {
+            archive.setWarningJson(writeIssues(appendWarning(readIssues(archive.getWarningJson()),
+                    "NOTIFICATION_FAILED", "通知投递失败")));
+        }
         return toArchiveResponse(archive);
     }
 
@@ -369,16 +382,41 @@ public class MedicalRecordApplicationService {
                 .filter(java.util.Objects::nonNull).toList();
     }
 
-    private List<ArchiveIssueResponse> warningIssues(ArchiveChecklistRequest checklist) {
-        if (checklist == null) {
-            return List.of();
+    private List<ArchiveIssueResponse> warningIssues(ArchiveChecklistRequest checklist, MedicalRecord record,
+            Long visitCaseId) {
+        List<ArchiveIssueResponse> warnings = new ArrayList<>();
+        if (checklist != null && checklist.notificationFailed()) {
+            warnings = appendWarning(warnings, "NOTIFICATION_FAILED", "通知投递失败");
         }
-        return java.util.stream.Stream.of(
-                checklist.notificationFailed()
-                        ? issue(ArchiveIssueSeverity.WARNING, "NOTIFICATION_FAILED", "通知投递失败") : null,
-                checklist.aiDegraded() ? issue(ArchiveIssueSeverity.WARNING, "AI_DEGRADED", "AI 已降级") : null,
-                checklist.ragMissed() ? issue(ArchiveIssueSeverity.WARNING, "RAG_MISSED", "RAG 未命中") : null)
-                .filter(java.util.Objects::nonNull).toList();
+        MedicalRecordDraft draft = archiveDraft(record, visitCaseId);
+        boolean aiDegraded = (checklist != null && checklist.aiDegraded())
+                || (draft != null && Boolean.TRUE.equals(draft.getAiDegraded()));
+        boolean ragMissed = (checklist != null && checklist.ragMissed())
+                || (draft != null && Boolean.FALSE.equals(draft.getRagHit()));
+        if (aiDegraded) {
+            warnings = appendWarning(warnings, "AI_DEGRADED", "AI 已降级");
+        }
+        if (ragMissed) {
+            warnings = appendWarning(warnings, "RAG_MISSED", "RAG 未命中");
+        }
+        return warnings;
+    }
+
+    private MedicalRecordDraft archiveDraft(MedicalRecord record, Long visitCaseId) {
+        if (record != null && record.getDraftId() != null) {
+            return draftRepository.findById(record.getDraftId()).orElse(null);
+        }
+        return draftRepository.findTopByVisitCaseIdOrderByIdDesc(visitCaseId).orElse(null);
+    }
+
+    private List<ArchiveIssueResponse> appendWarning(List<ArchiveIssueResponse> warnings, String code,
+            String message) {
+        if (warnings.stream().anyMatch(issue -> code.equals(issue.code()))) {
+            return warnings;
+        }
+        List<ArchiveIssueResponse> next = new ArrayList<>(warnings);
+        next.add(issue(ArchiveIssueSeverity.WARNING, code, message));
+        return next;
     }
 
     private ArchiveIssueResponse issue(ArchiveIssueSeverity severity, String code, String message) {
@@ -612,6 +650,34 @@ public class MedicalRecordApplicationService {
         payload.put("warnings", readIssues(archive.getWarningJson()));
         outboxEventPublisher.publish("CaseArchivedEvent", "CaseArchive", archive.getId(),
                 archive.getVersion(), "medical-record.case.archived.v1", payload);
+    }
+
+    private boolean publishCaseArchivedNotification(CaseArchive archive, MedicalRecord record) {
+        String sourceEventId = "case-archived:" + archive.getId();
+        try {
+            notificationPublishClient.publish(new NotificationRequestedEventRequest(
+                    sourceEventId,
+                    "CaseArchivedEvent",
+                    null,
+                    null,
+                    "medical-record-service",
+                    "CASE_ARCHIVED",
+                    record.getPatientId(),
+                    "PATIENT",
+                    record.getDepartmentId(),
+                    archive.getVisitCaseId(),
+                    "电子病历已归档",
+                    "病历 " + record.getRecordNo() + " 已正式归档，可在患者端查看。",
+                    "INFO",
+                    "CASE_ARCHIVE",
+                    String.valueOf(archive.getId()),
+                    "case-archived:" + archive.getId()), sourceEventId,
+                    "notification:case-archived:" + archive.getId());
+            return true;
+        } catch (RuntimeException ex) {
+            log.warn("Failed to publish case archive notification archiveId={}", archive.getId(), ex);
+            return false;
+        }
     }
 
     private String writeIssues(List<ArchiveIssueResponse> issues) {

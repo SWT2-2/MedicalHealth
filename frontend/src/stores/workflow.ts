@@ -743,7 +743,13 @@ export const useWorkflowStore = defineStore("workflow", {
       });
       await medicalRecordApi.check(this.visitCase!.id, checklist);
       this.archive = await medicalRecordApi.archive(this.visitCase!.id, checklist);
-      ElMessage.success("病案已归档");
+      if (this.archive?.status !== "ARCHIVED") throw new Error("归档未完成");
+      await Promise.allSettled([
+        this.loadMedicalRecordHome(this.visitCase!.id),
+        this.refreshPatientArtifacts(),
+        this.loadNotifications()
+      ]);
+      return this.archive;
     },
     async loadAiResources() {
       const [templates, records, docs] = await Promise.all([
