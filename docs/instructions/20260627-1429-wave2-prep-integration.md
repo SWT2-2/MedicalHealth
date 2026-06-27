@@ -132,3 +132,27 @@
   - 如验证通过，使用干净临时 worktree 快进推送 `meilingluo-fix`。
 - 注意事项：
   - 新合入的全局通知前端改动来自既有 `origin/meilingluo-fix`，不是本轮 prep 收尾新增业务修复。
+
+### 2026-06-27 15:13
+
+- 操作人：Codex
+- 当前分支：`meilingluo/wave2-prep-integration`
+- 当前状态：最终验证通过，准备快进推送 `meilingluo-fix`
+- 已做事项：
+  - `git diff --check origin/meilingluo-fix..HEAD` 通过。
+  - `node tools/agent-harness-v2/src/cli.mjs list` 通过，包含 `fullFlow`。
+  - `for f in tools/agent-harness-v2/src/**/*.mjs; do node --check "$f" || exit 1; done` 通过。
+  - Wave1 harness 模块回归均通过：
+    - `patient`：0 fail, 0 warn, 0 info, 2 pass
+    - `billing`：0 fail, 0 warn, 0 info, 0 pass
+    - `doctor`：0 fail, 0 warn, 0 info, 2 pass
+    - `execution`：0 fail, 0 warn, 0 info, 2 pass
+    - `medicalRecordArchive`：0 fail, 0 warn, 0 info, 3 pass
+  - `fullFlow` 验证返回 0 fail, 5 warn, 0 info, 3 pass。
+  - 已确认 `origin/meilingluo-fix..HEAD` 差异仅包含 instructions 文档和 `tools/agent-harness-v2`，不包含前端业务源码/package 或后端代码。
+- 未执行事项：
+  - 未执行 frontend build，因为本轮待推送差异不包含前端源码或 package 变更。
+  - 未执行 Maven test，因为本轮待推送差异不包含后端代码变更。
+  - 未执行 Docker。
+- 注意事项：
+  - `fullFlow` 的 5 个 warning 保留为后续正式 Wave2 风险：1 个 patient-visible artifact refresh 静态证据 warning，4 个药房发药/退药弱确认 warning。
