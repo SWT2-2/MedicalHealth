@@ -139,28 +139,18 @@ async function saveDiagnosis(ctx, http, order) {
 async function confirmMedicalOrder(ctx, http, order) {
   const startedAt = nowIso();
   try {
-    const itemsResponse = await http.request({
-      method: "GET",
-      path: "/api/catalog/medical-items",
-      token: ctx.tokens.doctor,
-      query: { itemType: "EXAMINATION", status: "ENABLED", size: 50 }
-    });
-    const items = itemsResponse.data?.items || itemsResponse.data?.content || [];
-    const item = items[0];
-    if (!item) {
-      throw new Error("No enabled EXAMINATION medical item returned by catalog");
-    }
+    const item = await selectSafeMedicalItem(ctx, http);
     ctx.ids.medicalItemId = item.id;
     const response = await http.request({
       method: "POST",
       path: `/api/outpatient/visit-cases/${ctx.ids.visitCaseId}/medical-orders/confirm`,
       token: ctx.tokens.doctor,
       body: {
-        orderType: item.itemType || "EXAMINATION",
+        orderType: item.itemType,
         itemId: item.id,
         itemName: item.name,
         quantity: 1,
-        instructions: `E2E ${ctx.runId} examination order`
+        instructions: `E2E ${ctx.runId} low-risk ${item.itemType} order`
       }
     });
     ctx.ids.medicalOrderId = response.data?.id;
@@ -173,7 +163,7 @@ async function confirmMedicalOrder(ctx, http, order) {
       method: "GET+POST",
       path: `/api/catalog/medical-items + /api/outpatient/visit-cases/${ctx.ids.visitCaseId}/medical-orders/confirm`,
       principal: `doctor:${ctx.args.doctorUser}`,
-      keyInput: `itemId=${item.id}, itemType=${item.itemType}`,
+      keyInput: `itemId=${item.id}, itemType=${item.itemType}, itemName=${item.name}`,
       fields: keyFields(response.data, ["id", "visitCaseId", "orderType", "itemId", "itemName", "chargeBillId"]),
       ids: idsFromContext(ctx),
       states: ["outpatient returned medicalOrderId and chargeBillId"],
@@ -182,10 +172,45 @@ async function confirmMedicalOrder(ctx, http, order) {
     });
   } catch (error) {
     return failed(order, "S12_CONFIRM_MEDICAL_ORDER", "Confirm one medical order", "outpatient", startedAt, error, {
+      ids: idsFromContext(ctx),
       expected: "Doctor can confirm an enabled medical item as an order and receive chargeBillId",
       suggestedNextAction: "Check catalog medical item seed, outpatient order confirmation, and billing charge-bill creation."
     });
   }
+}
+
+async function selectSafeMedicalItem(ctx, http) {
+  const queries = [
+    { itemType: "LAB_TEST", preferredNames: ["血常规", "电解质", "C反应", "血糖"] },
+    { itemType: "EXAMINATION", preferredNames: ["超声", "心电图"] },
+    { itemType: "TREATMENT", preferredNames: ["观察", "护理"] }
+  ];
+  for (const query of queries) {
+    const response = await http.request({
+      method: "GET",
+      path: "/api/catalog/medical-items",
+      token: ctx.tokens.doctor,
+      query: { itemType: query.itemType, status: "ENABLED", size: 50 }
+    });
+    const items = itemsFromCatalog(response).filter(isSafeMedicalItem);
+    const preferred = query.preferredNames
+      .map((name) => items.find((item) => String(item.name || "").includes(name)))
+      .find(Boolean);
+    const selected = preferred || items[0];
+    if (selected) {
+      return { ...selected, itemType: selected.itemType || query.itemType };
+    }
+  }
+  throw new Error("No safe enabled medical item returned by catalog for the ordinary-cold Extended-A scenario");
+}
+
+function itemsFromCatalog(response) {
+  return response.data?.items || response.data?.content || response.data?.records || [];
+}
+
+function isSafeMedicalItem(item) {
+  const label = `${item?.name || ""} ${item?.itemCode || item?.item_code || ""}`;
+  return !/(CT|MRI|磁共振|增强|造影|胸部CT|低剂量CT)/i.test(label);
 }
 
 async function queryOrderBill(ctx, http, order) {
@@ -215,6 +240,7 @@ async function queryOrderBill(ctx, http, order) {
     });
   } catch (error) {
     return failed(order, "S13_QUERY_ORDER_BILL", "Query medical order bill", "billing", startedAt, error, {
+      ids: idsFromContext(ctx),
       expected: "Patient-visible billing list includes the confirmed medical order charge bill",
       suggestedNextAction: "Check billing visibility for medical order bills and outpatient-to-billing charge creation."
     });
@@ -267,7 +293,7 @@ function failed(order, stepId, name, domain, startedAt, error, options = {}) {
         businessCode: details?.businessCode ?? null,
         fields: sanitizeFields(keyFields(details?.data, ["id", "status", "message"]))
       },
-      businessIds: idsFromContext({ ids: {} }),
+      businessIds: normalizeIds(options.ids || []),
       downstreamObservableState: [details?.message || error.message],
       logsHint: {
         service: domain,
