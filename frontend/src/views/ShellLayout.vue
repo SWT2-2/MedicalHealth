@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { Bell, Fold, FullScreen, SwitchButton } from "@element-plus/icons-vue";
+import { Bell, Fold, SwitchButton } from "@element-plus/icons-vue";
+import NotificationCenter from "../components/common/NotificationCenter.vue";
 import { visibleMenus } from "../config/menu";
 import { useAuthStore } from "../stores/auth";
+import { useNotificationStore } from "../stores/notification";
 import { useWorkflowStore } from "../stores/workflow";
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const notifications = useNotificationStore();
 const workflow = useWorkflowStore();
 const collapsed = ref(false);
+const notificationVisible = ref(false);
 
 const menus = computed(() => visibleMenus(auth.role));
 const grouped = computed(() => {
@@ -26,8 +30,17 @@ const grouped = computed(() => {
 function logout() {
   auth.logout();
   workflow.resetPatient();
+  notifications.reset();
   router.push("/login");
 }
+
+function openNotifications() {
+  notificationVisible.value = true;
+}
+
+onMounted(() => {
+  notifications.loadLatest().catch(() => undefined);
+});
 </script>
 
 <template>
@@ -71,8 +84,9 @@ function logout() {
         </div>
         <div class="toolbar">
           <el-tag v-if="auth.role === 'PATIENT'" type="success" effect="light">患者 {{ workflow.patient.realName }}</el-tag>
-          <el-button :icon="Bell" @click="workflow.loadNotifications()">通知</el-button>
-          <el-button :icon="FullScreen" @click="router.push('/app')">总览</el-button>
+          <el-badge :value="notifications.unreadCount" :hidden="notifications.unreadCount === 0" :max="99">
+            <el-button :icon="Bell" @click="openNotifications">通知</el-button>
+          </el-badge>
           <el-button :icon="SwitchButton" type="danger" plain @click="logout">退出</el-button>
         </div>
       </el-header>
@@ -80,6 +94,7 @@ function logout() {
         <RouterView />
       </el-main>
     </el-container>
+    <NotificationCenter v-model="notificationVisible" />
   </el-container>
 </template>
 

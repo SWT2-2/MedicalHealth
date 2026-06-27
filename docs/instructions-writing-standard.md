@@ -105,6 +105,11 @@ YYYYMMDD-HHMM-<short-task-name>.md
 - 未经用户确认，不 merge 回 `meilingluo-fix`。
 - 禁止 force push。
 
+## 预期提交拆分
+
+- `<commit message>`：<包含的逻辑边界和预期验证>
+- 如果任务过程中拆分计划变化，在执行记录中追加原因。
+
 ## Docker / 测试规则
 
 - 只重建受影响服务。
