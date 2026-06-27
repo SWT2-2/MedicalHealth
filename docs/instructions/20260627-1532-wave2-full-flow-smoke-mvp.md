@@ -265,3 +265,40 @@
   - `docs(wave2): record extended-c execution plan`：记录 Extended-C 入口。
   - `feat(smoke): add extended-c prescription pharmacy steps`：新增处方/药房 runtime smoke。
   - 如暴露真实后端缺口，再按模块最小修复单独提交。
+
+### 2026-06-27 22:54
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：Extended-C 已真实跑通
+- 环境记录：
+  - Docker Desktop 一度不可用，`dockerDesktopLinuxEngine` 和 `docker_engine` pipe 均不存在，gateway 端口不可达。
+  - 用户重新启动 Docker 与容器后，复查 Compose 项目正常。
+  - 实际端口：gateway `http://localhost:18080`，frontend `http://localhost:15173`。
+  - 本轮仅修改 smoke 工具，未重建业务容器，未清理数据库卷。
+- 已覆盖步骤：
+  - `S21_CREATE_PRESCRIPTION_DRAFT`：医生创建处方草稿，使用 catalog/pharmacy seed 中有库存的药品。
+  - `S22_CREATE_PRESCRIPTION_AI_REVIEW`：医生创建低风险 AI 审核记录。
+  - `S23_CONFIRM_PRESCRIPTION`：医生确认处方并生成处方收费单。
+  - `S24_PAY_PRESCRIPTION_BILL`：患者支付处方收费单，处方读模型变为 `PAID`。
+  - `S25_QUERY_DISPENSE_ORDER`：药房队列查询到由 `PrescriptionPaidEvent` 生成的待发药单。
+  - `S26_PREPARE_DISPENSE`：药师备药，发药单进入 `PREPARED`。
+  - `S27_COMPLETE_DISPENSE`：药师发药，发药单进入 `DISPENSED`。
+  - `S28_PATIENT_QUERY_DISPENSE`：患者侧查询到已发药记录。
+- 验证结果：
+  - `npm --prefix tools/full-flow-smoke run check` 通过。
+  - `node tools/full-flow-smoke/src/cli.mjs --mode extended --gateway http://localhost:18080 --frontend http://localhost:15173 --report-dir reports/full-flow-smoke --triage required --compose-project swt2-2-medicalhealth-wave2-full-flow-smoke-mvp` 通过。
+  - 最新 Extended-C evidence：`reports/full-flow-smoke/wave2-full-flow-20260627-225352-5b3f45.evidence.json` 和 `.md`。
+  - 报告 source：commit `e9698fc`，dirty `false`。
+  - 总计：28 passed / 0 failed / 0 skipped / 0 needs-decision。
+- 实际修复/实现：
+  - smoke 工具新增 pharmacy 角色登录参数。
+  - 新增 Extended-C 处方/药房 runtime smoke 步骤。
+  - `--mode extended` 现在覆盖 MVP、Extended-A、Extended-B、Extended-C。
+- 当前遗留：
+  - 尚未覆盖 treatment execution。
+  - 尚未覆盖 medical-record archive/checklist。
+  - 尚未覆盖退费、退药、负向补偿链路。
+- 下一步：
+  - Extended-D 建议实现 treatment execution 最小链路：确认 TREATMENT 医嘱、支付处置账单、生成 treatment task、执行完成、医生/患者可见。
+  - Extended-E 再进入 medical-record archive/readiness，把 registration、medical-tech、pharmacy、treatment 等完成事实纳入最终 E2E 闭环。
