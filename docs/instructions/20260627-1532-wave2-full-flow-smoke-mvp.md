@@ -429,3 +429,22 @@
   - 先审计 frontend 路由、API client、store 与关键页面，再用 Playwright/browser 真实访问 `http://localhost:15173`。
   - 按患者门户、医生工作站、医技、药房、治疗、病历归档页面逐步验证前后端链接。
   - 修复重点应放在前端协议/字段/状态枚举/刷新/入口缺失；只有前端确实需要而后端缺少 read API 时，才做最小后端补口。
+
+### 2026-06-27 23:30
+
+- 操作人：Codex
+- 当前分支：meilingluo-fix
+- 当前状态：已合并回个人集成分支并推送
+- 已做事项：
+  - 已在 `meilingluo-fix` worktree 重新执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 确认本地 `meilingluo-fix` 与 `origin/meilingluo-fix` 同步后，执行 `git merge --ff-only meilingluo/wave2-full-flow-smoke-mvp`。
+  - 执行 `npm --prefix tools/full-flow-smoke run check`，通过。
+  - 执行 `git push origin meilingluo-fix`，已将本任务 19 个提交推送到远端 `meilingluo-fix`。
+- 合并结果：
+  - `meilingluo-fix` 当前包含 `meilingluo/wave2-full-flow-smoke-mvp` 的全部提交。
+  - 最新收尾边界说明提交为 `866067b docs(wave2): clarify frontend e2e boundary`。
+  - 本条记录用于完成 instructions 收尾追踪；提交后将再次推送 `meilingluo-fix`。
+- 下一步：
+  - 推送本条收尾记录。
+  - 回收 feature worktree `../swt2-2-medicalhealth-wave2-full-flow-smoke-mvp`。
+  - 删除已合并的本地功能分支 `meilingluo/wave2-full-flow-smoke-mvp`；不删除远端分支，除非用户另行明确要求。
