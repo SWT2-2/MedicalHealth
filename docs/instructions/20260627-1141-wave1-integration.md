@@ -90,3 +90,28 @@
   - 执行 harness / anti-fake / frontend build / 可行 Maven targeted tests。
 - 注意事项：
   - 当前仍未 push、未 merge 回 `meilingluo-fix`、未触碰 `main`、未执行 Docker 操作、未删除数据库卷。
+
+### 2026-06-27 12:00
+
+- 操作人：主 Agent / Codex
+- 当前分支：meilingluo/wave1-integration
+- 当前状态：串行协调修复已完成，静态验证通过
+- 已做事项：
+  - 已为医生叫号/接诊、医技开始/完成执行、处置开始/保存/完成补显式确认。
+  - 已调整 `doctor` 和 `execution` harness 规则，使其匹配当前前端实际代码位置。
+  - 已提交 `f5bd1b0 fix(frontend): tighten wave1 action confirmations`。
+  - 已重新执行 `git fetch origin`，本次成功；当前分支仍仅 ahead `origin/meilingluo-fix`，未发现 behind。
+- 验证结果：
+  - `node tools/agent-harness-v2/src/cli.mjs verify --module patient --skip-build`：0 fail / 0 warn。
+  - `node tools/agent-harness-v2/src/cli.mjs verify --module billing --skip-build`：0 fail / 0 warn。
+  - `node tools/agent-harness-v2/src/cli.mjs verify --module doctor --skip-build`：0 fail / 0 warn。
+  - `node tools/agent-harness-v2/src/cli.mjs verify --module execution --skip-build`：0 fail / 0 warn。
+  - `node tools/agent-harness-v2/src/cli.mjs verify --module medicalRecordArchive --skip-build`：0 fail / 0 warn。
+  - `node tools/agent-harness-v2/src/cli.mjs anti-fake --scope frontend --format markdown`：0 fail / 5 warn / 4 info，剩余 warning 在 catalog/pharmacy 既有范围，info 为 cashier_demo operatorId。
+  - `for f in tools/agent-harness-v2/src/**/*.mjs; do node --check "$f" || exit 1; done`：通过。
+  - `source ~/.nvm/nvm.sh && nvm use 24.16.0 && npm --prefix frontend run build`：通过，仅有 Rolldown 第三方 annotation、chunk size 和 plugin timing 警告。
+  - `mvn -Denforcer.skip=true -pl medical-record-service -am test -Dtest=MedicalRecordApplicationServiceArchiveTest`：通过，2 tests；因本机只有 JDK 21，正常 enforcer 路径仍需 JDK 17 复跑。
+- 剩余风险：
+  - 未执行 Docker/runtime smoke。
+  - 未在 JDK 17 环境执行正常 Maven targeted tests。
+  - 退号退款推动 registration 终态、患者只读队列查询、notification-service 通用 `CaseArchivedEvent` 消费仍是后续决策/增强项。
