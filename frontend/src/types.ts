@@ -695,8 +695,21 @@ export interface RefundRecord {
   amount: number
   status: string
   reason?: string
+  rejectReason?: string
+  manualCloseReason?: string
+  allowArchive?: boolean
   appliedAt?: string
   processedAt?: string
+  closedAt?: string
+}
+
+export interface PaymentRecord {
+  paymentRecordId: number
+  paymentNo: string
+  chargeBillId: number
+  amount: number
+  status: string
+  paidAt?: string
 }
 
 export interface InvoiceRecord {
@@ -708,6 +721,30 @@ export interface InvoiceRecord {
   printedCount: number
   lastPrintedAt?: string
   invoiceAmount: number
+}
+
+export interface SettlementRecord {
+  id: number
+  settlementDate: string
+  totalPaidAmount: number
+  totalRefundedAmount: number
+  totalManualClosedRefundAmount?: number
+  totalInvoiceAmount: number
+  adjustmentAmount?: number
+  paymentCount: number
+  refundCount: number
+  manualClosedRefundCount?: number
+  invoiceCount: number
+  status: string
+  confirmedAt?: string
+  confirmedBy?: string
+  adjustmentConfirmedAt?: string
+  adjustmentConfirmedBy?: string
+  adjustmentReason?: string
+  exportedAt?: string
+  exportedBy?: string
+  exportFormat?: string
+  exportCount?: number
 }
 
 export interface MedicalTask {
