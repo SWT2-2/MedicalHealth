@@ -192,3 +192,23 @@
 - 下一步：
   - Extended-B 建议继续从医嘱账单支付、医技执行任务生成/查询、医技结果回传、医生侧查看结果开始。
   - 若公开 API 不足，按最小范围新增受控 test-only fixture/internal API，并在 evidence 中标记真实后端事实来源。
+
+### 2026-06-27 16:25
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：开始 Extended-B
+- 已做事项：
+  - 已重新执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 当前工作区 clean，分支 ahead `origin/meilingluo-fix` 6 commits。
+- 本次目标：
+  - 基于 Extended-A 已产生的医技医嘱账单，继续覆盖医嘱账单支付、医技执行任务查询/执行、结果回传、医生侧查看结果。
+  - 优先使用现有公开 API；如果执行任务生成或结果回流缺少公开入口，明确输出 skipped 或 needs-decision。
+- 边界：
+  - 不实现完整处方、药房、归档。
+  - 不直接写数据库终态，不用 mock 或静态数据冒充后端事实。
+  - 不删除数据库卷，不执行 `docker compose down -v`。
+- 预期提交拆分：
+  - `docs(wave2): record extended-b execution plan`：记录 Extended-B 入口。
+  - `feat(smoke): add extended-b medtech steps`：新增 Extended-B runtime 步骤。
+  - 如暴露真实后端缺口，再按模块最小修复单独提交。
