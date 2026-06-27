@@ -48,3 +48,39 @@
 - `node tools/agent-harness-v2/src/cli.mjs list` 是否能看到新能力，或 README 是否清晰说明设计。
 - 对现有 Wave1 模块是否造成回归。
 - 建议 full-flow smoke 如何消费 harness 输出。
+
+## 执行记录
+
+### 2026-06-27 13:44
+
+- 操作人：Codex Harness 扩展子 Agent
+- 当前 worktree：`/mnt/e/Dev/Projects/MedicalHealth/SWT2-2-MedicalHealth-wave2-full-flow-harness`
+- 当前分支：`meilingluo/wave2-full-flow-harness`
+- 当前状态：进行中
+- 已做事项：
+  - 已读取 `AGENTS.md`、Docker runbook、instructions 编写规范、Meilingluo 开发管理规范。
+  - 已在源仓库执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 已从 `origin/meilingluo-fix` 创建独立 worktree 和分支。
+- 下一步：
+  - 读取 `tools/agent-harness-v2` 结构，设计或实现 full-flow 静态质量门。
+  - 运行 `node tools/agent-harness-v2/src/cli.mjs list` 验证新能力或现有能力展示。
+- 注意事项：
+  - 不执行 Docker、不造数、不做 HTTP runtime smoke。
+  - 不 push、不 merge、不 force push、不碰 `main`、不删除数据库卷。
+
+### 2026-06-27 13:47
+
+- 操作人：Codex Harness 扩展子 Agent
+- 当前分支：`meilingluo/wave2-full-flow-harness`
+- 当前状态：已完成，待用户集成确认
+- 已做事项：
+  - 新增 `tools/agent-harness-v2/src/modules/fullFlow.mjs`，覆盖患者挂号缴费候诊、医生接诊病历诊断医嘱、缴费后执行任务、执行结果回流、处方缴费发药、归档与通知可见性 6 个静态质量门能力。
+  - 在 `tools/agent-harness-v2/src/presets/roleWorkflow.mjs` 注册 `fullFlow` 与别名 `full-flow`。
+  - 在 `tools/agent-harness-v2/README.md` 记录 Wave2 full-flow gate 边界与 smoke 消费方式。
+  - 已运行 `node tools/agent-harness-v2/src/cli.mjs list`、`audit --module fullFlow --format markdown`、`verify --module fullFlow --skip-build`。
+- 验证结果：
+  - `list` 可见 `fullFlow: Wave2 full-flow static quality gate (6 capabilities)`。
+  - `verify --module fullFlow --skip-build` 返回 0；输出 0 fail、4 warn、0 info、4 pass；构建按要求跳过。
+- 风险：
+  - 4 个 warn 来自既有 `PharmacyWorkspace.vue` 发药/退药弱确认证据，保留为真实风险提示，不在 harness 中隐藏。
+  - 未执行 Docker、造数或 HTTP runtime smoke。

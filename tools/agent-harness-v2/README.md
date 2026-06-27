@@ -56,6 +56,7 @@ tools/agent-harness-v2/
       patient.mjs
       doctor.mjs
       execution.mjs
+      fullFlow.mjs
       medicalRecordArchive.mjs
       antiFakeSuccess.mjs
     presets/
@@ -75,10 +76,12 @@ node tools/agent-harness-v2/src/cli.mjs audit --module pharmacy --format markdow
 node tools/agent-harness-v2/src/cli.mjs audit --module patient --format markdown
 node tools/agent-harness-v2/src/cli.mjs audit --module doctor --format markdown
 node tools/agent-harness-v2/src/cli.mjs audit --module execution --format markdown
+node tools/agent-harness-v2/src/cli.mjs audit --module fullFlow --format markdown
 node tools/agent-harness-v2/src/cli.mjs audit --module medicalRecordArchive --format markdown
 node tools/agent-harness-v2/src/cli.mjs verify --module pharmacy --skip-build
 node tools/agent-harness-v2/src/cli.mjs verify --module pharmacy --skip-build --fail-on-warn
 node tools/agent-harness-v2/src/cli.mjs connection-audit --module pharmacy --format markdown
+node tools/agent-harness-v2/src/cli.mjs connection-audit --module fullFlow --format json
 node tools/agent-harness-v2/src/cli.mjs connection-audit --module admin --format json
 node tools/agent-harness-v2/src/cli.mjs anti-fake --scope frontend --format markdown
 node tools/agent-harness-v2/src/cli.mjs anti-fake --scope module --module admin --format markdown
@@ -92,8 +95,25 @@ Wave 1 adds evidence-oriented modules for the first closed-loop repair batch:
 - `doctor`: queue/accept, initial record, diagnosis, medical orders, and prescription confirmation.
 - `execution`: medical-tech examination/lab task execution plus treatment task execution.
 - `medicalRecordArchive` or `medical-record-archive`: AI medical record generation, save, archive checklist, archive command, and archive viewing evidence.
+- `fullFlow` or `full-flow`: Wave2 end-to-end static gate across patient registration/payment/queue, doctor visit/record/order, paid execution tasks, execution results, prescription payment/dispensing, and archive/notification visibility.
 
 These modules deliberately default to `P1`/`Info` for incomplete static evidence. They are intended to guide business Agents toward gaps and runtime smoke tests, not to declare unresolved product choices as `P0` failures. Clear high-risk fake-success patterns remain covered by the cross-module `anti-fake` scanner.
+
+## Wave2 Full-Flow Gate
+
+`fullFlow` is a preflight quality gate for the full-flow smoke effort. It is intentionally static/semistatic:
+
+- It scans backend controller routes, frontend API clients, the workflow store, and Vue workspace controls.
+- It does not start Docker, create test data, mutate the database, or perform HTTP requests.
+- It reports missing static evidence as `P1`/`Info` so unresolved runtime or product decisions stay visible without being hidden to force a clean report.
+
+Recommended smoke consumption pattern:
+
+1. Run `node tools/agent-harness-v2/src/cli.mjs connection-audit --module fullFlow --format json`.
+2. Treat each row as a smoke segment manifest: capability name, backend route evidence, frontend API evidence, store/action evidence, and page-control evidence.
+3. Abort or mark a smoke segment `not ready` when the row status is `backend missing / needs decision` or missing a required frontend layer.
+4. Use runtime smoke only for real Docker state, reversible fixture setup, authenticated HTTP/browser actions, and response assertions.
+5. Attach the harness JSON/Markdown output beside smoke results so static readiness gaps are separated from runtime failures.
 
 ## Connection Audit Output
 
