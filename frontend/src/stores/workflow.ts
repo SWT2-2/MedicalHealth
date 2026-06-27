@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import dayjs from "dayjs";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import {
   aiApi,
   billingApi,
@@ -23,6 +23,7 @@ import type {
   MedicalTask,
   MedicineItem,
   PatientDraft,
+  PrescriptionAiReviewResponse,
   PrescriptionRecord,
   QueueTicket,
   RegistrationRecord,
@@ -67,6 +68,7 @@ interface WorkflowState {
   labTasks: MedicalTask[];
   treatmentTasks: TreatmentTask[];
   prescription?: PrescriptionRecord;
+  prescriptionAiReview?: PrescriptionAiReviewResponse;
   prescriptions: PrescriptionRecord[];
   dispenseOrders: DispenseOrder[];
   medicalRecords: any[];
@@ -137,6 +139,20 @@ function withRecommendationReason(item: ScheduleItem, triage: any): ScheduleItem
   };
 }
 
+function isPaidBill(bill: ChargeBill) {
+  return bill.status === "PAID" || bill.status === "SETTLED";
+}
+
+function isTerminalTaskStatus(status?: string) {
+  const normalized = String(status || "").toUpperCase();
+  return ["COMPLETED", "FINISHED", "REPORTED", "FINAL_RESULT", "DONE"].some((item) => normalized.includes(item));
+}
+
+function isDispensedStatus(status?: string) {
+  const normalized = String(status || "").toUpperCase();
+  return normalized === "DISPENSED" || normalized === "COMPLETED";
+}
+
 export const useWorkflowStore = defineStore("workflow", {
   state: (): WorkflowState => ({
     patient: defaultPatient(),
@@ -158,6 +174,7 @@ export const useWorkflowStore = defineStore("workflow", {
     labTasks: [],
     treatmentTasks: [],
     prescription: undefined,
+    prescriptionAiReview: undefined,
     prescriptions: [],
     dispenseOrders: [],
     medicalRecords: [],
@@ -201,6 +218,7 @@ export const useWorkflowStore = defineStore("workflow", {
       this.labTasks = [];
       this.treatmentTasks = [];
       this.prescription = undefined;
+      this.prescriptionAiReview = undefined;
       this.prescriptions = [];
       this.dispenseOrders = [];
       this.medicalRecords = [];
@@ -378,9 +396,15 @@ export const useWorkflowStore = defineStore("workflow", {
       await this.refreshBills(usePatient);
       await this.refreshPatientRegistrations();
     },
-    async callAndAccept() {
+    async callAndAccept(registration?: RegistrationRecord) {
+      if (registration) {
+        this.registration = registration;
+      }
       if (!this.registration) await this.refreshPatientRegistrations();
       if (!this.registration?.queueTicketId) await this.refreshPatientRegistrations();
+      if (!this.registration?.queueTicketId && !this.selectedSchedule?.doctorProfileId && !this.registration?.doctorProfileId) {
+        throw new Error("未找到可接诊的挂号单或队列票");
+      }
       const schedule = this.selectedSchedule;
       const called = await this.run(() => registrationApi.callNext({
         doctorProfileId: schedule?.doctorProfileId || this.registration?.doctorProfileId,
@@ -575,12 +599,17 @@ export const useWorkflowStore = defineStore("workflow", {
       if (!this.medicines.length) await this.loadCatalogItems();
       const medicine = this.medicines.find((item) => item.genericName?.includes("氨溴索")) || this.medicines[0];
       if (!medicine) throw new Error("未找到药品目录");
+      const primaryDiagnosis = this.recordHome?.diagnoses.find((item) => item.primaryDiagnosis)
+        || this.recordHome?.diagnoses[0];
+      if (!primaryDiagnosis?.diagnosisName) {
+        throw new Error("请先由医生确认诊断，再开立处方");
+      }
       this.prescription = await this.run(() => prescriptionApi.create({
         visitCaseId: this.visitCase!.id,
         registrationId: this.registration!.id,
         patientId: this.patient.patientId,
         departmentId: this.visitCase!.departmentId,
-        diagnosisSummary: "急性上呼吸道感染，咳嗽咽痛低热。",
+        diagnosisSummary: primaryDiagnosis.diagnosisName,
         items: [{
           drugId: medicine.id,
           drugName: medicine.genericName,
@@ -593,20 +622,40 @@ export const useWorkflowStore = defineStore("workflow", {
           remarks: "按说明服用"
         }]
       }), "处方草稿已开立");
+      this.prescriptions = [this.prescription, ...this.prescriptions.filter((item) => item.id !== this.prescription?.id)];
+      this.prescriptionAiReview = undefined;
     },
-    async reviewAndConfirmPrescription() {
+    async generatePrescriptionAiReview() {
       if (!this.prescription) await this.createPrescription();
       const review = await this.run(() => prescriptionApi.aiReview(this.prescription!.id, {
         prescriptionId: this.prescription!.id,
-        riskLevel: "LOW",
-        medicationSuggestions: "用药方案与症状相符，注意观察体温变化。",
-        interactionWarnings: "未发现明确相互作用。"
-      }), "AI 处方审核完成");
-      this.prescription = await prescriptionApi.confirm(this.prescription!.id, {
+        rawResult: JSON.stringify({
+          visitCaseId: this.visitCase?.id,
+          diagnosis: this.recordHome?.diagnoses.map((item) => item.diagnosisName).join("；") || "",
+          items: this.prescription?.items?.map((item) => item.drugName).join("；") || ""
+        })
+      }), "AI 处方审核意见已生成，待医生确认");
+      this.prescriptionAiReview = review;
+      this.prescription = await prescriptionApi.detail(this.prescription!.id);
+      this.prescriptions = [this.prescription, ...this.prescriptions.filter((item) => item.id !== this.prescription?.id)];
+      return review;
+    },
+    async confirmReviewedPrescription() {
+      if (!this.prescription) throw new Error("请先开立处方");
+      const review = this.prescriptionAiReview || this.prescription.aiReview;
+      if (!review?.id || review.reviewStatus !== "READY_FOR_CONFIRM") {
+        throw new Error("请先生成 AI 审核意见，医生确认后才能提交处方");
+      }
+      this.prescription = await this.run(() => prescriptionApi.confirm(this.prescription!.id, {
         aiReviewRecordId: review.id,
-        approvalReference: "WEB"
-      });
-      await this.refreshBills(true);
+        approvalReference: "DOCTOR_CONFIRMED_WEB"
+      }), "医生已确认处方，收费单已生成");
+      this.prescriptionAiReview = this.prescription.aiReview;
+      this.prescriptions = [this.prescription, ...this.prescriptions.filter((item) => item.id !== this.prescription?.id)];
+      await this.refreshBills(false, { patientId: this.patient.patientId });
+    },
+    async reviewAndConfirmPrescription() {
+      await this.generatePrescriptionAiReview();
     },
     async refreshPharmacy() {
       this.dispenseOrders = await pharmacyApi.orders();
@@ -623,24 +672,91 @@ export const useWorkflowStore = defineStore("workflow", {
     },
     async generateRecordAndArchive() {
       if (!this.visitCase) await this.loadVisitCase();
+      await this.loadMedicalRecordHome(this.visitCase!.id);
+      await Promise.allSettled([
+        this.refreshBills(false, { patientId: this.patient.patientId }),
+        this.refreshTasks(),
+        this.refreshPharmacy()
+      ]);
+      if (this.visitCase?.id) {
+        const history = await prescriptionApi.doctorHistory({ visitCaseId: this.visitCase.id });
+        this.prescriptions = history;
+        this.prescription = history[0] || this.prescription;
+        this.prescriptionAiReview = this.prescription?.aiReview || this.prescriptionAiReview;
+      }
+      const home = this.recordHome;
+      const visitBills = this.bills.filter((bill) => {
+        return bill.patientId === this.patient.patientId
+          || bill.visitCaseId === this.visitCase?.id
+          || bill.businessId === this.visitCase?.id
+          || bill.businessId === this.prescription?.id;
+      });
+      const currentExamTasks = this.examTasks.filter((task) => task.visitCaseId === this.visitCase?.id);
+      const currentLabTasks = this.labTasks.filter((task) => task.visitCaseId === this.visitCase?.id);
+      const currentTreatmentTasks = this.treatmentTasks.filter((task) => task.visitCaseId === this.visitCase?.id);
+      const prescriptionPaid = !this.prescription || this.prescription.status === "PAID"
+        || this.prescription.payment?.paymentStatus === "PAID"
+        || (this.prescription.chargeBillId != null && visitBills.some((bill) => bill.id === this.prescription?.chargeBillId && isPaidBill(bill)));
+      const dispenseCompleted = !this.prescription || this.dispenseOrders.some((order) => {
+        return order.prescriptionId === this.prescription?.id && isDispensedStatus(order.status);
+      });
+      const checklist = {
+        paymentCompleted: visitBills.length > 0 && visitBills.every(isPaidBill) && prescriptionPaid,
+        refundInProgress: visitBills.some((bill) => String(bill.status).includes("REFUND")),
+        medicalTechResultCompleted: [...currentExamTasks, ...currentLabTasks].every((task) => isTerminalTaskStatus(task.status)),
+        treatmentCompleted: currentTreatmentTasks.every((task) => isTerminalTaskStatus(task.status)),
+        dispenseCompleted,
+        notificationFailed: false,
+        aiDegraded: Boolean(home?.aiSuggestions.some((item) => {
+          return item.contentJson.includes('"mode":"FALLBACK"') || item.contentJson.includes('"status":"DEGRADED"');
+        })),
+        ragMissed: Boolean(home?.aiSuggestions.some((item) => item.contentJson.includes('"ragHit":false')))
+      };
+      const blockers: string[] = [];
+      if (!home?.workflowStatus.hasInitialConsultation) blockers.push("病历首页未保存");
+      if (!home?.workflowStatus.hasDiagnosis) blockers.push("诊断未确认");
+      if (!home?.workflowStatus.hasMedicalOrder) blockers.push("医嘱未确认");
+      if (!home?.workflowStatus.orderChargeLinked) blockers.push("医嘱收费单未生成");
+      if (!checklist.paymentCompleted) blockers.push("仍有费用未完成缴费");
+      if (!checklist.medicalTechResultCompleted) blockers.push("检查/检验结果未全部回流");
+      if (!checklist.treatmentCompleted) blockers.push("处置结果未全部完成");
+      if (this.prescription && !dispenseCompleted) blockers.push("处方未完成发药");
+      if (blockers.length > 0) {
+        throw new Error(`病案归档未就绪：${blockers.join("；")}`);
+      }
+      await ElMessageBox.confirm(
+        "归档将使用当前已缴费、已回流结果和已发药状态生成正式病案，确认后不可用静态数据替代缺失环节。",
+        "确认归档",
+        { type: "warning", confirmButtonText: "确认归档", cancelButtonText: "取消" }
+      );
       const draft = await this.run(() => medicalRecordApi.generate({
         visitCaseId: this.visitCase!.id,
         patientId: this.patient.patientId,
         patientName: this.patient.realName,
         doctorStaffId: this.visitCase!.doctorStaffId,
         departmentId: this.visitCase!.departmentId,
-        sourceSnapshot: "前端工作台汇总：预问诊、初诊、诊断、检查检验、处置、处方和发药。",
-        ragHit: true,
-        aiDegraded: false,
+        sourceSnapshot: JSON.stringify({
+          initialConsultation: home?.initialConsultation || null,
+          diagnoses: home?.diagnoses || [],
+          medicalOrders: home?.medicalOrders || [],
+          prescriptions: this.prescriptions.filter((item) => item.visitCaseId === this.visitCase?.id),
+          medicalTechTasks: [...currentExamTasks, ...currentLabTasks],
+          treatmentTasks: currentTreatmentTasks,
+          dispenseOrders: this.dispenseOrders.filter((item) => item.visitCaseId === this.visitCase?.id),
+          bills: visitBills.map((bill) => ({ id: bill.id, businessType: bill.businessType, status: bill.status }))
+        }),
+        ragHit: !checklist.ragMissed,
+        aiDegraded: checklist.aiDegraded,
         content: {
-          chiefComplaint: "咳嗽、咽痛两天，低热",
-          presentIllness: "受凉后咽痛、鼻塞、干咳，低热。",
-          pastHistory: "既往体健。",
-          physicalExam: "咽部充血，双肺呼吸音清。",
-          auxiliaryExamSummary: "检查检验结果已回流。",
-          treatmentSummary: "处置完成，处方已发药。",
-          diagnosis: "急性上呼吸道感染",
-          treatmentAdvice: "休息、多饮水，按处方用药。"
+          chiefComplaint: home?.initialConsultation?.chiefComplaint || "",
+          presentIllness: home?.initialConsultation?.presentIllness || "",
+          pastHistory: "",
+          physicalExam: home?.initialConsultation?.physicalExam || "",
+          auxiliaryExamSummary: [...currentExamTasks, ...currentLabTasks]
+            .map((task) => `${task.itemName}:${task.status}`).join("；"),
+          treatmentSummary: currentTreatmentTasks.map((task) => `${task.itemName}:${task.status}`).join("；"),
+          diagnosis: home?.diagnoses.map((item) => item.diagnosisName).join("；") || "",
+          treatmentAdvice: this.prescription ? `处方 ${this.prescription.prescriptionNo || this.prescription.id} 已完成确认与发药。` : ""
         }
       }), "AI 病历已生成");
       this.record = await medicalRecordApi.save({
@@ -652,16 +768,6 @@ export const useWorkflowStore = defineStore("workflow", {
         departmentId: this.visitCase!.departmentId,
         content: draft
       });
-      const checklist = {
-        paymentCompleted: true,
-        refundInProgress: false,
-        medicalTechResultCompleted: true,
-        treatmentCompleted: true,
-        dispenseCompleted: true,
-        notificationFailed: false,
-        aiDegraded: false,
-        ragMissed: false
-      };
       await medicalRecordApi.check(this.visitCase!.id, checklist);
       this.archive = await medicalRecordApi.archive(this.visitCase!.id, checklist);
       ElMessage.success("病案已归档");

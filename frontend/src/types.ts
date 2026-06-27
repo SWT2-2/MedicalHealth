@@ -176,7 +176,7 @@ export interface TriageResult {
 }
 
 export interface QueueTicket {
-  id: string
+  id: string | number
   no?: string
   ticketNo?: string
   registrationId?: number
@@ -749,11 +749,67 @@ export interface TreatmentTask {
 
 export interface PrescriptionRecord {
   id: number
+  prescriptionNo?: string
+  medicalOrderId?: number
   visitCaseId: number
+  registrationId?: number
   patientId: number
+  doctorStaffId?: number
+  departmentId?: number
+  diagnosisSummary?: string
   status: string
+  confirmedAiReviewId?: number
+  manualOverrideReason?: string
+  approvalReference?: string
   chargeBillId?: number
   totalAmount?: number
+  paidAt?: string
+  version?: number
+  items?: PrescriptionItemResponse[]
+  payment?: PrescriptionPaymentResponse
+  aiReview?: PrescriptionAiReviewResponse
+}
+
+export interface PrescriptionItemResponse {
+  id: number
+  drugId: number
+  drugName: string
+  dosage?: string
+  usageMethod?: string
+  frequency?: string
+  durationDays?: number
+  quantity: number
+  unitPrice?: number
+  amount?: number
+  remarks?: string
+}
+
+export interface PrescriptionPaymentResponse {
+  id: number
+  chargeBillId?: number
+  paymentRecordId?: number
+  paymentStatus: string
+  paidAmount?: number
+  paidAt?: string
+  refundRecordId?: number
+  refundStatus?: string
+  refundedAmount?: number
+  refundedAt?: string
+  refundSourceEventId?: string
+}
+
+export interface PrescriptionAiReviewResponse {
+  id: number
+  prescriptionId: number
+  prescriptionVersion: number
+  reviewStatus: string
+  riskLevel?: string
+  medicationSuggestions?: string
+  interactionWarnings?: string
+  rawResult?: string
+  reviewedAt?: string
+  boundAt?: string
+  version?: number
 }
 
 export interface DispenseOrder {

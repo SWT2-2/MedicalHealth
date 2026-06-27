@@ -459,11 +459,17 @@ export const prescriptionApi = {
   create(data: any) {
     return request<PrescriptionRecord>({ method: "POST", url: "/api/prescriptions", data });
   },
+  detail(id: number) {
+    return request<PrescriptionRecord>({ method: "GET", url: `/api/prescriptions/${id}` });
+  },
   aiReview(id: number, data: any) {
     return request<any>({ method: "POST", url: `/api/prescriptions/${id}/ai-review`, data });
   },
   confirm(id: number, data: any) {
     return request<PrescriptionRecord>({ method: "POST", url: `/api/prescriptions/${id}/confirm`, data });
+  },
+  doctorHistory(params: Record<string, any> = {}) {
+    return request<PrescriptionRecord[]>({ method: "GET", url: "/api/prescriptions/doctor/history", params });
   },
   mine(token?: string) {
     return request<PrescriptionRecord[]>({ method: "GET", url: "/api/prescriptions/mine", headers: withBearer(token) });
