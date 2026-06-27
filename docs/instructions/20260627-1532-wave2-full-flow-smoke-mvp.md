@@ -406,3 +406,26 @@
   - dry-run extended 仍是计划/占位报告形态，不作为 runtime 成功证据。
 - 下一步：
   - 当前主干 E2E 已形成从患者注册到病历归档的真实闭环。下一阶段建议进入 hardening：补 negative/compensation flow、fixture/internal API 稳定化、前端 Playwright E2E 与 CI 分层。
+
+### 2026-06-27 23:20
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：本环节收尾，暂停继续开发
+- 已做事项：
+  - 已重新执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 当前工作区 clean，分支 ahead `origin/meilingluo-fix` 18 commits。
+- 收尾结论：
+  - 本分支已完成 backend/runtime contract smoke，从 MVP 扩展到 medical-tech、prescription/pharmacy、treatment、medical-record archive。
+  - 最新 runtime evidence 为 `reports/full-flow-smoke/wave2-full-flow-20260627-230846-7c2c1a.evidence.json` 和 `.md`。
+  - 最新完整 runtime smoke 总计：38 passed / 0 failed / 0 skipped / 0 needs-decision。
+  - 该 evidence 证明后端服务 API、事件链、readiness 与归档闭环可用。
+- 重要边界修正：
+  - 本环节不能声明“前后端 E2E 已完成”。
+  - 当前 smoke 主要通过 Node harness 直接调用 gateway API，尚未证明 frontend 页面、store、路由、组件状态刷新与后端 API 已真实接通。
+  - 已完成产物应定位为 backend/runtime contract evidence，而不是 frontend integration evidence。
+- 下一阶段建议：
+  - 新开或继续本分支进入 `frontend-integration-e2e` 阶段。
+  - 先审计 frontend 路由、API client、store 与关键页面，再用 Playwright/browser 真实访问 `http://localhost:15173`。
+  - 按患者门户、医生工作站、医技、药房、治疗、病历归档页面逐步验证前后端链接。
+  - 修复重点应放在前端协议/字段/状态枚举/刷新/入口缺失；只有前端确实需要而后端缺少 read API 时，才做最小后端补口。
