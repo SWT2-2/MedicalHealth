@@ -245,3 +245,23 @@
   - 本阶段未发现必须由用户决策的阻塞项。
 - 下一步：
   - Extended-C 建议进入处方/药房最小链路，或先补 treatment execution；若目标是尽快完成 E2E 主干，建议优先做处方到药房，因为它更接近患者完整就医闭环。
+
+### 2026-06-27 16:35
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：开始 Extended-C
+- 已做事项：
+  - 已重新执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 当前工作区 clean，分支 ahead `origin/meilingluo-fix` 9 commits。
+- 本次目标：
+  - 基于已完成的 MVP、Extended-A、Extended-B，继续覆盖处方/药房最小链路。
+  - 优先路径：医生确认处方或处方医嘱、患者支付处方账单、药房生成发药任务、药师备药/发药、后端事实可查询。
+- 边界：
+  - 不做完整处方审方复杂规则，不做退药/退费，不做病历归档。
+  - 不直接写数据库终态，不用 mock 或静态数据冒充后端事实。
+  - 如果公开 API 或 fixture 不足，输出 skipped 或 needs-decision，并记录缺口。
+- 预期提交拆分：
+  - `docs(wave2): record extended-c execution plan`：记录 Extended-C 入口。
+  - `feat(smoke): add extended-c prescription pharmacy steps`：新增处方/药房 runtime smoke。
+  - 如暴露真实后端缺口，再按模块最小修复单独提交。
