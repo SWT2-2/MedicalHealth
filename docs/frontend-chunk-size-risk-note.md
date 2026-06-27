@@ -39,3 +39,41 @@ Some chunks are larger than 500 kB after minification.
 ## 当前结论
 
 该警告需要记录和规划，但不是当前通知中心任务的阻塞项。
+
+## 暂缓事项：通知 WebSocket 接入
+
+本次全局通知中心已经接入 REST 列表、补拉和标记已读能力，但没有启用 `/ws/notifications` WebSocket 实时推送。
+
+### 暂缓原因
+
+- 当前 REST 能满足第一阶段的可用通知中心：Shell 初始化加载未读数，打开通知中心刷新，必要时按 cursor 补拉。
+- WebSocket 会引入连接生命周期、鉴权 token 携带、断线重连、角色切换清理、重复消息去重和补漏逻辑。
+- 该改动会扩大本次任务风险，不适合和“删除总览按钮 + REST 通知中心”混在同一轮闭环里。
+
+### 后续建议方案
+
+1. 在 `notificationStore` 中补全 `connectWebSocket`：
+   - 登录后建立 `/ws/notifications` 连接。
+   - 根据当前页面协议选择 `ws://` 或 `wss://`。
+   - 携带当前登录 token，具体方式需与后端 `NotificationHandshakeInterceptor` 的支持方式对齐。
+2. 收到 `NOTIFICATION` 消息后：
+   - 将 payload merge 到 `items`。
+   - 按 `notificationId/cursor` 去重。
+   - 更新 `unreadCount`。
+3. 断线或 token 失效时：
+   - 设置 `connected=false`。
+   - 做有限次数重连，避免无限重连刷日志。
+   - 重连成功后调用 `pullAfterCursor(cursor)`，补齐断线期间遗漏的通知。
+4. 登出或切换角色时：
+   - 调用 `disconnect()`。
+   - 清空旧账号通知状态，避免跨账号残留。
+5. 增加运行验证：
+   - 构造真实 notification-service 内部发布事件。
+   - 验证在线页面实时出现通知。
+   - 验证断线重连后 REST 补拉不丢消息。
+
+### 对软件的影响
+
+- 正面影响：通知从“刷新或打开时可见”升级为“实时到达”，医生、药房、收费、检验等岗位能更快看到待处理任务或异常事件。
+- 风险影响：如果重连、去重和账号清理处理不好，可能出现重复通知、旧账号通知残留、断线后漏通知或浏览器持续重连造成噪声。
+- 当前结论：WebSocket 值得做，但应作为单独任务处理，先保留 REST 稳定闭环。
