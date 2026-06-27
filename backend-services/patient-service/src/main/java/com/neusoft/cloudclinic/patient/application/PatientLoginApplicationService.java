@@ -32,8 +32,6 @@ public class PatientLoginApplicationService {
 
     @Transactional
     public PatientLoginResponse login(PatientLoginRequest request) {
-        authServiceClient.verifyCaptcha(new AuthServiceClient.VerifyCaptchaRequest(request.captchaId(), request.captcha()),
-                UUID.randomUUID().toString());
         PatientProfile profile = patientProfileRepository.findByPhone(request.username())
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CREDENTIALS));
         if (profile.getStatus() != PatientStatus.ACTIVE) {

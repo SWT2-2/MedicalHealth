@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -135,6 +136,19 @@ class PatientLoginApplicationServiceTest {
         service.login(request());
 
         verify(authServiceClient).loginPatient(argThat(req -> req.patientId().equals(100L)), any());
+    }
+
+    @Test
+    void loginLetsAuthPatientLoginVerifyCaptchaOnce() {
+        mockBoundPatient();
+        when(authServiceClient.loginPatient(any(), any())).thenReturn(authResponse("access", "refresh", 0, 0));
+
+        service.login(new PatientLoginRequest("13800000001", "pass", "captcha-id", "7K4D", null));
+
+        verify(authServiceClient, never()).verifyCaptcha(any(), any());
+        verify(authServiceClient).loginPatient(
+                argThat(req -> "captcha-id".equals(req.captchaId()) && "7K4D".equals(req.captcha())),
+                any());
     }
 
     private void mockBoundPatient() {
