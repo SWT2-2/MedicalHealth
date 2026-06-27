@@ -140,15 +140,20 @@ async function triage(ctx, http) {
       body: {
         chiefComplaint: `E2E ${ctx.runId} cough and fever`,
         symptomDescription: "Runtime smoke triage probe. Do not use as clinical data.",
-        durationDays: 1
+        medicalHistory: "No known chronic disease for smoke test.",
+        visitPurpose: "普通门诊"
       }
     });
-    ctx.ids.triageResultId = response.data?.id || response.data?.triageResultId || response.data?.resultId;
+    ctx.ids.preConsultationSessionId = response.data?.sessionId || response.data?.id;
+    ctx.ids.triageResultId = response.data?.triageResultId || response.data?.resultId || response.data?.sessionId;
     return passed(3, "S03_TRIAGE_OPTIONAL", "Run pre-consultation triage if available", "patient", startedAt, response, {
       principal: `patient:${ctx.patient.phone}`,
       keyInput: "chiefComplaint=E2E cough and fever",
-      fields: keyFields(response.data, ["id", "triageResultId", "recommendedDepartmentId", "recommendedDepartmentName", "urgencyLevel"]),
-      ids: ctx.ids.triageResultId ? [{ name: "triageResultId", value: ctx.ids.triageResultId, source: "triage response" }] : [],
+      fields: keyFields(response.data, ["sessionId", "departmentId", "departmentName", "urgency", "suggestedVisitType", "aiCallStatus"]),
+      ids: [
+        ctx.ids.preConsultationSessionId ? { name: "preConsultationSessionId", value: ctx.ids.preConsultationSessionId, source: "triage response" } : null,
+        ctx.ids.triageResultId ? { name: "triageResultId", value: ctx.ids.triageResultId, source: "triage response" } : null
+      ].filter(Boolean),
       states: ["triage endpoint returned a persisted or computed triage response"],
       logsService: "patient-service",
       hint: `Search runId ${ctx.runId} or patientId ${ctx.ids.patientId}`

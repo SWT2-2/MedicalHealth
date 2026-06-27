@@ -56,8 +56,8 @@ export function parseArgs(argv) {
   }
 
   args.runId = args.runId || createRunId();
-  if (!["mvp"].includes(args.mode)) {
-    throw new Error(`Unsupported --mode ${args.mode}; this scaffold currently implements mvp only`);
+  if (!["mvp", "extended"].includes(args.mode)) {
+    throw new Error(`Unsupported --mode ${args.mode}; expected mvp or extended`);
   }
   if (!["optional", "skip", "required"].includes(args.triage)) {
     throw new Error("--triage must be optional, skip, or required");

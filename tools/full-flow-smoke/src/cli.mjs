@@ -2,6 +2,7 @@
 import { createContext, endpointFromUrl, nowIso, parseArgs, summarizeSteps } from "./context.mjs";
 import { createHttpClient } from "./httpClient.mjs";
 import { writeEvidence } from "./evidenceWriter.mjs";
+import { extendedPlanSteps } from "./steps/extendedPlan.mjs";
 import { runMvp } from "./steps/mvp.mjs";
 
 async function main() {
@@ -10,7 +11,13 @@ async function main() {
   const ctx = createContext(args, worktree);
   const http = createHttpClient(ctx.gatewayBaseUrl);
 
+  if (args.mode === "extended" && !args.dryRun) {
+    throw new Error("Extended runtime is not implemented yet. Run --mode extended --dry-run for the planned steps, then implement the extended steps explicitly.");
+  }
   const steps = await runMvp(ctx, http);
+  if (args.mode === "extended") {
+    steps.push(...extendedPlanSteps(steps.length));
+  }
   const endedAt = nowIso();
   const decisionsRequired = steps
     .filter((step) => step.status === "needs-decision")

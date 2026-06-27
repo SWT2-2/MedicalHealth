@@ -1,0 +1,435 @@
+{
+  "schemaVersion": "wave2.evidence.v1",
+  "runId": "wave2-full-flow-20260627-155834-411380",
+  "startedAt": "2026-06-27T07:58:34.635Z",
+  "endedAt": "2026-06-27T07:58:39.627Z",
+  "durationMs": 4992,
+  "operator": "agent:codex",
+  "git": {
+    "branch": "meilingluo/wave2-full-flow-smoke-mvp",
+    "commit": "0b51452",
+    "worktree": "/mnt/e/Dev/Projects/MedicalHealth/swt2-2-medicalhealth-wave2-full-flow-smoke-mvp",
+    "dirty": true
+  },
+  "runtime": {
+    "gateway": {
+      "url": "http://localhost:18080",
+      "port": 18080
+    },
+    "frontend": {
+      "url": "http://localhost:15173",
+      "port": 15173
+    },
+    "composeProject": "swt2-2-medicalhealth-wave2-full-flow-smoke-mvp",
+    "authPrincipal": "none"
+  },
+  "summary": {
+    "overallStatus": "needs-decision",
+    "passedSteps": 0,
+    "failedSteps": 0,
+    "skippedSteps": 0,
+    "needsDecisionSteps": 0,
+    "primaryFailureAttribution": null
+  },
+  "steps": [
+    {
+      "order": 1,
+      "stepId": "S01_GATEWAY_HEALTH",
+      "name": "Record ports and check gateway health",
+      "domain": "gateway/auth",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [],
+        "logsHint": {
+          "service": "gateway/auth",
+          "traceId": null,
+          "hint": "No runtime request executed yet"
+        }
+      }
+    },
+    {
+      "order": 2,
+      "stepId": "S02_PATIENT_REGISTER_LOGIN",
+      "name": "Register or reuse test patient and login",
+      "domain": "patient",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [],
+        "logsHint": {
+          "service": "patient",
+          "traceId": null,
+          "hint": "No runtime request executed yet"
+        }
+      }
+    },
+    {
+      "order": 3,
+      "stepId": "S03_TRIAGE_OPTIONAL",
+      "name": "Run pre-consultation triage if available",
+      "domain": "patient",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [],
+        "logsHint": {
+          "service": "patient",
+          "traceId": null,
+          "hint": "No runtime request executed yet"
+        }
+      }
+    },
+    {
+      "order": 4,
+      "stepId": "S04_QUERY_SCHEDULES",
+      "name": "Query available schedules",
+      "domain": "registration",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [],
+        "logsHint": {
+          "service": "registration",
+          "traceId": null,
+          "hint": "No runtime request executed yet"
+        }
+      }
+    },
+    {
+      "order": 5,
+      "stepId": "S05_CREATE_REGISTRATION",
+      "name": "Create registration",
+      "domain": "registration",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [],
+        "logsHint": {
+          "service": "registration",
+          "traceId": null,
+          "hint": "No runtime request executed yet"
+        }
+      }
+    },
+    {
+      "order": 6,
+      "stepId": "S06_PAY_REGISTRATION_BILL",
+      "name": "Query and pay registration bill",
+      "domain": "billing",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [],
+        "logsHint": {
+          "service": "billing",
+          "traceId": null,
+          "hint": "No runtime request executed yet"
+        }
+      }
+    },
+    {
+      "order": 7,
+      "stepId": "S07_CALL_ACCEPT_QUEUE",
+      "name": "Call and accept queue ticket",
+      "domain": "registration",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [],
+        "logsHint": {
+          "service": "registration",
+          "traceId": null,
+          "hint": "No runtime request executed yet"
+        }
+      }
+    },
+    {
+      "order": 8,
+      "stepId": "S08_QUERY_VISIT_CASE",
+      "name": "Query visitCaseId by registrationId",
+      "domain": "outpatient",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [],
+        "logsHint": {
+          "service": "outpatient",
+          "traceId": null,
+          "hint": "No runtime request executed yet"
+        }
+      }
+    },
+    {
+      "order": 9,
+      "stepId": "S09_SAVE_INITIAL_DIAGNOSIS",
+      "name": "Save initial consultation and diagnosis",
+      "domain": "outpatient",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke",
+          "keyInput": "extended dry-run plan"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [
+          "Planned extended runtime step; no backend request executed in dry-run"
+        ],
+        "logsHint": {
+          "service": "outpatient",
+          "traceId": null,
+          "hint": "Requires doctor token, accepted visitCaseId, diagnosis payload, and refreshed medical-record-home evidence."
+        }
+      }
+    },
+    {
+      "order": 10,
+      "stepId": "S10_CONFIRM_MEDICAL_ORDER",
+      "name": "Confirm examination/lab/treatment medical orders",
+      "domain": "outpatient",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke",
+          "keyInput": "extended dry-run plan"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [
+          "Planned extended runtime step; no backend request executed in dry-run"
+        ],
+        "logsHint": {
+          "service": "outpatient",
+          "traceId": null,
+          "hint": "Requires enabled medical item seed and proof that order confirmation creates charge bills."
+        }
+      }
+    },
+    {
+      "order": 11,
+      "stepId": "S11_PAY_MEDICAL_ORDER_BILLS",
+      "name": "Pay medical order bills",
+      "domain": "billing",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke",
+          "keyInput": "extended dry-run plan"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [
+          "Planned extended runtime step; no backend request executed in dry-run"
+        ],
+        "logsHint": {
+          "service": "billing",
+          "traceId": null,
+          "hint": "Requires bill filtering by visitCaseId/orderId and downstream task creation probes."
+        }
+      }
+    },
+    {
+      "order": 12,
+      "stepId": "S12_COMPLETE_MEDICAL_TECH_TASK",
+      "name": "Complete medical-tech task and final result",
+      "domain": "medical-tech",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke",
+          "keyInput": "extended dry-run plan"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [
+          "Planned extended runtime step; no backend request executed in dry-run"
+        ],
+        "logsHint": {
+          "service": "medical-tech",
+          "traceId": null,
+          "hint": "Requires medical-tech task lookup, accept/start/complete/final-result payloads, and doctor-visible result probe."
+        }
+      }
+    },
+    {
+      "order": 13,
+      "stepId": "S13_COMPLETE_TREATMENT_TASK",
+      "name": "Complete treatment task and execution record",
+      "domain": "treatment",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke",
+          "keyInput": "extended dry-run plan"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [
+          "Planned extended runtime step; no backend request executed in dry-run"
+        ],
+        "logsHint": {
+          "service": "treatment",
+          "traceId": null,
+          "hint": "Requires treatment task lookup, accept/start/execution-record/complete payloads, and doctor-visible execution record probe."
+        }
+      }
+    },
+    {
+      "order": 14,
+      "stepId": "S14_DOCTOR_RESULTS_PROBE",
+      "name": "Probe doctor-visible execution results",
+      "domain": "outpatient",
+      "status": "pending",
+      "evidence": {
+        "requestSummary": {
+          "method": "N/A",
+          "path": "N/A",
+          "principal": "smoke",
+          "keyInput": "extended dry-run plan"
+        },
+        "responseKeyFields": {
+          "httpStatus": 0,
+          "businessCode": null,
+          "fields": {}
+        },
+        "businessIds": [],
+        "downstreamObservableState": [
+          "Planned extended runtime step; no backend request executed in dry-run"
+        ],
+        "logsHint": {
+          "service": "outpatient",
+          "traceId": null,
+          "hint": "Requires same visitCaseId to show medical-tech and treatment results from backend facts."
+        }
+      }
+    }
+  ],
+  "cleanup": {
+    "status": "passed",
+    "strategy": "runId-tagged records are retained for audit; no destructive cleanup is executed by MVP smoke",
+    "recordsCreated": [],
+    "actions": [
+      {
+        "name": "destructive database cleanup",
+        "status": "skipped",
+        "detail": "MVP smoke never deletes Docker volumes or hard-deletes business facts"
+      }
+    ],
+    "residualDataRisk": "none",
+    "notes": "Use business cancellation APIs or future controlled cleanup fixtures only for records tagged with this runId."
+  },
+  "decisionsRequired": [
+    "Dry run only produced a pending execution plan; run without --dry-run against confirmed runtime ports for evidence."
+  ]
+}

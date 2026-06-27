@@ -1,13 +1,13 @@
 {
   "schemaVersion": "wave2.evidence.v1",
-  "runId": "wave2-full-flow-20260627-154411-e440bc",
-  "startedAt": "2026-06-27T07:44:11.963Z",
-  "endedAt": "2026-06-27T07:44:19.813Z",
-  "durationMs": 7850,
+  "runId": "wave2-full-flow-20260627-155848-fd3d8e",
+  "startedAt": "2026-06-27T07:58:48.446Z",
+  "endedAt": "2026-06-27T07:58:57.704Z",
+  "durationMs": 9258,
   "operator": "agent:codex",
   "git": {
     "branch": "meilingluo/wave2-full-flow-smoke-mvp",
-    "commit": "ca36c2e",
+    "commit": "0b51452",
     "worktree": "/mnt/e/Dev/Projects/MedicalHealth/swt2-2-medicalhealth-wave2-full-flow-smoke-mvp",
     "dirty": true
   },
@@ -25,9 +25,9 @@
   },
   "summary": {
     "overallStatus": "passed",
-    "passedSteps": 7,
+    "passedSteps": 8,
     "failedSteps": 0,
-    "skippedSteps": 1,
+    "skippedSteps": 0,
     "needsDecisionSteps": 0,
     "primaryFailureAttribution": null
   },
@@ -62,8 +62,8 @@
           "hint": "Check api-gateway logs for actuator health request"
         }
       },
-      "startedAt": "2026-06-27T07:44:16.343Z",
-      "endedAt": "2026-06-27T07:44:16.429Z"
+      "startedAt": "2026-06-27T07:58:53.690Z",
+      "endedAt": "2026-06-27T07:58:53.770Z"
     },
     {
       "order": 2,
@@ -75,22 +75,22 @@
         "requestSummary": {
           "method": "POST",
           "path": "/api/patient/register + /api/patient/login + /api/patient/info",
-          "principal": "patient:13911e440bc",
-          "keyInput": "runId=wave2-full-flow-20260627-154411-e440bc, phone=13911e440bc"
+          "principal": "patient:13948fd3d8e",
+          "keyInput": "runId=wave2-full-flow-20260627-155848-fd3d8e, phone=13948fd3d8e"
         },
         "responseKeyFields": {
           "httpStatus": 200,
           "businessCode": "SUCCESS",
           "fields": {
-            "patientId": 1023,
-            "phone": "13911e440bc",
+            "patientId": 1025,
+            "phone": "13948fd3d8e",
             "tokenPresent": true
           }
         },
         "businessIds": [
           {
             "name": "patientId",
-            "value": "1023",
+            "value": "1025",
             "source": "patient info response"
           }
         ],
@@ -101,49 +101,60 @@
         "logsHint": {
           "service": "patient-service",
           "traceId": null,
-          "hint": "Search phone 13911e440bc"
+          "hint": "Search phone 13948fd3d8e"
         }
       },
-      "startedAt": "2026-06-27T07:44:16.429Z",
-      "endedAt": "2026-06-27T07:44:16.766Z"
+      "startedAt": "2026-06-27T07:58:53.771Z",
+      "endedAt": "2026-06-27T07:58:54.140Z"
     },
     {
       "order": 3,
       "stepId": "S03_TRIAGE_OPTIONAL",
       "name": "Run pre-consultation triage if available",
       "domain": "patient",
-      "status": "skipped",
+      "status": "passed",
       "evidence": {
         "requestSummary": {
           "method": "POST",
           "path": "/api/triage/consult",
-          "principal": "smoke",
-          "keyInput": "wave2-full-flow-20260627-154411-e440bc"
+          "principal": "patient:13948fd3d8e",
+          "keyInput": "chiefComplaint=E2E cough and fever"
         },
         "responseKeyFields": {
-          "httpStatus": 400,
-          "businessCode": "VALIDATION_FAILED",
-          "fields": {}
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "sessionId": 1022,
+            "departmentId": 1,
+            "departmentName": "全科门诊",
+            "urgency": "MEDIUM",
+            "suggestedVisitType": "普通门诊",
+            "aiCallStatus": "SUCCEEDED"
+          }
         },
         "businessIds": [
           {
-            "name": "patientId",
-            "value": "1023",
-            "source": "patient-service"
+            "name": "preConsultationSessionId",
+            "value": "1022",
+            "source": "triage response"
+          },
+          {
+            "name": "triageResultId",
+            "value": "1022",
+            "source": "triage response"
           }
         ],
         "downstreamObservableState": [
-          "No mock or local replacement was used for the skipped step"
+          "triage endpoint returned a persisted or computed triage response"
         ],
         "logsHint": {
-          "service": "patient",
+          "service": "patient-service",
           "traceId": null,
-          "hint": "Skipped steps are intentionally non-passing evidence"
+          "hint": "Search runId wave2-full-flow-20260627-155848-fd3d8e or patientId 1025"
         }
       },
-      "startedAt": "2026-06-27T07:44:16.767Z",
-      "endedAt": "2026-06-27T07:44:16.797Z",
-      "skipReason": "Optional triage did not pass: HTTP 400 for POST /api/triage/consult. No mock triage result was substituted."
+      "startedAt": "2026-06-27T07:58:54.140Z",
+      "endedAt": "2026-06-27T07:58:56.893Z"
     },
     {
       "order": 4,
@@ -168,7 +179,7 @@
             "departmentId": 1,
             "scheduleDate": "2026-06-28",
             "timeSlot": "MORNING",
-            "remainingQuota": 30,
+            "remainingQuota": 28,
             "registrationFee": 25,
             "status": "OPEN"
           }
@@ -194,8 +205,8 @@
           "hint": "Search scheduleId 1"
         }
       },
-      "startedAt": "2026-06-27T07:44:16.797Z",
-      "endedAt": "2026-06-27T07:44:16.858Z"
+      "startedAt": "2026-06-27T07:58:56.894Z",
+      "endedAt": "2026-06-27T07:58:56.944Z"
     },
     {
       "order": 5,
@@ -214,17 +225,17 @@
           "httpStatus": 200,
           "businessCode": "SUCCESS",
           "fields": {
-            "id": 1021,
-            "registrationNo": "REG8222efc8925944f49e37",
+            "id": 1023,
+            "registrationNo": "REGef3e6bc42e1144288fa0",
             "paymentStatus": "UNPAID",
             "status": "WAITING_PAYMENT",
-            "chargeBillId": 9219
+            "chargeBillId": 9221
           }
         },
         "businessIds": [
           {
             "name": "patientId",
-            "value": "1023",
+            "value": "1025",
             "source": "patient-service"
           },
           {
@@ -234,12 +245,12 @@
           },
           {
             "name": "registrationId",
-            "value": "1021",
+            "value": "1023",
             "source": "registration-service"
           },
           {
             "name": "chargeBillId",
-            "value": "9219",
+            "value": "9221",
             "source": "billing-service"
           }
         ],
@@ -249,11 +260,11 @@
         "logsHint": {
           "service": "registration-service",
           "traceId": null,
-          "hint": "Search registrationId 1021"
+          "hint": "Search registrationId 1023"
         }
       },
-      "startedAt": "2026-06-27T07:44:16.858Z",
-      "endedAt": "2026-06-27T07:44:17.907Z"
+      "startedAt": "2026-06-27T07:58:56.945Z",
+      "endedAt": "2026-06-27T07:58:57.084Z"
     },
     {
       "order": 6,
@@ -264,24 +275,24 @@
       "evidence": {
         "requestSummary": {
           "method": "GET+POST",
-          "path": "/api/billing/charge-bills + /api/billing/charge-bills/9219/pay",
+          "path": "/api/billing/charge-bills + /api/billing/charge-bills/9221/pay",
           "principal": "patient",
-          "keyInput": "registrationId=1021, billId=9219"
+          "keyInput": "registrationId=1023, billId=9221"
         },
         "responseKeyFields": {
           "httpStatus": 200,
           "businessCode": "SUCCESS",
           "fields": {
-            "billId": 9219,
+            "billId": 9221,
             "billStatusBeforePay": "UNPAID",
-            "paymentRecordId": 9369,
+            "paymentRecordId": 9371,
             "paymentStatus": "SUCCEEDED"
           }
         },
         "businessIds": [
           {
             "name": "patientId",
-            "value": "1023",
+            "value": "1025",
             "source": "patient-service"
           },
           {
@@ -291,17 +302,17 @@
           },
           {
             "name": "registrationId",
-            "value": "1021",
+            "value": "1023",
             "source": "registration-service"
           },
           {
             "name": "chargeBillId",
-            "value": "9219",
+            "value": "9221",
             "source": "billing-service"
           },
           {
             "name": "paymentRecordId",
-            "value": "9369",
+            "value": "9371",
             "source": "billing-service"
           }
         ],
@@ -312,11 +323,11 @@
         "logsHint": {
           "service": "billing-service",
           "traceId": null,
-          "hint": "Search chargeBillId 9219 or traceId wave2-full-flow-20260627-154411-e440bc"
+          "hint": "Search chargeBillId 9221 or traceId wave2-full-flow-20260627-155848-fd3d8e"
         }
       },
-      "startedAt": "2026-06-27T07:44:17.907Z",
-      "endedAt": "2026-06-27T07:44:19.467Z"
+      "startedAt": "2026-06-27T07:58:57.084Z",
+      "endedAt": "2026-06-27T07:58:57.396Z"
     },
     {
       "order": 7,
@@ -327,24 +338,24 @@
       "evidence": {
         "requestSummary": {
           "method": "POST",
-          "path": "/api/registrations/queue/1020/accept",
+          "path": "/api/registrations/queue/1022/accept",
           "principal": "doctor:doctor_demo",
-          "keyInput": "queueTicketId=1020, registrationId=1021"
+          "keyInput": "queueTicketId=1022, registrationId=1023"
         },
         "responseKeyFields": {
           "httpStatus": 200,
           "businessCode": null,
           "fields": {
-            "id": 1020,
-            "registrationId": 1021,
+            "id": 1022,
+            "registrationId": 1023,
             "status": "IN_CONSULTATION",
-            "queueNo": 1
+            "queueNo": 3
           }
         },
         "businessIds": [
           {
             "name": "patientId",
-            "value": "1023",
+            "value": "1025",
             "source": "patient-service"
           },
           {
@@ -354,36 +365,36 @@
           },
           {
             "name": "registrationId",
-            "value": "1021",
+            "value": "1023",
             "source": "registration-service"
           },
           {
             "name": "chargeBillId",
-            "value": "9219",
+            "value": "9221",
             "source": "billing-service"
           },
           {
             "name": "paymentRecordId",
-            "value": "9369",
+            "value": "9371",
             "source": "billing-service"
           },
           {
             "name": "queueTicketId",
-            "value": "1020",
+            "value": "1022",
             "source": "registration-service"
           }
         ],
         "downstreamObservableState": [
-          "queue ticket 1020 reached status IN_CONSULTATION"
+          "queue ticket 1022 reached status IN_CONSULTATION"
         ],
         "logsHint": {
           "service": "registration-service",
           "traceId": null,
-          "hint": "Search queueTicketId 1020"
+          "hint": "Search queueTicketId 1022"
         }
       },
-      "startedAt": "2026-06-27T07:44:19.467Z",
-      "endedAt": "2026-06-27T07:44:19.756Z"
+      "startedAt": "2026-06-27T07:58:57.397Z",
+      "endedAt": "2026-06-27T07:58:57.658Z"
     },
     {
       "order": 8,
@@ -396,23 +407,23 @@
           "method": "GET",
           "path": "/api/outpatient/visit-cases/by-registration",
           "principal": "doctor:doctor_demo",
-          "keyInput": "registrationId=1021"
+          "keyInput": "registrationId=1023"
         },
         "responseKeyFields": {
           "httpStatus": 200,
           "businessCode": null,
           "fields": {
-            "id": 80110,
-            "visitNo": "VISa01e5b66ed434257a697",
-            "registrationId": 1021,
-            "patientId": 1023,
+            "id": 80112,
+            "visitNo": "VIS5d7339e640034e4f8579",
+            "registrationId": 1023,
+            "patientId": 1025,
             "status": "WAITING"
           }
         },
         "businessIds": [
           {
             "name": "patientId",
-            "value": "1023",
+            "value": "1025",
             "source": "patient-service"
           },
           {
@@ -422,41 +433,41 @@
           },
           {
             "name": "registrationId",
-            "value": "1021",
+            "value": "1023",
             "source": "registration-service"
           },
           {
             "name": "chargeBillId",
-            "value": "9219",
+            "value": "9221",
             "source": "billing-service"
           },
           {
             "name": "paymentRecordId",
-            "value": "9369",
+            "value": "9371",
             "source": "billing-service"
           },
           {
             "name": "queueTicketId",
-            "value": "1020",
+            "value": "1022",
             "source": "registration-service"
           },
           {
             "name": "visitCaseId",
-            "value": "80110",
+            "value": "80112",
             "source": "outpatient-service"
           }
         ],
         "downstreamObservableState": [
-          "outpatient returned visitCaseId 80110 for registrationId 1021"
+          "outpatient returned visitCaseId 80112 for registrationId 1023"
         ],
         "logsHint": {
           "service": "outpatient-service",
           "traceId": null,
-          "hint": "Search registrationId 1021 or visitCaseId 80110"
+          "hint": "Search registrationId 1023 or visitCaseId 80112"
         }
       },
-      "startedAt": "2026-06-27T07:44:19.757Z",
-      "endedAt": "2026-06-27T07:44:19.813Z"
+      "startedAt": "2026-06-27T07:58:57.658Z",
+      "endedAt": "2026-06-27T07:58:57.704Z"
     }
   ],
   "cleanup": {
@@ -465,17 +476,17 @@
     "recordsCreated": [
       {
         "name": "patient",
-        "value": "1023",
+        "value": "1025",
         "source": "patient-service"
       },
       {
         "name": "registration",
-        "value": "1021",
+        "value": "1023",
         "source": "registration-service"
       },
       {
         "name": "visitCase",
-        "value": "80110",
+        "value": "80112",
         "source": "outpatient-service"
       }
     ],

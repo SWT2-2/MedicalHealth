@@ -110,3 +110,40 @@
   - Extended flow 可继续扩展医嘱、执行、处方、药房和归档。
 - 注意事项：
   - 本轮未执行 `docker compose down -v`，未删除数据库卷，未合并回 `meilingluo-fix`。
+
+### 2026-06-27 15:55
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：继续开发
+- 已做事项：
+  - 已按仓库规则重新读取 AGENTS 和三份 required docs。
+  - 已重新执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+- 本次目标：
+  - 让 MVP 中 triage 从 optional skipped 变成真实 passed。
+  - 继续保持不 mock pass、不用前端本地状态伪造后端事实。
+  - 为进入 extended flow 准备脚手架入口或执行计划。
+- 预期提交拆分：
+  - `fix(smoke): make triage a real mvp step`：修正 smoke triage 编排和 evidence。
+  - 如发现真实后端 triage/API 契约缺口，再按最小业务修复单独提交。
+- 下一步：
+  - 定位 `/api/triage/consult` validation failed 的字段契约。
+  - 复跑 runtime smoke，要求 triage `passed` 或明确记录后端缺口。
+
+### 2026-06-27 15:59
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：MVP 全部步骤 passed，已准备 extended dry-run 计划入口
+- 已做事项：
+  - 修正 triage payload，按 `TriageConsultRequest` 只提交 `chiefComplaint`、`symptomDescription`、`medicalHistory`、`visitPurpose`，不再提交无契约字段。
+  - 将 triage 结果中的 `sessionId` 记录为 `preConsultationSessionId` 并传入后续挂号创建，使预问诊和挂号形成真实绑定。
+  - 新增 `--mode extended --dry-run` 计划入口，列出初诊/诊断、医嘱确认、医嘱缴费、医技执行、处置执行、医生结果回流的待实现步骤。
+  - `--mode extended` 非 dry-run 会显式失败，避免未实现 runtime steps 被误报为成功。
+- 验证结果：
+  - `node tools/full-flow-smoke/src/cli.mjs --mode mvp --gateway http://localhost:18080 --frontend http://localhost:15173 --report-dir reports/full-flow-smoke --triage required --compose-project swt2-2-medicalhealth-wave2-full-flow-smoke-mvp` 通过。
+  - 最新 MVP evidence：`reports/full-flow-smoke/wave2-full-flow-20260627-155848-fd3d8e.evidence.json` 和 `.md`，8 passed / 0 failed / 0 skipped / 0 needs-decision。
+  - Extended dry-run evidence：`reports/full-flow-smoke/wave2-full-flow-20260627-155834-411380.evidence.json` 和 `.md`，用于下一阶段实现清单。
+- 下一步：
+  - 进入 extended runtime 实现前，先确认使用现有公开 API 还是新增受控 test-only fixture/internal API 来稳定构造医嘱和执行任务。
+  - Extended 第一段建议从医生保存初诊/诊断、确认一个检查/检验或处置医嘱开始。

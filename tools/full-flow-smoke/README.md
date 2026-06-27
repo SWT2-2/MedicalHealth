@@ -22,6 +22,7 @@ The MVP does not implement orders, prescriptions, pharmacy, or archive flow.
 ```bash
 node tools/full-flow-smoke/src/cli.mjs --dry-run --gateway http://localhost:8080 --frontend http://localhost:5173
 node tools/full-flow-smoke/src/cli.mjs --mode mvp --gateway http://localhost:<real-gateway-port> --frontend http://localhost:<real-frontend-port>
+node tools/full-flow-smoke/src/cli.mjs --mode extended --dry-run --gateway http://localhost:<real-gateway-port> --frontend http://localhost:<real-frontend-port>
 ```
 
 Before a real run, confirm actual Compose ports with the project Docker runbook. Do not assume defaults.
@@ -36,3 +37,16 @@ Useful options:
 - `--fail-on-skip`
 
 Passwords can also come from `SMOKE_PATIENT_PASSWORD`, `SMOKE_DOCTOR_PASSWORD`, or `SMOKE_DEFAULT_PASSWORD`.
+
+## Extended Preparation
+
+`--mode extended --dry-run` emits the planned post-MVP steps without claiming runtime success:
+
+- save initial consultation and diagnosis
+- confirm medical orders
+- pay medical order bills
+- complete medical-tech task and final result
+- complete treatment task and execution record
+- probe doctor-visible execution results
+
+Running `--mode extended` without `--dry-run` intentionally fails until those runtime steps are implemented with real HTTP evidence.
