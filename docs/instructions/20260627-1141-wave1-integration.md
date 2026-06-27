@@ -115,3 +115,25 @@
   - 未执行 Docker/runtime smoke。
   - 未在 JDK 17 环境执行正常 Maven targeted tests。
   - 退号退款推动 registration 终态、患者只读队列查询、notification-service 通用 `CaseArchivedEvent` 消费仍是后续决策/增强项。
+
+### 2026-06-27 12:06
+
+- 操作人：主 Agent / Codex
+- 当前分支：meilingluo/wave1-integration
+- 当前状态：JDK 17、Docker 局部重建和运行态 smoke 已完成
+- 已做事项：
+  - 已复制主 worktree 本地 `.env` 到集成 worktree，仅用于本地 Docker Compose 验证；该文件保持 Git 忽略状态，未提交。
+  - 已使用 Windows/Scoop JDK 17：`E:\Scoop\apps\temurin17-jdk\17.0.19-10`。
+  - 已执行 `docker compose config --quiet`，通过。
+  - 已执行局部 Docker rebuild：`docker compose build medical-record-service frontend`，通过。
+  - 已执行 `docker compose up -d medical-record-service frontend`，Compose 因依赖关系带起整套服务和本集成项目专属 MySQL 卷；未删除任何卷。
+- 验证结果：
+  - JDK 17 正常 enforcer 路径：`mvn -pl medical-record-service -am test -Dtest=MedicalRecordApplicationServiceArchiveTest`，通过，2 tests。
+  - Docker frontend：`http://localhost:15173` 返回 HTTP 200。
+  - Docker gateway health：`http://localhost:18080/actuator/health` 返回 HTTP 200，`{"status":"UP"}`。
+  - `docker compose ps` 确认真实端口：frontend `15173->80`，gateway `18080->8080`，MySQL `13306->3306`。
+  - `medical-record-service` 日志确认 Java 17 启动、Flyway 8 个 migration 成功、Tomcat 8111 启动。
+- 下一步：
+  - 推送 `meilingluo/wave1-integration`。
+  - 创建到 `meilingluo-fix` 的 PR，等待 GitHub CI 通过。
+  - CI 通过后合并到 `meilingluo-fix` 并同步本地主 worktree。
