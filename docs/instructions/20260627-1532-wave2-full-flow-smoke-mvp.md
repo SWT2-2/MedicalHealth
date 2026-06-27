@@ -355,3 +355,23 @@
   - dry-run extended 仍是计划/占位报告形态，不作为 runtime 成功证据。
 - 下一步：
   - Extended-E 建议进入 medical-record archive/readiness：基于 registration、diagnosis、medical-tech final result、prescription/pharmacy dispense、treatment completed 等事实，验证病历归档前置条件与归档结果。
+
+### 2026-06-27 23:10
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：开始 Extended-E
+- 已做事项：
+  - 已重新执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 当前工作区 clean，分支 ahead `origin/meilingluo-fix` 15 commits。
+- 本次目标：
+  - 基于已完成的 MVP、Extended-A、Extended-B、Extended-C、Extended-D，继续覆盖 medical-record archive/readiness 最小链路。
+  - 优先路径：查询或生成病历归档 readiness/checklist，确认 registration、diagnosis、medical-tech final result、prescription/pharmacy dispense、treatment completed 等事实被后端识别，执行归档或记录 readiness 阻塞项。
+- 边界：
+  - 不做完整病历质控、复杂归档模板、人工复核闭环。
+  - 不直接写数据库终态，不用 mock 或静态数据冒充后端事实。
+  - 如果公开 API 或 fixture 不足，输出 skipped 或 needs-decision，并记录缺口。
+- 预期提交拆分：
+  - `docs(wave2): record extended-e execution plan`：记录 Extended-E 入口。
+  - `feat(smoke): add extended-e medical record steps`：新增 medical-record runtime smoke。
+  - 如暴露真实后端缺口，再按模块最小修复单独提交。
