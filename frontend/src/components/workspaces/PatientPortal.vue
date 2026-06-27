@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import {
   Bell,
   Calendar,
@@ -66,17 +66,21 @@ const selectedScheduleText = computed(() => {
   return `${schedule.departmentName} · ${schedule.doctorName} · ${schedule.scheduleDate} ${schedule.timeSlot}`;
 });
 
+const currentRegistration = computed(() => workflow.registration || workflow.registrations[0]);
+const currentQueueTicketId = computed(() => currentRegistration.value?.queueTicketId);
+const currentQueueTicket = computed(() => workflow.queue.find((item) => Number(item.id) === currentQueueTicketId.value));
+
 const nextStepTitle = computed(() => {
   if (!workflow.registration && !workflow.registrations.length) return "选择推荐排班";
   if (unpaidBills.value.length) return "完成缴费";
-  return workflow.queue.length ? "查看候诊状态" : "等待系统生成候诊号";
+  return currentQueueTicketId.value ? "查看候诊状态" : "等待系统生成候诊号";
 });
 
 const nextStepDescription = computed(() => {
-  const ticket = workflow.queue[0]?.ticketNo || workflow.queue[0]?.no;
+  const ticket = currentQueueTicket.value?.ticketNo || currentQueueTicket.value?.no || currentQueueTicketId.value;
   if (!workflow.registration && !workflow.registrations.length) return "提交分诊后查询推荐科室排班并挂号。";
   if (unpaidBills.value.length) return "缴费后系统会尝试生成候诊队列。";
-  if (ticket) return `当前候诊号 ${ticket}，请留意叫号。`;
+  if (ticket) return `当前候诊票 ${ticket}，请留意叫号。`;
   return "缴费已完成，请等待候诊队列刷新。";
 });
 
@@ -199,6 +203,7 @@ async function createRegistration() {
 }
 
 async function payBill(bill: ChargeBill) {
+  await ElMessageBox.confirm(`确认支付 ${billTitle(bill)} ￥${amount(bill)}？`, "确认支付", { type: "warning" });
   await workflow.payBill(bill, true);
   await workflow.refreshPatientDashboard();
 }
@@ -326,6 +331,7 @@ onMounted(refreshAll);
                   <div class="record-tags">
                     <el-tag>{{ item.status }}</el-tag>
                     <el-tag :type="item.paymentStatus === 'PAID' ? 'success' : 'warning'">{{ formatPaymentStatus(item.paymentStatus) }}</el-tag>
+                    <el-tag v-if="item.queueTicketId" type="success">候诊票 #{{ item.queueTicketId }}</el-tag>
                   </div>
                 </article>
               </div>
@@ -355,7 +361,7 @@ onMounted(refreshAll);
                 <span>{{ bill.billNo || `费用单 ${bill.id}` }}</span>
                 <div class="record-tags">
                   <el-tag :type="bill.status === 'PAID' ? 'success' : 'warning'">{{ formatPaymentStatus(bill.status) }}</el-tag>
-                  <el-button v-if="bill.status === 'UNPAID'" size="small" type="primary" @click="payBill(bill)">模拟支付</el-button>
+                  <el-button v-if="bill.status === 'UNPAID'" size="small" type="primary" @click="payBill(bill)">确认支付</el-button>
                 </div>
               </article>
             </div>
