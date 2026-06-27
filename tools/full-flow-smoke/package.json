@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --check src/cli.mjs && node --check src/context.mjs && node --check src/evidenceWriter.mjs && node --check src/httpClient.mjs && node --check src/steps/mvp.mjs && node --check src/steps/extendedA.mjs && node --check src/steps/extendedB.mjs && node --check src/steps/extendedC.mjs && node --check src/steps/extendedPlan.mjs",
+    "check": "node --check src/cli.mjs && node --check src/context.mjs && node --check src/evidenceWriter.mjs && node --check src/httpClient.mjs && node --check src/steps/mvp.mjs && node --check src/steps/extendedA.mjs && node --check src/steps/extendedB.mjs && node --check src/steps/extendedC.mjs && node --check src/steps/extendedD.mjs && node --check src/steps/extendedPlan.mjs",
     "dry-run": "node src/cli.mjs --dry-run --mode mvp --gateway http://localhost:8080 --frontend http://localhost:5173"
   }
 }

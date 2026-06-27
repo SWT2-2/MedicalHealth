@@ -36,10 +36,11 @@ Useful options:
 - `--lab-user lab_doctor_demo --lab-password <password>`
 - `--exam-user exam_doctor_demo --exam-password <password>`
 - `--pharmacy-user pharmacy_demo --pharmacy-password <password>`
+- `--treatment-user treatment_demo --treatment-password <password>`
 - `--triage optional|skip|required`
 - `--fail-on-skip`
 
-Passwords can also come from `SMOKE_PATIENT_PASSWORD`, `SMOKE_DOCTOR_PASSWORD`, `SMOKE_LAB_PASSWORD`, `SMOKE_EXAM_PASSWORD`, `SMOKE_PHARMACY_PASSWORD`, or `SMOKE_DEFAULT_PASSWORD`.
+Passwords can also come from `SMOKE_PATIENT_PASSWORD`, `SMOKE_DOCTOR_PASSWORD`, `SMOKE_LAB_PASSWORD`, `SMOKE_EXAM_PASSWORD`, `SMOKE_PHARMACY_PASSWORD`, `SMOKE_TREATMENT_PASSWORD`, or `SMOKE_DEFAULT_PASSWORD`.
 
 ## Extended Preparation
 
@@ -49,10 +50,11 @@ Passwords can also come from `SMOKE_PATIENT_PASSWORD`, `SMOKE_DOCTOR_PASSWORD`, 
 - confirm medical orders
 - pay medical order bills
 - complete medical-tech task and final result
+- confirm and pay a treatment order
 - complete treatment task and execution record
 - probe doctor-visible execution results
 
-Running `--mode extended` without `--dry-run` currently executes Extended-A and Extended-B:
+Running `--mode extended` without `--dry-run` currently executes Extended-A through Extended-D:
 
 - initial consultation, diagnosis, one medical order, and medical-order bill visibility
 - medical-order bill payment
@@ -62,3 +64,6 @@ Running `--mode extended` without `--dry-run` currently executes Extended-A and 
 - prescription draft, AI review, confirmation, and prescription bill payment
 - billing-to-prescription-to-pharmacy event chain
 - pharmacy prepare/dispense and patient-visible dispensed order query
+- treatment order confirmation and bill payment
+- billing-to-treatment task creation
+- treatment accept/start/complete, execution record creation, and patient-visible completed task query
