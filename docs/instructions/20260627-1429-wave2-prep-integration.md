@@ -75,3 +75,20 @@
 - 注意事项：
   - 不开始正式 Wave2 业务修复。
   - 不 push、不 merge 回 `meilingluo-fix`。
+
+### 2026-06-27 14:29
+
+- 操作人：Codex
+- 当前分支：`meilingluo/wave2-prep-integration`
+- 当前状态：集成完成，等待验证
+- 已做事项：
+  - 已无冲突合并 6 个 Wave2 prep 子任务分支。
+  - 已新增 `docs/instructions/20260627-wave2-full-flow/prep-integration-summary.md`。
+  - 已确认合并范围只包含 prep 文档和 `agent-harness-v2` 静态质量门。
+- 下一步：
+  - 运行 `git diff --check`。
+  - 运行 harness list 和 Wave1 模块回归。
+  - 对 `tools/agent-harness-v2/src/**/*.mjs` 执行 `node --check`。
+- 注意事项：
+  - 本阶段未执行 Docker。
+  - 本阶段未改 backend/frontend 业务实现。
