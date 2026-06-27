@@ -1,19 +1,28 @@
 import { adminModule } from "../modules/admin.mjs";
 import { antiFakeSuccessModule } from "../modules/antiFakeSuccess.mjs";
 import { billingModule } from "../modules/billing.mjs";
+import { doctorModule } from "../modules/doctor.mjs";
+import { executionModule } from "../modules/execution.mjs";
+import { medicalRecordArchiveModule } from "../modules/medicalRecordArchive.mjs";
+import { patientModule } from "../modules/patient.mjs";
 import { pharmacyModule } from "../modules/pharmacy.mjs";
 
 export const modules = {
   pharmacy: pharmacyModule,
   billing: billingModule,
   admin: adminModule,
+  patient: patientModule,
+  doctor: doctorModule,
+  execution: executionModule,
+  medicalRecordArchive: medicalRecordArchiveModule,
+  "medical-record-archive": medicalRecordArchiveModule,
   antiFakeSuccess: antiFakeSuccessModule,
   "anti-fake-success": antiFakeSuccessModule
 };
 
 export function listModules() {
   return Object.entries(modules)
-    .filter(([name]) => name !== "anti-fake-success")
+    .filter(([name]) => !["anti-fake-success", "medical-record-archive"].includes(name))
     .map(([name, module]) => ({
       name,
       label: module.label,

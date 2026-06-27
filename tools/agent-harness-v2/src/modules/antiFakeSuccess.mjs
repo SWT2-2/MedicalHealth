@@ -14,6 +14,15 @@ const highRiskSuccessWords = [
   "发药完成",
   "退药",
   "归档成功",
+  "挂号完成",
+  "接诊完成",
+  "病历首页已保存",
+  "诊断已保存",
+  "申请提交成功",
+  "检查结果已提交",
+  "检验结果已提交",
+  "处置结果已录入",
+  "病案已归档",
   "禁用成功",
   "停用",
   "权限",
@@ -33,6 +42,16 @@ const highRiskActionWords = [
   "发药",
   "退药",
   "归档",
+  "挂号",
+  "接诊",
+  "诊断",
+  "病历",
+  "病案",
+  "申请",
+  "检查",
+  "检验",
+  "执行",
+  "处置",
   "禁用",
   "停用",
   "删除",
@@ -45,6 +64,7 @@ const highRiskActionWords = [
 ];
 
 const mockWords = ["mock", "Mock", "TODO", "not implemented", "暂不开放", "未接入", "模拟成功", "示例数据", "本地生成", "demo"];
+const readOnlySuccessWords = ["已选择", "已切换", "已展开", "已打开"];
 
 export const antiFakeSuccessModule = {
   name: "antiFakeSuccess",
@@ -69,11 +89,13 @@ export function scanAntiFakeSuccess({ scope = "frontend", moduleConfig } = {}) {
 
 function targetFiles(scope, moduleConfig) {
   if (scope === "module" && moduleConfig) {
-    const configured = [
-      ...asArray(moduleConfig.files?.page),
-      ...asArray(moduleConfig.files?.store),
-      ...asArray(moduleConfig.files?.api)
-    ].filter(Boolean);
+    const configured = (moduleConfig.antiFakeFiles
+      ? asArray(moduleConfig.antiFakeFiles)
+      : [
+        ...asArray(moduleConfig.files?.page),
+        ...asArray(moduleConfig.files?.store),
+        ...asArray(moduleConfig.files?.api)
+      ]).filter(Boolean);
     return [...new Set(configured)];
   }
   return [...new Set([
@@ -88,6 +110,7 @@ function scanSuccessHandlers(filePath, text) {
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (!/ElMessage\.success|message\.success|\bsuccess\s*\(/.test(line)) continue;
+    if (containsAny(line, readOnlySuccessWords)) continue;
     const context = contextFor(lines, index, 35);
     const apiEvidence = hasApiEvidence(context.text);
     const fakeAsync = /setTimeout\s*\(|Promise\.resolve\s*\(|Math\.random\s*\(|Date\.now\s*\(/.test(context.text);
@@ -155,6 +178,7 @@ function scanDangerousActions(filePath, text) {
     const line = lines[index];
     if (!containsAny(line, highRiskActionWords)) continue;
     if (!/@click|async function|const\s+[A-Za-z0-9_$]+\s*=\s*async|function\s+[A-Za-z0-9_$]+|ElMessage\.success/.test(line)) continue;
+    if (containsAny(line, readOnlySuccessWords)) continue;
     const context = expandedDangerContext(lines, text, index, line);
     if (isPassiveHandlerLine(line, context.text)) continue;
     if (/ElMessageBox\.(confirm|prompt)|confirm\s*\(|reason|原因|备注|remark|二次确认|inputPattern|inputErrorMessage/.test(context.text)) continue;
@@ -250,6 +274,7 @@ function scanMockOrPlaceholder(filePath, text) {
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (!containsAny(line, mockWords)) continue;
+    if (/<el-option\b/.test(line) && /\bdisabled\b/.test(line)) continue;
     const context = contextFor(lines, index, 20);
     const operational = /@click|ElMessage\.success|request\s*\(|Api\.|workflow\.|async/.test(context.text);
     if (!operational) {

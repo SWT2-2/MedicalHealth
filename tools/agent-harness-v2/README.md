@@ -53,6 +53,10 @@ tools/agent-harness-v2/
       pharmacy.mjs
       billing.mjs
       admin.mjs
+      patient.mjs
+      doctor.mjs
+      execution.mjs
+      medicalRecordArchive.mjs
       antiFakeSuccess.mjs
     presets/
       roleWorkflow.mjs
@@ -68,6 +72,10 @@ Run from the repository root:
 node tools/agent-harness-v2/src/cli.mjs list
 node tools/agent-harness-v2/src/cli.mjs guard --task agent-harness-v2 --mode parallel
 node tools/agent-harness-v2/src/cli.mjs audit --module pharmacy --format markdown
+node tools/agent-harness-v2/src/cli.mjs audit --module patient --format markdown
+node tools/agent-harness-v2/src/cli.mjs audit --module doctor --format markdown
+node tools/agent-harness-v2/src/cli.mjs audit --module execution --format markdown
+node tools/agent-harness-v2/src/cli.mjs audit --module medicalRecordArchive --format markdown
 node tools/agent-harness-v2/src/cli.mjs verify --module pharmacy --skip-build
 node tools/agent-harness-v2/src/cli.mjs verify --module pharmacy --skip-build --fail-on-warn
 node tools/agent-harness-v2/src/cli.mjs connection-audit --module pharmacy --format markdown
@@ -75,6 +83,17 @@ node tools/agent-harness-v2/src/cli.mjs connection-audit --module admin --format
 node tools/agent-harness-v2/src/cli.mjs anti-fake --scope frontend --format markdown
 node tools/agent-harness-v2/src/cli.mjs anti-fake --scope module --module admin --format markdown
 ```
+
+## Wave 1 Modules
+
+Wave 1 adds evidence-oriented modules for the first closed-loop repair batch:
+
+- `patient`: patient login/register, AI pre-consultation, self-registration, payment, and patient dashboard artifacts.
+- `doctor`: queue/accept, initial record, diagnosis, medical orders, and prescription confirmation.
+- `execution`: medical-tech examination/lab task execution plus treatment task execution.
+- `medicalRecordArchive` or `medical-record-archive`: AI medical record generation, save, archive checklist, archive command, and archive viewing evidence.
+
+These modules deliberately default to `P1`/`Info` for incomplete static evidence. They are intended to guide business Agents toward gaps and runtime smoke tests, not to declare unresolved product choices as `P0` failures. Clear high-risk fake-success patterns remain covered by the cross-module `anti-fake` scanner.
 
 ## Connection Audit Output
 
