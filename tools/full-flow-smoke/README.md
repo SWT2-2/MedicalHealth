@@ -33,10 +33,12 @@ Useful options:
 - `--run-id wave2-full-flow-YYYYMMDD-HHMMSS-xxxxxx`
 - `--patient-password <password>`
 - `--doctor-user doctor_demo --doctor-password <password>`
+- `--lab-user lab_doctor_demo --lab-password <password>`
+- `--exam-user exam_doctor_demo --exam-password <password>`
 - `--triage optional|skip|required`
 - `--fail-on-skip`
 
-Passwords can also come from `SMOKE_PATIENT_PASSWORD`, `SMOKE_DOCTOR_PASSWORD`, or `SMOKE_DEFAULT_PASSWORD`.
+Passwords can also come from `SMOKE_PATIENT_PASSWORD`, `SMOKE_DOCTOR_PASSWORD`, `SMOKE_LAB_PASSWORD`, `SMOKE_EXAM_PASSWORD`, or `SMOKE_DEFAULT_PASSWORD`.
 
 ## Extended Preparation
 
@@ -49,4 +51,10 @@ Passwords can also come from `SMOKE_PATIENT_PASSWORD`, `SMOKE_DOCTOR_PASSWORD`, 
 - complete treatment task and execution record
 - probe doctor-visible execution results
 
-Running `--mode extended` without `--dry-run` currently executes Extended-A: initial consultation, diagnosis, one medical order, and medical-order bill visibility.
+Running `--mode extended` without `--dry-run` currently executes Extended-A and Extended-B:
+
+- initial consultation, diagnosis, one medical order, and medical-order bill visibility
+- medical-order bill payment
+- billing-to-medical-tech task creation
+- LAB_TEST sample collection, accept/start, completion, final result
+- doctor-visible medical-tech visit result query

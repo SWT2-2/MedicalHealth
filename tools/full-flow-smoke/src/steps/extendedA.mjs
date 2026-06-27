@@ -154,6 +154,8 @@ async function confirmMedicalOrder(ctx, http, order) {
       }
     });
     ctx.ids.medicalOrderId = response.data?.id;
+    ctx.ids.medicalOrderType = response.data?.orderType;
+    ctx.ids.medicalOrderItemName = response.data?.itemName;
     ctx.ids.orderChargeBillId = response.data?.chargeBillId;
     if (ctx.ids.orderChargeBillId && !ctx.ids.chargeBillIds.includes(ctx.ids.orderChargeBillId)) {
       ctx.ids.chargeBillIds.push(ctx.ids.orderChargeBillId);
@@ -322,6 +324,7 @@ function idsFromContext(ctx) {
     { name: "initialConsultationId", value: ctx.ids.initialConsultationId, source: "outpatient-service" },
     { name: "diagnosisId", value: ctx.ids.diagnosisId, source: "outpatient-service" },
     { name: "medicalItemId", value: ctx.ids.medicalItemId, source: "catalog-service" },
+    { name: "medicalOrderType", value: ctx.ids.medicalOrderType, source: "outpatient-service" },
     { name: "medicalOrderId", value: ctx.ids.medicalOrderId, source: "outpatient-service" },
     { name: "orderChargeBillId", value: ctx.ids.orderChargeBillId, source: "billing-service" }
   ]);

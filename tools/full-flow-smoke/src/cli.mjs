@@ -3,6 +3,7 @@ import { createContext, endpointFromUrl, nowIso, parseArgs, summarizeSteps } fro
 import { createHttpClient } from "./httpClient.mjs";
 import { writeEvidence } from "./evidenceWriter.mjs";
 import { runExtendedA } from "./steps/extendedA.mjs";
+import { runExtendedB } from "./steps/extendedB.mjs";
 import { extendedPlanSteps } from "./steps/extendedPlan.mjs";
 import { runMvp } from "./steps/mvp.mjs";
 
@@ -17,6 +18,7 @@ async function main() {
     steps.push(...extendedPlanSteps(steps.length));
   } else if (args.mode === "extended") {
     steps.push(...await runExtendedA(ctx, http, steps.length));
+    steps.push(...await runExtendedB(ctx, http, steps.length));
   }
   const endedAt = nowIso();
   const decisionsRequired = steps

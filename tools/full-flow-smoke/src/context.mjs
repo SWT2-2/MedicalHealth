@@ -29,6 +29,10 @@ export function parseArgs(argv) {
     operator: "agent:codex",
     doctorUser: process.env.SMOKE_DOCTOR_USER || "doctor_demo",
     doctorPassword: process.env.SMOKE_DOCTOR_PASSWORD || process.env.SMOKE_DEFAULT_PASSWORD || "password",
+    labUser: process.env.SMOKE_LAB_USER || "lab_doctor_demo",
+    labPassword: process.env.SMOKE_LAB_PASSWORD || process.env.SMOKE_DEFAULT_PASSWORD || "password",
+    examUser: process.env.SMOKE_EXAM_USER || "exam_doctor_demo",
+    examPassword: process.env.SMOKE_EXAM_PASSWORD || process.env.SMOKE_DEFAULT_PASSWORD || "password",
     patientPassword: process.env.SMOKE_PATIENT_PASSWORD || process.env.SMOKE_DEFAULT_PASSWORD || "password"
   };
 
