@@ -3,6 +3,7 @@ import { antiFakeSuccessModule } from "../modules/antiFakeSuccess.mjs";
 import { billingModule } from "../modules/billing.mjs";
 import { doctorModule } from "../modules/doctor.mjs";
 import { executionModule } from "../modules/execution.mjs";
+import { fullFlowModule } from "../modules/fullFlow.mjs";
 import { medicalRecordArchiveModule } from "../modules/medicalRecordArchive.mjs";
 import { patientModule } from "../modules/patient.mjs";
 import { pharmacyModule } from "../modules/pharmacy.mjs";
@@ -14,6 +15,8 @@ export const modules = {
   patient: patientModule,
   doctor: doctorModule,
   execution: executionModule,
+  fullFlow: fullFlowModule,
+  "full-flow": fullFlowModule,
   medicalRecordArchive: medicalRecordArchiveModule,
   "medical-record-archive": medicalRecordArchiveModule,
   antiFakeSuccess: antiFakeSuccessModule,
@@ -22,7 +25,7 @@ export const modules = {
 
 export function listModules() {
   return Object.entries(modules)
-    .filter(([name]) => !["anti-fake-success", "medical-record-archive"].includes(name))
+    .filter(([name]) => !["anti-fake-success", "full-flow", "medical-record-archive"].includes(name))
     .map(([name, module]) => ({
       name,
       label: module.label,
