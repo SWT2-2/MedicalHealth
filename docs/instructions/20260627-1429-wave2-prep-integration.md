@@ -116,3 +116,19 @@
   - 未执行 Docker，因为本阶段是 prep 文档和静态 harness 集成。
 - 注意事项：
   - `fullFlow` 的 4 个 warning 是既有 `PharmacyWorkspace.vue` 发药/退药弱确认风险，属于后续正式业务阶段处理项，不在 prep 集成阶段隐藏或修复。
+
+### 2026-06-27 15:12
+
+- 操作人：Codex
+- 当前分支：`meilingluo/wave2-prep-integration`
+- 当前状态：刷新基底后待复验
+- 已做事项：
+  - 已重新 fetch origin。
+  - 发现 `origin/meilingluo-fix` 相对本分支前进 4 个提交。
+  - 已将 `origin/meilingluo-fix` 合入当前 prep 集成分支，无冲突。
+  - 已纳入主 worktree 中残余未跟踪 instructions 文件 `docs/instructions/20260627-1503-remote-branch-cleanup.md`。
+- 下一步：
+  - 重新运行 prep 集成验证。
+  - 如验证通过，使用干净临时 worktree 快进推送 `meilingluo-fix`。
+- 注意事项：
+  - 新合入的全局通知前端改动来自既有 `origin/meilingluo-fix`，不是本轮 prep 收尾新增业务修复。
