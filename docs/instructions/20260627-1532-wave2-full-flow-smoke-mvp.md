@@ -302,3 +302,23 @@
 - 下一步：
   - Extended-D 建议实现 treatment execution 最小链路：确认 TREATMENT 医嘱、支付处置账单、生成 treatment task、执行完成、医生/患者可见。
   - Extended-E 再进入 medical-record archive/readiness，把 registration、medical-tech、pharmacy、treatment 等完成事实纳入最终 E2E 闭环。
+
+### 2026-06-27 22:58
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：开始 Extended-D
+- 已做事项：
+  - 已重新执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 当前工作区 clean，分支 ahead `origin/meilingluo-fix` 12 commits。
+- 本次目标：
+  - 基于已完成的 MVP、Extended-A、Extended-B、Extended-C，继续覆盖 treatment execution 最小链路。
+  - 优先路径：医生确认 `TREATMENT` 医嘱、患者支付处置账单、billing 事件生成 treatment task、治疗执行人员完成处置、后端事实可查询。
+- 边界：
+  - 不做复杂治疗模板、退费、取消、负向补偿。
+  - 不直接写数据库终态，不用 mock 或静态数据冒充后端事实。
+  - 如果公开 API 或 fixture 不足，输出 skipped 或 needs-decision，并记录缺口。
+- 预期提交拆分：
+  - `docs(wave2): record extended-d execution plan`：记录 Extended-D 入口。
+  - `feat(smoke): add extended-d treatment steps`：新增 treatment runtime smoke。
+  - 如暴露真实后端缺口，再按模块最小修复单独提交。
