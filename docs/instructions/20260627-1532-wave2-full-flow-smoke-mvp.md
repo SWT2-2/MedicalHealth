@@ -375,3 +375,34 @@
   - `docs(wave2): record extended-e execution plan`：记录 Extended-E 入口。
   - `feat(smoke): add extended-e medical record steps`：新增 medical-record runtime smoke。
   - 如暴露真实后端缺口，再按模块最小修复单独提交。
+
+### 2026-06-27 23:13
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：Extended-E 已真实跑通
+- 环境记录：
+  - Compose 项目：`swt2-2-medicalhealth-wave2-full-flow-smoke-mvp`。
+  - 实际端口：gateway `http://localhost:18080`，frontend `http://localhost:15173`。
+  - 本轮仅修改 smoke 工具，未重建业务容器，未清理数据库卷。
+- 已覆盖步骤：
+  - `S35_SAVE_MEDICAL_RECORD`：医生保存 confirmed medical record。
+  - `S36_CHECK_CASE_ARCHIVE`：医生执行 case archive readiness check，后端返回 blocking=0、warning=0。
+  - `S37_ARCHIVE_CASE`：医生执行 case archive，case archive 状态进入 `ARCHIVED`。
+  - `S38_QUERY_ARCHIVED_MEDICAL_RECORD`：医生 detail 与患者 visitCase 查询均返回 `ARCHIVED` medical record。
+- 验证结果：
+  - `npm --prefix tools/full-flow-smoke run check` 通过。
+  - `node tools/full-flow-smoke/src/cli.mjs --mode extended --triage required --gateway http://localhost:18080 --frontend http://localhost:15173 --compose-project swt2-2-medicalhealth-wave2-full-flow-smoke-mvp` 通过。
+  - 最新 Extended-E evidence：`reports/full-flow-smoke/wave2-full-flow-20260627-230846-7c2c1a.evidence.json` 和 `.md`。
+  - 报告 source：commit `393629e`，dirty `false`。
+  - 总计：38 passed / 0 failed / 0 skipped / 0 needs-decision。
+- 实际修复/实现：
+  - 新增 Extended-E medical-record runtime smoke 步骤。
+  - `--mode extended` 现在覆盖 MVP、Extended-A、Extended-B、Extended-C、Extended-D、Extended-E。
+  - 验证了 billing、medical-tech、pharmacy、treatment 写入的 archive readiness 可以支持无阻塞归档。
+- 当前遗留：
+  - 尚未覆盖退费、退药、取消、负向补偿链路。
+  - 尚未覆盖完整病历质控、人工复核、复杂 AI 草稿流。
+  - dry-run extended 仍是计划/占位报告形态，不作为 runtime 成功证据。
+- 下一步：
+  - 当前主干 E2E 已形成从患者注册到病历归档的真实闭环。下一阶段建议进入 hardening：补 negative/compensation flow、fixture/internal API 稳定化、前端 Playwright E2E 与 CI 分层。

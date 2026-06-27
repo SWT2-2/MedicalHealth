@@ -1,0 +1,3023 @@
+{
+  "schemaVersion": "wave2.evidence.v1",
+  "runId": "wave2-full-flow-20260627-230846-7c2c1a",
+  "startedAt": "2026-06-27T15:08:46.118Z",
+  "endedAt": "2026-06-27T15:09:19.192Z",
+  "durationMs": 33074,
+  "operator": "agent:codex",
+  "git": {
+    "branch": "meilingluo/wave2-full-flow-smoke-mvp",
+    "commit": "393629e",
+    "worktree": "/mnt/e/Dev/Projects/MedicalHealth/swt2-2-medicalhealth-wave2-full-flow-smoke-mvp",
+    "dirty": false
+  },
+  "runtime": {
+    "gateway": {
+      "url": "http://localhost:18080",
+      "port": 18080
+    },
+    "frontend": {
+      "url": "http://localhost:15173",
+      "port": 15173
+    },
+    "composeProject": "swt2-2-medicalhealth-wave2-full-flow-smoke-mvp",
+    "authPrincipal": "doctor:doctor_demo"
+  },
+  "summary": {
+    "overallStatus": "passed",
+    "passedSteps": 38,
+    "failedSteps": 0,
+    "skippedSteps": 0,
+    "needsDecisionSteps": 0,
+    "primaryFailureAttribution": null
+  },
+  "steps": [
+    {
+      "order": 1,
+      "stepId": "S01_GATEWAY_HEALTH",
+      "name": "Record ports and check gateway health",
+      "domain": "gateway/auth",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/actuator/health",
+          "principal": "anonymous",
+          "keyInput": ""
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "UP",
+          "fields": {
+            "status": "UP"
+          }
+        },
+        "businessIds": [],
+        "downstreamObservableState": [
+          "gateway URL http://localhost:18080 responded to /actuator/health"
+        ],
+        "logsHint": {
+          "service": "api-gateway",
+          "traceId": null,
+          "hint": "Check api-gateway logs for actuator health request"
+        }
+      },
+      "startedAt": "2026-06-27T15:08:50.151Z",
+      "endedAt": "2026-06-27T15:08:50.209Z"
+    },
+    {
+      "order": 2,
+      "stepId": "S02_PATIENT_REGISTER_LOGIN",
+      "name": "Register or reuse test patient and login",
+      "domain": "patient",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/patient/register + /api/patient/login + /api/patient/info",
+          "principal": "patient:139467c2c1a",
+          "keyInput": "runId=wave2-full-flow-20260627-230846-7c2c1a, phone=139467c2c1a"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "patientId": 1032,
+            "phone": "139467c2c1a",
+            "tokenPresent": true
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient info response"
+          }
+        ],
+        "downstreamObservableState": [
+          "patient login returned access token",
+          "patient info returned the same run-scoped patient"
+        ],
+        "logsHint": {
+          "service": "patient-service",
+          "traceId": null,
+          "hint": "Search phone 139467c2c1a"
+        }
+      },
+      "startedAt": "2026-06-27T15:08:50.209Z",
+      "endedAt": "2026-06-27T15:08:50.474Z"
+    },
+    {
+      "order": 3,
+      "stepId": "S03_TRIAGE_OPTIONAL",
+      "name": "Run pre-consultation triage if available",
+      "domain": "patient",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/triage/consult",
+          "principal": "patient:139467c2c1a",
+          "keyInput": "chiefComplaint=E2E cough and fever"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "sessionId": 1030,
+            "departmentId": 1,
+            "departmentName": "全科门诊",
+            "urgency": "MEDIUM",
+            "suggestedVisitType": "普通门诊",
+            "aiCallStatus": "SUCCEEDED"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "preConsultationSessionId",
+            "value": "1030",
+            "source": "triage response"
+          },
+          {
+            "name": "triageResultId",
+            "value": "1030",
+            "source": "triage response"
+          }
+        ],
+        "downstreamObservableState": [
+          "triage endpoint returned a persisted or computed triage response"
+        ],
+        "logsHint": {
+          "service": "patient-service",
+          "traceId": null,
+          "hint": "Search runId wave2-full-flow-20260627-230846-7c2c1a or patientId 1032"
+        }
+      },
+      "startedAt": "2026-06-27T15:08:50.474Z",
+      "endedAt": "2026-06-27T15:09:13.830Z"
+    },
+    {
+      "order": 4,
+      "stepId": "S04_QUERY_SCHEDULES",
+      "name": "Query available schedules",
+      "domain": "registration",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/api/catalog/schedules/available",
+          "principal": "patient",
+          "keyInput": "startDate=2026-06-27, endDate=2026-07-11"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "scheduleId": 1,
+            "doctorProfileId": 1,
+            "staffId": 1,
+            "departmentId": 1,
+            "scheduleDate": "2026-06-28",
+            "timeSlot": "MORNING",
+            "remainingQuota": 20,
+            "registrationFee": 25,
+            "status": "OPEN"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "scheduleId",
+            "value": "1",
+            "source": "catalog schedule response"
+          },
+          {
+            "name": "doctorProfileId",
+            "value": "1",
+            "source": "catalog schedule response"
+          }
+        ],
+        "downstreamObservableState": [
+          "catalog returned 134 schedule(s); selected schedule 1"
+        ],
+        "logsHint": {
+          "service": "catalog-service",
+          "traceId": null,
+          "hint": "Search scheduleId 1"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:13.830Z",
+      "endedAt": "2026-06-27T15:09:13.868Z"
+    },
+    {
+      "order": 5,
+      "stepId": "S05_CREATE_REGISTRATION",
+      "name": "Create registration",
+      "domain": "registration",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/registrations",
+          "principal": "patient",
+          "keyInput": "scheduleId=1, patientId resolved from patient token"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 1031,
+            "registrationNo": "REG74ba2f6623f0469583c4",
+            "paymentStatus": "UNPAID",
+            "status": "WAITING_PAYMENT",
+            "chargeBillId": 9237
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "scheduleId",
+            "value": "1",
+            "source": "catalog-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "chargeBillId",
+            "value": "9237",
+            "source": "billing-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "registration-service returned registrationId and chargeBillId"
+        ],
+        "logsHint": {
+          "service": "registration-service",
+          "traceId": null,
+          "hint": "Search registrationId 1031"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:13.869Z",
+      "endedAt": "2026-06-27T15:09:13.982Z"
+    },
+    {
+      "order": 6,
+      "stepId": "S06_PAY_REGISTRATION_BILL",
+      "name": "Query and pay registration bill",
+      "domain": "billing",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET+POST",
+          "path": "/api/billing/charge-bills + /api/billing/charge-bills/9237/pay",
+          "principal": "patient",
+          "keyInput": "registrationId=1031, billId=9237"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "billId": 9237,
+            "billStatusBeforePay": "UNPAID",
+            "paymentRecordId": 9385,
+            "paymentStatus": "SUCCEEDED"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "scheduleId",
+            "value": "1",
+            "source": "catalog-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "chargeBillId",
+            "value": "9237",
+            "source": "billing-service"
+          },
+          {
+            "name": "paymentRecordId",
+            "value": "9385",
+            "source": "billing-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "billing returned payment record",
+          "payment response status captured for downstream queue probe"
+        ],
+        "logsHint": {
+          "service": "billing-service",
+          "traceId": null,
+          "hint": "Search chargeBillId 9237 or traceId wave2-full-flow-20260627-230846-7c2c1a"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:13.982Z",
+      "endedAt": "2026-06-27T15:09:14.220Z"
+    },
+    {
+      "order": 7,
+      "stepId": "S07_CALL_ACCEPT_QUEUE",
+      "name": "Call and accept queue ticket",
+      "domain": "registration",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/registrations/queue/1030/accept",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "queueTicketId=1030, registrationId=1031"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": null,
+          "fields": {
+            "id": 1030,
+            "registrationId": 1031,
+            "status": "IN_CONSULTATION",
+            "queueNo": 11
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "scheduleId",
+            "value": "1",
+            "source": "catalog-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "chargeBillId",
+            "value": "9237",
+            "source": "billing-service"
+          },
+          {
+            "name": "paymentRecordId",
+            "value": "9385",
+            "source": "billing-service"
+          },
+          {
+            "name": "queueTicketId",
+            "value": "1030",
+            "source": "registration-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "queue ticket 1030 reached status IN_CONSULTATION"
+        ],
+        "logsHint": {
+          "service": "registration-service",
+          "traceId": null,
+          "hint": "Search queueTicketId 1030"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:14.220Z",
+      "endedAt": "2026-06-27T15:09:14.416Z"
+    },
+    {
+      "order": 8,
+      "stepId": "S08_QUERY_VISIT_CASE",
+      "name": "Query visitCaseId by registrationId",
+      "domain": "outpatient",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/api/outpatient/visit-cases/by-registration",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "registrationId=1031"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": null,
+          "fields": {
+            "id": 80120,
+            "visitNo": "VISfdf0e13fd8974ce6a8aa",
+            "registrationId": 1031,
+            "patientId": 1032,
+            "status": "WAITING"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "scheduleId",
+            "value": "1",
+            "source": "catalog-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "chargeBillId",
+            "value": "9237",
+            "source": "billing-service"
+          },
+          {
+            "name": "paymentRecordId",
+            "value": "9385",
+            "source": "billing-service"
+          },
+          {
+            "name": "queueTicketId",
+            "value": "1030",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "outpatient returned visitCaseId 80120 for registrationId 1031"
+        ],
+        "logsHint": {
+          "service": "outpatient-service",
+          "traceId": null,
+          "hint": "Search registrationId 1031 or visitCaseId 80120"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:14.416Z",
+      "endedAt": "2026-06-27T15:09:14.449Z"
+    },
+    {
+      "order": 9,
+      "stepId": "S09_DOCTOR_LOGIN",
+      "name": "Login doctor for Extended-A",
+      "domain": "gateway/auth",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST+GET",
+          "path": "/api/auth/login + /api/auth/me",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "activeRole=DOCTOR"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "accountId": 100002,
+            "username": "doctor_demo",
+            "activeRole": "DOCTOR",
+            "staffId": 1,
+            "profileId": 1
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "preConsultationSessionId",
+            "value": "1030",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "doctor token is available for outpatient commands"
+        ],
+        "logsHint": {
+          "service": "auth-service",
+          "traceId": null,
+          "hint": "Search doctor username doctor_demo"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:14.449Z",
+      "endedAt": "2026-06-27T15:09:14.476Z"
+    },
+    {
+      "order": 10,
+      "stepId": "S10_SAVE_INITIAL",
+      "name": "Save initial consultation",
+      "domain": "outpatient",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "PUT",
+          "path": "/api/outpatient/visit-cases/80120/initial-consultation",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "visitCaseId=80120"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 81116,
+            "visitCaseId": 80120,
+            "chiefComplaint": "E2E wave2-full-flow-20260627-230846-7c2c1a cough and fever",
+            "version": 0
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "preConsultationSessionId",
+            "value": "1030",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "initialConsultationId",
+            "value": "81116",
+            "source": "outpatient-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "outpatient returned initial consultation id"
+        ],
+        "logsHint": {
+          "service": "outpatient-service",
+          "traceId": null,
+          "hint": "Search visitCaseId 80120"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:14.476Z",
+      "endedAt": "2026-06-27T15:09:14.507Z"
+    },
+    {
+      "order": 11,
+      "stepId": "S11_SAVE_DIAGNOSIS",
+      "name": "Save diagnosis",
+      "domain": "outpatient",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/outpatient/visit-cases/80120/diagnoses",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "visitCaseId=80120, diagnosisName=急性鼻咽炎"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 82116,
+            "visitCaseId": 80120,
+            "diagnosisCode": "J00",
+            "diagnosisName": "急性鼻咽炎",
+            "primaryDiagnosis": true
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "preConsultationSessionId",
+            "value": "1030",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "initialConsultationId",
+            "value": "81116",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "diagnosisId",
+            "value": "82116",
+            "source": "outpatient-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "outpatient returned diagnosis id"
+        ],
+        "logsHint": {
+          "service": "outpatient-service",
+          "traceId": null,
+          "hint": "Search diagnosisId 82116"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:14.507Z",
+      "endedAt": "2026-06-27T15:09:14.538Z"
+    },
+    {
+      "order": 12,
+      "stepId": "S12_CONFIRM_MEDICAL_ORDER",
+      "name": "Confirm one medical order",
+      "domain": "outpatient",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET+POST",
+          "path": "/api/catalog/medical-items + /api/outpatient/visit-cases/80120/medical-orders/confirm",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "itemId=2, itemType=LAB_TEST, itemName=血常规"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 84122,
+            "visitCaseId": 80120,
+            "orderType": "LAB_TEST",
+            "itemId": 2,
+            "itemName": "血常规",
+            "chargeBillId": 9238
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "preConsultationSessionId",
+            "value": "1030",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "initialConsultationId",
+            "value": "81116",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "diagnosisId",
+            "value": "82116",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalItemId",
+            "value": "2",
+            "source": "catalog-service"
+          },
+          {
+            "name": "medicalOrderType",
+            "value": "LAB_TEST",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalOrderId",
+            "value": "84122",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "orderChargeBillId",
+            "value": "9238",
+            "source": "billing-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "outpatient returned medicalOrderId and chargeBillId"
+        ],
+        "logsHint": {
+          "service": "outpatient-service",
+          "traceId": null,
+          "hint": "Search medicalOrderId 84122 or chargeBillId 9238"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:14.539Z",
+      "endedAt": "2026-06-27T15:09:14.633Z"
+    },
+    {
+      "order": 13,
+      "stepId": "S13_QUERY_ORDER_BILL",
+      "name": "Query medical order bill",
+      "domain": "billing",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/api/billing/charge-bills",
+          "principal": "patient",
+          "keyInput": "medicalOrderId=84122, chargeBillId=9238"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 9238,
+            "businessType": "LAB_TEST",
+            "medicalOrderId": 84122,
+            "visitCaseId": 80120,
+            "registrationId": 1031,
+            "status": "UNPAID",
+            "itemName": "血常规",
+            "totalAmount": 28
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "preConsultationSessionId",
+            "value": "1030",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "initialConsultationId",
+            "value": "81116",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "diagnosisId",
+            "value": "82116",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalItemId",
+            "value": "2",
+            "source": "catalog-service"
+          },
+          {
+            "name": "medicalOrderType",
+            "value": "LAB_TEST",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalOrderId",
+            "value": "84122",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "orderChargeBillId",
+            "value": "9238",
+            "source": "billing-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "patient billing query returned medical order bill 9238"
+        ],
+        "logsHint": {
+          "service": "billing-service",
+          "traceId": null,
+          "hint": "Search chargeBillId 9238"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:14.634Z",
+      "endedAt": "2026-06-27T15:09:14.658Z"
+    },
+    {
+      "order": 14,
+      "stepId": "S14_PAY_ORDER_BILL",
+      "name": "Pay medical order bill",
+      "domain": "billing",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET+POST",
+          "path": "/api/billing/charge-bills + /api/billing/charge-bills/9238/pay",
+          "principal": "patient",
+          "keyInput": "chargeBillId=9238, medicalOrderId=84122"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "billId": 9238,
+            "billStatusBeforePay": "UNPAID",
+            "businessType": "LAB_TEST",
+            "paymentRecordId": 9386,
+            "paymentStatus": "SUCCEEDED"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalOrderType",
+            "value": "LAB_TEST",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalItemId",
+            "value": "2",
+            "source": "catalog-service"
+          },
+          {
+            "name": "medicalOrderId",
+            "value": "84122",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "orderChargeBillId",
+            "value": "9238",
+            "source": "billing-service"
+          },
+          {
+            "name": "orderPaymentRecordId",
+            "value": "9386",
+            "source": "billing-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "billing returned payment record for medical order bill",
+          "billing dispatcher should create medical-tech task for LAB_TEST/EXAMINATION"
+        ],
+        "logsHint": {
+          "service": "billing-service",
+          "traceId": null,
+          "hint": "Search chargeBillId 9238, paymentRecordId 9386, or traceId wave2-full-flow-20260627-230846-7c2c1a"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:14.658Z",
+      "endedAt": "2026-06-27T15:09:14.808Z"
+    },
+    {
+      "order": 15,
+      "stepId": "S15_QUERY_MEDICAL_TECH_TASK",
+      "name": "Query generated medical-tech task",
+      "domain": "medical-tech",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/api/medical-tech/tasks?taskType=LAB_TEST",
+          "principal": "LAB_DOCTOR:lab_doctor_demo",
+          "keyInput": "taskType=LAB_TEST, chargeBillId=9238"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": null,
+          "fields": {
+            "id": 1020,
+            "taskNo": "MTfe5d22f5ae464b2c9aedfb",
+            "taskType": "LAB_TEST",
+            "status": "CREATED",
+            "medicalOrderId": 84122,
+            "chargeBillId": 9238,
+            "paymentRecordId": 9386,
+            "itemName": "血常规"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalOrderType",
+            "value": "LAB_TEST",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalItemId",
+            "value": "2",
+            "source": "catalog-service"
+          },
+          {
+            "name": "medicalOrderId",
+            "value": "84122",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "orderChargeBillId",
+            "value": "9238",
+            "source": "billing-service"
+          },
+          {
+            "name": "orderPaymentRecordId",
+            "value": "9386",
+            "source": "billing-service"
+          },
+          {
+            "name": "medicalTechTaskId",
+            "value": "1020",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "medicalTechTaskStatus",
+            "value": "CREATED",
+            "source": "medical-tech-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "medical-tech returned task 1020 generated from paid order bill"
+        ],
+        "logsHint": {
+          "service": "medical-tech-service",
+          "traceId": null,
+          "hint": "Search medicalTechTaskId 1020 or chargeBillId 9238"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:14.808Z",
+      "endedAt": "2026-06-27T15:09:14.957Z"
+    },
+    {
+      "order": 16,
+      "stepId": "S16_COLLECT_SAMPLE",
+      "name": "Collect lab sample if required",
+      "domain": "medical-tech",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/medical-tech/tasks/1020/sample-collect",
+          "principal": "LAB_DOCTOR:lab_doctor_demo",
+          "keyInput": "taskId=1020"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 1020,
+            "taskType": "LAB_TEST",
+            "status": "SAMPLE_COLLECTED",
+            "sampleCollectedAt": "2026-06-27T23:09:14",
+            "itemName": "血常规"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalOrderType",
+            "value": "LAB_TEST",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalItemId",
+            "value": "2",
+            "source": "catalog-service"
+          },
+          {
+            "name": "medicalOrderId",
+            "value": "84122",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "orderChargeBillId",
+            "value": "9238",
+            "source": "billing-service"
+          },
+          {
+            "name": "orderPaymentRecordId",
+            "value": "9386",
+            "source": "billing-service"
+          },
+          {
+            "name": "medicalTechTaskId",
+            "value": "1020",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "medicalTechTaskStatus",
+            "value": "SAMPLE_COLLECTED",
+            "source": "medical-tech-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "LAB_TEST task reached SAMPLE_COLLECTED"
+        ],
+        "logsHint": {
+          "service": "medical-tech-service",
+          "traceId": null,
+          "hint": "Search medicalTechTaskId 1020"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:14.957Z",
+      "endedAt": "2026-06-27T15:09:14.986Z"
+    },
+    {
+      "order": 17,
+      "stepId": "S17_ACCEPT_START_TASK",
+      "name": "Accept and start medical-tech task",
+      "domain": "medical-tech",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST+POST",
+          "path": "/api/medical-tech/tasks/1020/accept + /api/medical-tech/tasks/1020/start",
+          "principal": "LAB_DOCTOR:lab_doctor_demo",
+          "keyInput": "taskId=1020"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "acceptedStatus": "ACCEPTED",
+            "startedStatus": "IN_PROGRESS",
+            "acceptedAt": "2026-06-27T23:09:15",
+            "startedAt": "2026-06-27T23:09:15"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalOrderType",
+            "value": "LAB_TEST",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalItemId",
+            "value": "2",
+            "source": "catalog-service"
+          },
+          {
+            "name": "medicalOrderId",
+            "value": "84122",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "orderChargeBillId",
+            "value": "9238",
+            "source": "billing-service"
+          },
+          {
+            "name": "orderPaymentRecordId",
+            "value": "9386",
+            "source": "billing-service"
+          },
+          {
+            "name": "medicalTechTaskId",
+            "value": "1020",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "medicalTechTaskStatus",
+            "value": "IN_PROGRESS",
+            "source": "medical-tech-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "medical-tech task reached IN_PROGRESS"
+        ],
+        "logsHint": {
+          "service": "medical-tech-service",
+          "traceId": null,
+          "hint": "Search medicalTechTaskId 1020"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:14.987Z",
+      "endedAt": "2026-06-27T15:09:15.047Z"
+    },
+    {
+      "order": 18,
+      "stepId": "S18_COMPLETE_TASK",
+      "name": "Complete medical-tech task execution",
+      "domain": "medical-tech",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/medical-tech/tasks/1020/complete",
+          "principal": "LAB_DOCTOR:lab_doctor_demo",
+          "keyInput": "taskId=1020"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 1020,
+            "taskType": "LAB_TEST",
+            "status": "COMPLETED",
+            "completedAt": "2026-06-27T23:09:15",
+            "executionSummary": "E2E wave2-full-flow-20260627-230846-7c2c1a sample processed; leukocyte count mildly elevated."
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalOrderType",
+            "value": "LAB_TEST",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalItemId",
+            "value": "2",
+            "source": "catalog-service"
+          },
+          {
+            "name": "medicalOrderId",
+            "value": "84122",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "orderChargeBillId",
+            "value": "9238",
+            "source": "billing-service"
+          },
+          {
+            "name": "orderPaymentRecordId",
+            "value": "9386",
+            "source": "billing-service"
+          },
+          {
+            "name": "medicalTechTaskId",
+            "value": "1020",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "medicalTechTaskStatus",
+            "value": "COMPLETED",
+            "source": "medical-tech-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "medical-tech task reached COMPLETED"
+        ],
+        "logsHint": {
+          "service": "medical-tech-service",
+          "traceId": null,
+          "hint": "Search medicalTechTaskId 1020"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:15.047Z",
+      "endedAt": "2026-06-27T15:09:15.078Z"
+    },
+    {
+      "order": 19,
+      "stepId": "S19_CONFIRM_FINAL_RESULT",
+      "name": "Confirm medical-tech final result",
+      "domain": "medical-tech",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/medical-tech/tasks/1020/final-result",
+          "principal": "LAB_DOCTOR:lab_doctor_demo",
+          "keyInput": "taskId=1020"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "finalResultId": 1216,
+            "taskId": 1020,
+            "conclusion": "轻度炎症反应，建议结合临床复诊。",
+            "taskStatusAfterConfirm": "FINAL_RESULT_CONFIRMED"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalOrderType",
+            "value": "LAB_TEST",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalItemId",
+            "value": "2",
+            "source": "catalog-service"
+          },
+          {
+            "name": "medicalOrderId",
+            "value": "84122",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "orderChargeBillId",
+            "value": "9238",
+            "source": "billing-service"
+          },
+          {
+            "name": "orderPaymentRecordId",
+            "value": "9386",
+            "source": "billing-service"
+          },
+          {
+            "name": "medicalTechTaskId",
+            "value": "1020",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "medicalTechTaskStatus",
+            "value": "FINAL_RESULT_CONFIRMED",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "medicalTechFinalResultId",
+            "value": "1216",
+            "source": "medical-tech-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "medical-tech task reached FINAL_RESULT_CONFIRMED and finalResultId was returned"
+        ],
+        "logsHint": {
+          "service": "medical-tech-service",
+          "traceId": null,
+          "hint": "Search finalResultId 1216 or medicalTechTaskId 1020"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:15.078Z",
+      "endedAt": "2026-06-27T15:09:15.190Z"
+    },
+    {
+      "order": 20,
+      "stepId": "S20_DOCTOR_QUERY_MEDTECH_RESULT",
+      "name": "Doctor queries medical-tech visit result",
+      "domain": "medical-tech/outpatient",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/api/medical-tech/visit-results?visitCaseId=80120",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "visitCaseId=80120, taskId=1020"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "taskId": 1020,
+            "taskStatus": "FINAL_RESULT_CONFIRMED",
+            "finalResultId": 1216,
+            "conclusion": "轻度炎症反应，建议结合临床复诊。"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalOrderType",
+            "value": "LAB_TEST",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalItemId",
+            "value": "2",
+            "source": "catalog-service"
+          },
+          {
+            "name": "medicalOrderId",
+            "value": "84122",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "orderChargeBillId",
+            "value": "9238",
+            "source": "billing-service"
+          },
+          {
+            "name": "orderPaymentRecordId",
+            "value": "9386",
+            "source": "billing-service"
+          },
+          {
+            "name": "medicalTechTaskId",
+            "value": "1020",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "medicalTechTaskStatus",
+            "value": "FINAL_RESULT_CONFIRMED",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "medicalTechFinalResultId",
+            "value": "1216",
+            "source": "medical-tech-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "doctor-visible visit result includes confirmed medical-tech final result"
+        ],
+        "logsHint": {
+          "service": "medical-tech-service",
+          "traceId": null,
+          "hint": "Search visitCaseId 80120 or finalResultId 1216"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:15.191Z",
+      "endedAt": "2026-06-27T15:09:15.217Z"
+    },
+    {
+      "order": 21,
+      "stepId": "S21_CREATE_PRESCRIPTION_DRAFT",
+      "name": "Create prescription draft",
+      "domain": "prescription",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET+POST",
+          "path": "/api/catalog/medicines + /api/prescriptions",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "visitCaseId=80120, drugId=1001"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 85121,
+            "prescriptionNo": "RX64a3b3b09b36468f8dd996",
+            "status": "DRAFT",
+            "visitCaseId": 80120,
+            "patientId": 1032,
+            "totalAmount": 28.5
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "prescriptionDrugId",
+            "value": "1001",
+            "source": "catalog-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "prescription-service returned DRAFT prescription with backend item facts"
+        ],
+        "logsHint": {
+          "service": "prescription-service",
+          "traceId": null,
+          "hint": "Search prescriptionId 85121 or prescriptionNo RX64a3b3b09b36468f8dd996"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:15.217Z",
+      "endedAt": "2026-06-27T15:09:15.277Z"
+    },
+    {
+      "order": 22,
+      "stepId": "S22_CREATE_PRESCRIPTION_AI_REVIEW",
+      "name": "Create prescription AI review",
+      "domain": "prescription/ai",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/prescriptions/85121/ai-review",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "prescriptionId=85121"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 86121,
+            "prescriptionId": 85121,
+            "reviewStatus": "READY_FOR_CONFIRM",
+            "riskLevel": "LOW",
+            "version": 0
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "prescriptionDrugId",
+            "value": "1001",
+            "source": "catalog-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionAiReviewId",
+            "value": "86121",
+            "source": "prescription-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "AI review record reached READY_FOR_CONFIRM"
+        ],
+        "logsHint": {
+          "service": "prescription-service",
+          "traceId": null,
+          "hint": "Search prescriptionAiReviewId 86121"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:15.278Z",
+      "endedAt": "2026-06-27T15:09:17.642Z"
+    },
+    {
+      "order": 23,
+      "stepId": "S23_CONFIRM_PRESCRIPTION",
+      "name": "Confirm prescription and create bill",
+      "domain": "prescription",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/prescriptions/85121/confirm",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "prescriptionId=85121, aiReviewRecordId=86121"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 85121,
+            "prescriptionNo": "RX64a3b3b09b36468f8dd996",
+            "status": "CONFIRMED",
+            "confirmedAiReviewId": 86121,
+            "chargeBillId": 9239,
+            "totalAmount": 28.5
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "prescriptionDrugId",
+            "value": "1001",
+            "source": "catalog-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionAiReviewId",
+            "value": "86121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionChargeBillId",
+            "value": "9239",
+            "source": "billing-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "prescription confirmed and chargeBillId returned"
+        ],
+        "logsHint": {
+          "service": "prescription-service",
+          "traceId": null,
+          "hint": "Search prescriptionId 85121 or chargeBillId 9239"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:17.642Z",
+      "endedAt": "2026-06-27T15:09:17.710Z"
+    },
+    {
+      "order": 24,
+      "stepId": "S24_PAY_PRESCRIPTION_BILL",
+      "name": "Pay prescription bill",
+      "domain": "billing/prescription",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET+POST+GET",
+          "path": "/api/billing/charge-bills + /api/billing/charge-bills/9239/pay + /api/prescriptions/85121",
+          "principal": "patient",
+          "keyInput": "prescriptionId=85121, chargeBillId=9239"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "billId": 9239,
+            "billStatusBeforePay": "UNPAID",
+            "paymentRecordId": 9387,
+            "paymentStatus": "SUCCEEDED",
+            "prescriptionStatus": "PAID"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "prescriptionDrugId",
+            "value": "1001",
+            "source": "catalog-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionAiReviewId",
+            "value": "86121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionChargeBillId",
+            "value": "9239",
+            "source": "billing-service"
+          },
+          {
+            "name": "prescriptionPaymentRecordId",
+            "value": "9387",
+            "source": "billing-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "billing paid prescription bill",
+          "prescription payment read model reached PAID"
+        ],
+        "logsHint": {
+          "service": "billing-service",
+          "traceId": null,
+          "hint": "Search prescriptionId 85121, chargeBillId 9239, or paymentRecordId 9387"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:17.711Z",
+      "endedAt": "2026-06-27T15:09:17.923Z"
+    },
+    {
+      "order": 25,
+      "stepId": "S25_QUERY_DISPENSE_ORDER",
+      "name": "Query generated pharmacy dispense order",
+      "domain": "pharmacy",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/api/pharmacy/dispense-orders?status=WAITING",
+          "principal": "PHARMACY:pharmacy_demo",
+          "keyInput": "prescriptionId=85121"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": null,
+          "fields": {
+            "id": 88221,
+            "dispenseNo": "DP265cb4868c47405c81dc7c",
+            "status": "WAITING",
+            "prescriptionId": 85121,
+            "chargeBillId": 9239,
+            "paymentRecordId": 9387,
+            "paidAmount": 28.5
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "prescriptionDrugId",
+            "value": "1001",
+            "source": "catalog-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionAiReviewId",
+            "value": "86121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionChargeBillId",
+            "value": "9239",
+            "source": "billing-service"
+          },
+          {
+            "name": "prescriptionPaymentRecordId",
+            "value": "9387",
+            "source": "billing-service"
+          },
+          {
+            "name": "dispenseOrderId",
+            "value": "88221",
+            "source": "pharmacy-service"
+          },
+          {
+            "name": "dispenseStatus",
+            "value": "WAITING",
+            "source": "pharmacy-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "pharmacy queue returned a WAITING dispense order generated from PrescriptionPaidEvent"
+        ],
+        "logsHint": {
+          "service": "pharmacy-service",
+          "traceId": null,
+          "hint": "Search dispenseOrderId 88221 or prescriptionId 85121"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:17.923Z",
+      "endedAt": "2026-06-27T15:09:18.069Z"
+    },
+    {
+      "order": 26,
+      "stepId": "S26_PREPARE_DISPENSE",
+      "name": "Prepare pharmacy dispense order",
+      "domain": "pharmacy",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/pharmacy/dispense-orders/88221/prepare",
+          "principal": "PHARMACY:pharmacy_demo",
+          "keyInput": "dispenseOrderId=88221"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 88221,
+            "dispenseNo": "DP265cb4868c47405c81dc7c",
+            "status": "PREPARED",
+            "preparedByStaffId": 900004,
+            "preparedAt": "2026-06-27T23:09:18"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "prescriptionDrugId",
+            "value": "1001",
+            "source": "catalog-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionAiReviewId",
+            "value": "86121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionChargeBillId",
+            "value": "9239",
+            "source": "billing-service"
+          },
+          {
+            "name": "prescriptionPaymentRecordId",
+            "value": "9387",
+            "source": "billing-service"
+          },
+          {
+            "name": "dispenseOrderId",
+            "value": "88221",
+            "source": "pharmacy-service"
+          },
+          {
+            "name": "dispenseStatus",
+            "value": "PREPARED",
+            "source": "pharmacy-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "dispense order reached PREPARED and inventory was reserved"
+        ],
+        "logsHint": {
+          "service": "pharmacy-service",
+          "traceId": null,
+          "hint": "Search dispenseOrderId 88221"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.069Z",
+      "endedAt": "2026-06-27T15:09:18.102Z"
+    },
+    {
+      "order": 27,
+      "stepId": "S27_COMPLETE_DISPENSE",
+      "name": "Complete pharmacy dispense",
+      "domain": "pharmacy",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/pharmacy/dispense-orders/88221/dispense",
+          "principal": "PHARMACY:pharmacy_demo",
+          "keyInput": "dispenseOrderId=88221"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 88221,
+            "dispenseNo": "DP265cb4868c47405c81dc7c",
+            "status": "DISPENSED",
+            "dispensedByStaffId": 900004,
+            "dispensedAt": "2026-06-27T23:09:18",
+            "returnStatus": "NONE"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "prescriptionDrugId",
+            "value": "1001",
+            "source": "catalog-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionAiReviewId",
+            "value": "86121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionChargeBillId",
+            "value": "9239",
+            "source": "billing-service"
+          },
+          {
+            "name": "prescriptionPaymentRecordId",
+            "value": "9387",
+            "source": "billing-service"
+          },
+          {
+            "name": "dispenseOrderId",
+            "value": "88221",
+            "source": "pharmacy-service"
+          },
+          {
+            "name": "dispenseStatus",
+            "value": "DISPENSED",
+            "source": "pharmacy-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "dispense order reached DISPENSED"
+        ],
+        "logsHint": {
+          "service": "pharmacy-service",
+          "traceId": null,
+          "hint": "Search dispenseOrderId 88221"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.103Z",
+      "endedAt": "2026-06-27T15:09:18.200Z"
+    },
+    {
+      "order": 28,
+      "stepId": "S28_PATIENT_QUERY_DISPENSE",
+      "name": "Patient queries dispensed pharmacy order",
+      "domain": "pharmacy",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/api/pharmacy/dispense-orders/mine",
+          "principal": "patient",
+          "keyInput": "dispenseOrderId=88221, prescriptionId=85121"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 88221,
+            "dispenseNo": "DP265cb4868c47405c81dc7c",
+            "status": "DISPENSED",
+            "prescriptionId": 85121,
+            "chargeBillId": 9239,
+            "paymentRecordId": 9387,
+            "dispensedAt": "2026-06-27T23:09:18"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "prescriptionDrugId",
+            "value": "1001",
+            "source": "catalog-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionAiReviewId",
+            "value": "86121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "prescriptionChargeBillId",
+            "value": "9239",
+            "source": "billing-service"
+          },
+          {
+            "name": "prescriptionPaymentRecordId",
+            "value": "9387",
+            "source": "billing-service"
+          },
+          {
+            "name": "dispenseOrderId",
+            "value": "88221",
+            "source": "pharmacy-service"
+          },
+          {
+            "name": "dispenseStatus",
+            "value": "DISPENSED",
+            "source": "pharmacy-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "patient-visible pharmacy list includes dispensed order"
+        ],
+        "logsHint": {
+          "service": "pharmacy-service",
+          "traceId": null,
+          "hint": "Search patientId 1032 or dispenseOrderId 88221"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.200Z",
+      "endedAt": "2026-06-27T15:09:18.239Z"
+    },
+    {
+      "order": 29,
+      "stepId": "S29_CONFIRM_TREATMENT_ORDER",
+      "name": "Confirm treatment order",
+      "domain": "outpatient",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET+POST",
+          "path": "/api/catalog/medical-items + /api/outpatient/visit-cases/80120/medical-orders/confirm",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "itemId=2204, itemName=门诊护理观察"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 84123,
+            "visitCaseId": 80120,
+            "orderType": "TREATMENT",
+            "itemId": 2204,
+            "itemName": "门诊护理观察",
+            "chargeBillId": 9240
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentItemId",
+            "value": "2204",
+            "source": "catalog-service"
+          },
+          {
+            "name": "treatmentMedicalOrderId",
+            "value": "84123",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentChargeBillId",
+            "value": "9240",
+            "source": "billing-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "outpatient returned treatment medicalOrderId and treatment chargeBillId"
+        ],
+        "logsHint": {
+          "service": "outpatient-service",
+          "traceId": null,
+          "hint": "Search treatmentMedicalOrderId 84123 or chargeBillId 9240"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.239Z",
+      "endedAt": "2026-06-27T15:09:18.337Z"
+    },
+    {
+      "order": 30,
+      "stepId": "S30_PAY_TREATMENT_BILL",
+      "name": "Pay treatment bill",
+      "domain": "billing",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET+POST",
+          "path": "/api/billing/charge-bills + /api/billing/charge-bills/9240/pay",
+          "principal": "patient",
+          "keyInput": "chargeBillId=9240, treatmentMedicalOrderId=84123"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "billId": 9240,
+            "billStatusBeforePay": "UNPAID",
+            "businessType": "TREATMENT",
+            "paymentRecordId": 9388,
+            "paymentStatus": "SUCCEEDED"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentItemId",
+            "value": "2204",
+            "source": "catalog-service"
+          },
+          {
+            "name": "treatmentMedicalOrderId",
+            "value": "84123",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentChargeBillId",
+            "value": "9240",
+            "source": "billing-service"
+          },
+          {
+            "name": "treatmentPaymentRecordId",
+            "value": "9388",
+            "source": "billing-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "billing returned payment record for treatment bill",
+          "billing dispatcher should create treatment task"
+        ],
+        "logsHint": {
+          "service": "billing-service",
+          "traceId": null,
+          "hint": "Search chargeBillId 9240, paymentRecordId 9388, or traceId wave2-full-flow-20260627-230846-7c2c1a"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.338Z",
+      "endedAt": "2026-06-27T15:09:18.471Z"
+    },
+    {
+      "order": 31,
+      "stepId": "S31_QUERY_TREATMENT_TASK",
+      "name": "Query generated treatment task",
+      "domain": "treatment",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/api/treatment/tasks?taskType=TREATMENT",
+          "principal": "TREATMENT:treatment_demo",
+          "keyInput": "chargeBillId=9240, treatmentMedicalOrderId=84123"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": null,
+          "fields": {
+            "id": 1014,
+            "taskNo": "TRee839bff9dcc45efa21548",
+            "taskType": "TREATMENT",
+            "status": "CREATED",
+            "medicalOrderId": 84123,
+            "chargeBillId": 9240,
+            "paymentRecordId": 9388,
+            "itemName": "门诊护理观察"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentItemId",
+            "value": "2204",
+            "source": "catalog-service"
+          },
+          {
+            "name": "treatmentMedicalOrderId",
+            "value": "84123",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentChargeBillId",
+            "value": "9240",
+            "source": "billing-service"
+          },
+          {
+            "name": "treatmentPaymentRecordId",
+            "value": "9388",
+            "source": "billing-service"
+          },
+          {
+            "name": "treatmentTaskId",
+            "value": "1014",
+            "source": "treatment-service"
+          },
+          {
+            "name": "treatmentTaskStatus",
+            "value": "CREATED",
+            "source": "treatment-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "treatment returned task 1014 generated from paid treatment bill"
+        ],
+        "logsHint": {
+          "service": "treatment-service",
+          "traceId": null,
+          "hint": "Search treatmentTaskId 1014 or chargeBillId 9240"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.471Z",
+      "endedAt": "2026-06-27T15:09:18.615Z"
+    },
+    {
+      "order": 32,
+      "stepId": "S32_ACCEPT_START_TREATMENT_TASK",
+      "name": "Accept and start treatment task",
+      "domain": "treatment",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST+POST",
+          "path": "/api/treatment/tasks/1014/accept + /api/treatment/tasks/1014/start",
+          "principal": "TREATMENT:treatment_demo",
+          "keyInput": "taskId=1014"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "acceptedStatus": "ACCEPTED",
+            "startedStatus": "IN_PROGRESS",
+            "acceptedAt": "2026-06-27T23:09:19",
+            "startedAt": "2026-06-27T23:09:18"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentItemId",
+            "value": "2204",
+            "source": "catalog-service"
+          },
+          {
+            "name": "treatmentMedicalOrderId",
+            "value": "84123",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentChargeBillId",
+            "value": "9240",
+            "source": "billing-service"
+          },
+          {
+            "name": "treatmentPaymentRecordId",
+            "value": "9388",
+            "source": "billing-service"
+          },
+          {
+            "name": "treatmentTaskId",
+            "value": "1014",
+            "source": "treatment-service"
+          },
+          {
+            "name": "treatmentTaskStatus",
+            "value": "IN_PROGRESS",
+            "source": "treatment-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "treatment task reached IN_PROGRESS"
+        ],
+        "logsHint": {
+          "service": "treatment-service",
+          "traceId": null,
+          "hint": "Search treatmentTaskId 1014"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.616Z",
+      "endedAt": "2026-06-27T15:09:18.674Z"
+    },
+    {
+      "order": 33,
+      "stepId": "S33_COMPLETE_TREATMENT_TASK",
+      "name": "Complete treatment task execution",
+      "domain": "treatment",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/treatment/tasks/1014/complete",
+          "principal": "TREATMENT:treatment_demo",
+          "keyInput": "taskId=1014"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 1014,
+            "taskType": "TREATMENT",
+            "status": "COMPLETED",
+            "completedAt": "2026-06-27T23:09:18",
+            "executionSummary": "E2E wave2-full-flow-20260627-230846-7c2c1a completed 门诊护理观察 without adverse reaction.",
+            "itemName": "门诊护理观察"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentItemId",
+            "value": "2204",
+            "source": "catalog-service"
+          },
+          {
+            "name": "treatmentMedicalOrderId",
+            "value": "84123",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentChargeBillId",
+            "value": "9240",
+            "source": "billing-service"
+          },
+          {
+            "name": "treatmentPaymentRecordId",
+            "value": "9388",
+            "source": "billing-service"
+          },
+          {
+            "name": "treatmentTaskId",
+            "value": "1014",
+            "source": "treatment-service"
+          },
+          {
+            "name": "treatmentTaskStatus",
+            "value": "COMPLETED",
+            "source": "treatment-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "treatment task reached COMPLETED and created execution record"
+        ],
+        "logsHint": {
+          "service": "treatment-service",
+          "traceId": null,
+          "hint": "Search treatmentTaskId 1014"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.674Z",
+      "endedAt": "2026-06-27T15:09:18.760Z"
+    },
+    {
+      "order": 34,
+      "stepId": "S34_QUERY_COMPLETED_TREATMENT_FACTS",
+      "name": "Query completed treatment facts",
+      "domain": "treatment",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET+GET+GET",
+          "path": "/api/treatment/tasks/1014 + /api/treatment/tasks/1014/execution-records + /api/treatment/tasks/mine",
+          "principal": "TREATMENT:treatment_demo + patient",
+          "keyInput": "taskId=1014, patientId=1032"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "taskStatus": "COMPLETED",
+            "executionRecordId": 1114,
+            "executionRecordCount": 1,
+            "patientVisibleStatus": "COMPLETED"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentItemId",
+            "value": "2204",
+            "source": "catalog-service"
+          },
+          {
+            "name": "treatmentMedicalOrderId",
+            "value": "84123",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "treatmentChargeBillId",
+            "value": "9240",
+            "source": "billing-service"
+          },
+          {
+            "name": "treatmentPaymentRecordId",
+            "value": "9388",
+            "source": "billing-service"
+          },
+          {
+            "name": "treatmentTaskId",
+            "value": "1014",
+            "source": "treatment-service"
+          },
+          {
+            "name": "treatmentTaskStatus",
+            "value": "COMPLETED",
+            "source": "treatment-service"
+          },
+          {
+            "name": "treatmentExecutionRecordId",
+            "value": "1114",
+            "source": "treatment-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "operator task query shows COMPLETED",
+          "execution records are persisted",
+          "patient-visible treatment list shows COMPLETED task"
+        ],
+        "logsHint": {
+          "service": "treatment-service",
+          "traceId": null,
+          "hint": "Search treatmentTaskId 1014 or executionRecordId 1114"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.760Z",
+      "endedAt": "2026-06-27T15:09:18.837Z"
+    },
+    {
+      "order": 35,
+      "stepId": "S35_SAVE_MEDICAL_RECORD",
+      "name": "Save confirmed medical record",
+      "domain": "medical-record",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/medical-records",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "visitCaseId=80120, patientId=1032"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 1119,
+            "recordNo": "MR4118b1dc61a845cdba390a",
+            "visitCaseId": 80120,
+            "patientId": 1032,
+            "doctorStaffId": 1,
+            "status": "CONFIRMED",
+            "confirmedAt": "2026-06-27T23:09:18"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalTechFinalResultId",
+            "value": "1216",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "dispenseOrderId",
+            "value": "88221",
+            "source": "pharmacy-service"
+          },
+          {
+            "name": "treatmentTaskId",
+            "value": "1014",
+            "source": "treatment-service"
+          },
+          {
+            "name": "medicalRecordId",
+            "value": "1119",
+            "source": "medical-record-service"
+          },
+          {
+            "name": "medicalRecordStatus",
+            "value": "CONFIRMED",
+            "source": "medical-record-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "medical-record-service returned CONFIRMED medical record"
+        ],
+        "logsHint": {
+          "service": "medical-record-service",
+          "traceId": null,
+          "hint": "Search medicalRecordId 1119 or visitCaseId 80120"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.837Z",
+      "endedAt": "2026-06-27T15:09:18.914Z"
+    },
+    {
+      "order": 36,
+      "stepId": "S36_CHECK_CASE_ARCHIVE",
+      "name": "Check case archive readiness",
+      "domain": "medical-record",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/case-archives/check?visitCaseId=80120",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "visitCaseId=80120"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "archiveId": 1317,
+            "archiveNo": "CA0c44d0026a8444e281c484",
+            "archiveStatus": "CHECKED",
+            "blockingCount": 0,
+            "warningCount": 0
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalTechFinalResultId",
+            "value": "1216",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "dispenseOrderId",
+            "value": "88221",
+            "source": "pharmacy-service"
+          },
+          {
+            "name": "treatmentTaskId",
+            "value": "1014",
+            "source": "treatment-service"
+          },
+          {
+            "name": "medicalRecordId",
+            "value": "1119",
+            "source": "medical-record-service"
+          },
+          {
+            "name": "medicalRecordStatus",
+            "value": "CONFIRMED",
+            "source": "medical-record-service"
+          },
+          {
+            "name": "caseArchiveId",
+            "value": "1317",
+            "source": "medical-record-service"
+          },
+          {
+            "name": "caseArchiveStatus",
+            "value": "CHECKED",
+            "source": "medical-record-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "archive readiness check found no blocking issues from persisted readiness facts"
+        ],
+        "logsHint": {
+          "service": "medical-record-service",
+          "traceId": null,
+          "hint": "Search caseArchiveId 1317 or visitCaseId 80120"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.914Z",
+      "endedAt": "2026-06-27T15:09:18.969Z"
+    },
+    {
+      "order": 37,
+      "stepId": "S37_ARCHIVE_CASE",
+      "name": "Archive case",
+      "domain": "medical-record",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/case-archives/archive",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "visitCaseId=80120, medicalRecordId=1119"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 1317,
+            "archiveNo": "CA0c44d0026a8444e281c484",
+            "visitCaseId": 80120,
+            "medicalRecordId": 1119,
+            "patientId": 1032,
+            "doctorStaffId": 1,
+            "status": "ARCHIVED",
+            "archivedByStaffId": 1,
+            "archivedAt": "2026-06-27T23:09:19"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalTechFinalResultId",
+            "value": "1216",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "dispenseOrderId",
+            "value": "88221",
+            "source": "pharmacy-service"
+          },
+          {
+            "name": "treatmentTaskId",
+            "value": "1014",
+            "source": "treatment-service"
+          },
+          {
+            "name": "medicalRecordId",
+            "value": "1119",
+            "source": "medical-record-service"
+          },
+          {
+            "name": "medicalRecordStatus",
+            "value": "CONFIRMED",
+            "source": "medical-record-service"
+          },
+          {
+            "name": "caseArchiveId",
+            "value": "1317",
+            "source": "medical-record-service"
+          },
+          {
+            "name": "caseArchiveStatus",
+            "value": "ARCHIVED",
+            "source": "medical-record-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "case archive reached ARCHIVED and medical record should transition to ARCHIVED"
+        ],
+        "logsHint": {
+          "service": "medical-record-service",
+          "traceId": null,
+          "hint": "Search caseArchiveId 1317 or medicalRecordId 1119"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:18.970Z",
+      "endedAt": "2026-06-27T15:09:19.138Z"
+    },
+    {
+      "order": 38,
+      "stepId": "S38_QUERY_ARCHIVED_MEDICAL_RECORD",
+      "name": "Query archived medical record",
+      "domain": "medical-record",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET+GET",
+          "path": "/api/medical-records/1119 + /api/medical-records?visitCaseId=80120",
+          "principal": "doctor:doctor_demo + patient",
+          "keyInput": "medicalRecordId=1119, visitCaseId=80120"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "recordId": 1119,
+            "recordNo": "MR4118b1dc61a845cdba390a",
+            "doctorVisibleStatus": "ARCHIVED",
+            "patientVisibleStatus": "ARCHIVED"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1032",
+            "source": "patient-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1031",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80120",
+            "source": "outpatient-service"
+          },
+          {
+            "name": "medicalTechFinalResultId",
+            "value": "1216",
+            "source": "medical-tech-service"
+          },
+          {
+            "name": "prescriptionId",
+            "value": "85121",
+            "source": "prescription-service"
+          },
+          {
+            "name": "dispenseOrderId",
+            "value": "88221",
+            "source": "pharmacy-service"
+          },
+          {
+            "name": "treatmentTaskId",
+            "value": "1014",
+            "source": "treatment-service"
+          },
+          {
+            "name": "medicalRecordId",
+            "value": "1119",
+            "source": "medical-record-service"
+          },
+          {
+            "name": "medicalRecordStatus",
+            "value": "ARCHIVED",
+            "source": "medical-record-service"
+          },
+          {
+            "name": "caseArchiveId",
+            "value": "1317",
+            "source": "medical-record-service"
+          },
+          {
+            "name": "caseArchiveStatus",
+            "value": "ARCHIVED",
+            "source": "medical-record-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "doctor detail query shows ARCHIVED",
+          "patient visitCase query shows ARCHIVED medical record"
+        ],
+        "logsHint": {
+          "service": "medical-record-service",
+          "traceId": null,
+          "hint": "Search medicalRecordId 1119 or visitCaseId 80120"
+        }
+      },
+      "startedAt": "2026-06-27T15:09:19.138Z",
+      "endedAt": "2026-06-27T15:09:19.192Z"
+    }
+  ],
+  "cleanup": {
+    "status": "skipped",
+    "strategy": "runId-tagged records are retained for audit; no destructive cleanup is executed by MVP smoke",
+    "recordsCreated": [
+      {
+        "name": "patient",
+        "value": "1032",
+        "source": "patient-service"
+      },
+      {
+        "name": "registration",
+        "value": "1031",
+        "source": "registration-service"
+      },
+      {
+        "name": "visitCase",
+        "value": "80120",
+        "source": "outpatient-service"
+      },
+      {
+        "name": "medicalOrder",
+        "value": "84122",
+        "source": "outpatient-service"
+      },
+      {
+        "name": "medicalTechTask",
+        "value": "1020",
+        "source": "medical-tech-service"
+      },
+      {
+        "name": "medicalTechFinalResult",
+        "value": "1216",
+        "source": "medical-tech-service"
+      },
+      {
+        "name": "prescription",
+        "value": "85121",
+        "source": "prescription-service"
+      },
+      {
+        "name": "dispenseOrder",
+        "value": "88221",
+        "source": "pharmacy-service"
+      },
+      {
+        "name": "treatmentMedicalOrder",
+        "value": "84123",
+        "source": "outpatient-service"
+      },
+      {
+        "name": "treatmentTask",
+        "value": "1014",
+        "source": "treatment-service"
+      },
+      {
+        "name": "medicalRecord",
+        "value": "1119",
+        "source": "medical-record-service"
+      }
+    ],
+    "actions": [
+      {
+        "name": "destructive database cleanup",
+        "status": "skipped",
+        "detail": "MVP smoke never deletes Docker volumes or hard-deletes business facts"
+      }
+    ],
+    "residualDataRisk": "medium",
+    "notes": "Use business cancellation APIs or future controlled cleanup fixtures only for records tagged with this runId."
+  },
+  "decisionsRequired": []
+}
