@@ -137,6 +137,11 @@ function withRecommendationReason(item: ScheduleItem, triage: any): ScheduleItem
   };
 }
 
+function allDone(items: Array<{ status?: string }>, doneStatuses: string[]) {
+  if (!items.length) return true;
+  return items.every((item) => doneStatuses.includes(String(item.status || "").toUpperCase()));
+}
+
 export const useWorkflowStore = defineStore("workflow", {
   state: (): WorkflowState => ({
     patient: defaultPatient(),
@@ -623,6 +628,11 @@ export const useWorkflowStore = defineStore("workflow", {
     },
     async generateRecordAndArchive() {
       if (!this.visitCase) await this.loadVisitCase();
+      await Promise.allSettled([
+        this.refreshBills(false),
+        this.refreshTasks(),
+        this.refreshPharmacy()
+      ]);
       const draft = await this.run(() => medicalRecordApi.generate({
         visitCaseId: this.visitCase!.id,
         patientId: this.patient.patientId,
@@ -653,18 +663,25 @@ export const useWorkflowStore = defineStore("workflow", {
         content: draft
       });
       const checklist = {
-        paymentCompleted: true,
-        refundInProgress: false,
-        medicalTechResultCompleted: true,
-        treatmentCompleted: true,
-        dispenseCompleted: true,
+        paymentCompleted: this.bills.length > 0
+          && this.bills.every((bill) => ["PAID", "SUCCEEDED"].includes(String(bill.status || "").toUpperCase())),
+        refundInProgress: this.bills.some((bill) => ["REFUNDING", "REFUND_PENDING"].includes(String(bill.status || "").toUpperCase())),
+        medicalTechResultCompleted: allDone([...this.examTasks, ...this.labTasks], ["COMPLETED", "RESULT_REVIEWED", "FINAL_RESULT_RECORDED"]),
+        treatmentCompleted: allDone(this.treatmentTasks, ["COMPLETED"]),
+        dispenseCompleted: allDone(this.dispenseOrders, ["DISPENSED", "COMPLETED"]),
         notificationFailed: false,
-        aiDegraded: false,
-        ragMissed: false
+        aiDegraded: Boolean(draft.aiDegraded || draft.status === "AI_DEGRADED"),
+        ragMissed: draft.ragHit === false
       };
       await medicalRecordApi.check(this.visitCase!.id, checklist);
       this.archive = await medicalRecordApi.archive(this.visitCase!.id, checklist);
-      ElMessage.success("病案已归档");
+      if (this.archive?.status !== "ARCHIVED") throw new Error("归档未完成");
+      await Promise.allSettled([
+        this.loadMedicalRecordHome(this.visitCase!.id),
+        this.refreshPatientArtifacts(),
+        this.loadNotifications()
+      ]);
+      return this.archive;
     },
     async loadAiResources() {
       const [templates, records, docs] = await Promise.all([

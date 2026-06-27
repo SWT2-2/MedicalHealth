@@ -1,0 +1,159 @@
+package com.neusoft.cloudclinic.medicalrecord.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.neusoft.cloudclinic.common.application.IdempotencyService;
+import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
+import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
+import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.medicalrecord.domain.ArchiveIssueSeverity;
+import com.neusoft.cloudclinic.medicalrecord.domain.CaseArchive;
+import com.neusoft.cloudclinic.medicalrecord.domain.CaseArchiveReadiness;
+import com.neusoft.cloudclinic.medicalrecord.domain.CaseArchiveStatus;
+import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecord;
+import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordDraft;
+import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordDraftStatus;
+import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordStatus;
+import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveCaseRequest;
+import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveChecklistRequest;
+import com.neusoft.cloudclinic.medicalrecord.dto.CaseArchiveResponse;
+import com.neusoft.cloudclinic.medicalrecord.infrastructure.ai.AiSceneClient;
+import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveReadinessRepository;
+import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveRepository;
+import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordDraftRepository;
+import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordRepository;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+class MedicalRecordApplicationServiceArchiveTest {
+
+    private final MedicalRecordDraftRepository draftRepository = mock(MedicalRecordDraftRepository.class);
+    private final MedicalRecordRepository recordRepository = mock(MedicalRecordRepository.class);
+    private final CaseArchiveRepository archiveRepository = mock(CaseArchiveRepository.class);
+    private final CaseArchiveReadinessRepository readinessRepository = mock(CaseArchiveReadinessRepository.class);
+    private final InboxEventRepository inboxEventRepository = mock(InboxEventRepository.class);
+    private final MedicalRecordOutboxEventPublisher outboxEventPublisher = mock(MedicalRecordOutboxEventPublisher.class);
+    private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
+    private final AiSceneClient aiSceneClient = mock(AiSceneClient.class);
+    private final NotificationPublishClient notificationPublishClient = mock(NotificationPublishClient.class);
+
+    private MedicalRecordApplicationService service;
+    private MedicalRecord record;
+    private MedicalRecordDraft draft;
+    private CaseArchive archive;
+
+    @BeforeEach
+    void setUp() {
+        service = new MedicalRecordApplicationService(draftRepository, recordRepository, archiveRepository,
+                readinessRepository, inboxEventRepository, outboxEventPublisher, idempotencyService,
+                new ObjectMapper(), aiSceneClient, notificationPublishClient);
+        record = record();
+        draft = draft();
+        archive = archive();
+        when(recordRepository.findByVisitCaseId(10L)).thenReturn(Optional.of(record));
+        when(draftRepository.findById(20L)).thenReturn(Optional.of(draft));
+        when(archiveRepository.findByVisitCaseId(10L)).thenReturn(Optional.of(archive));
+        when(readinessRepository.findByVisitCaseId(10L)).thenReturn(Optional.of(readiness()));
+        when(archiveRepository.save(any(CaseArchive.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(idempotencyService.execute(anyString(), anyString(), anyString(), any(), any(), any()))
+                .thenAnswer(invocation -> {
+                    Supplier<?> supplier = invocation.getArgument(5);
+                    return supplier.get();
+                });
+    }
+
+    @Test
+    void checkArchiveAddsAiWarningsFromPersistedDraftEvenWhenChecklistClaimsClean() {
+        CaseArchiveResponse response = service.checkArchive(doctor(),
+                10L, new ArchiveChecklistRequest(true, false, true, true, true, false, false, false));
+
+        assertThat(response.blocking()).isEmpty();
+        assertThat(response.warnings())
+                .extracting("code")
+                .containsExactlyInAnyOrder("AI_DEGRADED", "RAG_MISSED");
+    }
+
+    @Test
+    void archiveAddsNotificationWarningWhenNotificationReadModelPublishFails() {
+        when(notificationPublishClient.publish(any(NotificationRequestedEventRequest.class), anyString(), anyString()))
+                .thenThrow(new IllegalStateException("notification-service unavailable"));
+
+        CaseArchiveResponse response = service.archive(doctor(),
+                new ArchiveCaseRequest(10L, new ArchiveChecklistRequest(true, false, true, true, true, false, false, false)),
+                "archive-key");
+
+        assertThat(response.status()).isEqualTo(CaseArchiveStatus.ARCHIVED);
+        assertThat(record.getStatus()).isEqualTo(MedicalRecordStatus.ARCHIVED);
+        assertThat(response.warnings())
+                .anySatisfy(issue -> {
+                    assertThat(issue.severity()).isEqualTo(ArchiveIssueSeverity.WARNING);
+                    assertThat(issue.code()).isEqualTo("NOTIFICATION_FAILED");
+                });
+        verify(outboxEventPublisher).publish(anyString(), anyString(), any(), any(), anyString(), any());
+    }
+
+    private MedicalRecord record() {
+        MedicalRecord value = new MedicalRecord();
+        ReflectionTestUtils.setField(value, "id", 30L);
+        ReflectionTestUtils.setField(value, "version", 1L);
+        value.setRecordNo("MR001");
+        value.setDraftId(20L);
+        value.setVisitCaseId(10L);
+        value.setPatientId(100L);
+        value.setPatientName("Alice");
+        value.setDoctorStaffId(50L);
+        value.setDepartmentId(60L);
+        value.setStatus(MedicalRecordStatus.CONFIRMED);
+        return value;
+    }
+
+    private MedicalRecordDraft draft() {
+        MedicalRecordDraft value = new MedicalRecordDraft();
+        ReflectionTestUtils.setField(value, "id", 20L);
+        value.setDraftNo("MRD001");
+        value.setVisitCaseId(10L);
+        value.setPatientId(100L);
+        value.setDoctorStaffId(50L);
+        value.setStatus(MedicalRecordDraftStatus.AI_DEGRADED);
+        value.setAiDegraded(true);
+        value.setRagHit(false);
+        return value;
+    }
+
+    private CaseArchive archive() {
+        CaseArchive value = new CaseArchive();
+        ReflectionTestUtils.setField(value, "id", 40L);
+        ReflectionTestUtils.setField(value, "version", 1L);
+        value.setArchiveNo("CA001");
+        value.setVisitCaseId(10L);
+        value.setStatus(CaseArchiveStatus.CHECKED);
+        return value;
+    }
+
+    private CaseArchiveReadiness readiness() {
+        CaseArchiveReadiness value = new CaseArchiveReadiness();
+        value.setVisitCaseId(10L);
+        value.setPaymentCompleted(true);
+        value.setRefundInProgress(false);
+        value.setMedicalTechResultCompleted(true);
+        value.setTreatmentCompleted(true);
+        value.setDispenseCompleted(true);
+        return value;
+    }
+
+    private CurrentUserInfo doctor() {
+        return new CurrentUserInfo(1L, "DOCTOR", Set.of("DOCTOR"), null, 50L, 60L, 70L,
+                "default", 1, 1);
+    }
+}
