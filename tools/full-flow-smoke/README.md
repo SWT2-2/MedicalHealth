@@ -49,4 +49,4 @@ Passwords can also come from `SMOKE_PATIENT_PASSWORD`, `SMOKE_DOCTOR_PASSWORD`, 
 - complete treatment task and execution record
 - probe doctor-visible execution results
 
-Running `--mode extended` without `--dry-run` intentionally fails until those runtime steps are implemented with real HTTP evidence.
+Running `--mode extended` without `--dry-run` currently executes Extended-A: initial consultation, diagnosis, one medical order, and medical-order bill visibility.
