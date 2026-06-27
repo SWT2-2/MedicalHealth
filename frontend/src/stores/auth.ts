@@ -2,7 +2,7 @@ import { defineStore } from "pinia";
 import { authApi, patientApi } from "../api/services";
 import { apiBaseUrl } from "../api/http";
 import { roleOptions, visibleMenus } from "../config/menu";
-import type { RoleCode } from "../types";
+import type { AuthPermissionDefinition, AuthRoleDefinition, RoleCode } from "../types";
 
 interface AuthState {
   token: string;
@@ -57,6 +57,18 @@ export const useAuthStore = defineStore("auth", {
       this.displayName = option.label;
       this.persist();
       return data;
+    },
+    async adminRoles(): Promise<AuthRoleDefinition[]> {
+      return authApi.adminRoles();
+    },
+    async adminPermissions(): Promise<AuthPermissionDefinition[]> {
+      return authApi.adminPermissions();
+    },
+    async bindAccountRoles(accountId: number, data: Record<string, any>) {
+      return authApi.bindAccountRoles(accountId, data);
+    },
+    async replaceRolePermissions(roleCode: string, permissionCodes: string[], reason: string) {
+      return authApi.replaceRolePermissions(roleCode, permissionCodes, reason);
     },
     setSession(role: RoleCode, token: string, username: string, displayName?: string) {
       this.token = token;

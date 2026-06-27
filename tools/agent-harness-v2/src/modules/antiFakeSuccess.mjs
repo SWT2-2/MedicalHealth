@@ -155,8 +155,9 @@ function scanDangerousActions(filePath, text) {
     const line = lines[index];
     if (!containsAny(line, highRiskActionWords)) continue;
     if (!/@click|async function|const\s+[A-Za-z0-9_$]+\s*=\s*async|function\s+[A-Za-z0-9_$]+|ElMessage\.success/.test(line)) continue;
-    const context = contextFor(lines, index, 28);
-    if (/ElMessageBox\.(confirm|prompt)|confirm\s*\(|reason|原因|备注|remark|二次确认/.test(context.text)) continue;
+    const context = expandedDangerContext(lines, text, index, line);
+    if (isPassiveHandlerLine(line, context.text)) continue;
+    if (/ElMessageBox\.(confirm|prompt)|confirm\s*\(|reason|原因|备注|remark|二次确认|inputPattern|inputErrorMessage/.test(context.text)) continue;
     findings.push(makeFinding({
       severity: "P1",
       area: "P1 weak evidence",
@@ -168,6 +169,79 @@ function scanDangerousActions(filePath, text) {
     }));
   }
   return findings;
+}
+
+function expandedDangerContext(lines, text, index, line) {
+  const base = contextFor(lines, index, 28).text;
+  const clickHandlers = extractClickHandlers(line);
+  const functionName = extractFunctionName(line);
+  const handlers = [...clickHandlers, functionName].filter(Boolean);
+  const bodies = handlers.map((handler) => functionBodyFor(text, handler)).filter(Boolean);
+  if (clickHandlers.length && bodies.length) {
+    return { text: [line, ...bodies].join("\n") };
+  }
+  if (functionName && bodies.length) {
+    return { text: [line, ...bodies].join("\n") };
+  }
+  return { text: [base, ...bodies].join("\n") };
+}
+
+function extractClickHandlers(line) {
+  const handlers = [];
+  for (const match of line.matchAll(/@click="([^"]+)"/g)) {
+    const expression = match[1];
+    const callee = expression.match(/^\s*([A-Za-z_$][\w$]*)\s*(?:\(|=|$)/)?.[1];
+    if (callee) handlers.push(callee);
+  }
+  return handlers;
+}
+
+function extractFunctionName(line) {
+  return line.match(/\basync\s+function\s+([A-Za-z_$][\w$]*)\s*\(/)?.[1]
+    || line.match(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/)?.[1]
+    || line.match(/\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*async\b/)?.[1];
+}
+
+function functionBodyFor(text, functionName) {
+  const patterns = [
+    new RegExp(`(?:async\\s+)?function\\s+${escapeRegExp(functionName)}\\s*\\([^)]*\\)\\s*\\{`),
+    new RegExp(`const\\s+${escapeRegExp(functionName)}\\s*=\\s*async\\s*\\([^)]*\\)\\s*=>\\s*\\{`)
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    return readBalancedBlock(text, match.index + match[0].length - 1);
+  }
+  return "";
+}
+
+function readBalancedBlock(text, openBraceIndex) {
+  let depth = 0;
+  for (let index = openBraceIndex; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "{") depth += 1;
+    if (char === "}") {
+      depth -= 1;
+      if (depth === 0) return text.slice(openBraceIndex, index + 1);
+    }
+  }
+  return "";
+}
+
+function isPassiveHandlerLine(line, contextText) {
+  const name = extractFunctionName(line);
+  if (name && /^(load|open|select)/.test(name) && !hasMutationEvidence(contextText)) return true;
+  const clickHandlers = extractClickHandlers(line);
+  if (clickHandlers.length && clickHandlers.every((handler) => /^(load|open|select)/.test(handler)) && !hasMutationEvidence(contextText)) return true;
+  if (/ElMessage\.success/.test(contextText)) return false;
+  if (/\bawait\b[\s\S]{0,260}\b([A-Za-z0-9_$]+Api|workflow|store|request)\b/.test(contextText)) return false;
+  if (/\brunAction\s*\(/.test(contextText) && /\bawait\b/.test(contextText)) return false;
+  if (/@click/.test(line) && !/\bawait\b|Api\.|api\.|ElMessage\.success|runAction\s*\(|request\s*\(/.test(contextText)) return true;
+  return Boolean(name && /^(load|open|select)/.test(name) && !/\bawait\b[\s\S]{0,260}\b([A-Za-z0-9_$]+Api|workflow|store|request)\b|ElMessage\.success|runAction\s*\(/.test(contextText));
+}
+
+function hasMutationEvidence(text) {
+  return /ElMessage\.success|runAction\s*\(|\bawait\b[\s\S]{0,260}\b(?:create|update|disable|enable|publish|rollback|import|execute|activate|apply|replay|skip|bind|replace)[A-Za-z0-9_$]*\s*\(/i.test(text);
 }
 
 function scanMockOrPlaceholder(filePath, text) {
@@ -238,6 +312,10 @@ function contextFor(lines, index, radius) {
 
 function containsAny(text, words) {
   return words.some((word) => text.includes(word));
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function asArray(value) {

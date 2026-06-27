@@ -3,8 +3,10 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { Refresh, Search, VideoPlay, Warning } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { opsApi } from "../../api/services";
+import { useAuthStore } from "../../stores/auth";
 import type { OpsAggregate, OpsEventRow } from "../../types";
 
+const authStore = useAuthStore();
 const loading = ref(false);
 const actionLoading = ref("");
 const error = ref("");
@@ -19,6 +21,7 @@ const detail = ref<OpsEventRow | null>(null);
 const drawer = ref(false);
 
 const rows = computed(() => flattenAggregate(aggregates[activeStream.value]));
+const operatorName = computed(() => authStore.username || authStore.displayName || "ADMIN");
 
 function flattenAggregate(aggregate: OpsAggregate | null) {
   if (!aggregate?.services) return [];
@@ -90,7 +93,7 @@ async function command(action: "replay" | "skip", row: OpsEventRow) {
     const payload = {
       serviceName: row.serviceName,
       reason: value,
-      operator: "admin_demo",
+      operator: operatorName.value,
       subscriberService: row.subscriberService,
       handlerName: row.handlerName,
       archiveImpact: action === "skip" ? "NON_BLOCKING" : undefined,
@@ -98,12 +101,11 @@ async function command(action: "replay" | "skip", row: OpsEventRow) {
     };
     if (action === "replay") {
       await opsApi.replay(String(row.stream || activeStream.value), rowId(row), payload);
-      ElMessage.success("重放命令已提交");
     } else {
       await opsApi.skip(String(row.stream || activeStream.value), rowId(row), payload);
-      ElMessage.success("跳过命令已提交");
     }
     await load();
+    ElMessage.success(action === "replay" ? "重放命令已提交并刷新" : "跳过命令已提交并刷新");
   } finally {
     actionLoading.value = "";
   }

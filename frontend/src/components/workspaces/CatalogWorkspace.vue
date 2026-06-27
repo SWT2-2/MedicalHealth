@@ -3,7 +3,8 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import dayjs from "dayjs";
 import { Calendar, Check, Edit, Plus, Refresh, Remove, Search, Switch, Warning } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { authApi, catalogApi } from "../../api/services";
+import { catalogApi } from "../../api/services";
+import { useAuthStore } from "../../stores/auth";
 import type {
   AuthPermissionDefinition,
   AuthRoleDefinition,
@@ -16,6 +17,7 @@ import type {
 } from "../../types";
 
 const props = defineProps<{ mode?: string }>();
+const authStore = useAuthStore();
 
 const activeMode = computed(() => props.mode || "CATALOG_MASTER");
 const loading = ref(false);
@@ -38,6 +40,12 @@ const dialogVisible = ref(false);
 const dialogKind = ref<"department" | "medicine" | "medicalItem" | "staff" | "template">("department");
 const editingId = ref<number | null>(null);
 const form = reactive<Record<string, any>>({});
+const rolePermissionDialogVisible = ref(false);
+const rolePermissionForm = reactive<{ roleCode: string; roleName: string; permissionCodes: string[] }>({
+  roleCode: "",
+  roleName: "",
+  permissionCodes: []
+});
 
 const roleOptions = [
   { label: "医生", value: "DOCTOR" },
@@ -89,7 +97,7 @@ async function load() {
       staff.value = normalizePage<StaffCatalogItem>(staffPage);
     }
     if (activeMode.value === "CATALOG_ACCESS") {
-      [roles.value, permissions.value] = await Promise.all([authApi.adminRoles(), authApi.adminPermissions()]);
+      [roles.value, permissions.value] = await Promise.all([authStore.adminRoles(), authStore.adminPermissions()]);
     }
     if (activeMode.value === "CATALOG_TEMPLATES") {
       const templatePage = await catalogApi.prescriptionTemplates({ size: 100 });
@@ -186,9 +194,12 @@ async function submitForm() {
 }
 
 async function disableResource(kind: string, row: any) {
-  const reason = kind === "staff"
-    ? await ElMessageBox.prompt("请输入停用原因", "停用员工", { inputValue: "管理员停用", inputPattern: /.+/, inputErrorMessage: "原因必填" }).then((res) => res.value)
-    : "";
+  const title = kind === "staff" ? "停用员工" : "停用基础资料";
+  const reason = await ElMessageBox.prompt("请输入停用原因", title, {
+    inputValue: kind === "staff" ? "管理员停用" : "管理员停用基础资料",
+    inputPattern: /.+/,
+    inputErrorMessage: "原因必填"
+  }).then((res) => res.value);
   await ElMessageBox.confirm("该操作会写入后端状态，确认继续？", "确认操作", { type: "warning" });
   await runAction(`disable-${kind}-${row.id}`, async () => {
     if (kind === "medicine") await catalogApi.disableMedicine(row.id);
@@ -206,7 +217,8 @@ async function bindRoles(row: StaffCatalogItem) {
   }
   const roleValues = form.roles?.length ? form.roles : [row.staffRole === "ADMIN" ? "ADMIN" : "DOCTOR"];
   await runAction(`bind-${row.id}`, async () => {
-    await authApi.bindAccountRoles(row.authAccountId!, {
+    await ElMessageBox.confirm(`确认将账号 ${row.authAccountId} 的角色更新为 ${roleValues.join("、")}？`, "确认账号角色变更", { type: "warning" });
+    const result = await authStore.bindAccountRoles(row.authAccountId!, {
       roles: roleValues,
       defaultRole: form.defaultRole || roleValues[0],
       staffId: row.id,
@@ -215,7 +227,44 @@ async function bindRoles(row: StaffCatalogItem) {
       tenant: row.tenant || "default"
     });
     await load();
-  }, "账号角色已更新");
+    ElMessage.success(`账号角色已由 auth-service 更新，影响账号 ${result?.affectedAccountCount ?? 1} 个`);
+  });
+}
+
+function openRolePermissions(row: AuthRoleDefinition) {
+  rolePermissionForm.roleCode = row.roleCode;
+  rolePermissionForm.roleName = row.roleName || row.roleCode;
+  rolePermissionForm.permissionCodes = [...(row.permissions || [])];
+  rolePermissionDialogVisible.value = true;
+}
+
+function sameCodes(left: string[], right: string[]) {
+  const leftSorted = [...left].sort();
+  const rightSorted = [...right].sort();
+  return leftSorted.length === rightSorted.length && leftSorted.every((item, index) => item === rightSorted[index]);
+}
+
+async function saveRolePermissions() {
+  if (!rolePermissionForm.permissionCodes.length) {
+    ElMessage.error("至少保留一个权限，后端不接受空权限集合。");
+    return;
+  }
+  const { value: reason } = await ElMessageBox.prompt("请输入权限变更原因", "确认角色权限变更", {
+    inputValue: `管理员调整 ${rolePermissionForm.roleName} 权限`,
+    inputPattern: /.+/,
+    inputErrorMessage: "原因必填"
+  });
+  await runAction(`permissions-${rolePermissionForm.roleCode}`, async () => {
+    const result = await authStore.replaceRolePermissions(rolePermissionForm.roleCode, rolePermissionForm.permissionCodes, reason);
+    await load();
+    const refreshedRole = roles.value.find((item) => item.roleCode === rolePermissionForm.roleCode);
+    if (!refreshedRole || !sameCodes(refreshedRole.permissions || [], rolePermissionForm.permissionCodes)) {
+      ElMessage.error("权限已提交，但刷新后的角色权限与提交内容不一致。");
+      throw new Error("Refreshed role permissions do not match submitted permissions");
+    }
+    rolePermissionDialogVisible.value = false;
+    ElMessage.success(`角色权限已由 auth-service 更新，影响账号 ${result?.affectedAccountCount ?? 0} 个`);
+  });
 }
 
 async function generateDraft() {
@@ -224,6 +273,7 @@ async function generateDraft() {
     ElMessage.error("缺少可用科室或医生，无法生成真实草案。");
     return;
   }
+  await ElMessageBox.confirm("确认调用 catalog-service 创建 AI 排班草案？", "生成排班草案", { type: "warning" });
   await runAction("generate-draft", async () => {
     selectedDraft.value = await catalogApi.createScheduleSuggestion({
       departmentId: departments.value[0].id,
@@ -395,6 +445,11 @@ onMounted(load);
         <el-table-column label="权限数" width="100">
           <template #default="{ row }">{{ row.permissions?.length || 0 }}</template>
         </el-table-column>
+        <el-table-column label="操作" width="140">
+          <template #default="{ row }">
+            <el-button :icon="Edit" link type="primary" @click="openRolePermissions(row)">配置权限</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </section>
 
@@ -524,10 +579,46 @@ onMounted(load);
         <el-button type="primary" :loading="actionLoading === 'submit'" @click="submitForm">提交</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="rolePermissionDialogVisible" :title="`配置权限 - ${rolePermissionForm.roleName}`" width="760px">
+      <el-alert title="权限变更会写入 auth-service，并在刷新角色字典后才提示成功。" type="warning" show-icon class="mb-12" />
+      <el-checkbox-group v-model="rolePermissionForm.permissionCodes" class="permission-grid">
+        <el-checkbox v-for="item in permissions" :key="item.permissionCode" :label="item.permissionCode">
+          <span>{{ item.permissionName || item.permissionCode }}</span>
+          <span class="muted">{{ item.permissionCode }}</span>
+        </el-checkbox>
+      </el-checkbox-group>
+      <template #footer>
+        <el-button @click="rolePermissionDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="actionLoading.startsWith('permissions-')" @click="saveRolePermissions">保存权限</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
 .mb-12 { margin-bottom: 12px; }
 .mt-12 { margin-top: 12px; }
+.permission-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 16px;
+  max-height: 420px;
+  overflow: auto;
+}
+.permission-grid :deep(.el-checkbox) {
+  align-items: flex-start;
+  height: auto;
+  margin-right: 0;
+  white-space: normal;
+}
+.permission-grid :deep(.el-checkbox__label) {
+  display: grid;
+  gap: 2px;
+  line-height: 1.35;
+}
+.muted {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
 </style>

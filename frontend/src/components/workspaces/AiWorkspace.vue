@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { Check, Edit, Plus, Refresh, Remove, Search, Upload } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { aiApi } from "../../api/services";
+import { useAuthStore } from "../../stores/auth";
 import type {
   KnowledgeChunkItem,
   KnowledgeDocumentItem,
@@ -13,8 +14,10 @@ import type {
 } from "../../types";
 
 const props = defineProps<{ mode?: string }>();
+const authStore = useAuthStore();
 
 const activeMode = computed(() => props.mode || "AI_KNOWLEDGE");
+const operatorName = computed(() => authStore.username || authStore.displayName || "ADMIN");
 const loading = ref(false);
 const actionLoading = ref("");
 const error = ref("");
@@ -108,6 +111,7 @@ function openImport() {
 }
 
 async function submitKnowledgeImport() {
+  await ElMessageBox.confirm("确认导入该知识文档并写入 AI 知识库？", "知识库导入", { type: "warning" });
   await runAction("knowledge-import", async () => {
     await aiApi.importKnowledgeDocument({
       title: form.title,
@@ -132,6 +136,7 @@ async function setDocumentEnabled(row: KnowledgeDocumentItem, enabled: boolean) 
 }
 
 async function createAndExecuteJob(row: KnowledgeDocumentItem) {
+  await ElMessageBox.confirm(`确认为文档 ${row.documentNo || row.id} 创建并执行索引任务？`, "知识索引", { type: "warning" });
   await runAction(`embed-${row.id}`, async () => {
     const job = await aiApi.createEmbeddingJob(row.id);
     await aiApi.executeEmbeddingJob(job.jobNo);
@@ -140,6 +145,7 @@ async function createAndExecuteJob(row: KnowledgeDocumentItem) {
 }
 
 async function activateIndex(row: VectorIndexItem) {
+  await ElMessageBox.confirm(`确认激活向量索引 ${row.indexVersion}？`, "激活向量索引", { type: "warning" });
   await runAction(`activate-${row.indexVersion}`, async () => {
     await aiApi.activateVectorIndex(row.indexVersion);
     await loadKnowledge();
@@ -191,13 +197,24 @@ function openPromptAction(action: "publish" | "rollback" | "disable", row: Promp
     targetVersion: row.activeVersion || row.templateVersion,
     reason: "",
     publishNote: "",
-    publishedBy: "admin_demo"
+    publishedBy: operatorName.value
   });
   promptDialog.value = true;
 }
 
 async function submitPromptAction() {
   if (!selectedPrompt.value && promptActionDialog.value !== "create") return;
+  if (promptActionDialog.value === "publish" && !String(form.publishNote || "").trim()) {
+    ElMessage.error("发布说明必填。");
+    return;
+  }
+  if (["rollback", "disable"].includes(promptActionDialog.value) && !String(form.reason || "").trim()) {
+    ElMessage.error("原因必填。");
+    return;
+  }
+  if (promptActionDialog.value !== "create" && promptActionDialog.value !== "edit") {
+    await ElMessageBox.confirm("该操作会写入 ai-service Prompt 状态，确认继续？", "确认 Prompt 操作", { type: "warning" });
+  }
   await runAction(`prompt-${promptActionDialog.value}`, async () => {
     if (promptActionDialog.value === "create") {
       await aiApi.createPromptTemplate({

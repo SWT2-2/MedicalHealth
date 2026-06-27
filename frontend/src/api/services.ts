@@ -64,11 +64,11 @@ export const authApi = {
   bindAccountRoles(accountId: number, data: any) {
     return request<any>({ method: "PUT", url: `/api/auth/admin/accounts/${accountId}/roles`, data });
   },
-  replaceRolePermissions(roleCode: string, permissionCodes: string[]) {
+  replaceRolePermissions(roleCode: string, permissionCodes: string[], reason: string) {
     return request<any>({
       method: "PUT",
       url: `/api/auth/admin/roles/${roleCode}/permissions`,
-      data: { permissionCodes }
+      data: { permissionCodes, reason }
     });
   }
 };
