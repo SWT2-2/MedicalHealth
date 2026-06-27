@@ -54,7 +54,7 @@ Passwords can also come from `SMOKE_PATIENT_PASSWORD`, `SMOKE_DOCTOR_PASSWORD`, 
 - complete treatment task and execution record
 - probe doctor-visible execution results
 
-Running `--mode extended` without `--dry-run` currently executes Extended-A through Extended-D:
+Running `--mode extended` without `--dry-run` currently executes Extended-A through Extended-E:
 
 - initial consultation, diagnosis, one medical order, and medical-order bill visibility
 - medical-order bill payment
@@ -67,3 +67,5 @@ Running `--mode extended` without `--dry-run` currently executes Extended-A thro
 - treatment order confirmation and bill payment
 - billing-to-treatment task creation
 - treatment accept/start/complete, execution record creation, and patient-visible completed task query
+- confirmed medical record creation
+- case archive readiness check, archive, and archived medical-record query
