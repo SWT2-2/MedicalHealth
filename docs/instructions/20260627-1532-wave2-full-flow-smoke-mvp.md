@@ -1,0 +1,112 @@
+# Wave2 Full Flow Smoke MVP
+
+## 元信息
+
+- 创建时间：2026-06-27 15:32
+- 创建者：Codex
+- 当前 worktree：/mnt/e/Dev/Projects/MedicalHealth/swt2-2-medicalhealth-wave2-full-flow-smoke-mvp
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 目标集成分支：meilingluo-fix
+- 禁止触碰分支：main
+- 关联任务：开始 Wave2 正式开发 MVP，基于 prep 产物和现有 harness/smoke 设计真实跑通 MVP 链路并输出 evidence report。
+
+## 任务目标
+
+- 使用 `agent-harness-v2 fullFlow` 完成静态/半静态预检。
+- 新增 `tools/full-flow-smoke/` runtime smoke MVP 脚手架。
+- 覆盖真实 gateway/frontend 端口记录、gateway health/reachability、患者注册或复用登录、triage 状态记录、排班查询、挂号创建、挂号账单查询和支付、队列叫号/接诊、registrationId 查询 visitCaseId。
+- 按 `docs/instructions/20260627-wave2-full-flow/evidence-report-format.md` 输出 JSON 和 Markdown evidence report。
+- runtime smoke 暴露 MVP 链路问题时，在本分支做最小必要修复，并反复验证。
+
+## 开发边界
+
+- 允许修改：
+  - `tools/full-flow-smoke/`
+  - `tools/agent-harness-v2/` 中与 fullFlow smoke 接入直接相关的最小必要内容
+  - MVP 链路所需的前端协议/调用/刷新问题
+  - MVP 链路所需的后端 API 缺口、事件链断点、seed/readiness 或受控 test-only fixture/internal API
+  - `docs/instructions/` 本任务记录和 evidence 相关输出说明
+- 禁止修改：
+  - `main` 分支
+  - 与本轮 MVP 链路无关的业务模块
+  - 完整医嘱、处方、药房、归档实现
+  - 数据库卷删除或 `docker compose down -v`
+- 不确定时先记录为 `skipped` 或 `needs-decision`，不使用 mock、静态数据或前端本地状态伪造后端事实。
+
+## Git 规则
+
+- 从 `origin/meilingluo-fix` 创建并使用 `meilingluo/wave2-full-flow-smoke-mvp`。
+- 不 push `main`。
+- 不 merge 到 `main`。
+- 未经用户确认，不 merge 回 `meilingluo-fix`。
+- 禁止 force push。
+- 收尾前说明未提交改动是否为 0。
+
+## 预期提交拆分
+
+- `docs(wave2): record full flow smoke mvp instructions`：记录本轮任务 instructions。
+- `feat(smoke): add wave2 full flow runtime mvp`：新增 runtime smoke MVP 脚手架、报告输出和最小 CLI/dry-run 验证。
+- 如 runtime smoke 暴露真实链路缺口，再按前端、后端、fixture/readiness 的独立逻辑边界追加最小修复提交。
+
+## Docker / 测试规则
+
+- 只启动或重建必要服务，优先 targeted rebuild。
+- 不删除数据库卷。
+- 不执行 `docker compose down -v`。
+- 运行 Docker 前按 `docs/docker-build-runbook-for-agents.md` 通过 Windows `docker.cmd` 检查 Docker 和实际端口。
+- 本次预期验证命令：
+  - `node tools/agent-harness-v2/src/cli.mjs list`
+  - `node tools/agent-harness-v2/src/cli.mjs verify --module fullFlow --skip-build`
+  - `node --check tools/full-flow-smoke/src/**/*.mjs`
+  - 如新增 `package.json`，运行对应 `npm install` / `npm test` 或最小 CLI dry-run
+  - 如修改前端源码，运行 frontend build
+  - 如修改后端代码，运行相关 Maven targeted test
+  - 如运行真实 runtime smoke，先确认 Docker 可达和 Compose 实际端口
+
+## Agent 分工提示词
+
+无。
+
+## 执行记录
+
+### 2026-06-27 15:32
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：进行中
+- 已做事项：
+  - 已读取 `AGENTS.md`、Docker runbook、instructions 编写规范、Meilingluo 开发管理规范。
+  - 已在原 worktree 执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 已从 `origin/meilingluo-fix` 创建 worktree 和功能分支。
+- 下一步：
+  - 读取 Wave2 prep 产物和 harness 代码。
+  - 运行 `agent-harness-v2 fullFlow` 静态/半静态预检。
+- 注意事项：
+  - 不伪造成功；缺 fixture/API 时记录 `skipped` 或 `needs-decision`。
+
+### 2026-06-27 15:44
+
+- 操作人：Codex
+- 当前分支：meilingluo/wave2-full-flow-smoke-mvp
+- 当前状态：MVP runtime smoke 已真实跑通，triage optional skipped
+- 已做事项：
+  - 已运行 `node tools/agent-harness-v2/src/cli.mjs list`。
+  - 已运行 `node tools/agent-harness-v2/src/cli.mjs verify --module fullFlow --skip-build`，结果为 0 fail、5 warn、3 pass。
+  - 已新增 `tools/full-flow-smoke/` runtime smoke MVP 脚手架。
+  - 已按 Docker runbook 使用 Windows `docker.cmd` 验证 Docker 可达、Compose config 可渲染，并启动本 worktree Compose 项目。
+  - 已确认实际端口：gateway `http://localhost:18080`，frontend `http://localhost:15173`。
+  - 已运行真实 MVP smoke：`node tools/full-flow-smoke/src/cli.mjs --mode mvp --gateway http://localhost:18080 --frontend http://localhost:15173 --report-dir reports/full-flow-smoke --triage optional --compose-project swt2-2-medicalhealth-wave2-full-flow-smoke-mvp`。
+  - 最新 evidence report：`reports/full-flow-smoke/wave2-full-flow-20260627-154411-e440bc.evidence.json` 和 `.md`。
+- 修复记录：
+  - smoke fixture 身份证号改为合法 18 位居民身份证号校验码生成，避免 patient-service 格式校验失败。
+  - smoke 登录流程改为读取真实 `/api/auth/captcha` SVG challenge 并提交 `captchaId/captcha`，适配登录验证码契约。
+  - 患者自助挂号 payload 移除 `patientId`，由 patient token 解析患者身份，避免触发 cashier/admin 权限分支。
+- 验证结果：
+  - MVP smoke 总体 `passed`。
+  - 通过步骤：gateway health、患者注册登录、排班查询、创建挂号、查询并支付挂号账单、队列叫号/接诊、按 registrationId 查询 visitCaseId。
+  - 跳过步骤：triage optional，HTTP 400 validation failed，未使用 mock 或本地状态替代。
+- 下一步：
+  - 如要将 triage 变为必过，需要补稳定 triage payload 或受控 fixture/internal API。
+  - Extended flow 可继续扩展医嘱、执行、处方、药房和归档。
+- 注意事项：
+  - 本轮未执行 `docker compose down -v`，未删除数据库卷，未合并回 `meilingluo-fix`。

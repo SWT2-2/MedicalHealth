@@ -1,0 +1,493 @@
+{
+  "schemaVersion": "wave2.evidence.v1",
+  "runId": "wave2-full-flow-20260627-154411-e440bc",
+  "startedAt": "2026-06-27T07:44:11.963Z",
+  "endedAt": "2026-06-27T07:44:19.813Z",
+  "durationMs": 7850,
+  "operator": "agent:codex",
+  "git": {
+    "branch": "meilingluo/wave2-full-flow-smoke-mvp",
+    "commit": "ca36c2e",
+    "worktree": "/mnt/e/Dev/Projects/MedicalHealth/swt2-2-medicalhealth-wave2-full-flow-smoke-mvp",
+    "dirty": true
+  },
+  "runtime": {
+    "gateway": {
+      "url": "http://localhost:18080",
+      "port": 18080
+    },
+    "frontend": {
+      "url": "http://localhost:15173",
+      "port": 15173
+    },
+    "composeProject": "swt2-2-medicalhealth-wave2-full-flow-smoke-mvp",
+    "authPrincipal": "doctor:doctor_demo"
+  },
+  "summary": {
+    "overallStatus": "passed",
+    "passedSteps": 7,
+    "failedSteps": 0,
+    "skippedSteps": 1,
+    "needsDecisionSteps": 0,
+    "primaryFailureAttribution": null
+  },
+  "steps": [
+    {
+      "order": 1,
+      "stepId": "S01_GATEWAY_HEALTH",
+      "name": "Record ports and check gateway health",
+      "domain": "gateway/auth",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/actuator/health",
+          "principal": "anonymous",
+          "keyInput": ""
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "UP",
+          "fields": {
+            "status": "UP"
+          }
+        },
+        "businessIds": [],
+        "downstreamObservableState": [
+          "gateway URL http://localhost:18080 responded to /actuator/health"
+        ],
+        "logsHint": {
+          "service": "api-gateway",
+          "traceId": null,
+          "hint": "Check api-gateway logs for actuator health request"
+        }
+      },
+      "startedAt": "2026-06-27T07:44:16.343Z",
+      "endedAt": "2026-06-27T07:44:16.429Z"
+    },
+    {
+      "order": 2,
+      "stepId": "S02_PATIENT_REGISTER_LOGIN",
+      "name": "Register or reuse test patient and login",
+      "domain": "patient",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/patient/register + /api/patient/login + /api/patient/info",
+          "principal": "patient:13911e440bc",
+          "keyInput": "runId=wave2-full-flow-20260627-154411-e440bc, phone=13911e440bc"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "patientId": 1023,
+            "phone": "13911e440bc",
+            "tokenPresent": true
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1023",
+            "source": "patient info response"
+          }
+        ],
+        "downstreamObservableState": [
+          "patient login returned access token",
+          "patient info returned the same run-scoped patient"
+        ],
+        "logsHint": {
+          "service": "patient-service",
+          "traceId": null,
+          "hint": "Search phone 13911e440bc"
+        }
+      },
+      "startedAt": "2026-06-27T07:44:16.429Z",
+      "endedAt": "2026-06-27T07:44:16.766Z"
+    },
+    {
+      "order": 3,
+      "stepId": "S03_TRIAGE_OPTIONAL",
+      "name": "Run pre-consultation triage if available",
+      "domain": "patient",
+      "status": "skipped",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/triage/consult",
+          "principal": "smoke",
+          "keyInput": "wave2-full-flow-20260627-154411-e440bc"
+        },
+        "responseKeyFields": {
+          "httpStatus": 400,
+          "businessCode": "VALIDATION_FAILED",
+          "fields": {}
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1023",
+            "source": "patient-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "No mock or local replacement was used for the skipped step"
+        ],
+        "logsHint": {
+          "service": "patient",
+          "traceId": null,
+          "hint": "Skipped steps are intentionally non-passing evidence"
+        }
+      },
+      "startedAt": "2026-06-27T07:44:16.767Z",
+      "endedAt": "2026-06-27T07:44:16.797Z",
+      "skipReason": "Optional triage did not pass: HTTP 400 for POST /api/triage/consult. No mock triage result was substituted."
+    },
+    {
+      "order": 4,
+      "stepId": "S04_QUERY_SCHEDULES",
+      "name": "Query available schedules",
+      "domain": "registration",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/api/catalog/schedules/available",
+          "principal": "patient",
+          "keyInput": "startDate=2026-06-27, endDate=2026-07-11"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "scheduleId": 1,
+            "doctorProfileId": 1,
+            "staffId": 1,
+            "departmentId": 1,
+            "scheduleDate": "2026-06-28",
+            "timeSlot": "MORNING",
+            "remainingQuota": 30,
+            "registrationFee": 25,
+            "status": "OPEN"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "scheduleId",
+            "value": "1",
+            "source": "catalog schedule response"
+          },
+          {
+            "name": "doctorProfileId",
+            "value": "1",
+            "source": "catalog schedule response"
+          }
+        ],
+        "downstreamObservableState": [
+          "catalog returned 134 schedule(s); selected schedule 1"
+        ],
+        "logsHint": {
+          "service": "catalog-service",
+          "traceId": null,
+          "hint": "Search scheduleId 1"
+        }
+      },
+      "startedAt": "2026-06-27T07:44:16.797Z",
+      "endedAt": "2026-06-27T07:44:16.858Z"
+    },
+    {
+      "order": 5,
+      "stepId": "S05_CREATE_REGISTRATION",
+      "name": "Create registration",
+      "domain": "registration",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/registrations",
+          "principal": "patient",
+          "keyInput": "scheduleId=1, patientId resolved from patient token"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "id": 1021,
+            "registrationNo": "REG8222efc8925944f49e37",
+            "paymentStatus": "UNPAID",
+            "status": "WAITING_PAYMENT",
+            "chargeBillId": 9219
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1023",
+            "source": "patient-service"
+          },
+          {
+            "name": "scheduleId",
+            "value": "1",
+            "source": "catalog-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1021",
+            "source": "registration-service"
+          },
+          {
+            "name": "chargeBillId",
+            "value": "9219",
+            "source": "billing-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "registration-service returned registrationId and chargeBillId"
+        ],
+        "logsHint": {
+          "service": "registration-service",
+          "traceId": null,
+          "hint": "Search registrationId 1021"
+        }
+      },
+      "startedAt": "2026-06-27T07:44:16.858Z",
+      "endedAt": "2026-06-27T07:44:17.907Z"
+    },
+    {
+      "order": 6,
+      "stepId": "S06_PAY_REGISTRATION_BILL",
+      "name": "Query and pay registration bill",
+      "domain": "billing",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET+POST",
+          "path": "/api/billing/charge-bills + /api/billing/charge-bills/9219/pay",
+          "principal": "patient",
+          "keyInput": "registrationId=1021, billId=9219"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": "SUCCESS",
+          "fields": {
+            "billId": 9219,
+            "billStatusBeforePay": "UNPAID",
+            "paymentRecordId": 9369,
+            "paymentStatus": "SUCCEEDED"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1023",
+            "source": "patient-service"
+          },
+          {
+            "name": "scheduleId",
+            "value": "1",
+            "source": "catalog-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1021",
+            "source": "registration-service"
+          },
+          {
+            "name": "chargeBillId",
+            "value": "9219",
+            "source": "billing-service"
+          },
+          {
+            "name": "paymentRecordId",
+            "value": "9369",
+            "source": "billing-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "billing returned payment record",
+          "payment response status captured for downstream queue probe"
+        ],
+        "logsHint": {
+          "service": "billing-service",
+          "traceId": null,
+          "hint": "Search chargeBillId 9219 or traceId wave2-full-flow-20260627-154411-e440bc"
+        }
+      },
+      "startedAt": "2026-06-27T07:44:17.907Z",
+      "endedAt": "2026-06-27T07:44:19.467Z"
+    },
+    {
+      "order": 7,
+      "stepId": "S07_CALL_ACCEPT_QUEUE",
+      "name": "Call and accept queue ticket",
+      "domain": "registration",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "POST",
+          "path": "/api/registrations/queue/1020/accept",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "queueTicketId=1020, registrationId=1021"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": null,
+          "fields": {
+            "id": 1020,
+            "registrationId": 1021,
+            "status": "IN_CONSULTATION",
+            "queueNo": 1
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1023",
+            "source": "patient-service"
+          },
+          {
+            "name": "scheduleId",
+            "value": "1",
+            "source": "catalog-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1021",
+            "source": "registration-service"
+          },
+          {
+            "name": "chargeBillId",
+            "value": "9219",
+            "source": "billing-service"
+          },
+          {
+            "name": "paymentRecordId",
+            "value": "9369",
+            "source": "billing-service"
+          },
+          {
+            "name": "queueTicketId",
+            "value": "1020",
+            "source": "registration-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "queue ticket 1020 reached status IN_CONSULTATION"
+        ],
+        "logsHint": {
+          "service": "registration-service",
+          "traceId": null,
+          "hint": "Search queueTicketId 1020"
+        }
+      },
+      "startedAt": "2026-06-27T07:44:19.467Z",
+      "endedAt": "2026-06-27T07:44:19.756Z"
+    },
+    {
+      "order": 8,
+      "stepId": "S08_QUERY_VISIT_CASE",
+      "name": "Query visitCaseId by registrationId",
+      "domain": "outpatient",
+      "status": "passed",
+      "evidence": {
+        "requestSummary": {
+          "method": "GET",
+          "path": "/api/outpatient/visit-cases/by-registration",
+          "principal": "doctor:doctor_demo",
+          "keyInput": "registrationId=1021"
+        },
+        "responseKeyFields": {
+          "httpStatus": 200,
+          "businessCode": null,
+          "fields": {
+            "id": 80110,
+            "visitNo": "VISa01e5b66ed434257a697",
+            "registrationId": 1021,
+            "patientId": 1023,
+            "status": "WAITING"
+          }
+        },
+        "businessIds": [
+          {
+            "name": "patientId",
+            "value": "1023",
+            "source": "patient-service"
+          },
+          {
+            "name": "scheduleId",
+            "value": "1",
+            "source": "catalog-service"
+          },
+          {
+            "name": "registrationId",
+            "value": "1021",
+            "source": "registration-service"
+          },
+          {
+            "name": "chargeBillId",
+            "value": "9219",
+            "source": "billing-service"
+          },
+          {
+            "name": "paymentRecordId",
+            "value": "9369",
+            "source": "billing-service"
+          },
+          {
+            "name": "queueTicketId",
+            "value": "1020",
+            "source": "registration-service"
+          },
+          {
+            "name": "visitCaseId",
+            "value": "80110",
+            "source": "outpatient-service"
+          }
+        ],
+        "downstreamObservableState": [
+          "outpatient returned visitCaseId 80110 for registrationId 1021"
+        ],
+        "logsHint": {
+          "service": "outpatient-service",
+          "traceId": null,
+          "hint": "Search registrationId 1021 or visitCaseId 80110"
+        }
+      },
+      "startedAt": "2026-06-27T07:44:19.757Z",
+      "endedAt": "2026-06-27T07:44:19.813Z"
+    }
+  ],
+  "cleanup": {
+    "status": "skipped",
+    "strategy": "runId-tagged records are retained for audit; no destructive cleanup is executed by MVP smoke",
+    "recordsCreated": [
+      {
+        "name": "patient",
+        "value": "1023",
+        "source": "patient-service"
+      },
+      {
+        "name": "registration",
+        "value": "1021",
+        "source": "registration-service"
+      },
+      {
+        "name": "visitCase",
+        "value": "80110",
+        "source": "outpatient-service"
+      }
+    ],
+    "actions": [
+      {
+        "name": "destructive database cleanup",
+        "status": "skipped",
+        "detail": "MVP smoke never deletes Docker volumes or hard-deletes business facts"
+      }
+    ],
+    "residualDataRisk": "medium",
+    "notes": "Use business cancellation APIs or future controlled cleanup fixtures only for records tagged with this runId."
+  },
+  "decisionsRequired": []
+}
