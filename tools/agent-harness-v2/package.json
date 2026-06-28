@@ -1,9 +1,0 @@
-{
-  "name": "medicalhealth-agent-harness-v2",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "bin": {
-    "medicalhealth-agent-harness-v2": "src/cli.mjs"
-  }
-}
