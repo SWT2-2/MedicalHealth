@@ -2,36 +2,85 @@ import { defineStore } from "pinia";
 import { authApi, patientApi } from "../api/services";
 import { apiBaseUrl } from "../api/http";
 import { roleOptions, visibleMenus } from "../config/menu";
-import type { AuthPermissionDefinition, AuthRoleDefinition, RoleCode } from "../types";
+import type { AuthPermissionDefinition, AuthRoleDefinition, LoginResponse, RoleCode } from "../types";
 
 interface AuthState {
   token: string;
   role: RoleCode;
+  roles: RoleCode[];
   username: string;
   displayName: string;
   apiBaseUrl: string;
+  expiresAt?: number;
 }
 
-function loadState(): AuthState {
-  try {
-    const saved = localStorage.getItem("cloudclinic.auth");
-    if (saved) return JSON.parse(saved);
-  } catch {
-    // Ignore invalid local storage.
-  }
+function defaultState(): AuthState {
   return {
     token: "",
     role: "PATIENT",
+    roles: [],
     username: "",
     displayName: "未登录",
     apiBaseUrl
   };
 }
 
+const knownRoleCodes = new Set<RoleCode>(roleOptions.map((item) => item.code));
+
+function normalizeRole(value: unknown, fallback: RoleCode): RoleCode {
+  return typeof value === "string" && knownRoleCodes.has(value as RoleCode) ? value as RoleCode : fallback;
+}
+
+function normalizeRoles(value: unknown, fallback: RoleCode): RoleCode[] {
+  if (!Array.isArray(value)) return [fallback];
+  const roles = value
+    .map((item) => normalizeRole(item, fallback))
+    .filter((item, index, array) => array.indexOf(item) === index);
+  return roles.length ? roles : [fallback];
+}
+
+function isExpired(state: AuthState) {
+  return Boolean(state.expiresAt && Date.now() >= state.expiresAt);
+}
+
+function loadState(): AuthState {
+  try {
+    const saved = localStorage.getItem("cloudclinic.auth");
+    if (saved) {
+      const parsed = JSON.parse(saved) as Partial<AuthState>;
+      const role = normalizeRole(parsed.role, "PATIENT");
+      const state = {
+        ...defaultState(),
+        ...parsed,
+        token: typeof parsed.token === "string" ? parsed.token : "",
+        role,
+        roles: normalizeRoles(parsed.roles, role),
+        username: typeof parsed.username === "string" ? parsed.username : "",
+        displayName: typeof parsed.displayName === "string" ? parsed.displayName : defaultState().displayName,
+        apiBaseUrl
+      };
+      return isExpired(state) ? defaultState() : state;
+    }
+  } catch {
+    // Ignore invalid local storage.
+  }
+  return defaultState();
+}
+
+function expiresAt(data: LoginResponse) {
+  return data.expiresIn && data.expiresIn > 0 ? Date.now() + data.expiresIn * 1000 : undefined;
+}
+
+function sessionRole(requestedRole: RoleCode, data: LoginResponse): RoleCode {
+  const fallback = requestedRole === "ROOT" ? "ADMIN" : requestedRole;
+  const activeRole = normalizeRole(data.activeRole, fallback);
+  return requestedRole === "ROOT" && activeRole === "ADMIN" ? "ROOT" : activeRole;
+}
+
 export const useAuthStore = defineStore("auth", {
   state: (): AuthState => loadState(),
   getters: {
-    loggedIn: (state) => Boolean(state.token),
+    loggedIn: (state) => Boolean(state.token) && !isExpired(state),
     roleLabel: (state) => roleOptions.find((item) => item.code === state.role)?.label || state.role
   },
   actions: {
@@ -43,18 +92,22 @@ export const useAuthStore = defineStore("auth", {
       if (role === "PATIENT") {
         const data = await patientApi.login(username || option.username, password || option.password, captchaId, captcha);
         this.token = data.accessToken;
-        this.role = role;
-        this.username = username || option.username;
+        this.role = sessionRole(role, data);
+        this.roles = normalizeRoles(data.roles, this.role);
+        this.username = data.username || username || option.username;
         this.displayName = option.label;
+        this.expiresAt = expiresAt(data);
         this.persist();
         return data;
       }
       const activeRole = role === "ROOT" ? "ADMIN" : role;
       const data = await authApi.login(username || option.username, password || option.password, activeRole, captchaId, captcha);
       this.token = data.accessToken;
-      this.role = role;
-      this.username = username || option.username;
-      this.displayName = option.label;
+      this.role = sessionRole(role, data);
+      this.roles = normalizeRoles(data.roles, this.role);
+      this.username = data.username || username || option.username;
+      this.displayName = roleOptions.find((item) => item.code === this.role)?.label || option.label;
+      this.expiresAt = expiresAt(data);
       this.persist();
       return data;
     },
@@ -73,18 +126,27 @@ export const useAuthStore = defineStore("auth", {
     setSession(role: RoleCode, token: string, username: string, displayName?: string) {
       this.token = token;
       this.role = role;
+      this.roles = [role];
       this.username = username;
       this.displayName = displayName || roleOptions.find((item) => item.code === role)?.label || role;
+      this.expiresAt = undefined;
       this.persist();
     },
     nextLanding() {
       const role = this.role === "ROOT" ? "ADMIN" : this.role;
       return visibleMenus(role).find((item) => item.role === role || (role === "ADMIN" && item.role === "ADMIN"))?.path || "/app/patient-portal";
     },
+    canAccessPath(path: string) {
+      if (this.role === "ROOT") return path.startsWith("/app/");
+      if (path === "/app") return true;
+      return visibleMenus(this.role).some((item) => item.path === path);
+    },
     logout() {
       this.token = "";
+      this.roles = [];
       this.username = "";
       this.displayName = "未登录";
+      this.expiresAt = undefined;
       this.persist();
     }
   }

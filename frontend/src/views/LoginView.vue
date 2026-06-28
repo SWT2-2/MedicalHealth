@@ -151,7 +151,9 @@ async function submitLogin() {
     await submitStaffLogin();
     persistRememberedLogin();
     workflow.resetPatient();
-    const redirect = typeof route.query.redirect === "string" ? route.query.redirect : auth.nextLanding();
+    const redirect = typeof route.query.redirect === "string" && auth.canAccessPath(route.query.redirect)
+      ? route.query.redirect
+      : auth.nextLanding();
     await router.push(redirect);
   } catch (error: any) {
     ElMessage.error(error?.response?.data?.message || error?.message || "登录失败，请检查账号、密码和验证码");

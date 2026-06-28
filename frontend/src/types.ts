@@ -112,6 +112,8 @@ export interface IdDocumentOption {
 export interface LoginResponse {
   accessToken: string
   refreshToken?: string
+  tokenType?: string
+  expiresIn?: number
   accountId?: number
   username?: string
   activeRole?: RoleCode

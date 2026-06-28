@@ -27,10 +27,13 @@ export const router = createRouter({
 router.beforeEach((to) => {
   const auth = useAuthStore();
   if (to.path !== "/login" && !auth.loggedIn) {
-    return "/login";
+    return { path: "/login", query: { redirect: to.fullPath, reason: "expired" } };
   }
   if (to.path === "/login" && auth.loggedIn) {
     return "/app";
+  }
+  if (to.path.startsWith("/app/") && !auth.canAccessPath(to.path)) {
+    return auth.nextLanding();
   }
   return true;
 });
