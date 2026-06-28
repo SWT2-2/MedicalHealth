@@ -15,6 +15,7 @@ const orders = ref<DispenseOrder[]>([]);
 const selectedOrder = ref<DispenseOrder>();
 const inventory = ref<PharmacyInventory[]>([]);
 const returns = ref<PharmacyReturn[]>([]);
+const pharmacyEvidence = ref<string[]>([]);
 const inventoryDialogVisible = ref(false);
 const editingInventoryId = ref<number>();
 const inventoryForm = reactive<PharmacyInventoryDraft>({
@@ -56,6 +57,10 @@ function selectOrder(row: DispenseOrder) {
   if (isReturnPage.value) {
     loadReturns(row.id);
   }
+}
+
+function pushPharmacyEvidence(message: string) {
+  pharmacyEvidence.value = [`${new Date().toLocaleTimeString()} ${message}`, ...pharmacyEvidence.value].slice(0, 8);
 }
 
 async function loadReturns(orderId = selectedOrder.value?.id) {
@@ -125,12 +130,17 @@ async function runOrderAction(action: "prepare" | "dispense" | "return") {
     if (action === "prepare") {
       await pharmacyApi.prepare(selectedOrder.value.id);
       ElMessage.success("备药完成");
+      pushPharmacyEvidence(`备药完成：orderId=${selectedOrder.value.id}`);
     } else if (action === "dispense") {
       await pharmacyApi.dispense(selectedOrder.value.id);
       ElMessage.success("发药完成");
+      pushPharmacyEvidence(`发药完成：orderId=${selectedOrder.value.id}`);
     } else {
-      await pharmacyApi.returnOrder(selectedOrder.value.id);
+      const reason = await promptReturnReason();
+      if (!reason) return;
+      const record = await pharmacyApi.returnOrder(selectedOrder.value.id, reason);
       ElMessage.success("退药申请已提交");
+      pushPharmacyEvidence(`退药申请：orderId=${selectedOrder.value.id}，returnId=${record.id}，status=${record.status}`);
     }
     await refreshAfterPharmacyAction("药房操作已提交，但列表刷新失败，请手动查询确认");
   } catch (err) {
@@ -143,6 +153,45 @@ async function runOrderAction(action: "prepare" | "dispense" | "return") {
 
 async function returnFirst() {
   await runOrderAction("return");
+}
+
+async function promptReturnReason() {
+  try {
+    const result = await ElMessageBox.prompt("请输入退药原因", "提交退药申请", {
+      inputValue: "患者退药，等待收费退款终态",
+      inputPattern: /\S{2,}/,
+      inputErrorMessage: "请填写至少 2 个字符的原因",
+      confirmButtonText: "提交退药",
+      cancelButtonText: "取消"
+    });
+    return result.value.trim();
+  } catch {
+    return "";
+  }
+}
+
+async function refreshReturnTerminal() {
+  await loadReturns();
+  pushPharmacyEvidence(`退药终态已刷新：orderId=${selectedOrder.value?.id || "-"}，records=${returns.value.length}`);
+}
+
+async function tryCompleteReturn(row: PharmacyReturn) {
+  try {
+    await ElMessageBox.confirm(
+      "后端规则要求退药完成由收费退款终态驱动。此操作用于验证边界，预期会被后端拒绝。",
+      "验证退药终态边界",
+      { type: "warning", confirmButtonText: "验证", cancelButtonText: "取消" }
+    );
+    const completed = await pharmacyApi.completeReturn(row.id, { remarks: "前端人工终态验证" });
+    pushPharmacyEvidence(`退药终态确认成功：returnId=${completed.id}，status=${completed.status}`);
+    ElMessage.success("退药终态已确认");
+    await loadReturns();
+  } catch (err) {
+    if (err === "cancel") return;
+    const message = err instanceof Error && err.message ? err.message : "后端拒绝人工完成退药";
+    pushPharmacyEvidence(`退药终态未人工关闭：returnId=${row.id}，原因=${message}`);
+    ElMessage.warning("退药完成需等待收费退款终态或人工关闭事件驱动");
+  }
 }
 
 async function saveInventory() {
@@ -218,6 +267,7 @@ onMounted(refresh);
         <el-button v-if="!isInventoryPage && !isTransactionPage" :icon="Switch" @click="runOrderAction('prepare')">备药</el-button>
         <el-button v-if="!isInventoryPage && !isTransactionPage" :icon="Sell" type="primary" @click="runOrderAction('dispense')">发药</el-button>
         <el-button v-if="isReturnPage" :icon="Switch" type="warning" @click="returnFirst">退药</el-button>
+        <el-button v-if="isReturnPage" :icon="Refresh" @click="refreshReturnTerminal">刷新退药终态</el-button>
         <el-button v-if="isInventoryPage" :icon="Plus" type="primary" @click="openCreateInventory">新增库存</el-button>
       </div>
 
@@ -265,6 +315,11 @@ onMounted(refresh);
           <el-table-column prop="status" label="状态" width="120" />
           <el-table-column prop="requestedAt" label="申请时间" min-width="180" show-overflow-tooltip />
           <el-table-column prop="refundRecordId" label="退费记录" width="120" />
+          <el-table-column label="终态确认" width="170" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" type="warning" plain @click="tryCompleteReturn(row)">验证边界</el-button>
+            </template>
+          </el-table-column>
         </el-table>
       </template>
 
@@ -291,6 +346,18 @@ onMounted(refresh);
           </template>
         </el-table-column>
       </el-table>
+    </section>
+
+    <section v-if="pharmacyEvidence.length" class="surface section">
+      <h2 class="section-title">药房异常处理证据</h2>
+      <el-alert
+        v-for="item in pharmacyEvidence"
+        :key="item"
+        :title="item"
+        type="info"
+        :closable="false"
+        class="evidence-alert"
+      />
     </section>
 
     <el-dialog v-model="inventoryDialogVisible" :title="editingInventoryId ? '编辑库存' : '新增库存'" width="520px">
@@ -348,6 +415,10 @@ onMounted(refresh);
 
 .return-table {
   margin-top: 16px;
+}
+
+.evidence-alert + .evidence-alert {
+  margin-top: 8px;
 }
 
 .form-control {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { CirclePlus, Delete, DocumentChecked, MagicStick, Money, Refresh } from "@element-plus/icons-vue";
-import { ElMessage } from "element-plus";
+import { CirclePlus, Delete, DocumentChecked, MagicStick, Money, Refresh, Remove } from "@element-plus/icons-vue";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { useAuthStore } from "../../stores/auth";
 import { useWorkflowStore } from "../../stores/workflow";
 import DataTable from "../common/DataTable.vue";
@@ -17,6 +17,7 @@ const draftTotal = computed(() => prescriptionItems.reduce((sum, item) => {
   return sum + Number(item.quantity || 0) * Number(item.unitPrice || 0);
 }, 0));
 const total = computed(() => workflow.prescription?.totalAmount || draftTotal.value);
+const prescriptionEvidence = ref<string[]>([]);
 const review = computed(() => workflow.prescriptionAiReview || workflow.prescription?.aiReview);
 const canManagePrescription = computed(() => ["DOCTOR", "ADMIN", "ROOT"].includes(auth.role));
 const canQueryBills = computed(() => Boolean(workflow.patientToken) || ["CASHIER", "ADMIN", "ROOT"].includes(auth.role));
@@ -29,6 +30,13 @@ const prescriptionBills = computed(() => workflow.bills.filter((bill) => {
   return sameBusinessType && samePatient && samePrescription;
 }));
 const unpaidPrescriptionBills = computed(() => prescriptionBills.value.filter((bill) => bill.status === "UNPAID"));
+const canWithdrawPrescription = computed(() => {
+  const prescription = workflow.prescription;
+  if (!prescription) return false;
+  const paymentStatus = prescription.payment?.paymentStatus;
+  return prescription.status === "CONFIRMED"
+    && paymentStatus !== "PAID";
+});
 
 onMounted(() => {
   if (!workflow.medicines.length) workflow.loadCatalogItems();
@@ -101,6 +109,34 @@ async function confirmPrescription() {
   billsVisible.value = true;
 }
 
+function pushPrescriptionEvidence(message: string) {
+  prescriptionEvidence.value = [`${new Date().toLocaleTimeString()} ${message}`, ...prescriptionEvidence.value].slice(0, 8);
+}
+
+async function withdrawPrescription() {
+  if (!ensureDoctorContext()) return;
+  if (!workflow.prescription?.id) {
+    ElMessage.warning("暂无可撤回处方");
+    return;
+  }
+  try {
+    const result = await ElMessageBox.prompt("请输入撤回原因", "撤回未支付处方", {
+      inputValue: "发现处方需纠错，撤回后重新开立。",
+      inputPattern: /\S{2,}/,
+      inputErrorMessage: "请填写至少 2 个字符的撤回原因",
+      confirmButtonText: "确认撤回",
+      cancelButtonText: "取消"
+    });
+    const prescription = await workflow.withdrawPrescription(result.value.trim());
+    pushPrescriptionEvidence(`处方撤回：prescriptionId=${prescription.id}，status=${prescription.status}，compensation=${prescription.compensationStatus || "-"}`);
+  } catch (error) {
+    if (error === "cancel") return;
+    const message = error instanceof Error && error.message ? error.message : "处方撤回失败";
+    pushPrescriptionEvidence(`撤回失败：prescriptionId=${workflow.prescription?.id || "-"}，${message}`);
+    ElMessage.error(message);
+  }
+}
+
 async function viewPrescriptionBills() {
   if (!workflow.visitCase?.id || !workflow.patient.patientId) {
     ElMessage.warning("请先在门诊队列中接诊或选择患者");
@@ -138,6 +174,7 @@ async function viewPrescriptionBills() {
         <el-button :icon="CirclePlus" type="primary" :loading="workflow.busy" @click="createPrescription">开立处方</el-button>
         <el-button :icon="MagicStick" type="warning" :loading="workflow.busy" @click="generateReview">生成 AI 审核意见</el-button>
         <el-button :icon="DocumentChecked" type="primary" :loading="workflow.busy" @click="confirmPrescription">医生确认处方</el-button>
+        <el-button :icon="Remove" type="danger" plain :disabled="!canWithdrawPrescription" :loading="workflow.busy" @click="withdrawPrescription">撤回纠错</el-button>
         <el-button :icon="Money" type="success" :loading="workflow.busy" @click="viewPrescriptionBills">查看待缴费</el-button>
       </div>
       <el-alert
@@ -242,6 +279,7 @@ async function viewPrescriptionBills() {
         <el-descriptions-item label="操作">
           <el-button size="small" :icon="MagicStick" :loading="workflow.busy" @click="generateReview">AI 审核</el-button>
           <el-button size="small" :icon="DocumentChecked" type="primary" :loading="workflow.busy" @click="confirmPrescription">医生确认</el-button>
+          <el-button size="small" :icon="Remove" type="danger" plain :disabled="!canWithdrawPrescription" :loading="workflow.busy" @click="withdrawPrescription">撤回</el-button>
         </el-descriptions-item>
       </el-descriptions>
       <el-alert
@@ -251,6 +289,26 @@ async function viewPrescriptionBills() {
         :closable="false"
         title="AI 审核意见仅供医生确认前参考"
         :description="`${review.riskLevel || '-'}：${review.medicationSuggestions || ''} ${review.interactionWarnings || ''}`"
+      />
+      <el-alert
+        v-if="review && ['HIGH', 'CRITICAL'].includes(String(review.riskLevel || '').toUpperCase())"
+        class="review-alert"
+        type="error"
+        :closable="false"
+        title="高风险处方需医生人工覆盖确认"
+        description="确认时将带入人工覆盖说明；如需纠错，请先撤回未支付处方后重新开立。"
+      />
+    </section>
+
+    <section v-if="prescriptionEvidence.length" class="surface section">
+      <h2 class="section-title">处方异常处理证据</h2>
+      <el-alert
+        v-for="item in prescriptionEvidence"
+        :key="item"
+        :title="item"
+        type="info"
+        :closable="false"
+        class="evidence-alert"
       />
     </section>
 
@@ -321,5 +379,9 @@ async function viewPrescriptionBills() {
   float: right;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+
+.evidence-alert + .evidence-alert {
+  margin-top: 8px;
 }
 </style>

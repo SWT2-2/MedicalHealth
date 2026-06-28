@@ -271,11 +271,11 @@ export const registrationApi = {
       headers: withBearer(token)
     });
   },
-  cancel(id: number, reason = "窗口退号") {
+  cancel(id: number, reason = "窗口退号", token?: string) {
     return request<RegistrationRecord>({
       method: "POST",
       url: `/api/registrations/${id}/cancel`,
-      headers: { "Idempotency-Key": idempotency("cancel-registration") },
+      headers: withBearer(token, { "Idempotency-Key": idempotency("cancel-registration") }),
       data: { reason }
     });
   },
@@ -290,11 +290,39 @@ export const registrationApi = {
       headers: { "Idempotency-Key": idempotency("call-next") }
     });
   },
+  call(ticketId: number) {
+    return request<QueueTicket>({
+      method: "POST",
+      url: `/api/registrations/queue/${ticketId}/call`,
+      headers: { "Idempotency-Key": idempotency("queue-call") }
+    });
+  },
+  skip(ticketId: number) {
+    return request<QueueTicket>({
+      method: "POST",
+      url: `/api/registrations/queue/${ticketId}/skip`,
+      headers: { "Idempotency-Key": idempotency("queue-skip") }
+    });
+  },
+  recall(ticketId: number) {
+    return request<QueueTicket>({
+      method: "POST",
+      url: `/api/registrations/queue/${ticketId}/recall`,
+      headers: { "Idempotency-Key": idempotency("queue-recall") }
+    });
+  },
   accept(ticketId: number) {
     return request<QueueTicket>({
       method: "POST",
       url: `/api/registrations/queue/${ticketId}/accept`,
       headers: { "Idempotency-Key": idempotency("accept") }
+    });
+  },
+  complete(ticketId: number) {
+    return request<QueueTicket>({
+      method: "POST",
+      url: `/api/registrations/queue/${ticketId}/complete`,
+      headers: { "Idempotency-Key": idempotency("queue-complete") }
     });
   }
 };
@@ -319,12 +347,39 @@ export const billingApi = {
       data: { amount, reason, operatorId: "cashier_demo" }
     });
   },
+  refunds(id: number) {
+    return request<RefundRecord[]>({ method: "GET", url: `/api/billing/charge-bills/${id}/refunds` });
+  },
   approveRefund(id: number) {
     return request<RefundRecord>({
       method: "POST",
       url: `/api/billing/refunds/${id}/approve`,
       headers: { "Idempotency-Key": idempotency("approve-refund") },
       data: { operatorId: "cashier_demo" }
+    });
+  },
+  failRefund(id: number) {
+    return request<RefundRecord>({
+      method: "POST",
+      url: `/api/billing/refunds/${id}/approve`,
+      headers: { "Idempotency-Key": idempotency("fail-refund") },
+      data: { operatorId: "cashier_demo", simulateFailure: true, note: "前端验证退费失败关闭分支" }
+    });
+  },
+  rejectRefund(id: number, rejectReason = "收费员复核拒绝退费") {
+    return request<RefundRecord>({
+      method: "POST",
+      url: `/api/billing/refunds/${id}/reject`,
+      headers: { "Idempotency-Key": idempotency("reject-refund") },
+      data: { operatorId: "cashier_demo", rejectReason }
+    });
+  },
+  manualCloseRefund(id: number, reason = "退款失败后人工关闭", allowArchive = true) {
+    return request<RefundRecord>({
+      method: "POST",
+      url: `/api/billing/refunds/${id}/manual-close`,
+      headers: { "Idempotency-Key": idempotency("manual-close-refund") },
+      data: { operatorId: "cashier_demo", reason, allowArchive }
     });
   },
   invoice(id: number) {
@@ -489,8 +544,17 @@ export const treatmentApi = {
   records(id: number) {
     return request<any[]>({ method: "GET", url: `/api/treatment/tasks/${id}/execution-records` });
   },
+  correctRecord(recordId: number, data: any) {
+    return request<any>({ method: "POST", url: `/api/treatment/execution-records/${recordId}/correct`, data });
+  },
   complete(id: number, data: any) {
     return request<any>({ method: "POST", url: `/api/treatment/tasks/${id}/complete`, data });
+  },
+  manualReview(id: number, data: any) {
+    return request<any>({ method: "POST", url: `/api/treatment/tasks/${id}/manual-reviews/resolve`, data });
+  },
+  manualReviews(id: number) {
+    return request<any[]>({ method: "GET", url: `/api/treatment/tasks/${id}/manual-reviews` });
   }
 };
 
@@ -506,6 +570,14 @@ export const prescriptionApi = {
   },
   confirm(id: number, data: any) {
     return request<PrescriptionRecord>({ method: "POST", url: `/api/prescriptions/${id}/confirm`, data });
+  },
+  withdraw(id: number, reason = "医生撤回未支付处方") {
+    return request<PrescriptionRecord>({
+      method: "POST",
+      url: `/api/prescriptions/${id}/withdraw`,
+      headers: { "Idempotency-Key": idempotency("prescription-withdraw") },
+      data: { reason }
+    });
   },
   doctorHistory(params: Record<string, any> = {}) {
     return request<PrescriptionRecord[]>({ method: "GET", url: "/api/prescriptions/doctor/history", params });
@@ -696,6 +768,24 @@ export const aiApi = {
       url: `/api/ai/stream-sessions/${sessionNo}/chunks`,
       headers: { "Idempotency-Key": idempotency("stream-chunk") },
       data: { content, finalChunk }
+    });
+  },
+  streamStatus(sessionNo: string) {
+    return request<any>({ method: "GET", url: `/api/ai/stream-sessions/${sessionNo}` });
+  },
+  streamChunks(sessionNo: string, afterSequence?: number) {
+    return request<any[]>({
+      method: "GET",
+      url: `/api/ai/stream-sessions/${sessionNo}/chunks`,
+      params: afterSequence == null ? undefined : { afterSequence }
+    });
+  },
+  cancelStream(sessionNo: string, reason = "用户取消流式生成", lastReceivedSequence?: number) {
+    return request<any>({
+      method: "POST",
+      url: `/api/ai/stream-sessions/${sessionNo}/cancel`,
+      headers: { "Idempotency-Key": idempotency("stream-cancel") },
+      data: { reason, lastReceivedSequence }
     });
   },
   finalStream(sessionNo: string) {

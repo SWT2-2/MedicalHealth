@@ -3,6 +3,7 @@ import dayjs from "dayjs";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   aiApi,
+  authApi,
   billingApi,
   catalogApi,
   medicalRecordApi,
@@ -157,6 +158,17 @@ function isDispensedStatus(status?: string) {
   return normalized === "DISPENSED" || normalized === "COMPLETED";
 }
 
+async function aiCaptchaForLogin() {
+  const challenge = await authApi.captcha();
+  const encoded = challenge.imageDataUri?.split(",")[1] || "";
+  const svg = encoded ? window.atob(encoded) : "";
+  const captcha = svg.match(/>([A-Z0-9]{4,6})<\/text>/i)?.[1];
+  if (!challenge.captchaId || !captcha) {
+    throw new Error("验证码解析失败，请回到登录页完成患者登录");
+  }
+  return { captchaId: challenge.captchaId, captcha };
+}
+
 export const useWorkflowStore = defineStore("workflow", {
   state: (): WorkflowState => ({
     patient: defaultPatient(),
@@ -292,7 +304,8 @@ export const useWorkflowStore = defineStore("workflow", {
       await this.run(async () => {
         const registered = await patientApi.register(this.patient);
         this.patient.patientId = registered.patientId;
-        const login = await patientApi.login(this.patient.phone);
+        const captcha = await aiCaptchaForLogin();
+        const login = await patientApi.login(this.patient.phone, "password", captcha.captchaId, captcha.captcha);
         this.patientToken = login.accessToken;
         await this.loadPatientProfile(this.patientToken);
       }, "患者档案已建立");
@@ -372,6 +385,18 @@ export const useWorkflowStore = defineStore("workflow", {
       if (this.registration) {
         this.registration = this.registrations.find((item) => item.id === this.registration?.id) || this.registration;
       }
+    },
+    async cancelPatientRegistration(registration: RegistrationRecord, reason = "患者端取消未支付挂号") {
+      const cancelled = await this.run(
+        () => registrationApi.cancel(registration.id, reason, this.patientToken),
+        "挂号已取消"
+      );
+      this.registration = cancelled;
+      await this.refreshAfterPrimaryAction(async () => {
+        await this.refreshPatientRegistrations();
+        await this.refreshBills(true);
+      }, "挂号取消已提交，但挂号/费用刷新失败，请手动刷新确认");
+      return cancelled;
     },
     async refreshPatientArtifacts() {
       if (!this.patientToken) return;
@@ -523,6 +548,37 @@ export const useWorkflowStore = defineStore("workflow", {
       );
       await this.loadVisitCase();
     },
+    async callQueueTicket(ticket: QueueTicket) {
+      this.queueTicket = await this.run(() => registrationApi.call(Number(ticket.id)), "叫号完成");
+      await this.refreshQueue();
+      return this.queueTicket;
+    },
+    async skipQueueTicket(ticket: QueueTicket) {
+      this.queueTicket = await this.run(() => registrationApi.skip(Number(ticket.id)), "已跳过候诊号");
+      await this.refreshQueue();
+      return this.queueTicket;
+    },
+    async recallQueueTicket(ticket: QueueTicket) {
+      this.queueTicket = await this.run(() => registrationApi.recall(Number(ticket.id)), "已重叫候诊号");
+      await this.refreshQueue();
+      return this.queueTicket;
+    },
+    async acceptQueueTicket(ticket: QueueTicket) {
+      this.queueTicket = await this.run(() => registrationApi.accept(Number(ticket.id)), "接诊完成");
+      const registration = this.registrations.find((item) => item.id === ticket.registrationId);
+      if (registration) this.registration = registration;
+      await this.loadVisitCase();
+      await this.refreshQueue();
+      return this.queueTicket;
+    },
+    async completeQueueTicket(ticket: QueueTicket) {
+      this.queueTicket = await this.run(() => registrationApi.complete(Number(ticket.id)), "就诊已完成");
+      await Promise.allSettled([
+        this.refreshQueue(),
+        this.loadDoctorVisitOverviews()
+      ]);
+      return this.queueTicket;
+    },
     async refreshQueue() {
       this.queue = await registrationApi.queue({
         doctorProfileId: this.selectedSchedule?.doctorProfileId || this.registration?.doctorProfileId,
@@ -630,11 +686,25 @@ export const useWorkflowStore = defineStore("workflow", {
     },
     async createOrder(orderType: "EXAMINATION" | "LAB_TEST" | "TREATMENT", draft: MedicalOrderDraft) {
       if (!this.visitCase) await this.loadVisitCase();
-      if (!draft.itemName?.trim()) throw new Error("请选择或填写医嘱项目");
+      let itemId = draft.itemId;
+      let itemName = draft.itemName?.trim();
+      if (!itemName) {
+        if (!this.medicalItems.length) await this.loadCatalogItems();
+        const sameTypeItems = this.medicalItems.filter((entry) => entry.itemType === orderType);
+        const item = orderType === "EXAMINATION"
+          ? sameTypeItems.find((entry) => /心电|ECG|X[- ]?RAY|胸片/i.test(`${entry.name} ${entry.code || ""}`) && !/CT/i.test(`${entry.name} ${entry.code || ""}`))
+            || sameTypeItems.find((entry) => !/CT|计算机断层/i.test(`${entry.name} ${entry.code || ""}`))
+            || sameTypeItems[0]
+          : sameTypeItems.find((entry) => entry.id === (orderType === "LAB_TEST" ? 2101 : 2201))
+            || sameTypeItems[0];
+        if (!item) throw new Error("未找到项目目录");
+        itemId = item.id;
+        itemName = item.name;
+      }
       const order = await this.run(() => outpatientApi.order(this.visitCase!.id, {
         orderType,
-        itemId: draft.itemId,
-        itemName: draft.itemName.trim(),
+        itemId,
+        itemName,
         quantity: draft.quantity,
         instructions: draft.instructions?.trim()
       }), "申请提交成功");
@@ -719,11 +789,25 @@ export const useWorkflowStore = defineStore("workflow", {
       }
       this.prescription = await this.run(() => prescriptionApi.confirm(this.prescription!.id, {
         aiReviewRecordId: review.id,
+        manualOverrideReason: ["HIGH", "CRITICAL"].includes(String(review.riskLevel || "").toUpperCase())
+          ? "医生已人工复核高风险提示并确认继续用药。"
+          : undefined,
         approvalReference: "DOCTOR_CONFIRMED_WEB"
       }), "医生已确认处方，收费单已生成");
       this.prescriptionAiReview = this.prescription.aiReview;
       this.prescriptions = [this.prescription, ...this.prescriptions.filter((item) => item.id !== this.prescription?.id)];
       await this.refreshCurrentVisitBills({ usePatientToken: Boolean(this.patientToken), status: "UNPAID" });
+      return this.prescription;
+    },
+    async withdrawPrescription(reason = "医生撤回未支付处方，需纠错后重开。") {
+      if (!this.prescription?.id) throw new Error("暂无可撤回处方");
+      this.prescription = await this.run(
+        () => prescriptionApi.withdraw(this.prescription!.id, reason),
+        "处方撤回已提交"
+      );
+      this.prescriptionAiReview = this.prescription.aiReview;
+      this.prescriptions = [this.prescription, ...this.prescriptions.filter((item) => item.id !== this.prescription?.id)];
+      await this.refreshCurrentVisitBills({ usePatientToken: Boolean(this.patientToken), allowStaffQuery: true });
       return this.prescription;
     },
     async reviewAndConfirmPrescription() {
@@ -898,6 +982,26 @@ export const useWorkflowStore = defineStore("workflow", {
         || result?.content
         || JSON.stringify(result, null, 2);
       return result;
+    },
+    async cancelPatientStreamDemo(reason = "患者端手动取消流式说明") {
+      await this.ensurePatient();
+      const session = await aiApi.createStream({
+        scenario: "PRE_CONSULTATION_CHAT",
+        businessType: "PRE_CONSULTATION",
+        businessId: String(this.patient.patientId || "patient"),
+        patientId: this.patient.patientId,
+        input: {
+          chiefComplaint: this.triage?.summary || "咳嗽、咽痛、低热",
+          visitPurpose: "患者端流式取消演示"
+        },
+        streamMode: "MANUAL",
+        ragEnabled: true
+      });
+      await aiApi.appendStream(session.streamSessionNo, "正在整理预问诊说明，", false);
+      const cancelled = await aiApi.cancelStream(session.streamSessionNo, reason, 1);
+      const status = await aiApi.streamStatus(session.streamSessionNo);
+      this.patientStreamText = `流式生成已取消：${status?.status || cancelled?.status || "CANCELLED"}；原因：${status?.failureReason || reason}`;
+      return status || cancelled;
     },
   }
 });

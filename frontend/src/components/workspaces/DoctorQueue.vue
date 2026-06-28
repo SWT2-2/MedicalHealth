@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { Document, Phone, Refresh, Search, User } from "@element-plus/icons-vue";
+import { Bell, Check, Close, Document, Phone, Refresh, Search, User } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useWorkflowStore } from "../../stores/workflow";
 import DataTable from "../common/DataTable.vue";
@@ -9,10 +9,22 @@ import PatientSummary from "../common/PatientSummary.vue";
 const props = defineProps<{ mode: string }>();
 const workflow = useWorkflowStore();
 const detailVisible = ref(false);
+const queueEvidence = ref<string[]>([]);
 const filters = reactive({
   patientKeyword: "",
   status: ""
 });
+
+const queueStatusMap: Record<string, string> = {
+  WAITING: "候诊中",
+  CALLED: "已叫号",
+  SKIPPED: "已跳过",
+  IN_CONSULTATION: "接诊中",
+  DONE: "已完成",
+  FINISHED: "已完成",
+  COMPLETED: "已完成",
+  CANCELLED: "已取消"
+};
 
 const isVisitRecords = computed(() => props.mode === "doctor-visit-records");
 const filteredVisits = computed(() => {
@@ -56,6 +68,87 @@ async function callAndAccept(registration?: any) {
   );
   await workflow.callAndAccept(registration);
   await refreshAll();
+}
+
+function queueStatusText(status?: string) {
+  return queueStatusMap[status || ""] || status || "-";
+}
+
+function pushQueueEvidence(message: string) {
+  queueEvidence.value = [`${new Date().toLocaleTimeString()} ${message}`, ...queueEvidence.value].slice(0, 8);
+}
+
+async function runQueueAction(
+  ticket: any,
+  action: () => Promise<unknown>,
+  confirmTitle: string,
+  confirmMessage: string,
+  successMessage: string
+) {
+  try {
+    await ElMessageBox.confirm(confirmMessage, confirmTitle, {
+      type: "warning",
+      confirmButtonText: "确认",
+      cancelButtonText: "取消"
+    });
+    await action();
+    pushQueueEvidence(`${successMessage}：ticketId=${ticket.id}，registrationId=${ticket.registrationId || "-"}`);
+  } catch (error) {
+    if (error === "cancel") return;
+    const message = error instanceof Error && error.message ? error.message : `${successMessage}失败`;
+    pushQueueEvidence(`操作失败：ticketId=${ticket.id}，${message}`);
+    ElMessage.error(message);
+  }
+}
+
+async function callTicket(ticket: any) {
+  await runQueueAction(
+    ticket,
+    () => workflow.callQueueTicket(ticket),
+    "确认叫号",
+    `确认叫号 ${ticket.ticketNo || ticket.no || ticket.id}？`,
+    "叫号完成"
+  );
+}
+
+async function skipTicket(ticket: any) {
+  await runQueueAction(
+    ticket,
+    () => workflow.skipQueueTicket(ticket),
+    "跳过候诊号",
+    `确认跳过 ${ticket.ticketNo || ticket.no || ticket.id}？后续可重叫。`,
+    "跳过完成"
+  );
+}
+
+async function recallTicket(ticket: any) {
+  await runQueueAction(
+    ticket,
+    () => workflow.recallQueueTicket(ticket),
+    "重叫候诊号",
+    `确认重叫 ${ticket.ticketNo || ticket.no || ticket.id}？`,
+    "重叫完成"
+  );
+}
+
+async function acceptTicket(ticket: any) {
+  await runQueueAction(
+    ticket,
+    () => workflow.acceptQueueTicket(ticket),
+    "确认接诊",
+    `确认接诊 ${ticket.patientName || ticket.patient || ticket.ticketNo || ticket.id}？`,
+    "接诊完成"
+  );
+}
+
+async function completeTicket(ticket: any) {
+  await runQueueAction(
+    ticket,
+    () => workflow.completeQueueTicket(ticket),
+    "完成就诊",
+    `确认 ${ticket.ticketNo || ticket.no || ticket.id} 已完成本次就诊？`,
+    "就诊完成"
+  );
 }
 
 async function openVisit(overview: any) {
@@ -121,9 +214,37 @@ onMounted(refreshAll);
             { prop: 'ticketNo', label: '排队号' },
             { prop: 'patientName', label: '患者' },
             { prop: 'appointmentDate', label: '日期' },
-            { prop: 'status', label: '状态' },
             { prop: 'registrationId', label: '挂号单' }
           ]"
+        >
+          <el-table-column label="状态" width="120">
+            <template #default="{ row }">
+              <el-tag :type="row.status === 'SKIPPED' ? 'warning' : row.status === 'IN_CONSULTATION' ? 'success' : 'info'">
+                {{ queueStatusText(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="异常/终态操作" width="390" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" :icon="Bell" :disabled="row.status !== 'WAITING'" @click="callTicket(row)">叫号</el-button>
+              <el-button size="small" :icon="Close" type="warning" :disabled="row.status !== 'CALLED'" @click="skipTicket(row)">跳过</el-button>
+              <el-button size="small" :icon="Bell" :disabled="row.status !== 'SKIPPED'" @click="recallTicket(row)">重叫</el-button>
+              <el-button size="small" :icon="User" type="primary" :disabled="row.status !== 'CALLED'" @click="acceptTicket(row)">接诊</el-button>
+              <el-button size="small" :icon="Check" type="success" :disabled="row.status !== 'IN_CONSULTATION'" @click="completeTicket(row)">完成</el-button>
+            </template>
+          </el-table-column>
+        </DataTable>
+      </section>
+
+      <section v-if="queueEvidence.length" class="surface section">
+        <h2 class="section-title">队列异常处理证据</h2>
+        <el-alert
+          v-for="item in queueEvidence"
+          :key="item"
+          :title="item"
+          type="info"
+          :closable="false"
+          class="evidence-alert"
         />
       </section>
 
@@ -278,6 +399,12 @@ onMounted(refreshAll);
     </template>
   </div>
 </template>
+
+<style scoped>
+.evidence-alert + .evidence-alert {
+  margin-top: 8px;
+}
+</style>
 
 <style scoped>
 .mt-12 {

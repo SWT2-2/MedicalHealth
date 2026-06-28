@@ -13,6 +13,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import java.util.UUID;
+
 @Component
 public class BillingServiceClient {
 
@@ -51,12 +53,15 @@ public class BillingServiceClient {
     }
 
     public CancelChargeBillResult cancelUnpaidChargeBill(Long chargeBillId, String reason, String traceId) {
+        String requestTraceId = traceId == null || traceId.isBlank()
+                ? "registration-cancel-" + UUID.randomUUID()
+                : traceId;
         String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE, "billing.charge.cancel",
-                traceId, null);
+                requestTraceId, null);
         JsonNode response = billingRestClient.post()
                 .uri("/api/internal/billing/charge-bills/{chargeBillId}/cancel-unpaid", chargeBillId)
                 .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
-                .header(SecurityConstants.X_TRACE_ID, traceId == null ? "" : traceId)
+                .header(SecurityConstants.X_TRACE_ID, requestTraceId)
                 .body(reason == null ? "" : reason)
                 .retrieve()
                 .body(JsonNode.class);

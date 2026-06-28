@@ -158,6 +158,8 @@ function formatOrderStatus(status?: string) {
     DRAFT: "待确认",
     PENDING: "待处理",
     WAITING: "候诊中",
+    CALLED: "已叫号",
+    SKIPPED: "已跳过",
     WAITING_PAYMENT: "待支付",
     UNPAID: "待支付",
     PAID: "已支付",
@@ -189,6 +191,13 @@ function formatOrderStatus(status?: string) {
     SAVED: "已保存"
   };
   return map[status || ""] || status || "";
+}
+
+function registrationStatusText(item: any) {
+  if (item.compensationStatus === "PENDING") {
+    return item.compensationAction === "CANCEL_UNPAID_CHARGE_BILL" ? "取消处理中" : "补偿处理中";
+  }
+  return formatOrderStatus(item.status) || item.status;
 }
 
 function formatUrgency(status?: string) {
@@ -230,10 +239,12 @@ function selectSchedule(schedule: ScheduleItem) {
 async function refreshAll() {
   refreshing.value = true;
   try {
-    if (auth.token && !workflow.patientToken) workflow.syncPatientSession(auth.token);
+    if (auth.role === "PATIENT" && auth.token && !workflow.patientToken) {
+      workflow.syncPatientSession(auth.token);
+    }
     await Promise.allSettled([
       workflow.refreshPatientDashboard(),
-      notifications.loadLatest(20, workflow.patientToken || auth.token)
+      notifications.loadLatest(20, workflow.patientToken || (auth.role === "PATIENT" ? auth.token : undefined))
     ]);
     syncProfileForm();
   } finally {
@@ -271,6 +282,24 @@ async function payBill(bill: ChargeBill) {
 
 async function runStream() {
   await workflow.runPatientStreamDemo();
+}
+
+async function cancelStream() {
+  await workflow.cancelPatientStreamDemo();
+}
+
+async function cancelRegistration(item: any) {
+  if (item.paymentStatus === "PAID") {
+    ElMessage.warning("已支付挂号需到收费员端发起退号退费");
+    return;
+  }
+  await ElMessageBox.confirm(
+    `确认取消 ${item.departmentName} ${item.appointmentDate} 的挂号？`,
+    "取消挂号",
+    { type: "warning", confirmButtonText: "确认取消", cancelButtonText: "返回" }
+  );
+  await workflow.cancelPatientRegistration(item);
+  await workflow.refreshPatientDashboard();
 }
 
 onMounted(refreshAll);
@@ -325,6 +354,7 @@ onMounted(refreshAll);
               <div class="action-row">
                 <el-button type="primary" :loading="workflow.busy" @click="runTriage">开始分诊</el-button>
                 <el-button :loading="workflow.busy" @click="runStream">流式说明</el-button>
+                <el-button :loading="workflow.busy" @click="cancelStream">取消流式</el-button>
               </div>
             </el-form>
 
@@ -385,9 +415,28 @@ onMounted(refreshAll);
                   <strong>{{ item.departmentName }} · {{ item.doctorName }}</strong>
                   <span>{{ item.appointmentDate }} {{ formatTimeSlot(item.timeSlot) }}</span>
                   <div class="record-tags">
-                    <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
+                    <el-tag>{{ registrationStatusText(item) }}</el-tag>
                     <el-tag :type="item.paymentStatus === 'PAID' ? 'success' : 'warning'">{{ formatPaymentStatus(item.paymentStatus) }}</el-tag>
+                    <el-tag v-if="item.compensationStatus === 'PENDING'" type="warning">需刷新确认</el-tag>
                     <el-tag v-if="item.queueTicketId" type="success">候诊票 #{{ item.queueTicketId }}</el-tag>
+                    <el-button
+                      v-if="item.paymentStatus !== 'PAID' && item.status !== 'CANCELLED' && item.compensationStatus !== 'PENDING'"
+                      size="small"
+                      type="danger"
+                      plain
+                      @click="cancelRegistration(item)"
+                    >
+                      取消挂号
+                    </el-button>
+                    <el-button
+                      v-else-if="item.paymentStatus === 'PAID' && item.status !== 'CANCELLED'"
+                      size="small"
+                      type="warning"
+                      plain
+                      @click="cancelRegistration(item)"
+                    >
+                      退号退费
+                    </el-button>
                   </div>
                 </article>
               </div>

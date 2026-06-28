@@ -15,6 +15,7 @@ const pageTitle = computed(() => isLab.value ? "检验工作台" : "检查工作
 const selectedTaskId = ref<number>();
 const aiReport = ref<any>();
 const imageAnalysis = ref<any>();
+const reviewEvidence = ref<string[]>([]);
 const form = reactive({
   executionSummary: "",
   resultContent: "",
@@ -22,7 +23,10 @@ const form = reactive({
   symptom: "",
   imageId: "",
   reportReviewComment: "",
-  imageReviewComment: ""
+  imageReviewComment: "",
+  modifiedReportContent: "",
+  modifiedFindingText: "",
+  modifiedOverlayJson: ""
 });
 const selectedTask = computed(() => rows.value.find((task) => task.id === selectedTaskId.value) || rows.value[0]);
 const canCollectSample = computed(() => isLab.value && selectedTask.value?.status === "CREATED");
@@ -38,6 +42,19 @@ function selectTask(row: MedicalTask) {
   selectedTaskId.value = row.id;
   aiReport.value = undefined;
   imageAnalysis.value = undefined;
+  reviewEvidence.value = [];
+}
+
+function pushReviewEvidence(message: string) {
+  reviewEvidence.value = [`${new Date().toLocaleTimeString()} ${message}`, ...reviewEvidence.value].slice(0, 8);
+}
+
+function reportDraftText(report: any) {
+  return report?.reportContent || report?.content || report?.draftContent || report?.resultContent || report?.findingText || "";
+}
+
+function imageFindingText(analysis: any) {
+  return analysis?.findingText || analysis?.analysisText || analysis?.resultContent || analysis?.content || "";
 }
 
 async function refreshCurrentTasks() {
@@ -95,14 +112,30 @@ async function generateAiReport() {
     itemName: selectedTask.value!.itemName,
     executionSummary: form.executionSummary.trim()
   }), "AI 初步报告已生成，待人工复核");
+  form.modifiedReportContent = reportDraftText(aiReport.value);
+  pushReviewEvidence(`AI 初步报告生成：reportId=${aiReport.value?.id || "-"}，status=${aiReport.value?.status || aiReport.value?.reviewStatus || "-"}`);
 }
 
-async function reviewAiReport() {
+async function reviewAiReport(action: "ADOPT" | "MODIFY" | "REJECT") {
   if (!aiReport.value?.id) throw new Error("请先生成 AI 初步报告");
+  if (action === "MODIFY" && !form.modifiedReportContent.trim()) {
+    ElMessage.warning("请填写修改后的报告内容");
+    return;
+  }
+  if (action === "REJECT") {
+    await ElMessageBox.confirm("确认拒绝该 AI 初步报告？拒绝后需人工录入最终结果。", "拒绝 AI 报告", {
+      type: "warning",
+      confirmButtonText: "确认拒绝",
+      cancelButtonText: "取消"
+    });
+  }
   aiReport.value = await workflow.run(() => medicalTechApi.reviewReport(aiReport.value.id, {
-    action: "ADOPT",
-    reviewComment: form.reportReviewComment.trim() || "人工复核采纳。"
-  }), "AI 初步报告已人工复核");
+    action,
+    modifiedReportContent: action === "MODIFY" ? form.modifiedReportContent.trim() : undefined,
+    reviewComment: form.reportReviewComment.trim()
+      || (action === "REJECT" ? "人工复核拒绝，改由人工录入最终报告。" : action === "MODIFY" ? "人工修改后采纳。" : "人工复核采纳。")
+  }), action === "REJECT" ? "AI 初步报告已拒绝" : "AI 初步报告已人工复核");
+  pushReviewEvidence(`报告复核：reportId=${aiReport.value?.id || "-"}，action=${action}，status=${aiReport.value?.status || aiReport.value?.reviewStatus || "-"}`);
 }
 
 async function generateImageAnalysis() {
@@ -119,15 +152,33 @@ async function generateImageAnalysis() {
     itemName: selectedTask.value!.itemName,
     symptom: form.symptom.trim()
   }), "AI 影像分析已生成，待人工复核");
+  form.modifiedFindingText = imageFindingText(imageAnalysis.value);
+  form.modifiedOverlayJson = imageAnalysis.value?.overlayJson || "";
+  pushReviewEvidence(`AI 影像分析生成：analysisId=${imageAnalysis.value?.id || "-"}，status=${imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status || "-"}`);
 }
 
-async function reviewImageAnalysis() {
+async function reviewImageAnalysis(action: "ADOPT" | "MODIFY" | "REJECT") {
   if (!imageAnalysis.value?.id) throw new Error("请先生成影像分析");
+  if (action === "MODIFY" && !form.modifiedFindingText.trim()) {
+    ElMessage.warning("请填写修改后的影像结论");
+    return;
+  }
+  if (action === "REJECT") {
+    await ElMessageBox.confirm("确认拒绝该 AI 影像分析？拒绝后需人工录入最终影像结论。", "拒绝影像分析", {
+      type: "warning",
+      confirmButtonText: "确认拒绝",
+      cancelButtonText: "取消"
+    });
+  }
   imageAnalysis.value = await workflow.run(() => medicalTechApi.reviewImage(imageAnalysis.value.id, {
-    action: "ADOPT",
+    action,
     version: imageAnalysis.value.version,
-    reviewComment: form.imageReviewComment.trim() || "影像分析人工复核采纳。"
-  }), "影像分析已人工复核");
+    modifiedFindingText: action === "MODIFY" ? form.modifiedFindingText.trim() : undefined,
+    modifiedOverlayJson: action === "MODIFY" && form.modifiedOverlayJson.trim() ? form.modifiedOverlayJson.trim() : undefined,
+    reviewComment: form.imageReviewComment.trim()
+      || (action === "REJECT" ? "人工复核拒绝，改由人工录入最终影像结论。" : action === "MODIFY" ? "人工修正影像结论后采纳。" : "影像分析人工复核采纳。")
+  }), action === "REJECT" ? "影像分析已拒绝" : "影像分析已人工复核");
+  pushReviewEvidence(`影像复核：analysisId=${imageAnalysis.value?.id || "-"}，action=${action}，status=${imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status || "-"}`);
 }
 
 async function submitFinalResult() {
@@ -144,6 +195,9 @@ watch(selectedTask, (task) => {
   form.imageId = "";
   form.reportReviewComment = "";
   form.imageReviewComment = "";
+  form.modifiedReportContent = "";
+  form.modifiedFindingText = "";
+  form.modifiedOverlayJson = "";
   form.resultContent = task.itemName ? `${task.itemName}：` : "";
   form.conclusion = "";
 }, { immediate: true });
@@ -217,14 +271,41 @@ onMounted(refreshCurrentTasks);
         </el-form-item>
         <el-form-item label="AI 初步报告">
           <el-button :icon="MagicStick" type="warning" :disabled="!canRequestAi" @click="generateAiReport">生成初步报告</el-button>
-          <el-button :disabled="!aiReport?.id" @click="reviewAiReport">人工复核采纳</el-button>
+          <el-button :disabled="!aiReport?.id" @click="reviewAiReport('ADOPT')">采纳</el-button>
+          <el-button type="primary" plain :disabled="!aiReport?.id" @click="reviewAiReport('MODIFY')">修改采纳</el-button>
+          <el-button type="danger" plain :disabled="!aiReport?.id" @click="reviewAiReport('REJECT')">拒绝</el-button>
+        </el-form-item>
+        <el-form-item v-if="aiReport?.id" label="报告复核状态">
+          <el-descriptions :column="3" border class="full-width">
+            <el-descriptions-item label="报告ID">{{ aiReport.id }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ aiReport.status || aiReport.reviewStatus || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="复核意见">{{ aiReport.reviewComment || form.reportReviewComment || '-' }}</el-descriptions-item>
+          </el-descriptions>
+        </el-form-item>
+        <el-form-item v-if="aiReport?.id" label="修改后报告">
+          <el-input v-model="form.modifiedReportContent" type="textarea" :rows="3" placeholder="选择“修改采纳”前填写人工修正后的报告内容" />
         </el-form-item>
         <el-form-item v-if="!isLab" label="影像编号">
           <el-input v-model="form.imageId" placeholder="填写真实影像附件或设备编号后再调用影像分析" />
         </el-form-item>
         <el-form-item v-if="!isLab" label="影像分析">
           <el-button :icon="MagicStick" type="warning" :disabled="!canRequestAi" @click="generateImageAnalysis">生成影像分析</el-button>
-          <el-button :disabled="!imageAnalysis?.id" @click="reviewImageAnalysis">人工复核采纳</el-button>
+          <el-button :disabled="!imageAnalysis?.id" @click="reviewImageAnalysis('ADOPT')">采纳</el-button>
+          <el-button type="primary" plain :disabled="!imageAnalysis?.id" @click="reviewImageAnalysis('MODIFY')">修改采纳</el-button>
+          <el-button type="danger" plain :disabled="!imageAnalysis?.id" @click="reviewImageAnalysis('REJECT')">拒绝</el-button>
+        </el-form-item>
+        <el-form-item v-if="!isLab && imageAnalysis?.id" label="影像复核状态">
+          <el-descriptions :column="3" border class="full-width">
+            <el-descriptions-item label="分析ID">{{ imageAnalysis.id }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ imageAnalysis.reviewStatus || imageAnalysis.status || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="复核意见">{{ imageAnalysis.reviewComment || form.imageReviewComment || '-' }}</el-descriptions-item>
+          </el-descriptions>
+        </el-form-item>
+        <el-form-item v-if="!isLab && imageAnalysis?.id" label="修正影像结论">
+          <el-input v-model="form.modifiedFindingText" type="textarea" :rows="2" placeholder="选择“修改采纳”前填写人工修正后的影像结论" />
+        </el-form-item>
+        <el-form-item v-if="!isLab && imageAnalysis?.id" label="Overlay 修正">
+          <el-input v-model="form.modifiedOverlayJson" type="textarea" :rows="2" placeholder="可选：修正后的 overlay JSON" />
         </el-form-item>
         <el-form-item label="AI 复核意见">
           <el-input v-model="form.reportReviewComment" placeholder="报告复核意见" />
@@ -243,5 +324,23 @@ onMounted(refreshCurrentTasks);
         </el-form-item>
       </el-form>
     </section>
+
+    <section v-if="reviewEvidence.length" class="surface section">
+      <h2 class="section-title">AI 复核证据</h2>
+      <el-alert
+        v-for="item in reviewEvidence"
+        :key="item"
+        :title="item"
+        type="info"
+        :closable="false"
+        class="evidence-alert"
+      />
+    </section>
   </div>
 </template>
+
+<style scoped>
+.evidence-alert + .evidence-alert {
+  margin-top: 8px;
+}
+</style>

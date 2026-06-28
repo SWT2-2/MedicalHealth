@@ -25,5 +25,8 @@ public record RegistrationResponse(
         RegistrationPaymentStatus paymentStatus,
         Long chargeBillId,
         Long queueTicketId,
-        Long version) {
+        Long version,
+        String compensationStatus,
+        String compensationAction,
+        Integer compensationRetryCount) {
 }

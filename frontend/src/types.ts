@@ -573,6 +573,9 @@ export interface RegistrationRecord {
   paymentStatus: string
   chargeBillId?: number
   queueTicketId?: number
+  compensationStatus?: string
+  compensationAction?: string
+  compensationRetryCount?: number
 }
 
 export interface VisitCase {
@@ -853,6 +856,9 @@ export interface PrescriptionRecord {
   manualOverrideReason?: string
   approvalReference?: string
   chargeBillId?: number
+  withdrawReason?: string
+  compensationStatus?: string
+  compensationAction?: string
   totalAmount?: number
   paidAt?: string
   version?: number

@@ -534,7 +534,8 @@ public class RegistrationApplicationService {
                 registration.getDoctorName(), registration.getDoctorTitle(), registration.getAppointmentDate(),
                 registration.getTimeSlot(), registration.getRegistrationFee(), registration.getStatus(),
                 registration.getPaymentStatus(), registration.getChargeBillId(), registration.getQueueTicketId(),
-                registration.getVersion());
+                registration.getVersion(), registration.getCompensationStatus(), registration.getCompensationAction(),
+                registration.getCompensationRetryCount());
     }
 
     private QueueTicketResponse toQueueTicketResponse(QueueTicket ticket) {
