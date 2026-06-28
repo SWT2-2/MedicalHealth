@@ -13,7 +13,7 @@ The harness is not an intelligent Agent and does not make product decisions. It 
 
 ## Relationship To The Old Harness
 
-The old `tools/agent-harness` remains untouched and can continue to be used by existing prompts. V2 is added as a separate directory so existing workflows do not break. Existing skills are also preserved; the new skill lives at `tools/agent-skills/medicalhealth-frontend-reconnector-v2/SKILL.md`.
+`tools/agent-harness-v2` is the active harness entrypoint. The legacy `tools/agent-harness` tree and pre-v2 reconnect skills have been removed; new prompts and task records should use `tools/agent-harness-v2/src/cli.mjs` and `tools/agent-skills/medicalhealth-frontend-reconnector-v2/SKILL.md`.
 
 ## Why Not Copy The Generalized 1500-Line Version
 
@@ -29,7 +29,7 @@ V2 removes the main sources of drag:
 - no single 1500-line CLI;
 - no bulk migration of every module rule at once;
 - no product decisions embedded as P0 failures;
-- no direct replacement of the old harness.
+- no legacy command surface to keep in sync.
 
 ## Architecture
 

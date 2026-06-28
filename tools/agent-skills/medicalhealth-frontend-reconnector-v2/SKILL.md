@@ -11,6 +11,12 @@ Use this skill when a MedicalHealth Agent needs to connect backend capabilities 
 
 Harness findings are evidence, not final product decisions. For admin, AI, RAG, permissions, and other critical flows, base decisions on `docs/1_requirements.md`, `docs/2_design.md`, `docs/3_technical_design.md`, and actual backend implementation. If the backend does not provide a capability, report `backend missing / needs decision`; do not hide the gap with frontend mock success.
 
+Reference checklists for anti-fake success, role closure, and repeated failure patterns live in:
+
+- `tools/agent-skills/medicalhealth-frontend-reconnector-v2/references/anti-fake-success-checklist.md`
+- `tools/agent-skills/medicalhealth-frontend-reconnector-v2/references/role-closure-checklist.md`
+- `tools/agent-skills/medicalhealth-frontend-reconnector-v2/references/failure-patterns.md`
+
 ## Required Start
 
 1. Read `AGENTS.md`.
