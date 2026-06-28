@@ -662,10 +662,16 @@ export interface MedicalRecordHome {
 export interface MedicalItem {
   id: number
   code?: string
+  itemCode?: string
   name: string
   itemType: 'EXAMINATION' | 'LAB_TEST' | 'TREATMENT'
   specification?: string
   price?: number
+  executionDepartmentId?: number
+  executionDepartmentName?: string
+  sampleRequirement?: string
+  bodyPart?: string
+  treatmentInstruction?: string
   status?: string
 }
 
@@ -673,12 +679,32 @@ export interface MedicineItem {
   id: number
   medicineCode?: string
   genericName: string
+  tradeName?: string
   specification?: string
-  manufacturer?: string
-  packageUnit?: string
   dosageForm?: string
+  unit?: string
   price: number
+  stockUnit?: string
   status?: string
+}
+
+export interface MedicalOrderDraft {
+  itemId?: number
+  itemName: string
+  quantity: number
+  instructions?: string
+}
+
+export interface PrescriptionItemDraft {
+  drugId?: number
+  drugName: string
+  dosage?: string
+  usageMethod?: string
+  frequency?: string
+  durationDays?: number
+  quantity: number
+  unitPrice: number
+  remarks?: string
 }
 
 export interface ChargeBill {

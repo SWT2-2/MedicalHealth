@@ -18,11 +18,13 @@ import type {
   ChargeBill,
   DispenseOrder,
   MedicalItem,
+  MedicalOrderDraft,
   MedicalRecordHome,
   MedicalTask,
   MedicineItem,
   PatientDraft,
   PrescriptionAiReviewResponse,
+  PrescriptionItemDraft,
   PrescriptionRecord,
   QueueTicket,
   RegistrationRecord,
@@ -563,18 +565,15 @@ export const useWorkflowStore = defineStore("workflow", {
       this.medicalItems = medicalItems.items || [];
       this.medicines = medicines.items || [];
     },
-    async createOrder(orderType: "EXAMINATION" | "LAB_TEST" | "TREATMENT") {
+    async createOrder(orderType: "EXAMINATION" | "LAB_TEST" | "TREATMENT", draft: MedicalOrderDraft) {
       if (!this.visitCase) await this.loadVisitCase();
-      if (!this.medicalItems.length) await this.loadCatalogItems();
-      const item = this.medicalItems.find((entry) => entry.itemType === orderType)
-        || this.medicalItems.find((entry) => entry.id === (orderType === "EXAMINATION" ? 2003 : orderType === "LAB_TEST" ? 2101 : 2201));
-      if (!item) throw new Error("未找到项目目录");
+      if (!draft.itemName?.trim()) throw new Error("请选择或填写医嘱项目");
       const order = await this.run(() => outpatientApi.order(this.visitCase!.id, {
         orderType,
-        itemId: item.id,
-        itemName: item.name,
-        quantity: 1,
-        instructions: orderType === "TREATMENT" ? "咽痛咳嗽对症雾化。" : "根据初诊情况完成项目检查。"
+        itemId: draft.itemId,
+        itemName: draft.itemName.trim(),
+        quantity: draft.quantity,
+        instructions: draft.instructions?.trim()
       }), "申请提交成功");
       this.orders = [order, ...this.orders.filter((entry) => entry.id !== order.id)];
       await this.loadMedicalRecordHome(this.visitCase!.id);
@@ -602,11 +601,19 @@ export const useWorkflowStore = defineStore("workflow", {
     async refreshTreatmentTasks() {
       this.treatmentTasks = await treatmentApi.tasks();
     },
-    async createPrescription() {
+    async createPrescription(items: PrescriptionItemDraft[]) {
       if (!this.visitCase) await this.loadVisitCase();
-      if (!this.medicines.length) await this.loadCatalogItems();
-      const medicine = this.medicines.find((item) => item.genericName?.includes("氨溴索")) || this.medicines[0];
-      if (!medicine) throw new Error("未找到药品目录");
+      const validItems = items
+        .map((item) => ({
+          ...item,
+          drugName: item.drugName?.trim(),
+          dosage: item.dosage?.trim(),
+          usageMethod: item.usageMethod?.trim(),
+          frequency: item.frequency?.trim(),
+          remarks: item.remarks?.trim()
+        }))
+        .filter((item) => item.drugName);
+      if (!validItems.length) throw new Error("请至少新增一条处方药品明细");
       const registrationId = this.registration?.id || this.visitCase?.registrationId;
       if (!registrationId) throw new Error("当前就诊缺少挂号单，无法开立处方");
       const primaryDiagnosis = this.recordHome?.diagnoses.find((item) => item.primaryDiagnosis)
@@ -620,24 +627,14 @@ export const useWorkflowStore = defineStore("workflow", {
         patientId: this.patient.patientId,
         departmentId: this.visitCase!.departmentId,
         diagnosisSummary: primaryDiagnosis.diagnosisName,
-        items: [{
-          drugId: medicine.id,
-          drugName: medicine.genericName,
-          dosage: "10ml",
-          usageMethod: "口服",
-          frequency: "每日三次",
-          durationDays: 5,
-          quantity: 1,
-          unitPrice: medicine.price,
-          remarks: "按说明服用"
-        }]
+        items: validItems
       }), "处方草稿已开立");
       this.prescriptions = [this.prescription, ...this.prescriptions.filter((item) => item.id !== this.prescription?.id)];
       this.prescriptionAiReview = undefined;
       return this.prescription;
     },
     async generatePrescriptionAiReview() {
-      if (!this.prescription) await this.createPrescription();
+      if (!this.prescription) throw new Error("请先填写并开立处方草稿");
       const review = await this.run(() => prescriptionApi.aiReview(this.prescription!.id, {
         prescriptionId: this.prescription!.id,
         rawResult: JSON.stringify({

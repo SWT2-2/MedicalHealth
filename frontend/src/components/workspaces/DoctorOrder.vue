@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { CirclePlus, Money, Refresh } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { useAuthStore } from "../../stores/auth";
@@ -13,6 +13,14 @@ const workflow = useWorkflowStore();
 const billsVisible = ref(false);
 const title = computed(() => props.orderType === "EXAMINATION" ? "检查申请" : props.orderType === "LAB_TEST" ? "检验申请" : "处置申请");
 const items = computed(() => workflow.medicalItems.filter((item) => item.itemType === props.orderType));
+const form = reactive({
+  itemId: undefined as number | undefined,
+  itemName: "",
+  quantity: 1,
+  purpose: "",
+  bodyPart: "",
+  note: ""
+});
 const currentOrders = computed(() => workflow.orders.filter((order) => {
   return order.orderType === props.orderType && (!workflow.visitCase?.id || order.visitCaseId === workflow.visitCase.id);
 }));
@@ -32,15 +40,55 @@ onMounted(() => {
   if (!workflow.medicalItems.length) workflow.loadCatalogItems();
 });
 
+watch(() => props.orderType, () => resetForm());
+
+function resetForm() {
+  form.itemId = undefined;
+  form.itemName = "";
+  form.quantity = 1;
+  form.purpose = "";
+  form.bodyPart = "";
+  form.note = "";
+}
+
+function applyCatalogItem(itemId?: number) {
+  const item = items.value.find((entry) => entry.id === itemId);
+  if (!item) {
+    form.itemName = "";
+    return;
+  }
+  form.itemName = item.name;
+  form.bodyPart = item.bodyPart || "";
+  form.note = item.sampleRequirement || item.treatmentInstruction || "";
+}
+
+function buildInstructions() {
+  return [
+    form.purpose && `目的要求：${form.purpose}`,
+    form.bodyPart && `部位/标本：${form.bodyPart}`,
+    form.note && `备注：${form.note}`
+  ].filter(Boolean).join("；");
+}
+
 async function submitOrder() {
   if (!workflow.visitCase?.id) {
     ElMessage.warning("请先在门诊队列中接诊或选择患者");
     return;
   }
-  const order = await workflow.createOrder(props.orderType);
+  if (!form.itemName.trim()) {
+    ElMessage.warning(`请选择${title.value}项目`);
+    return;
+  }
+  const order = await workflow.createOrder(props.orderType, {
+    itemId: form.itemId,
+    itemName: form.itemName,
+    quantity: form.quantity,
+    instructions: buildInstructions()
+  });
   if (order?.chargeBillId) {
     ElMessage.success(`已生成收费单 ${order.chargeBillId}`);
   }
+  resetForm();
   billsVisible.value = true;
 }
 
@@ -91,23 +139,50 @@ async function viewPendingBills() {
       <DataTable
         :rows="items"
         :columns="[
-          { prop: 'id', label: '编码', width: 90 },
+          { prop: 'itemCode', label: '编码', width: 110 },
           { prop: 'name', label: '项目名称' },
           { prop: 'itemType', label: '费用分类' },
-          { prop: 'specification', label: '规格' },
+          { prop: 'bodyPart', label: '默认部位' },
+          { prop: 'sampleRequirement', label: '标本要求' },
+          { prop: 'executionDepartmentName', label: '执行科室' },
           { prop: 'price', label: '单价' },
           { prop: 'status', label: '状态' }
         ]"
       />
       <el-form label-width="110px" class="order-form">
-        <el-form-item label="目的要求">
-          <el-input type="textarea" :rows="2" model-value="根据初诊情况完善辅助检查，结果回流门诊医生端。" />
+        <el-form-item :label="`${title}项目`" required>
+          <el-select
+            v-model="form.itemId"
+            filterable
+            class="full-width"
+            placeholder="请选择目录项目"
+            @change="applyCatalogItem"
+          >
+            <el-option
+              v-for="item in items"
+              :key="item.id"
+              :label="`${item.name}${item.bodyPart ? `（${item.bodyPart}）` : ''}`"
+              :value="item.id"
+            >
+              <span>{{ item.name }}</span>
+              <span class="option-meta">{{ item.price ? `￥${Number(item.price).toFixed(2)}` : "" }}</span>
+            </el-option>
+          </el-select>
         </el-form-item>
-        <el-form-item label="部位">
-          <el-input model-value="咽部/胸部/相关部位" />
+        <el-form-item label="项目名称" required>
+          <el-input v-model="form.itemName" placeholder="目录未覆盖时可按后端协议填写项目名称" />
+        </el-form-item>
+        <el-form-item label="数量" required>
+          <el-input-number v-model="form.quantity" :min="1" :step="1" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="目的要求">
+          <el-input v-model="form.purpose" type="textarea" :rows="2" placeholder="填写申请目的、临床问题或医生要求" />
+        </el-form-item>
+        <el-form-item label="部位/标本">
+          <el-input v-model="form.bodyPart" placeholder="如胸部、腹部、血液、尿液等" />
         </el-form-item>
         <el-form-item label="备注">
-          <el-input model-value="医生审核后提交，患者缴费后进入执行科室。" />
+          <el-input v-model="form.note" placeholder="填写注意事项、标本要求或执行说明" />
         </el-form-item>
       </el-form>
     </section>
@@ -162,5 +237,11 @@ async function viewPendingBills() {
 
 .billing-alert {
   margin-bottom: 12px;
+}
+
+.option-meta {
+  float: right;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 </style>

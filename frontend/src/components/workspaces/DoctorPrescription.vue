@@ -1,16 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { CirclePlus, DocumentChecked, MagicStick, Money, Refresh } from "@element-plus/icons-vue";
+import { computed, onMounted, reactive, ref } from "vue";
+import { CirclePlus, Delete, DocumentChecked, MagicStick, Money, Refresh } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { useAuthStore } from "../../stores/auth";
 import { useWorkflowStore } from "../../stores/workflow";
 import DataTable from "../common/DataTable.vue";
 import PatientSummary from "../common/PatientSummary.vue";
+import type { MedicineItem, PrescriptionItemDraft } from "../../types";
 
 const auth = useAuthStore();
 const workflow = useWorkflowStore();
 const billsVisible = ref(false);
-const total = computed(() => workflow.prescription?.totalAmount || workflow.medicines.slice(0, 1).reduce((sum, item) => sum + Number(item.price || 0), 0));
+const selectedMedicineId = ref<number>();
+const prescriptionItems = reactive<PrescriptionItemDraft[]>([]);
+const draftTotal = computed(() => prescriptionItems.reduce((sum, item) => {
+  return sum + Number(item.quantity || 0) * Number(item.unitPrice || 0);
+}, 0));
+const total = computed(() => workflow.prescription?.totalAmount || draftTotal.value);
 const review = computed(() => workflow.prescriptionAiReview || workflow.prescription?.aiReview);
 const canManagePrescription = computed(() => ["DOCTOR", "ADMIN", "ROOT"].includes(auth.role));
 const canQueryBills = computed(() => Boolean(workflow.patientToken) || ["CASHIER", "ADMIN", "ROOT"].includes(auth.role));
@@ -40,13 +46,49 @@ function ensureDoctorContext() {
   return true;
 }
 
+function addMedicine() {
+  const medicine = workflow.medicines.find((item) => item.id === selectedMedicineId.value);
+  if (!medicine) {
+    ElMessage.warning("请先选择药品");
+    return;
+  }
+  prescriptionItems.push(toPrescriptionItem(medicine));
+  selectedMedicineId.value = undefined;
+}
+
+function toPrescriptionItem(medicine: MedicineItem): PrescriptionItemDraft {
+  return {
+    drugId: medicine.id,
+    drugName: medicine.genericName,
+    dosage: "",
+    usageMethod: "",
+    frequency: "",
+    durationDays: 1,
+    quantity: 1,
+    unitPrice: Number(medicine.price || 0),
+    remarks: ""
+  };
+}
+
+function removePrescriptionItem(index: number) {
+  prescriptionItems.splice(index, 1);
+}
+
 async function createPrescription() {
   if (!ensureDoctorContext()) return;
-  await workflow.createPrescription();
+  if (!prescriptionItems.length) {
+    ElMessage.warning("请先新增处方药品明细");
+    return;
+  }
+  await workflow.createPrescription(prescriptionItems);
 }
 
 async function generateReview() {
   if (!ensureDoctorContext()) return;
+  if (!workflow.prescription) {
+    ElMessage.warning("请先开立处方草稿");
+    return;
+  }
   await workflow.generatePrescriptionAiReview();
 }
 
@@ -109,17 +151,83 @@ async function viewPrescriptionBills() {
         v-else-if="!canQueryBills"
         class="mt-12"
         type="warning"
-        :closable="false"
-        title="医生端可开立并确认处方，但收费明细查询请在患者端或收费员端完成。"
+          :closable="false"
+          title="医生端可开立并确认处方，但收费明细查询请在患者端或收费员端完成。"
       />
+      <el-form label-width="100px" class="prescription-form">
+        <el-form-item label="选择药品">
+          <div class="medicine-picker">
+            <el-select v-model="selectedMedicineId" filterable placeholder="请选择药品" class="medicine-select">
+              <el-option
+                v-for="item in workflow.medicines"
+                :key="item.id"
+                :label="`${item.genericName}${item.specification ? `（${item.specification}）` : ''}`"
+                :value="item.id"
+              >
+                <span>{{ item.genericName }}</span>
+                <span class="option-meta">{{ item.specification || item.dosageForm || "" }} {{ item.price ? `￥${Number(item.price).toFixed(2)}` : "" }}</span>
+              </el-option>
+            </el-select>
+            <el-button :icon="CirclePlus" type="primary" plain @click="addMedicine">新增药品</el-button>
+          </div>
+        </el-form-item>
+      </el-form>
+      <el-table :data="prescriptionItems" border stripe empty-text="暂无处方明细，请先选择药品新增">
+        <el-table-column label="药品" min-width="170">
+          <template #default="{ row }">
+            <el-input v-model="row.drugName" />
+          </template>
+        </el-table-column>
+        <el-table-column label="剂量" min-width="110">
+          <template #default="{ row }">
+            <el-input v-model="row.dosage" placeholder="如 10ml" />
+          </template>
+        </el-table-column>
+        <el-table-column label="用法" min-width="110">
+          <template #default="{ row }">
+            <el-input v-model="row.usageMethod" placeholder="口服/外用" />
+          </template>
+        </el-table-column>
+        <el-table-column label="频次" min-width="120">
+          <template #default="{ row }">
+            <el-input v-model="row.frequency" placeholder="每日三次" />
+          </template>
+        </el-table-column>
+        <el-table-column label="天数" width="110">
+          <template #default="{ row }">
+            <el-input-number v-model="row.durationDays" :min="1" :step="1" controls-position="right" />
+          </template>
+        </el-table-column>
+        <el-table-column label="数量" width="110">
+          <template #default="{ row }">
+            <el-input-number v-model="row.quantity" :min="1" :step="1" controls-position="right" />
+          </template>
+        </el-table-column>
+        <el-table-column label="单价" width="130">
+          <template #default="{ row }">
+            <el-input-number v-model="row.unitPrice" :min="0" :precision="2" controls-position="right" />
+          </template>
+        </el-table-column>
+        <el-table-column label="备注" min-width="150">
+          <template #default="{ row }">
+            <el-input v-model="row.remarks" />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="90" fixed="right">
+          <template #default="{ $index }">
+            <el-button :icon="Delete" circle text type="danger" @click="removePrescriptionItem($index)" />
+          </template>
+        </el-table-column>
+      </el-table>
       <DataTable
+        class="mt-12"
         :rows="workflow.medicines"
         :columns="[
-          { prop: 'id', label: '药品编码', width: 100 },
+          { prop: 'medicineCode', label: '药品编码', width: 120 },
           { prop: 'genericName', label: '药品名称' },
           { prop: 'specification', label: '药品规格' },
-          { prop: 'packageUnit', label: '包装单位' },
-          { prop: 'manufacturer', label: '生产厂家' },
+          { prop: 'dosageForm', label: '剂型' },
+          { prop: 'unit', label: '单位' },
           { prop: 'price', label: '单价' }
         ]"
       />
@@ -193,5 +301,25 @@ async function viewPrescriptionBills() {
 
 .billing-alert {
   margin-bottom: 12px;
+}
+
+.prescription-form {
+  margin-top: 16px;
+}
+
+.medicine-picker {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.medicine-select {
+  flex: 1;
+}
+
+.option-meta {
+  float: right;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 </style>
