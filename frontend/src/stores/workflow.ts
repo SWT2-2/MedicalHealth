@@ -381,6 +381,19 @@ export const useWorkflowStore = defineStore("workflow", {
     async refreshBills(usePatient = false, params: Record<string, any> = {}) {
       this.bills = await billingApi.bills(usePatient ? this.patientToken : undefined, params);
     },
+    async refreshCurrentVisitBills(options: { usePatientToken?: boolean; allowStaffQuery?: boolean; status?: string } = {}) {
+      const params: Record<string, any> = {};
+      if (options.status) params.status = options.status;
+      if (options.usePatientToken && this.patientToken) {
+        this.bills = await billingApi.bills(this.patientToken, params);
+        return true;
+      }
+      if (options.allowStaffQuery && this.patient.patientId) {
+        this.bills = await billingApi.bills(undefined, { ...params, patientId: this.patient.patientId });
+        return true;
+      }
+      return false;
+    },
     async payBill(bill?: ChargeBill, usePatient = true) {
       try {
         const target = bill || this.unpaidBills[0];
@@ -536,9 +549,10 @@ export const useWorkflowStore = defineStore("workflow", {
         quantity: 1,
         instructions: orderType === "TREATMENT" ? "咽痛咳嗽对症雾化。" : "根据初诊情况完成项目检查。"
       }), "申请提交成功");
-      this.orders.push(order);
+      this.orders = [order, ...this.orders.filter((entry) => entry.id !== order.id)];
       await this.loadMedicalRecordHome(this.visitCase!.id);
-      await this.refreshBills(true);
+      await this.refreshCurrentVisitBills({ usePatientToken: Boolean(this.patientToken), status: "UNPAID" });
+      return order;
     },
     async refreshTasks() {
       const [exam, lab, treatment] = await Promise.all([
