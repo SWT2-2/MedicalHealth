@@ -36,9 +36,9 @@ Require API evidence, refresh or returned-state validation, and an explicit conf
 Run from the repository root after role workflow edits:
 
 ```bash
-node tools/agent-harness/src/cli.mjs audit --module anti-fake-success
-node tools/agent-harness/src/cli.mjs audit --module anti-fake-success --format json
-node tools/agent-harness/src/cli.mjs verify --module anti-fake-success --fail-on-warn
+node tools/agent-harness-v2/src/cli.mjs anti-fake --scope frontend --format markdown
+node tools/agent-harness-v2/src/cli.mjs audit --module antiFakeSuccess --format json
+node tools/agent-harness-v2/src/cli.mjs verify --module antiFakeSuccess --fail-on-warn
 ```
 
-`anti-fake-success` is a static/semistatic guard. It does not start Docker and does not run the frontend build.
+`antiFakeSuccess` is a static/semistatic guard. It does not start Docker and does not run the frontend build.
