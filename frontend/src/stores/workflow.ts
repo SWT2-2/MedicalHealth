@@ -33,17 +33,19 @@ import type {
   VisitOverview,
   VisitCase
 } from "../types";
+import { demoResidentIdCard } from "../utils/idCard";
 
 function defaultPatient(): PatientDraft {
-  const suffix = dayjs().format("HHmmss");
+  const suffix = String((Date.now() + Math.floor(Math.random() * 1000000)) % 1000000).padStart(6, "0");
+  const phone = `13924${suffix}`;
   return {
     realName: `现场患者${suffix}`,
-    phone: `13924${suffix}`,
+    phone,
     gender: "MALE",
     birthDate: "1990-01-01",
     age: 36,
     idDocumentType: "ID_CARD",
-    idDocumentNo: "110101199001010007",
+    idDocumentNo: demoResidentIdCard(phone),
     address: "沈阳市和平区智慧云医院门诊",
     recordNo: `MR${dayjs().format("HHmmss")}`
   };
@@ -53,6 +55,8 @@ interface WorkflowState {
   patient: PatientDraft;
   patientToken: string;
   triage: any;
+  patientStreamText: string;
+  patientPreConsultation?: any;
   schedules: ScheduleItem[];
   selectedSchedule?: ScheduleItem;
   registrations: RegistrationRecord[];
@@ -158,6 +162,8 @@ export const useWorkflowStore = defineStore("workflow", {
     patient: defaultPatient(),
     patientToken: "",
     triage: undefined,
+    patientStreamText: "",
+    patientPreConsultation: undefined,
     schedules: [],
     selectedSchedule: undefined,
     registrations: [],
@@ -201,6 +207,8 @@ export const useWorkflowStore = defineStore("workflow", {
       this.patient = defaultPatient();
       this.patientToken = "";
       this.triage = undefined;
+      this.patientStreamText = "";
+      this.patientPreConsultation = undefined;
       this.schedules = [];
       this.selectedSchedule = undefined;
       this.registrations = [];
@@ -302,6 +310,7 @@ export const useWorkflowStore = defineStore("workflow", {
         medicalHistory: "既往体健，无药物过敏史。",
         visitPurpose: "希望获得门诊诊疗建议并挂号。"
       }), "AI 分诊完成");
+      this.patientStreamText = this.triage?.summary || this.patientStreamText;
     },
     async loadSchedules(useRecommendation = true) {
       const startDate = dayjs().format("YYYY-MM-DD");
@@ -391,9 +400,63 @@ export const useWorkflowStore = defineStore("workflow", {
       }
       if (treatmentTasks.status === "fulfilled") this.treatmentTasks = treatmentTasks.value;
     },
+    applyPreConsultationSession(session: any) {
+      if (!session) return;
+      this.patientPreConsultation = session;
+      const triageResult = session.triageResult || {};
+      const fallbackTriage = {
+        sessionId: session.sessionId,
+        departmentId: session.recommendedDepartmentId,
+        departmentName: session.recommendedDepartmentName,
+        reason: session.conversationSummary,
+        summary: session.conversationSummary,
+        urgency: session.urgency,
+        aiStatus: session.aiCallStatus,
+        status: session.status,
+        promptVersion: session.promptVersion,
+        ragHitSummary: session.ragHitSummary,
+        recommendedDoctors: session.recommendedDoctorName ? [{
+          doctorProfileId: session.recommendedDoctorProfileId,
+          staffId: session.recommendedDoctorStaffId,
+          doctorName: session.recommendedDoctorName,
+          title: session.recommendedDoctorTitle,
+          canRegister: true
+        }] : []
+      };
+      this.triage = {
+        ...fallbackTriage,
+        ...triageResult,
+        sessionId: triageResult.sessionId || session.sessionId,
+        status: session.status,
+        aiStatus: triageResult.aiCallStatus || session.aiCallStatus,
+        ragHitSummary: triageResult.ragHitSummary || session.ragHitSummary,
+        recommendedDoctors: triageResult.recommendedDoctors?.length
+          ? triageResult.recommendedDoctors
+          : fallbackTriage.recommendedDoctors
+      };
+      const messages = Array.isArray(session.messages) ? session.messages : [];
+      const latestAiMessage = [...messages].reverse().find((message) => message?.role === "AI" && message?.content);
+      this.patientStreamText = latestAiMessage?.content
+        || session.conversationSummary
+        || triageResult.summary
+        || triageResult.reason
+        || this.patientStreamText;
+    },
+    async refreshPatientPreConsultation() {
+      if (!this.patientToken) return;
+      const info = await patientApi.info(this.patientToken);
+      const sessionId = info?.recentPreConsultation?.sessionId;
+      if (!sessionId) {
+        this.patientPreConsultation = undefined;
+        return;
+      }
+      const session = await patientApi.preConsultation(sessionId, this.patientToken);
+      this.applyPreConsultationSession(session);
+    },
     async refreshPatientDashboard() {
       await Promise.allSettled([
         this.patientToken ? this.loadPatientProfile(this.patientToken) : Promise.resolve(),
+        this.patientToken ? this.refreshPatientPreConsultation() : Promise.resolve(),
         this.refreshPatientRegistrations(),
         this.patientToken ? this.refreshBills(true) : Promise.resolve(),
         this.refreshPatientArtifacts()
@@ -828,7 +891,13 @@ export const useWorkflowStore = defineStore("workflow", {
       });
       await aiApi.appendStream(session.streamSessionNo, "已根据症状整理预问诊摘要：", false);
       await aiApi.appendStream(session.streamSessionNo, "建议优先选择呼吸内科或全科门诊，并关注发热变化。", true);
-      return aiApi.finalStream(session.streamSessionNo);
+      const result = await aiApi.finalStream(session.streamSessionNo);
+      this.patientStreamText = result?.finalText
+        || result?.finalResult?.streamFinal
+        || result?.finalContent
+        || result?.content
+        || JSON.stringify(result, null, 2);
+      return result;
     },
   }
 });

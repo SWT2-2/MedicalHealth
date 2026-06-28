@@ -21,7 +21,7 @@ const auth = useAuthStore();
 const notifications = useNotificationStore();
 const workflow = useWorkflowStore();
 const activeTab = ref("triage");
-const streamText = ref("");
+const streamText = computed(() => workflow.patientStreamText);
 const refreshing = ref(false);
 
 const profileForm = reactive({
@@ -65,7 +65,7 @@ const hasCareTasks = computed(() => Boolean(
 const selectedScheduleText = computed(() => {
   const schedule = workflow.selectedSchedule;
   if (!schedule) return "未选择排班";
-  return `${schedule.departmentName} · ${schedule.doctorName} · ${schedule.scheduleDate} ${schedule.timeSlot}`;
+  return `${schedule.departmentName} · ${schedule.doctorName} · ${schedule.scheduleDate} ${formatTimeSlot(schedule.timeSlot)}`;
 });
 
 const currentRegistration = computed(() => workflow.registration || workflow.registrations[0]);
@@ -114,16 +114,37 @@ function billTitle(bill: ChargeBill) {
   const map: Record<string, string> = {
     REGISTRATION: "挂号费",
     MEDICAL_ORDER: "检查/检验/处置费",
+    EXAMINATION: "检查费",
+    LAB_TEST: "检验费",
     PRESCRIPTION: "处方费",
     TREATMENT: "处置费"
   };
   return map[bill.businessType] || bill.businessType || "费用";
 }
 
+function formatTimeSlot(slot?: string) {
+  const map: Record<string, string> = {
+    MORNING: "上午",
+    AFTERNOON: "下午",
+    EVENING: "夜诊"
+  };
+  return map[slot || ""] || slot || "";
+}
+
+function formatRagStatus(status?: string) {
+  const map: Record<string, string> = {
+    RAG_HIT: "已命中知识库",
+    RAG_MISSED: "未命中知识库",
+    RAG_UNAVAILABLE: "知识库暂不可用"
+  };
+  return map[status || ""] || status || "";
+}
+
 function formatPaymentStatus(status?: string) {
   const map: Record<string, string> = {
     UNPAID: "待支付",
     PAID: "已支付",
+    SETTLED: "已结算",
     CANCELLED: "已取消",
     REFUNDING: "退款中",
     REFUNDED: "已退款"
@@ -133,13 +154,39 @@ function formatPaymentStatus(status?: string) {
 
 function formatOrderStatus(status?: string) {
   const map: Record<string, string> = {
+    CREATED: "已创建",
     DRAFT: "待确认",
+    PENDING: "待处理",
+    WAITING: "候诊中",
     WAITING_PAYMENT: "待支付",
+    UNPAID: "待支付",
     PAID: "已支付",
+    ACCEPTED: "已接收",
     READY: "待执行",
+    PREPARED: "已备药",
+    IN_PROGRESS: "进行中",
+    EXECUTING: "执行中",
+    EXECUTED: "已执行",
     COMPLETED: "已完成",
+    FINISHED: "已完成",
+    REPORTED: "报告已出",
+    FINAL_RESULT: "结果已回流",
+    FINAL_RESULT_CONFIRMED: "结果已确认",
     CANCELLED: "已取消",
-    CONFIRMED: "已确认"
+    CONFIRMED: "已确认",
+    ORDER_CONFIRMED: "医嘱已确认",
+    IN_CONSULTATION: "接诊中",
+    TRIAGE_COMPLETED: "分诊已完成",
+    DEGRADED_COMPLETED: "降级分诊已完成",
+    BOUND_REGISTRATION: "已关联挂号",
+    BOUND_VISIT: "已关联就诊",
+    CLOSED: "已关闭",
+    DISPENSE_PENDING: "待发药",
+    PENDING_DISPENSE: "待发药",
+    DISPENSED: "已发药",
+    RETURNED: "已退药",
+    ARCHIVED: "已归档",
+    SAVED: "已保存"
   };
   return map[status || ""] || status || "";
 }
@@ -158,7 +205,16 @@ function formatAiStatus(status: string | undefined, ready: boolean) {
   const map: Record<string, string> = {
     AI_COMPLETED: "AI 已完成",
     COMPLETED: "AI 已完成",
+    SUCCEEDED: "AI 已完成",
+    NOT_CALLED: "待调用",
+    RUNNING: "生成中",
+    TRIAGE_READY: "待分诊",
+    TRIAGE_RUNNING: "分诊中",
+    TRIAGE_COMPLETED: "AI 已完成",
+    BOUND_REGISTRATION: "已关联挂号",
+    BOUND_VISIT: "已关联就诊",
     DEGRADED: "降级生成",
+    DEGRADED_COMPLETED: "降级生成",
     FALLBACK: "降级生成",
     DISABLED: "AI 未启用",
     FAILED: "AI 调用失败"
@@ -177,7 +233,7 @@ async function refreshAll() {
     if (auth.token && !workflow.patientToken) workflow.syncPatientSession(auth.token);
     await Promise.allSettled([
       workflow.refreshPatientDashboard(),
-      notifications.loadLatest()
+      notifications.loadLatest(20, workflow.patientToken || auth.token)
     ]);
     syncProfileForm();
   } finally {
@@ -214,12 +270,7 @@ async function payBill(bill: ChargeBill) {
 }
 
 async function runStream() {
-  const result = await workflow.runPatientStreamDemo();
-  streamText.value = result?.finalText
-    || result?.finalResult?.streamFinal
-    || result?.finalContent
-    || result?.content
-    || JSON.stringify(result, null, 2);
+  await workflow.runPatientStreamDemo();
 }
 
 onMounted(refreshAll);
@@ -284,7 +335,7 @@ onMounted(refreshAll);
                 <el-tag effect="plain">{{ triageStatusText }}</el-tag>
               </div>
               <p>{{ workflow.triage.reason || workflow.triage.summary || "AI 已完成分诊建议。" }}</p>
-              <p v-if="workflow.triage.ragHitSummary" class="muted">RAG：{{ workflow.triage.ragHitSummary }}</p>
+              <p v-if="workflow.triage.ragHitSummary" class="muted">知识库：{{ formatRagStatus(workflow.triage.ragHitSummary) }}</p>
               <p class="muted">推荐医生：{{ recommendedDoctorsText }}</p>
               <div class="doctor-list">
                 <button v-for="doctor in recommendedDoctors" :key="doctor.doctorProfileId" type="button" @click="loadSchedules">
@@ -318,7 +369,7 @@ onMounted(refreshAll);
                 @click="selectSchedule(schedule)"
               >
                 <strong>{{ schedule.departmentName }} · {{ schedule.doctorName }}</strong>
-                <span>{{ schedule.scheduleDate }} {{ schedule.timeSlot }} · 余号 {{ schedule.remainingQuota }}</span>
+                <span>{{ schedule.scheduleDate }} {{ formatTimeSlot(schedule.timeSlot) }} · 余号 {{ schedule.remainingQuota }}</span>
                 <span v-if="schedule.recommendationReason" class="muted">{{ schedule.recommendationReason }}</span>
               </button>
             </div>
@@ -332,9 +383,9 @@ onMounted(refreshAll);
               <div class="record-list">
                 <article v-for="item in workflow.registrations" :key="item.id">
                   <strong>{{ item.departmentName }} · {{ item.doctorName }}</strong>
-                  <span>{{ item.appointmentDate }} {{ item.timeSlot }}</span>
+                  <span>{{ item.appointmentDate }} {{ formatTimeSlot(item.timeSlot) }}</span>
                   <div class="record-tags">
-                    <el-tag>{{ item.status }}</el-tag>
+                    <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
                     <el-tag :type="item.paymentStatus === 'PAID' ? 'success' : 'warning'">{{ formatPaymentStatus(item.paymentStatus) }}</el-tag>
                     <el-tag v-if="item.queueTicketId" type="success">候诊票 #{{ item.queueTicketId }}</el-tag>
                   </div>
@@ -401,7 +452,7 @@ onMounted(refreshAll);
               <article v-for="item in workflow.dispenseOrders" :key="`drug-${item.id}`">
                 <strong>发药单 #{{ item.id }}</strong>
                 <span>关联处方 #{{ item.prescriptionId }}</span>
-                <el-tag :type="item.status === 'DISPENSED' ? 'success' : 'warning'">{{ item.status }}</el-tag>
+                <el-tag :type="item.status === 'DISPENSED' ? 'success' : 'warning'">{{ formatOrderStatus(item.status) || item.status }}</el-tag>
               </article>
             </div>
             <el-empty v-if="!hasCareTasks" description="暂无处方、检查检验、处置或取药记录" />
@@ -415,7 +466,7 @@ onMounted(refreshAll);
               <article v-for="item in workflow.medicalRecords" :key="item.id">
                 <strong>{{ item.recordNo || `病历 #${item.id}` }}</strong>
                 <span>{{ item.patientName || workflow.patient.realName }}</span>
-                <el-tag type="success">{{ item.status || "已保存" }}</el-tag>
+                <el-tag type="success">{{ formatOrderStatus(item.status) || "已保存" }}</el-tag>
               </article>
             </div>
             <el-empty v-else description="暂无电子病历" />
@@ -423,7 +474,7 @@ onMounted(refreshAll);
               <article v-for="item in workflow.visitOverviews" :key="`visit-${item.visitCaseId}`">
                 <strong>{{ item.visitNo || `就诊记录 #${item.visitCaseId}` }}</strong>
                 <span>{{ item.departmentName }} · {{ item.doctorName }}</span>
-                <el-tag>{{ item.status }}</el-tag>
+                <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
               </article>
             </div>
             <div class="notification-head">

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { Bell, CircleCheck, Refresh } from "@element-plus/icons-vue";
+import { useAuthStore } from "../../stores/auth";
 import { useNotificationStore } from "../../stores/notification";
+import { useWorkflowStore } from "../../stores/workflow";
 import type { NotificationItem } from "../../types";
 
 defineProps<{ modelValue: boolean }>();
@@ -11,7 +13,10 @@ const emit = defineEmits<{
 }>();
 
 const notifications = useNotificationStore();
+const auth = useAuthStore();
+const workflow = useWorkflowStore();
 const unreadOnly = computed(() => notifications.items.filter((item) => item.status === "UNREAD"));
+const activeToken = computed(() => workflow.patientToken || auth.token);
 
 function severityType(severity?: string) {
   const value = (severity || "").toUpperCase();
@@ -63,7 +68,7 @@ function itemKey(item: NotificationItem) {
     size="420px"
     class="notification-drawer"
     @update:model-value="emit('update:modelValue', $event)"
-    @opened="notifications.loadLatest()"
+    @opened="notifications.loadLatest(20, activeToken)"
   >
     <template #header>
       <div class="notification-header">
@@ -72,8 +77,8 @@ function itemKey(item: NotificationItem) {
           <span>{{ notifications.unreadCount }} 条未读</span>
         </div>
         <div class="notification-actions">
-          <el-button :icon="Refresh" circle :loading="notifications.loading" @click="notifications.loadLatest()" />
-          <el-button :icon="CircleCheck" :disabled="!unreadOnly.length" @click="notifications.markAllRead()">全部已读</el-button>
+          <el-button :icon="Refresh" circle :loading="notifications.loading" @click="notifications.loadLatest(20, activeToken)" />
+          <el-button :icon="CircleCheck" :disabled="!unreadOnly.length" @click="notifications.markAllRead(activeToken)">全部已读</el-button>
         </div>
       </div>
     </template>
@@ -108,13 +113,13 @@ function itemKey(item: NotificationItem) {
             text
             type="primary"
             size="small"
-            @click="notifications.markRead(item.notificationId)"
+            @click="notifications.markRead(item.notificationId, activeToken)"
           >
             标记已读
           </el-button>
         </div>
       </article>
-      <el-button v-if="notifications.hasMore" class="load-more" text @click="notifications.pullAfterCursor()">补拉更多</el-button>
+      <el-button v-if="notifications.hasMore" class="load-more" text @click="notifications.pullAfterCursor(50, activeToken)">补拉更多</el-button>
     </div>
   </el-drawer>
 </template>

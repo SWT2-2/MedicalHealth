@@ -225,6 +225,7 @@ services:
     image: cloudclinic/api-gateway:latest
     environment:
       <<: *backend-env
+      CLOUDCLINIC_GATEWAY_AUTH_PUBLIC_PATHS: /actuator/health,/doc.html,/swagger-ui/**,/webjars/**,/v3/api-docs,/v3/api-docs/**,/api/auth/login,/api/auth/captcha,/api/auth/refresh,/api/patient/login,/api/patient/register
     depends_on:
       - auth-service
       - catalog-service

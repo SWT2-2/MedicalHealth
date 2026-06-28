@@ -2,6 +2,10 @@ import axios, { type AxiosRequestConfig } from "axios";
 import { ElMessage } from "element-plus";
 import type { ApiResult } from "../types";
 
+export type AppRequestConfig = AxiosRequestConfig & {
+  skipAuth?: boolean;
+};
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
 export const http = axios.create({
@@ -24,7 +28,7 @@ function readAuthToken() {
     const raw = localStorage.getItem("cloudclinic.auth");
     if (!raw) return undefined;
     const state = JSON.parse(raw) as { token?: string; expiresAt?: number };
-    if (state.token && !state.expiresAt) return undefined;
+    if (!state.token) return undefined;
     if (state.expiresAt && Date.now() >= state.expiresAt) return undefined;
     return state.token;
   } catch {
@@ -64,8 +68,12 @@ function shouldClearAuth(error: any) {
 }
 
 http.interceptors.request.use((config) => {
-  const token = config.headers?.Authorization ? undefined : readAuthToken();
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+  if ((config as AppRequestConfig).skipAuth) {
+    delete config.headers.Authorization;
+  } else {
+    const token = config.headers?.Authorization ? undefined : readAuthToken();
+    if (token) config.headers.Authorization = `Bearer ${token}`;
+  }
   config.headers["X-Trace-Id"] = `web-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   return config;
 });
@@ -74,7 +82,7 @@ export function idempotency(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-export async function request<T>(config: AxiosRequestConfig) {
+export async function request<T>(config: AppRequestConfig) {
   try {
     const response = await http.request<ApiResult<T>>(config);
     const body = response.data;

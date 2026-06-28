@@ -8,7 +8,7 @@ import { roleOptions } from "../config/menu";
 import { useAuthStore } from "../stores/auth";
 import { useWorkflowStore } from "../stores/workflow";
 import type { CaptchaChallenge, PatientDraft, RoleCode } from "../types";
-import { isValidResidentIdCard, normalizeResidentIdCard } from "../utils/idCard";
+import { demoResidentIdCard, isValidResidentIdCard, normalizeResidentIdCard } from "../utils/idCard";
 
 const router = useRouter();
 const route = useRoute();
@@ -46,8 +46,15 @@ const loginForm = reactive({
   captcha: ""
 });
 const registerPassword = ref("");
+const legacyDemoIdCard = "110101199001010007";
+const initialRegisterIdCard = workflow.patient.idDocumentNo
+  && workflow.patient.idDocumentNo !== legacyDemoIdCard
+  && isValidResidentIdCard(workflow.patient.idDocumentNo)
+  ? workflow.patient.idDocumentNo
+  : demoResidentIdCard(workflow.patient.phone);
 const registerForm = reactive<PatientDraft>({
   ...workflow.patient,
+  idDocumentNo: initialRegisterIdCard,
   idDocumentType: workflow.patient.idDocumentType || "ID_CARD"
 });
 
@@ -89,6 +96,10 @@ function validateResidentIdCard() {
   registerForm.idDocumentNo = normalizeResidentIdCard(registerForm.idDocumentNo);
 }
 
+function fillDemoResidentIdCard() {
+  registerForm.idDocumentNo = demoResidentIdCard(registerForm.phone || Date.now());
+}
+
 function persistRememberedLogin() {
   if (!loginForm.remember) {
     localStorage.removeItem("cloudclinic.rememberedLogin");
@@ -114,6 +125,7 @@ async function submitPatientRegister() {
   if (!registerForm.phone.trim()) throw new Error("请输入患者手机号");
   if (!registerPassword.value.trim()) throw new Error("请输入密码");
   if (!registerForm.birthDate) throw new Error("请选择出生日期");
+  if (!captcha.captchaId || !loginForm.captcha.trim()) throw new Error("请填写验证码，注册后将自动登录");
   validateResidentIdCard();
   syncRegisterDraft();
   await patientApi.register(workflow.patient, registerPassword.value);
@@ -267,7 +279,10 @@ onMounted(() => {
               </el-form-item>
             </div>
             <el-form-item label="居民身份证号">
-              <el-input v-model="registerForm.idDocumentNo" placeholder="18位身份证号" />
+              <div class="id-card-row">
+                <el-input v-model="registerForm.idDocumentNo" placeholder="18位身份证号" />
+                <el-button @click="fillDemoResidentIdCard">生成合法示例</el-button>
+              </div>
             </el-form-item>
             <el-form-item label="地址">
               <el-input v-model="registerForm.address" placeholder="可选" :prefix-icon="Location" />
@@ -376,6 +391,12 @@ onMounted(() => {
   align-items: center;
 }
 
+.id-card-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px;
+  gap: 10px;
+}
+
 .captcha-box {
   height: 44px;
   border: 1px solid #cfe0ec;
@@ -436,7 +457,8 @@ onMounted(() => {
   }
 
   .mini-form-grid,
-  .captcha-row {
+  .captcha-row,
+  .id-card-row {
     grid-template-columns: 1fr;
   }
 

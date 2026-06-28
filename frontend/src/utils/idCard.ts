@@ -1,6 +1,6 @@
 const WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
 const CHECK_CODES = ["1", "0", "X", "9", "8", "7", "6", "5", "4", "3", "2"];
-const ID_CARD_PATTERN = /^[1-9]\d{5}\d{8}[\dXx]$/;
+const ID_CARD_PATTERN = /^[1-9]\d{16}[\dXx]$/;
 
 export function normalizeResidentIdCard(idCardNo: string) {
   return idCardNo.trim().toUpperCase();
@@ -29,4 +29,32 @@ export function isValidResidentIdCard(idCardNo: string) {
     .split("")
     .reduce((acc, digit, index) => acc + Number(digit) * WEIGHTS[index], 0);
   return CHECK_CODES[sum % 11] === normalized.slice(17);
+}
+
+export function buildResidentIdCard(prefix17: string) {
+  const body = prefix17.trim().slice(0, 17);
+  if (!/^[1-9]\d{16}$/.test(body)) {
+    throw new Error("身份证前17位格式不正确");
+  }
+  const sum = body
+    .split("")
+    .reduce((acc, digit, index) => acc + Number(digit) * WEIGHTS[index], 0);
+  return `${body}${CHECK_CODES[sum % 11]}`;
+}
+
+function seedToHash(seed: number | string) {
+  const text = String(seed || Date.now());
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+export function demoResidentIdCard(seed: number | string = Date.now()) {
+  const hash = seedToHash(seed);
+  const areaSuffix = String(100 + (hash % 900)).padStart(3, "0");
+  const sequence = String(Math.floor(hash / 900) % 1000).padStart(3, "0");
+  return buildResidentIdCard(`110${areaSuffix}19900101${sequence}`);
 }

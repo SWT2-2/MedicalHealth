@@ -46,13 +46,15 @@ export const authApi = {
   captcha() {
     return request<CaptchaChallenge>({
       method: "GET",
-      url: "/api/auth/captcha"
+      url: "/api/auth/captcha",
+      skipAuth: true
     });
   },
   login(username: string, password: string, activeRole: string, captchaId?: string, captcha?: string) {
     return request<LoginResponse>({
       method: "POST",
       url: "/api/auth/login",
+      skipAuth: true,
       data: { username, password, activeRole, captchaId, captcha }
     });
   },
@@ -82,6 +84,7 @@ export const patientApi = {
     return request<{ patientId: number }>({
       method: "POST",
       url: "/api/patient/register",
+      skipAuth: true,
       data: {
         realName: patient.realName,
         phone: patient.phone,
@@ -100,6 +103,7 @@ export const patientApi = {
     return request<LoginResponse>({
       method: "POST",
       url: "/api/patient/login",
+      skipAuth: true,
       data: { username: phone, password, captchaId, captcha }
     });
   },
@@ -131,6 +135,13 @@ export const patientApi = {
       url: "/api/triage/consult",
       headers: withBearer(token),
       data
+    });
+  },
+  preConsultation(sessionId: number | string, token?: string) {
+    return request<any>({
+      method: "GET",
+      url: `/api/patient/pre-consultations/${sessionId}`,
+      headers: withBearer(token)
     });
   }
 };
@@ -693,21 +704,27 @@ export const aiApi = {
 };
 
 export const notificationApi = {
-  list(params: Record<string, any> = {}) {
-    return request<NotificationItem[]>({ method: "GET", url: "/api/notifications", params: { size: 20, ...params } });
+  list(params: Record<string, any> = {}, token?: string) {
+    return request<NotificationItem[]>({
+      method: "GET",
+      url: "/api/notifications",
+      params: { size: 20, ...params },
+      headers: withBearer(token)
+    });
   },
-  pull(params: { afterCursor?: number; size?: number } = {}) {
+  pull(params: { afterCursor?: number; size?: number } = {}, token?: string) {
     return request<NotificationPullResponse>({
       method: "GET",
       url: "/api/notifications/pull",
-      params: { afterCursor: 0, size: 50, ...params }
+      params: { afterCursor: 0, size: 50, ...params },
+      headers: withBearer(token)
     });
   },
-  markRead(notificationIds: number[]) {
+  markRead(notificationIds: number[], token?: string) {
     return request<NotificationItem[]>({
       method: "PATCH",
       url: "/api/notifications/read",
-      headers: { "Idempotency-Key": idempotency("notification-read") },
+      headers: withBearer(token, { "Idempotency-Key": idempotency("notification-read") }),
       data: { notificationIds }
     });
   }

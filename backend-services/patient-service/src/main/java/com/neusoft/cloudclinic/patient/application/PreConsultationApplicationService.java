@@ -416,7 +416,21 @@ public class PreConsultationApplicationService {
                 session.getMedicalHistory(), session.getVisitPurpose(), session.getConversationSummary(),
                 session.getPromptVersion(), session.getAiCallStatus(), session.getAiRecordId(),
                 session.getRagHitSummary(), session.getRegistrationId(), session.getVisitCaseId(),
-                messageResponses, triageResult == null ? null : toTriageResponse(triageResult, List.of()));
+                messageResponses, triageResult == null ? null : toTriageResponse(triageResult, recommendedDoctors(triageResult)));
+    }
+
+    private List<RecommendedDoctorSnapshot> recommendedDoctors(TriageResult triageResult) {
+        List<RecommendedDoctorSnapshot> snapshots = readDoctorSnapshots(triageResult);
+        if (!snapshots.isEmpty() || triageResult.getDepartmentId() == null) {
+            return snapshots;
+        }
+        return catalogClient.listDoctors(triageResult.getDepartmentId(), null).stream()
+                .map(doctor -> new RecommendedDoctorSnapshot(doctor.doctorProfileId(), doctor.staffId(),
+                        doctor.doctorName(), doctor.title(), doctor.specialty(),
+                        doctor.registrationFee() == null ? BigDecimal.ZERO : doctor.registrationFee(),
+                        doctor.canRegister()))
+                .limit(3)
+                .toList();
     }
 
     private TriageResultResponse toTriageResponse(TriageResult triageResult, List<RecommendedDoctorSnapshot> recommendedDoctors) {
@@ -425,6 +439,19 @@ public class PreConsultationApplicationService {
                 triageResult.getUrgency(), triageResult.getSuggestedVisitType(), triageResult.getSummary(),
                 triageResult.getAiRecordId(), triageResult.getAiCallStatus(), triageResult.getPromptVersion(),
                 triageResult.getRagHitSummary());
+    }
+
+    private List<RecommendedDoctorSnapshot> readDoctorSnapshots(TriageResult triageResult) {
+        if (triageResult == null || triageResult.getDoctorSnapshotsJson() == null
+                || triageResult.getDoctorSnapshotsJson().isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(triageResult.getDoctorSnapshotsJson(),
+                    objectMapper.getTypeFactory().constructCollectionType(List.class, RecommendedDoctorSnapshot.class));
+        } catch (JsonProcessingException e) {
+            return List.of();
+        }
     }
 
     private String writeDoctorSnapshots(List<RecommendedDoctorSnapshot> snapshots) {

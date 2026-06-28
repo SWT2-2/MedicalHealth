@@ -39,7 +39,7 @@ function openNotifications() {
 }
 
 onMounted(() => {
-  notifications.loadLatest().catch(() => undefined);
+  notifications.loadLatest(20, workflow.patientToken || auth.token).catch(() => undefined);
 });
 </script>
 

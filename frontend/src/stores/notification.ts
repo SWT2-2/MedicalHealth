@@ -54,11 +54,11 @@ export const useNotificationStore = defineStore("notification", {
       this.cursor = 0;
       this.hasMore = false;
     },
-    async loadLatest(size = 20) {
+    async loadLatest(size = 20, token?: string) {
       this.loading = true;
       this.error = undefined;
       try {
-        const items = await notificationApi.list({ size });
+        const items = await notificationApi.list({ size }, token);
         this.items = sortByCursorDesc(items);
         this.cursor = items.reduce((max, item) => Math.max(max, Number(item.cursor || item.notificationId || 0)), this.cursor);
         this.unreadCount = countUnread(this.items);
@@ -71,11 +71,11 @@ export const useNotificationStore = defineStore("notification", {
         this.loading = false;
       }
     },
-    async pullAfterCursor(size = 50) {
+    async pullAfterCursor(size = 50, token?: string) {
       this.loading = true;
       this.error = undefined;
       try {
-        const response = await notificationApi.pull({ afterCursor: this.cursor, size });
+        const response = await notificationApi.pull({ afterCursor: this.cursor, size }, token);
         this.items = mergeItems(this.items, response.notifications);
         this.cursor = response.nextCursor ?? this.cursor;
         this.hasMore = response.hasMore;
@@ -88,18 +88,18 @@ export const useNotificationStore = defineStore("notification", {
         this.loading = false;
       }
     },
-    async markRead(notificationId: number) {
-      const updated = await notificationApi.markRead([notificationId]);
+    async markRead(notificationId: number, token?: string) {
+      const updated = await notificationApi.markRead([notificationId], token);
       this.items = mergeItems(this.items, updated);
       this.unreadCount = countUnread(this.items);
       return updated;
     },
-    async markAllRead() {
+    async markAllRead(token?: string) {
       const ids = this.items
         .filter((item) => item.status === "UNREAD")
         .map((item) => item.notificationId);
       if (!ids.length) return [];
-      const updated = await notificationApi.markRead(ids);
+      const updated = await notificationApi.markRead(ids, token);
       this.items = mergeItems(this.items, updated);
       this.unreadCount = countUnread(this.items);
       return updated;
