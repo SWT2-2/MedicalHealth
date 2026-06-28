@@ -138,6 +138,23 @@
   - 构建仍有既有 Rolldown `INVALID_ANNOTATION`、chunk size 和插件耗时警告，不影响本次打包成功。
   - 当前分支仍相对 `origin/meilingluo-fix` ahead 3、behind 1；本轮不 push、不 merge。
 
+### 2026-06-28 11:22
+
+- 操作人：Codex
+- 当前分支：meilingluo/frontend-integration-clinic-actions
+- 当前状态：验证通过，准备集成回收
+- 已做事项：
+  - 用户授权完成必要验证后按文档规范进行分支回收。
+  - 已执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 因当前分支落后 `origin/meilingluo-fix` 1 个提交，已合入最新 `origin/meilingluo-fix`，无冲突。
+  - 合入后使用 Node 24.16.0 执行 `npm run build`，构建通过。
+- 下一步：
+  - 提交本条执行记录。
+  - 推送功能分支，使用干净临时 worktree 快进集成到 `meilingluo-fix`。
+  - 集成完成后回收功能 worktree，并按合并状态删除功能分支。
+- 注意事项：
+  - 构建仍有既有 Rolldown `INVALID_ANNOTATION`、chunk size 和插件耗时警告，不影响本次打包成功。
+
 ### 2026-06-28 10:57
 
 - 操作人：Codex
