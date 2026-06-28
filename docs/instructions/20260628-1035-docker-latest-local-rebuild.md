@@ -96,3 +96,48 @@
   - 默认端口 `5173` 和 `8080` 当前未发布；测试请使用本记录中的实际端口。
   - 未删除数据库卷，未执行 `docker compose down -v`。
   - 本任务仅新增执行记录文件，未修改业务代码。
+
+### 2026-06-28 11:28
+
+- 操作人：Codex
+- 当前分支：meilingluo-fix
+- 当前状态：进行中
+- 已做事项：
+  - 用户要求清理老旧 Docker 镜像，并局部重建、运行供测试。
+  - 已重新读取 Docker runbook、instructions 编写规范、Meilingluo 开发管理规范。
+  - 已执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 当前分支为 `meilingluo-fix`，与 `origin/meilingluo-fix` 同步。
+- 下一步：
+  - 使用 Windows Docker CLI 检查 Docker Desktop、Compose 配置和当前镜像/缓存占用。
+  - 仅清理镜像/构建缓存，不删除数据库卷。
+  - 按本轮前端变更局部重建 `frontend`，启动并确认实际端口和健康状态。
+- 注意事项：
+  - 不执行 `docker compose down -v`。
+  - 不清理 Docker volume。
+  - 不使用 `--no-cache`。
+
+### 2026-06-28 11:32
+
+- 操作人：Codex
+- 当前分支：meilingluo-fix
+- 当前状态：已完成，等待用户测试
+- 已做事项：
+  - Docker Desktop 可连接，当前 context 为 `desktop-linux`，Docker Server `29.5.3`。
+  - `docker compose config --quiet` 通过。
+  - 清理前 `docker system df`：Images 25 / 22.83GB / reclaimable 2.957GB；Build Cache 274 / 20.63GB / reclaimable 4.474GB；Volumes 未清理。
+  - 执行 `docker image prune -a -f --filter until=24h`，回收旧未使用镜像 522.9MB。
+  - 执行 `docker builder prune -f --filter until=24h`，清理 24 小时以前 BuildKit 缓存；未清理 volume。
+  - 清理后 `docker system df`：Images 17 / 8.944GB / reclaimable 0B；Build Cache 123 / 7.119GB / reclaimable 4.703GB。
+  - 首次 `docker compose build frontend` 因 Windows PATH 缺少 `docker-credential-desktop` 失败；已使用会话内 PATH 指向 `C:\Users\Meilingluo\AppData\Local\Programs\DockerDesktop\resources\bin` 后重试。
+  - 已执行 `docker compose build frontend`，构建成功，未使用 `--no-cache`。
+  - 已执行 `docker compose up -d --no-deps frontend`，仅重建启动 frontend 容器。
+- 验证结果：
+  - `docker compose ps` 显示 17 个服务均为 `Up`，MySQL 为 `healthy`。
+  - Frontend：`http://localhost:15173/` 返回 HTTP 200。
+  - Gateway：`http://localhost:18080/actuator/health` 返回 HTTP 200，响应 `{"status":"UP","groups":["liveness","readiness"]}`。
+  - 实际端口：frontend `15173->80`，api-gateway `18080->8080`，MySQL `13306->3306`。
+  - `docker stats --no-stream` 显示 frontend 约 11MiB，后端服务约 380-464MiB，MySQL 约 524MiB，资源压力正常。
+- 注意事项：
+  - 本轮未删除数据库卷，未执行 `docker compose down -v`。
+  - 构建仍有既有 Rolldown `INVALID_ANNOTATION` 和 chunk size 警告，不影响 frontend 镜像构建成功。
+  - 当前用于测试的入口是 `http://localhost:15173/`，不是默认 `5173`。
