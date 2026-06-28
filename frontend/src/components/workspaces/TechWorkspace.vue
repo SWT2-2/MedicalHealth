@@ -6,6 +6,8 @@ import { medicalTechApi } from "../../api/services";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { MedicalTask } from "../../types";
 import DataTable from "../common/DataTable.vue";
+import EvidenceDrawer from "../common/EvidenceDrawer.vue";
+import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
 
 const props = defineProps<{ mode: string; pageKey: string }>();
 const workflow = useWorkflowStore();
@@ -16,6 +18,14 @@ const selectedTaskId = ref<number>();
 const aiReport = ref<any>();
 const imageAnalysis = ref<any>();
 const reviewEvidence = ref<string[]>([]);
+const detailVisible = ref(false);
+const detailTitle = ref("任务详情");
+const detailSubtitle = ref("");
+const detailSummary = ref<EvidenceDetailItem[]>([]);
+const detailTimeline = ref<EvidenceTimelineItem[]>([]);
+const detailSections = ref<EvidenceSection[]>([]);
+const detailEvidence = ref<string[]>([]);
+const detailRaw = ref<unknown>();
 const form = reactive({
   executionSummary: "",
   resultContent: "",
@@ -37,6 +47,137 @@ const canCompleteExecution = computed(() => selectedTask.value?.status === "IN_P
 const canRequestAi = computed(() => selectedTask.value?.status === "COMPLETED");
 const canSubmitFinal = computed(() => selectedTask.value?.status === "COMPLETED"
   && form.resultContent.trim().length > 0 && form.conclusion.trim().length > 0);
+
+function formatStatus(status?: string) {
+  const map: Record<string, string> = {
+    CREATED: "已创建",
+    SAMPLE_COLLECTED: "已采样",
+    ACCEPTED: "已接收",
+    IN_PROGRESS: "执行中",
+    COMPLETED: "执行完成",
+    FINAL_RESULT: "结果已回流",
+    FINAL_RESULT_CONFIRMED: "结果已确认",
+    REPORTED: "报告已出",
+    ADOPTED: "已采纳",
+    MODIFIED: "修改采纳",
+    REJECTED: "已拒绝"
+  };
+  return map[status || ""] || status || "-";
+}
+
+function timelineType(status?: string): EvidenceTimelineItem["type"] {
+  const normalized = String(status || "").toUpperCase();
+  if (["COMPLETED", "FINAL_RESULT", "FINAL_RESULT_CONFIRMED", "ADOPTED", "MODIFIED"].includes(normalized)) return "success";
+  if (["CREATED", "SAMPLE_COLLECTED", "ACCEPTED", "IN_PROGRESS"].includes(normalized)) return "warning";
+  if (["REJECTED", "FAILED"].includes(normalized)) return "danger";
+  return "info";
+}
+
+function openEvidenceDetail(options: {
+  title: string;
+  subtitle?: string;
+  summary?: EvidenceDetailItem[];
+  timeline?: EvidenceTimelineItem[];
+  sections?: EvidenceSection[];
+  evidence?: string[];
+  raw?: unknown;
+}) {
+  detailTitle.value = options.title;
+  detailSubtitle.value = options.subtitle || "";
+  detailSummary.value = options.summary || [];
+  detailTimeline.value = options.timeline || [];
+  detailSections.value = options.sections || [];
+  detailEvidence.value = options.evidence || [];
+  detailRaw.value = options.raw;
+  detailVisible.value = true;
+}
+
+function taskTimeline(task: MedicalTask): EvidenceTimelineItem[] {
+  const steps: EvidenceTimelineItem[] = [
+    {
+      title: "任务创建",
+      status: "CREATED",
+      description: `就诊 ID ${task.visitCaseId}，项目 ${task.itemName}。`,
+      type: "info"
+    }
+  ];
+  if (isLab.value) {
+    steps.push({
+      title: "标本采集",
+      status: ["SAMPLE_COLLECTED", "ACCEPTED", "IN_PROGRESS", "COMPLETED", "FINAL_RESULT", "FINAL_RESULT_CONFIRMED"].includes(task.status) ? "已采集" : "待采集",
+      description: "检验任务需先采集标本再接收执行。",
+      type: ["CREATED"].includes(task.status) ? "warning" : "success"
+    });
+  }
+  steps.push(
+    {
+      title: "接收执行",
+      status: formatStatus(task.status),
+      description: task.executionSummary || "任务状态来自后端医技服务回显。",
+      type: timelineType(task.status)
+    },
+    ...(task.finalResult ? [{
+      title: "最终结果保存",
+      status: "FINAL_RESULT_CONFIRMED",
+      description: task.finalResult.conclusion || task.finalResult.resultContent || "最终结果已保存并回流医生端。",
+      type: "success" as const
+    }] : [])
+  );
+  return steps;
+}
+
+function openTaskDetail(row: MedicalTask) {
+  selectTask(row);
+  const result = row.finalResult;
+  const detailKind = row.taskType === "LAB_TEST" ? "检验" : "检查";
+  openEvidenceDetail({
+    title: `${detailKind}任务 #${row.id}`,
+    subtitle: "任务执行、AI 辅助、人工复核和最终结果证据",
+    summary: [
+      { label: "任务ID", value: row.id },
+      { label: "任务类型", value: row.taskType || props.mode },
+      { label: "就诊ID", value: row.visitCaseId },
+      { label: "患者ID", value: row.patientId },
+      { label: "患者", value: row.patientName },
+      { label: "项目", value: row.itemName, span: 2 },
+      { label: "状态", value: formatStatus(row.status), tagType: timelineType(row.status) as any }
+    ],
+    timeline: taskTimeline(row),
+    sections: [
+      {
+        title: "执行与最终结果",
+        items: [
+          { label: "执行摘要", value: row.executionSummary, span: 2 },
+          { label: "最终结果ID", value: result?.id },
+          { label: "结论", value: result?.conclusion, span: 2 }
+        ],
+        text: result?.resultContent || form.resultContent
+      },
+      {
+        title: "AI 报告复核证据",
+        items: [
+          { label: "报告ID", value: aiReport.value?.id },
+          { label: "状态", value: aiReport.value?.status || aiReport.value?.reviewStatus },
+          { label: "复核意见", value: aiReport.value?.reviewComment || form.reportReviewComment, span: 2 },
+          { label: "报告草稿", value: reportDraftText(aiReport.value), span: 2 }
+        ]
+      },
+      {
+        title: "影像分析复核证据",
+        items: [
+          { label: "分析ID", value: imageAnalysis.value?.id },
+          { label: "影像编号", value: form.imageId },
+          { label: "状态", value: imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status },
+          { label: "复核意见", value: imageAnalysis.value?.reviewComment || form.imageReviewComment, span: 2 },
+          { label: "影像结论", value: imageFindingText(imageAnalysis.value), span: 2 },
+          { label: "Overlay", value: imageAnalysis.value?.overlayJson || form.modifiedOverlayJson, span: 2 }
+        ]
+      }
+    ],
+    evidence: reviewEvidence.value,
+    raw: row
+  });
+}
 
 function selectTask(row: MedicalTask) {
   selectedTaskId.value = row.id;
@@ -246,9 +387,10 @@ onMounted(refreshCurrentTasks);
           { prop: 'status', label: '状态' }
         ]"
       >
-        <el-table-column label="操作" width="180">
+        <el-table-column label="操作" width="260">
           <template #default="{ row }">
             <el-button size="small" type="primary" :icon="DocumentChecked" @click="selectTask(row)">选择</el-button>
+            <el-button size="small" plain @click="openTaskDetail(row)">详情</el-button>
           </template>
         </el-table-column>
       </DataTable>
@@ -336,6 +478,17 @@ onMounted(refreshCurrentTasks);
         class="evidence-alert"
       />
     </section>
+
+    <EvidenceDrawer
+      v-model="detailVisible"
+      :title="detailTitle"
+      :subtitle="detailSubtitle"
+      :summary="detailSummary"
+      :timeline="detailTimeline"
+      :sections="detailSections"
+      :evidence="detailEvidence"
+      :raw="detailRaw"
+    />
   </div>
 </template>
 

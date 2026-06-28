@@ -25,6 +25,7 @@ import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveCaseRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveChecklistRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.CaseArchiveResponse;
 import com.neusoft.cloudclinic.medicalrecord.infrastructure.ai.AiSceneClient;
+import com.neusoft.cloudclinic.medicalrecord.infrastructure.outpatient.OutpatientServiceClient;
 import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveReadinessRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordDraftRepository;
@@ -47,6 +48,7 @@ class MedicalRecordApplicationServiceArchiveTest {
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final AiSceneClient aiSceneClient = mock(AiSceneClient.class);
     private final NotificationPublishClient notificationPublishClient = mock(NotificationPublishClient.class);
+    private final OutpatientServiceClient outpatientServiceClient = mock(OutpatientServiceClient.class);
 
     private MedicalRecordApplicationService service;
     private MedicalRecord record;
@@ -57,7 +59,7 @@ class MedicalRecordApplicationServiceArchiveTest {
     void setUp() {
         service = new MedicalRecordApplicationService(draftRepository, recordRepository, archiveRepository,
                 readinessRepository, inboxEventRepository, outboxEventPublisher, idempotencyService,
-                new ObjectMapper(), aiSceneClient, notificationPublishClient);
+                new ObjectMapper(), aiSceneClient, notificationPublishClient, outpatientServiceClient);
         record = record();
         draft = draft();
         archive = archive();
@@ -66,6 +68,7 @@ class MedicalRecordApplicationServiceArchiveTest {
         when(archiveRepository.findByVisitCaseId(10L)).thenReturn(Optional.of(archive));
         when(readinessRepository.findByVisitCaseId(10L)).thenReturn(Optional.of(readiness()));
         when(archiveRepository.save(any(CaseArchive.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(outpatientServiceClient.applyCaseArchived(any())).thenReturn(true);
         when(idempotencyService.execute(anyString(), anyString(), anyString(), any(), any(), any()))
                 .thenAnswer(invocation -> {
                     Supplier<?> supplier = invocation.getArgument(5);
@@ -101,6 +104,22 @@ class MedicalRecordApplicationServiceArchiveTest {
                     assertThat(issue.code()).isEqualTo("NOTIFICATION_FAILED");
                 });
         verify(outboxEventPublisher).publish(anyString(), anyString(), any(), any(), anyString(), any());
+    }
+
+    @Test
+    void archiveAddsOutpatientSyncWarningWhenVisitCaseCompletionSyncFails() {
+        when(outpatientServiceClient.applyCaseArchived(any())).thenReturn(false);
+
+        CaseArchiveResponse response = service.archive(doctor(),
+                new ArchiveCaseRequest(10L, new ArchiveChecklistRequest(true, false, true, true, true, false, false, false)),
+                "archive-key");
+
+        assertThat(response.status()).isEqualTo(CaseArchiveStatus.ARCHIVED);
+        assertThat(response.warnings())
+                .anySatisfy(issue -> {
+                    assertThat(issue.severity()).isEqualTo(ArchiveIssueSeverity.WARNING);
+                    assertThat(issue.code()).isEqualTo("OUTPATIENT_SYNC_FAILED");
+                });
     }
 
     private MedicalRecord record() {

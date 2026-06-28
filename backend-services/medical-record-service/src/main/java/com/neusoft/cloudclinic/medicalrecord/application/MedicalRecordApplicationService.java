@@ -23,6 +23,7 @@ import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordDraftStatus;
 import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordStatus;
 import com.neusoft.cloudclinic.medicalrecord.dto.AiStreamCompletedEventRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ApplyAiFinalRequest;
+import com.neusoft.cloudclinic.medicalrecord.dto.ApplyCaseArchivedEventRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveCaseRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveChecklistRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveIssueResponse;
@@ -34,6 +35,7 @@ import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.SaveMedicalRecordRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.UpdateArchiveReadinessRequest;
 import com.neusoft.cloudclinic.medicalrecord.infrastructure.ai.AiSceneClient;
+import com.neusoft.cloudclinic.medicalrecord.infrastructure.outpatient.OutpatientServiceClient;
 import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveReadinessRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordDraftRepository;
@@ -68,13 +70,15 @@ public class MedicalRecordApplicationService {
     private final ObjectMapper objectMapper;
     private final AiSceneClient aiSceneClient;
     private final NotificationPublishClient notificationPublishClient;
+    private final OutpatientServiceClient outpatientServiceClient;
 
     public MedicalRecordApplicationService(MedicalRecordDraftRepository draftRepository,
             MedicalRecordRepository recordRepository, CaseArchiveRepository archiveRepository,
             CaseArchiveReadinessRepository readinessRepository, InboxEventRepository inboxEventRepository,
             MedicalRecordOutboxEventPublisher outboxEventPublisher, IdempotencyService idempotencyService,
             ObjectMapper objectMapper, AiSceneClient aiSceneClient,
-            NotificationPublishClient notificationPublishClient) {
+            NotificationPublishClient notificationPublishClient,
+            OutpatientServiceClient outpatientServiceClient) {
         this.draftRepository = draftRepository;
         this.recordRepository = recordRepository;
         this.archiveRepository = archiveRepository;
@@ -85,6 +89,7 @@ public class MedicalRecordApplicationService {
         this.objectMapper = objectMapper;
         this.aiSceneClient = aiSceneClient;
         this.notificationPublishClient = notificationPublishClient;
+        this.outpatientServiceClient = outpatientServiceClient;
     }
 
     @Transactional
@@ -359,6 +364,10 @@ public class MedicalRecordApplicationService {
         archive.setArchivedAt(LocalDateTime.now());
         record.setStatus(MedicalRecordStatus.ARCHIVED);
         publishCaseArchived(archive, record);
+        if (!syncVisitCaseArchived(archive, record)) {
+            archive.setWarningJson(writeIssues(appendWarning(readIssues(archive.getWarningJson()),
+                    "OUTPATIENT_SYNC_FAILED", "门诊就诊状态同步失败")));
+        }
         if (!publishCaseArchivedNotification(archive, record)) {
             archive.setWarningJson(writeIssues(appendWarning(readIssues(archive.getWarningJson()),
                     "NOTIFICATION_FAILED", "通知投递失败")));
@@ -650,6 +659,13 @@ public class MedicalRecordApplicationService {
         payload.put("warnings", readIssues(archive.getWarningJson()));
         outboxEventPublisher.publish("CaseArchivedEvent", "CaseArchive", archive.getId(),
                 archive.getVersion(), "medical-record.case.archived.v1", payload);
+    }
+
+    private boolean syncVisitCaseArchived(CaseArchive archive, MedicalRecord record) {
+        String traceId = "case-archived:" + archive.getId();
+        return outpatientServiceClient.applyCaseArchived(new ApplyCaseArchivedEventRequest(
+                archive.getVisitCaseId(), record.getId(), archive.getId(), archive.getArchiveNo(),
+                archive.getArchivedAt(), traceId, traceId));
     }
 
     private boolean publishCaseArchivedNotification(CaseArchive archive, MedicalRecord record) {

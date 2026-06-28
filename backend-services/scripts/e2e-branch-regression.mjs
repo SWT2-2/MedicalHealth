@@ -321,6 +321,12 @@ async function testUnpaidRegistrationCancel() {
 async function testQueueBranches() {
   const ctx = await prepareVisit(11, { acceptQueue: false });
   const ticketId = ctx.registration.queueTicketId;
+  const initial = await get("/api/registrations/queue", {
+    role: "doctor",
+    query: { doctorProfileId: ctx.schedule.doctorProfileId, appointmentDate: ctx.schedule.scheduleDate }
+  });
+  assert(initial.some((ticket) => ticket.id === ticketId && ticket.status === "WAITING"),
+    "候诊票初始状态不是 WAITING");
   await raw("POST", `/api/registrations/queue/${ticketId}/skip`, {
     role: "doctor",
     headers: { "Idempotency-Key": idem("queue-skip-invalid") },
@@ -351,6 +357,9 @@ async function testQueueBranches() {
     headers: { "Idempotency-Key": idem("queue-complete") }
   });
   assert(done.status === "DONE", `完成终态异常: ${done.status}`);
+  const patientRegistrations = await get("/api/registrations", { role: ctx.role });
+  assert(patientRegistrations.some((item) => item.id === ctx.registration.id && item.status === "COMPLETED"),
+    "患者端挂号记录未同步候诊完成终态");
   log("候诊异常与终态分支通过", `ticketId=${ticketId}`);
 }
 
@@ -369,12 +378,16 @@ async function testMedicalTechAndTreatmentBranches() {
     const list = await get("/api/medical-tech/tasks", { role: "exam", query: { taskType: "EXAMINATION" } });
     return list.find((task) => task.visitCaseId === ctx.visitCase.id);
   });
-  await post(`/api/medical-tech/tasks/${examTask.id}/accept`, { role: "exam" });
-  await post(`/api/medical-tech/tasks/${examTask.id}/start`, { role: "exam" });
-  await post(`/api/medical-tech/tasks/${examTask.id}/complete`, {
+  assert(examTask.status === "CREATED", `检查任务初始状态异常: ${examTask.status}`);
+  const acceptedExam = await post(`/api/medical-tech/tasks/${examTask.id}/accept`, { role: "exam" });
+  assert(acceptedExam.status === "ACCEPTED", `检查接收状态异常: ${acceptedExam.status}`);
+  const startedExam = await post(`/api/medical-tech/tasks/${examTask.id}/start`, { role: "exam" });
+  assert(startedExam.status === "IN_PROGRESS", `检查执行中状态异常: ${startedExam.status}`);
+  const completedExam = await post(`/api/medical-tech/tasks/${examTask.id}/complete`, {
     role: "exam",
     body: { executionSummary: "检查执行完成，图像质量可用于判读。" }
   });
+  assert(completedExam.status === "COMPLETED", `检查完成状态异常: ${completedExam.status}`);
   const examAi = await post(`/api/medical-tech/tasks/${examTask.id}/ai-preliminary-reports/generate`, {
     role: "exam",
     body: { extraInput: { itemName: examTask.itemName, symptom: "咳嗽咽痛低热" } }
@@ -398,23 +411,37 @@ async function testMedicalTechAndTreatmentBranches() {
   });
   assert(rejectedImage.reviewStatus === "REJECTED" || rejectedImage.status === "REJECTED",
     `影像 AI 拒绝状态异常: ${rejectedImage.reviewStatus || rejectedImage.status}`);
-  await post(`/api/medical-tech/tasks/${examTask.id}/final-result`, {
+  const finalExam = await post(`/api/medical-tech/tasks/${examTask.id}/final-result`, {
     role: "exam",
     body: { resultContent: "检查最终结果：未见明显异常。", conclusion: "未见明显异常" }
   });
+  assert(finalExam.resultContent && finalExam.conclusion, "检查最终结果内容缺失");
+  const doctorExamResults = await get("/api/medical-tech/visit-results", {
+    role: "doctor",
+    query: { visitCaseId: ctx.visitCase.id }
+  });
+  assert(doctorExamResults.some((task) => task.id === examTask.id
+    && task.status === "FINAL_RESULT_CONFIRMED"
+    && task.finalResult?.resultContent?.includes("检查最终结果")),
+    "医生端未看到检查最终结果");
   log("医技 AI 修改/拒绝/最终结果分支通过", `taskId=${examTask.id}`);
 
   const labTask = await waitFor("检验任务创建", async () => {
     const list = await get("/api/medical-tech/tasks", { role: "lab", query: { taskType: "LAB_TEST" } });
     return list.find((task) => task.visitCaseId === ctx.visitCase.id);
   });
-  await post(`/api/medical-tech/tasks/${labTask.id}/sample-collect`, { role: "lab" });
-  await post(`/api/medical-tech/tasks/${labTask.id}/accept`, { role: "lab" });
-  await post(`/api/medical-tech/tasks/${labTask.id}/start`, { role: "lab" });
-  await post(`/api/medical-tech/tasks/${labTask.id}/complete`, {
+  assert(labTask.status === "CREATED", `检验任务初始状态异常: ${labTask.status}`);
+  const sampledLab = await post(`/api/medical-tech/tasks/${labTask.id}/sample-collect`, { role: "lab" });
+  assert(sampledLab.status === "SAMPLE_COLLECTED", `检验采样状态异常: ${sampledLab.status}`);
+  const acceptedLab = await post(`/api/medical-tech/tasks/${labTask.id}/accept`, { role: "lab" });
+  assert(acceptedLab.status === "ACCEPTED", `检验接收状态异常: ${acceptedLab.status}`);
+  const startedLab = await post(`/api/medical-tech/tasks/${labTask.id}/start`, { role: "lab" });
+  assert(startedLab.status === "IN_PROGRESS", `检验执行中状态异常: ${startedLab.status}`);
+  const completedLab = await post(`/api/medical-tech/tasks/${labTask.id}/complete`, {
     role: "lab",
     body: { executionSummary: "检验执行完成。" }
   });
+  assert(completedLab.status === "COMPLETED", `检验完成状态异常: ${completedLab.status}`);
   const labAi = await post(`/api/medical-tech/tasks/${labTask.id}/ai-preliminary-reports/generate`, {
     role: "lab",
     body: { extraInput: { itemName: labTask.itemName, symptom: "低热咽痛" } }
@@ -424,10 +451,19 @@ async function testMedicalTechAndTreatmentBranches() {
     body: { action: "REJECT", reviewComment: "检验医生复核认为 AI 初报需要重新判读，拒绝采纳。" }
   });
   assert(rejectedLab.status === "REJECTED", `检验 AI 拒绝状态异常: ${rejectedLab.status}`);
-  await post(`/api/medical-tech/tasks/${labTask.id}/final-result`, {
+  const finalLab = await post(`/api/medical-tech/tasks/${labTask.id}/final-result`, {
     role: "lab",
     body: { resultContent: "白细胞轻度升高。", conclusion: "结合临床考虑上呼吸道感染。" }
   });
+  assert(finalLab.resultContent && finalLab.conclusion, "检验最终结果内容缺失");
+  const doctorLabResults = await get("/api/medical-tech/visit-results", {
+    role: "doctor",
+    query: { visitCaseId: ctx.visitCase.id }
+  });
+  assert(doctorLabResults.some((task) => task.id === labTask.id
+    && task.status === "FINAL_RESULT_CONFIRMED"
+    && task.finalResult?.conclusion?.includes("上呼吸道感染")),
+    "医生端未看到检验最终结果");
   log("检验 AI 拒绝后人工最终结果分支通过", `taskId=${labTask.id}`);
 
   const treatmentTask = await waitFor("处置任务创建", async () => {
@@ -571,14 +607,31 @@ async function testPharmacyReturnBranches() {
     const list = await get("/api/pharmacy/dispense-orders", { role: "pharmacy" });
     return list.find((order) => order.prescriptionId === prescription.id);
   });
+  const drugId = dispenseOrder.items?.[0]?.drugId;
+  const quantity = dispenseOrder.items?.[0]?.quantity || 0;
+  assert(drugId && quantity > 0, "发药单缺少库存校验所需药品明细");
+  const beforePrepareInventory = await get("/api/pharmacy/inventory", { role: "pharmacy" });
+  const beforeItem = beforePrepareInventory.find((item) => item.drugId === drugId);
+  const beforeStock = beforeItem?.stockQuantity ?? 0;
+  const beforeLocked = beforeItem?.lockedQuantity ?? 0;
   await post(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/prepare`, {
     role: "pharmacy",
     body: { remarks: "退药分支测试备药。" }
   });
+  const afterPrepareInventory = await get("/api/pharmacy/inventory", { role: "pharmacy" });
+  const afterPrepareItem = afterPrepareInventory.find((item) => item.drugId === drugId);
+  assert(afterPrepareItem?.lockedQuantity === beforeLocked + quantity,
+    `备药后库存锁定数量未增加: before=${beforeLocked}, after=${afterPrepareItem?.lockedQuantity}`);
   await post(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/dispense`, {
     role: "pharmacy",
     body: { remarks: "退药分支测试发药。" }
   });
+  const afterDispenseInventory = await get("/api/pharmacy/inventory", { role: "pharmacy" });
+  const afterDispenseItem = afterDispenseInventory.find((item) => item.drugId === drugId);
+  assert(afterDispenseItem?.lockedQuantity === beforeLocked,
+    `发药后库存锁定数量未释放: ${afterDispenseItem?.lockedQuantity}`);
+  assert(afterDispenseItem?.stockQuantity === beforeStock - quantity,
+    `发药后库存未扣减: before=${beforeStock}, after=${afterDispenseItem?.stockQuantity}`);
   const returnRecord = await post(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/returns`, {
     role: "pharmacy",
     body: { reason: "患者用药计划调整，申请退药退费。" }
@@ -598,6 +651,12 @@ async function testPharmacyReturnBranches() {
     const returns = await get(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/returns`, { role: "pharmacy" });
     return returns.find((item) => item.id === returnRecord.id && item.status === "RETURNED");
   });
+  const afterReturnInventory = await get("/api/pharmacy/inventory", { role: "pharmacy" });
+  const afterReturnItem = afterReturnInventory.find((item) => item.drugId === drugId);
+  assert(afterReturnItem?.stockQuantity === beforeStock,
+    `退药退款成功后库存未恢复: before=${beforeStock}, after=${afterReturnItem?.stockQuantity}`);
+  assert(afterReturnItem?.lockedQuantity === beforeLocked,
+    `退药退款成功后锁定库存异常: before=${beforeLocked}, after=${afterReturnItem?.lockedQuantity}`);
   log("药房退药收费终态驱动分支通过", `returnId=${terminalReturn.id}, refundId=${returnRecord.refundRecordId}`);
 }
 

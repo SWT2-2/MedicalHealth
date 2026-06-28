@@ -33,6 +33,8 @@ cloudclinic:
 services:
   ai:
     base-url: ${AI_SERVICE_URL:http://127.0.0.1:8112}
+  outpatient:
+    base-url: ${OUTPATIENT_SERVICE_URL:http://127.0.0.1:8105}
 
 management:
   endpoints:

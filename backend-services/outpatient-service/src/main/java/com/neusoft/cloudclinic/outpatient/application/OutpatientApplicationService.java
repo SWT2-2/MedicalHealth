@@ -13,6 +13,7 @@ import com.neusoft.cloudclinic.outpatient.domain.MedicalOrderType;
 import com.neusoft.cloudclinic.outpatient.domain.VisitCase;
 import com.neusoft.cloudclinic.outpatient.domain.VisitCaseStatus;
 import com.neusoft.cloudclinic.outpatient.dto.AiSuggestionDraftResponse;
+import com.neusoft.cloudclinic.outpatient.dto.ApplyCaseArchivedEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ApplyRegistrationPaidEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ConfirmMedicalOrderRequest;
 import com.neusoft.cloudclinic.outpatient.dto.CreateAiSuggestionDraftRequest;
@@ -88,6 +89,16 @@ public class OutpatientApplicationService {
         return visitCaseRepository.findByRegistrationId(request.registrationId())
                 .map(this::toVisitCaseResponse)
                 .orElseGet(() -> createVisitCase(request));
+    }
+
+    @Transactional
+    public VisitCaseResponse applyCaseArchived(ApplyCaseArchivedEventRequest request) {
+        VisitCase visitCase = requireVisitCase(request.visitCaseId());
+        if (visitCase.getStatus() != VisitCaseStatus.COMPLETED) {
+            visitCase.setStatus(VisitCaseStatus.COMPLETED);
+            publishVisitCaseCompleted(visitCase, request);
+        }
+        return toVisitCaseResponse(visitCase);
     }
 
     @Transactional(readOnly = true)
@@ -400,6 +411,22 @@ public class OutpatientApplicationService {
         payload.put("chargeBillId", order.getChargeBillId());
         outboxEventPublisher.publish("MedicalOrderConfirmedEvent", "MedicalOrder", order.getId(),
                 order.getVersion(), "medical-order.confirmed.v1", payload);
+    }
+
+    private void publishVisitCaseCompleted(VisitCase visitCase, ApplyCaseArchivedEventRequest request) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("visitCaseId", visitCase.getId());
+        payload.put("visitNo", visitCase.getVisitNo());
+        payload.put("registrationId", visitCase.getRegistrationId());
+        payload.put("patientId", visitCase.getPatientId());
+        payload.put("medicalRecordId", request.medicalRecordId());
+        payload.put("archiveId", request.archiveId());
+        payload.put("archiveNo", request.archiveNo());
+        payload.put("archivedAt", request.archivedAt() == null ? null : request.archivedAt().toString());
+        payload.put("sourceEventId", request.eventId());
+        payload.put("status", visitCase.getStatus().name());
+        outboxEventPublisher.publish("VisitCaseCompletedEvent", "VisitCase", visitCase.getId(),
+                visitCase.getVersion(), "outpatient.visit-case.completed.v1", payload);
     }
 
     private VisitCase requireVisitCase(Long visitCaseId) {

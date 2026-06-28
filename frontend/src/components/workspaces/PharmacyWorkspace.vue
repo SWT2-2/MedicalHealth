@@ -5,6 +5,8 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { pharmacyApi } from "../../api/services";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { DispenseOrder, PharmacyInventory, PharmacyInventoryDraft, PharmacyReturn } from "../../types";
+import EvidenceDrawer from "../common/EvidenceDrawer.vue";
+import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
 
 const props = defineProps<{ pageKey: string }>();
 const workflow = useWorkflowStore();
@@ -18,6 +20,14 @@ const returns = ref<PharmacyReturn[]>([]);
 const pharmacyEvidence = ref<string[]>([]);
 const inventoryDialogVisible = ref(false);
 const editingInventoryId = ref<number>();
+const detailVisible = ref(false);
+const detailTitle = ref("详情");
+const detailSubtitle = ref("");
+const detailSummary = ref<EvidenceDetailItem[]>([]);
+const detailTimeline = ref<EvidenceTimelineItem[]>([]);
+const detailSections = ref<EvidenceSection[]>([]);
+const detailEvidence = ref<string[]>([]);
+const detailRaw = ref<unknown>();
 const inventoryForm = reactive<PharmacyInventoryDraft>({
   drugId: 0,
   drugName: "",
@@ -40,6 +50,254 @@ const title = computed(() => {
 const selectedOrderId = computed(() => selectedOrder.value?.id);
 const selectedDispenseOrder = computed(() => selectedOrder.value);
 const displayOrders = computed(() => (isInventoryPage.value ? [] : orders.value));
+
+function formatStatus(status?: string) {
+  const map: Record<string, string> = {
+    WAITING: "待备药",
+    PREPARING: "备药中",
+    PREPARED: "已备药",
+    DISPENSED: "已发药",
+    RETURN_REQUESTED: "退药复核中",
+    RETURNED: "已退药",
+    NONE: "无退药",
+    APPLIED: "已申请",
+    PROCESSING: "处理中",
+    SUCCEEDED: "已成功",
+    FAILED: "失败",
+    REJECTED: "已拒绝",
+    ACTIVE: "启用",
+    ENABLED: "启用",
+    DISABLED: "停用"
+  };
+  return map[status || ""] || status || "-";
+}
+
+function timelineType(status?: string): EvidenceTimelineItem["type"] {
+  const normalized = String(status || "").toUpperCase();
+  if (["DISPENSED", "RETURNED", "SUCCEEDED", "ACTIVE", "ENABLED"].includes(normalized)) return "success";
+  if (["WAITING", "PREPARING", "PREPARED", "RETURN_REQUESTED", "APPLIED", "PROCESSING"].includes(normalized)) return "warning";
+  if (["FAILED", "REJECTED", "DISABLED"].includes(normalized)) return "danger";
+  return "info";
+}
+
+function openEvidenceDetail(options: {
+  title: string;
+  subtitle?: string;
+  summary?: EvidenceDetailItem[];
+  timeline?: EvidenceTimelineItem[];
+  sections?: EvidenceSection[];
+  evidence?: string[];
+  raw?: unknown;
+}) {
+  detailTitle.value = options.title;
+  detailSubtitle.value = options.subtitle || "";
+  detailSummary.value = options.summary || [];
+  detailTimeline.value = options.timeline || [];
+  detailSections.value = options.sections || [];
+  detailEvidence.value = options.evidence || [];
+  detailRaw.value = options.raw;
+  detailVisible.value = true;
+}
+
+function orderTimeline(order: DispenseOrder): EvidenceTimelineItem[] {
+  return [
+    {
+      title: "发药单生成",
+      status: "WAITING",
+      description: `处方 #${order.prescriptionId} 已缴费后进入药房发药队列。`,
+      type: "info"
+    },
+    ...(order.paidAt ? [{
+      title: "支付流水确认",
+      status: "PAID",
+      time: order.paidAt,
+      description: `费用单 #${order.chargeBillId || "-"}，支付流水 #${order.paymentRecordId || "-"}，金额 ￥${Number(order.paidAmount || 0).toFixed(2)}。`,
+      type: "success" as const
+    }] : []),
+    ...(order.preparedAt ? [{
+      title: "备药完成",
+      status: "PREPARED",
+      time: order.preparedAt,
+      description: `备药人 #${order.preparedByStaffId || "-"}。`,
+      type: "info" as const
+    }] : []),
+    {
+      title: "发药终态",
+      status: formatStatus(order.status),
+      time: order.dispensedAt,
+      description: order.remarks || "发药状态由药房工作台回写。",
+      type: timelineType(order.status)
+    },
+    ...(order.returnStatus && order.returnStatus !== "NONE" ? [{
+      title: "退药协同",
+      status: formatStatus(order.returnStatus),
+      description: "退药申请后等待收费退款终态，退款完成会驱动退药完成并恢复库存。",
+      type: timelineType(order.returnStatus)
+    }] : [])
+  ];
+}
+
+function returnTimeline(row: PharmacyReturn): EvidenceTimelineItem[] {
+  return [
+    {
+      title: "退药申请",
+      status: "APPLIED",
+      time: row.requestedAt,
+      description: row.reason,
+      type: "warning"
+    },
+    {
+      title: "退费关联",
+      status: row.refundRecordId ? "已关联退费" : "等待退费",
+      description: `费用单 #${row.chargeBillId || "-"}，支付流水 #${row.paymentRecordId || "-"}，退费单 #${row.refundRecordId || "-"}。`,
+      type: row.refundRecordId ? "info" : "warning"
+    },
+    {
+      title: "退药终态",
+      status: formatStatus(row.status),
+      time: row.completedAt,
+      description: row.completedAt ? "退药已完成，库存恢复应已生效。" : "等待收费退款终态或人工关闭事件驱动。",
+      type: timelineType(row.status)
+    }
+  ];
+}
+
+async function openOrderDetail(row: DispenseOrder) {
+  selectedOrder.value = row;
+  try {
+    await loadReturns(row.id);
+  } catch (err) {
+    const message = err instanceof Error && err.message ? err.message : "退药记录加载失败";
+    ElMessage.warning(`发药单详情已打开，但退药记录加载失败：${message}`);
+  }
+  const relatedReturns = returns.value.filter((item) => item.dispenseOrderId === row.id);
+  openEvidenceDetail({
+    title: `发药单 ${row.dispenseNo || row.id}`,
+    subtitle: "发药明细、支付流水、退药协同和库存影响证据",
+    summary: [
+      { label: "发药单ID", value: row.id },
+      { label: "发药单号", value: row.dispenseNo },
+      { label: "处方ID", value: row.prescriptionId },
+      { label: "患者", value: row.patientName },
+      { label: "就诊ID", value: row.visitCaseId },
+      { label: "费用单", value: row.chargeBillId },
+      { label: "支付流水", value: row.paymentRecordId },
+      { label: "支付金额", value: `￥${Number(row.paidAmount || 0).toFixed(2)}` },
+      { label: "发药状态", value: formatStatus(row.status), tagType: timelineType(row.status) as any },
+      { label: "退药状态", value: formatStatus(row.returnStatus || "NONE"), tagType: timelineType(row.returnStatus) as any }
+    ],
+    timeline: orderTimeline(row),
+    sections: [
+      {
+        title: "药品明细",
+        table: {
+          title: "药品明细",
+          rows: (row.items || []) as any[],
+          columns: [
+            { prop: "drugName", label: "药品" },
+            { prop: "dosage", label: "剂量" },
+            { prop: "usageMethod", label: "用法" },
+            { prop: "frequency", label: "频次" },
+            { prop: "quantity", label: "数量", width: 90 },
+            { prop: "amount", label: "金额", width: 100 },
+            { prop: "remarks", label: "备注" }
+          ],
+          emptyText: "暂无药品明细"
+        }
+      },
+      {
+        title: "关联退药记录",
+        table: {
+          title: "关联退药记录",
+          rows: relatedReturns as any[],
+          columns: [
+            { prop: "returnNo", label: "退药单号" },
+            { prop: "reason", label: "原因" },
+            { prop: "status", label: "状态", width: 110 },
+            { prop: "refundRecordId", label: "退费单", width: 110 },
+            { prop: "requestedAt", label: "申请时间" },
+            { prop: "completedAt", label: "完成时间" }
+          ],
+          emptyText: "当前发药单暂无退药记录"
+        }
+      },
+      {
+        title: "库存影响证据",
+        records: [
+          "发药完成后药品实物出库；退药退款终态完成后后端恢复库存。",
+          `本单药品条目：${row.items?.map((item) => `${item.drugName} x${item.quantity}`).join("；") || "后端未返回明细"}`,
+          `最近操作证据：${pharmacyEvidence.value[0] || "暂无前端操作记录"}`
+        ]
+      }
+    ],
+    evidence: pharmacyEvidence.value,
+    raw: row
+  });
+}
+
+function openReturnDetail(row: PharmacyReturn) {
+  openEvidenceDetail({
+    title: `退药单 ${row.returnNo || row.id}`,
+    subtitle: "退药申请、收费退款和库存恢复证据",
+    summary: [
+      { label: "退药ID", value: row.id },
+      { label: "退药单号", value: row.returnNo },
+      { label: "发药单", value: row.dispenseOrderId },
+      { label: "处方ID", value: row.prescriptionId },
+      { label: "患者ID", value: row.patientId },
+      { label: "费用单", value: row.chargeBillId },
+      { label: "支付流水", value: row.paymentRecordId },
+      { label: "退费单", value: row.refundRecordId },
+      { label: "状态", value: formatStatus(row.status), tagType: timelineType(row.status) as any },
+      { label: "原因", value: row.reason, span: 2 }
+    ],
+    timeline: returnTimeline(row),
+    sections: [{
+      title: "终态说明",
+      records: [
+        row.refundRecordId ? `已关联收费退费记录 #${row.refundRecordId}` : "尚未关联退费单，需收费端处理退款。",
+        row.completedAt ? `退药完成时间：${row.completedAt}` : "退药完成需等待收费退款终态或人工关闭事件。",
+        "退药完成后库存恢复由后端事件驱动，库存页可查看可用库存变化。"
+      ]
+    }],
+    evidence: pharmacyEvidence.value,
+    raw: row
+  });
+}
+
+function openInventoryDetail(row: PharmacyInventory) {
+  const available = row.availableQuantity ?? row.stockQuantity - row.lockedQuantity;
+  openEvidenceDetail({
+    title: `库存 ${row.drugName}`,
+    subtitle: "库存数量、锁定量、自动发药和版本证据",
+    summary: [
+      { label: "库存ID", value: row.id },
+      { label: "药品ID", value: row.drugId },
+      { label: "药品名称", value: row.drugName, span: 2 },
+      { label: "库存", value: row.stockQuantity },
+      { label: "锁定", value: row.lockedQuantity },
+      { label: "可用", value: available },
+      { label: "单位", value: row.unit },
+      { label: "自动发药", value: row.autoDispenseEnabled },
+      { label: "状态", value: formatStatus(row.status), tagType: timelineType(row.status) as any },
+      { label: "版本", value: row.version }
+    ],
+    timeline: [
+      { title: "库存建档", status: "ACTIVE", description: `药品 #${row.drugId} 已纳入药库管理。`, type: "info" },
+      { title: "库存锁定", status: `${row.lockedQuantity || 0}`, description: "处方缴费后可产生锁定库存，发药或退药终态后释放/恢复。", type: row.lockedQuantity ? "warning" : "success" },
+      { title: "当前状态", status: formatStatus(row.status), description: `可用库存 ${available} ${row.unit || ""}。`, type: timelineType(row.status) }
+    ],
+    sections: [{
+      title: "库存验收证据",
+      records: [
+        `库存 - 锁定 = 可用：${row.stockQuantity} - ${row.lockedQuantity} = ${available}`,
+        `自动发药：${row.autoDispenseEnabled ? "开启" : "关闭"}`,
+        `最近操作证据：${pharmacyEvidence.value[0] || "暂无前端操作记录"}`
+      ]
+    }],
+    raw: row
+  });
+}
 
 function resetInventoryForm(row?: PharmacyInventory) {
   editingInventoryId.value = row?.id;
@@ -300,6 +558,11 @@ onMounted(refresh);
           <el-table-column prop="returnStatus" label="退药状态" width="120" />
           <el-table-column v-if="isTransactionPage" prop="paidAmount" label="支付金额" width="120" />
           <el-table-column v-if="isTransactionPage" prop="paidAt" label="支付时间" min-width="180" show-overflow-tooltip />
+          <el-table-column label="详情" width="110" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" plain @click.stop="openOrderDetail(row)">查看详情</el-button>
+            </template>
+          </el-table-column>
         </el-table>
 
         <el-table
@@ -315,8 +578,9 @@ onMounted(refresh);
           <el-table-column prop="status" label="状态" width="120" />
           <el-table-column prop="requestedAt" label="申请时间" min-width="180" show-overflow-tooltip />
           <el-table-column prop="refundRecordId" label="退费记录" width="120" />
-          <el-table-column label="终态确认" width="170" fixed="right">
+          <el-table-column label="终态确认" width="260" fixed="right">
             <template #default="{ row }">
+              <el-button size="small" plain @click="openReturnDetail(row)">详情</el-button>
               <el-button size="small" type="warning" plain @click="tryCompleteReturn(row)">验证边界</el-button>
             </template>
           </el-table-column>
@@ -339,8 +603,9 @@ onMounted(refresh);
         <el-table-column prop="availableQuantity" label="可用" width="100" />
         <el-table-column prop="unit" label="单位" width="90" />
         <el-table-column prop="status" label="状态" width="110" />
-        <el-table-column label="操作" width="170" fixed="right">
+        <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
+            <el-button text type="primary" @click="openInventoryDetail(row)">详情</el-button>
             <el-button :icon="Edit" text type="primary" @click="openEditInventory(row)">编辑</el-button>
             <el-button text type="danger" :disabled="row.status === 'DISABLED'" @click="disableInventory(row)">停用</el-button>
           </template>
@@ -392,6 +657,17 @@ onMounted(refresh);
         <el-button type="primary" @click="saveInventory">保存</el-button>
       </template>
     </el-dialog>
+
+    <EvidenceDrawer
+      v-model="detailVisible"
+      :title="detailTitle"
+      :subtitle="detailSubtitle"
+      :summary="detailSummary"
+      :timeline="detailTimeline"
+      :sections="detailSections"
+      :evidence="detailEvidence"
+      :raw="detailRaw"
+    />
   </div>
 </template>
 

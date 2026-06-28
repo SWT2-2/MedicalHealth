@@ -922,7 +922,16 @@ export const useWorkflowStore = defineStore("workflow", {
         patientName: this.patient.realName,
         doctorStaffId: this.visitCase!.doctorStaffId,
         departmentId: this.visitCase!.departmentId,
-        content: draft
+        content: {
+          chiefComplaint: draft.chiefComplaint,
+          presentIllness: draft.presentIllness,
+          pastHistory: draft.pastHistory,
+          physicalExam: draft.physicalExam,
+          auxiliaryExamSummary: draft.auxiliaryExamSummary,
+          treatmentSummary: draft.treatmentSummary,
+          diagnosis: draft.diagnosis,
+          treatmentAdvice: draft.treatmentAdvice
+        }
       });
       await medicalRecordApi.check(this.visitCase!.id, checklist);
       this.archive = await medicalRecordApi.archive(this.visitCase!.id, checklist);

@@ -315,6 +315,7 @@ public class PharmacyApplicationService {
             record.setStatus(PharmacyReturnStatus.RETURNED);
             record.setCompletedAt(LocalDateTime.now());
             order.setReturnStatus(PharmacyReturnStatus.RETURNED);
+            restoreReturnedInventory(items(order.getId()));
             publishPharmacyReturnCompleted(order, record, request);
             return toReturnResponse(record);
         }
@@ -383,6 +384,15 @@ public class PharmacyApplicationService {
                             "pharmacy inventory missing for " + orderItem.getDrugName()));
             inventory.setLockedQuantity(Math.max(0, inventory.getLockedQuantity() - orderItem.getQuantity()));
             inventory.setStockQuantity(Math.max(0, inventory.getStockQuantity() - orderItem.getQuantity()));
+        }
+    }
+
+    private void restoreReturnedInventory(List<DispenseItem> orderItems) {
+        for (DispenseItem orderItem : orderItems) {
+            PharmacyInventoryItem inventory = inventoryRepository.findByDrugId(orderItem.getDrugId())
+                    .orElseGet(() -> createInventoryFromDispenseItem(orderItem));
+            inventory.setStockQuantity((inventory.getStockQuantity() == null ? 0 : inventory.getStockQuantity())
+                    + orderItem.getQuantity());
         }
     }
 

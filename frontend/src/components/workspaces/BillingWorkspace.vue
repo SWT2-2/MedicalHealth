@@ -9,6 +9,8 @@ import { useWorkflowStore } from "../../stores/workflow";
 import type { ChargeBill, InvoiceRecord, PaymentRecord, RefundRecord, SettlementRecord } from "../../types";
 import DataTable from "../common/DataTable.vue";
 import PatientSummary from "../common/PatientSummary.vue";
+import EvidenceDrawer from "../common/EvidenceDrawer.vue";
+import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
 
 const props = defineProps<{ mode: string }>();
 const workflow = useWorkflowStore();
@@ -24,6 +26,14 @@ const refundRecords = ref<RefundRecord[]>([]);
 const settlements = ref<SettlementRecord[]>([]);
 const evidence = ref<string[]>([]);
 const coordinationItems = ref<string[]>([]);
+const detailVisible = ref(false);
+const detailTitle = ref("详情");
+const detailSubtitle = ref("");
+const detailSummary = ref<EvidenceDetailItem[]>([]);
+const detailTimeline = ref<EvidenceTimelineItem[]>([]);
+const detailSections = ref<EvidenceSection[]>([]);
+const detailEvidence = ref<string[]>([]);
+const detailRaw = ref<unknown>();
 const query = reactive<{
   patientId?: number;
   status?: string;
@@ -40,8 +50,277 @@ function billAmount(bill: ChargeBill) {
   return Number(bill.totalAmount ?? bill.amount ?? 0);
 }
 
+function effectiveRefundedAmount(bill: ChargeBill) {
+  const direct = Number(bill.refundedAmount ?? 0);
+  if (direct > 0) return direct;
+  return refundRecords.value
+    .filter((item) => item.chargeBillId === bill.id && ["SUCCEEDED", "MANUAL_CLOSED"].includes(item.status))
+    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+}
+
 function remainingRefundAmount(bill: ChargeBill) {
-  return Math.max(0, Number(bill.paidAmount ?? billAmount(bill)) - Number(bill.refundedAmount ?? 0));
+  return Math.max(0, Number(bill.paidAmount ?? billAmount(bill)) - effectiveRefundedAmount(bill));
+}
+
+function paymentStatusText(status?: string) {
+  const map: Record<string, string> = {
+    UNPAID: "待收费",
+    PAID: "已收费",
+    SETTLED: "已结算",
+    REFUNDING: "退费中",
+    REFUNDED: "已退费",
+    CANCELLED: "已取消"
+  };
+  return map[status || ""] || status || "-";
+}
+
+function timelineType(status?: string): EvidenceTimelineItem["type"] {
+  const normalized = String(status || "").toUpperCase();
+  if (["PAID", "SETTLED", "REFUNDED", "SUCCEEDED", "ISSUED", "CONFIRMED"].includes(normalized)) return "success";
+  if (["UNPAID", "REFUNDING", "APPLIED", "PROCESSING"].includes(normalized)) return "warning";
+  if (["FAILED", "REJECTED", "CANCELLED"].includes(normalized)) return "danger";
+  if (["MANUAL_CLOSED"].includes(normalized)) return "warning";
+  return "info";
+}
+
+function openEvidenceDetail(options: {
+  title: string;
+  subtitle?: string;
+  summary?: EvidenceDetailItem[];
+  timeline?: EvidenceTimelineItem[];
+  sections?: EvidenceSection[];
+  evidence?: string[];
+  raw?: unknown;
+}) {
+  detailTitle.value = options.title;
+  detailSubtitle.value = options.subtitle || "";
+  detailSummary.value = options.summary || [];
+  detailTimeline.value = options.timeline || [];
+  detailSections.value = options.sections || [];
+  detailEvidence.value = options.evidence || [];
+  detailRaw.value = options.raw;
+  detailVisible.value = true;
+}
+
+function billTimeline(row: ChargeBill): EvidenceTimelineItem[] {
+  const refunded = effectiveRefundedAmount(row);
+  return [
+    {
+      title: "费用单创建",
+      status: "CREATED",
+      time: row.createdAt,
+      description: `业务类型 ${row.businessType || "-"}，项目 ${row.itemName || "-"}。`,
+      type: "info"
+    },
+    {
+      title: "收费状态",
+      status: paymentStatusText(row.status),
+      time: row.paidAt,
+      description: `应收 ￥${billAmount(row).toFixed(2)}，已收 ￥${Number(row.paidAmount || 0).toFixed(2)}。`,
+      type: timelineType(row.status)
+    },
+    ...(refunded > 0 ? [{
+      title: "退费回写",
+      status: "已退费",
+      description: `已退 ￥${refunded.toFixed(2)}，剩余可退 ￥${remainingRefundAmount(row).toFixed(2)}。`,
+      type: "success" as const
+    }] : []),
+    ...(latestInvoices.value.some((invoice) => invoice.chargeBillId === row.id) ? [{
+      title: "发票开具",
+      status: "ISSUED",
+      description: `发票 ${latestInvoices.value.filter((invoice) => invoice.chargeBillId === row.id).map((invoice) => invoice.invoiceNo).join("、")}。`,
+      type: "success" as const
+    }] : [])
+  ];
+}
+
+function openBillDetail(row: ChargeBill) {
+  const relatedRefunds = refundRecords.value.filter((item) => item.chargeBillId === row.id);
+  const relatedInvoices = latestInvoices.value.filter((item) => item.chargeBillId === row.id);
+  const refunded = effectiveRefundedAmount(row);
+  openEvidenceDetail({
+    title: `费用单 ${row.billNo || row.id}`,
+    subtitle: "收费、退费、发票和业务关联证据",
+    summary: [
+      { label: "账单ID", value: row.id },
+      { label: "账单号", value: row.billNo },
+      { label: "患者ID", value: row.patientId },
+      { label: "业务类型", value: row.businessType },
+      { label: "业务ID", value: row.businessId || row.medicalOrderId || row.registrationId },
+      { label: "项目", value: row.itemName, span: 2 },
+      { label: "科室", value: row.departmentName },
+      { label: "应收", value: `￥${billAmount(row).toFixed(2)}` },
+      { label: "已收", value: `￥${Number(row.paidAmount || 0).toFixed(2)}` },
+      { label: "已退", value: `￥${refunded.toFixed(2)}` },
+      { label: "可退", value: `￥${remainingRefundAmount(row).toFixed(2)}` },
+      { label: "状态", value: paymentStatusText(row.status), tagType: timelineType(row.status) as any }
+    ],
+    timeline: billTimeline(row),
+    sections: [
+      {
+        title: "退费记录",
+        table: {
+          title: "退费记录",
+          rows: relatedRefunds as any[],
+          columns: [
+            { prop: "refundNo", label: "退费单号" },
+            { prop: "amount", label: "金额", width: 100 },
+            { prop: "status", label: "状态", width: 110 },
+            { prop: "reason", label: "原因" },
+            { prop: "rejectReason", label: "拒绝原因" },
+            { prop: "manualCloseReason", label: "关闭原因" },
+            { prop: "appliedAt", label: "申请时间" },
+            { prop: "processedAt", label: "处理时间" }
+          ],
+          emptyText: "暂无关联退费记录"
+        }
+      },
+      {
+        title: "发票记录",
+        table: {
+          title: "发票记录",
+          rows: relatedInvoices as any[],
+          columns: [
+            { prop: "invoiceNo", label: "发票号" },
+            { prop: "invoiceAmount", label: "金额", width: 100 },
+            { prop: "status", label: "状态", width: 100 },
+            { prop: "printedCount", label: "打印次数", width: 100 },
+            { prop: "issuedAt", label: "开票时间" },
+            { prop: "lastPrintedAt", label: "最近打印" }
+          ],
+          emptyText: "暂无发票记录"
+        }
+      },
+      {
+        title: "跨角色同步证据",
+        records: [
+          `收费状态会同步到患者端、医生端医嘱状态和药房/医技任务执行入口。`,
+          `关联挂号：${row.registrationId || "-"}，关联就诊：${row.visitCaseId || "-"}，关联医嘱：${row.medicalOrderId || row.businessId || "-"}`,
+          evidence.value[0] || "暂无本页操作记录"
+        ]
+      }
+    ],
+    evidence: [...evidence.value, ...coordinationItems.value],
+    raw: row
+  });
+}
+
+function openRefundDetail(row: RefundRecord) {
+  const bill = workflow.bills.find((item) => item.id === row.chargeBillId);
+  openEvidenceDetail({
+    title: `退费单 ${row.refundNo || row.id}`,
+    subtitle: "退费申请、审核拒绝、失败关闭和跨角色同步证据",
+    summary: [
+      { label: "退费ID", value: row.id },
+      { label: "退费单号", value: row.refundNo },
+      { label: "账单ID", value: row.chargeBillId },
+      { label: "支付流水", value: row.paymentRecordId },
+      { label: "业务类型", value: row.businessType },
+      { label: "业务ID", value: row.businessId },
+      { label: "患者ID", value: row.patientId },
+      { label: "金额", value: `￥${Number(row.amount || 0).toFixed(2)}` },
+      { label: "状态", value: refundStatusText(row.status), tagType: timelineType(row.status) as any },
+      { label: "允许归档", value: row.allowArchive },
+      { label: "申请原因", value: row.reason, span: 2 },
+      { label: "拒绝原因", value: row.rejectReason, span: 2 },
+      { label: "人工关闭原因", value: row.manualCloseReason, span: 2 }
+    ],
+    timeline: [
+      { title: "退费申请", status: "APPLIED", time: row.appliedAt, description: row.reason || "窗口或业务端提交退费。", type: "warning" },
+      { title: "退费复核", status: refundStatusText(row.status), time: row.processedAt, description: row.rejectReason || row.manualCloseReason || "等待收费员复核或退款渠道回调。", type: timelineType(row.status) },
+      ...(row.closedAt ? [{ title: "人工关闭", status: "MANUAL_CLOSED", time: row.closedAt, description: row.manualCloseReason || "线下核销后关闭。", type: "warning" as const }] : [])
+    ],
+    sections: [
+      {
+        title: "关联费用单",
+        items: [
+          { label: "账单号", value: bill?.billNo },
+          { label: "项目", value: bill?.itemName, span: 2 },
+          { label: "账单状态", value: bill ? paymentStatusText(bill.status) : undefined },
+          { label: "已退金额", value: bill ? `￥${Number(bill.refundedAmount || 0).toFixed(2)}` : undefined }
+        ]
+      },
+      {
+        title: "异常分支证据",
+        records: [
+          row.rejectReason ? `拒绝原因：${row.rejectReason}` : "未走拒绝分支或后端未返回拒绝原因。",
+          row.manualCloseReason ? `人工关闭原因：${row.manualCloseReason}` : "未走人工关闭分支或后端未返回关闭原因。",
+          row.status === "FAILED" ? "退款失败后可人工关闭。" : `当前退费状态：${refundStatusText(row.status)}`
+        ]
+      }
+    ],
+    evidence: evidence.value,
+    raw: row
+  });
+}
+
+function openInvoiceDetail(row: InvoiceRecord) {
+  const bill = workflow.bills.find((item) => item.id === row.chargeBillId);
+  openEvidenceDetail({
+    title: `发票 ${row.invoiceNo}`,
+    subtitle: "发票开具和重打记录证据",
+    summary: [
+      { label: "发票ID", value: row.id },
+      { label: "发票号", value: row.invoiceNo },
+      { label: "账单ID", value: row.chargeBillId },
+      { label: "金额", value: `￥${Number(row.invoiceAmount || 0).toFixed(2)}` },
+      { label: "状态", value: row.status, tagType: timelineType(row.status) as any },
+      { label: "打印次数", value: row.printedCount },
+      { label: "开票时间", value: row.issuedAt },
+      { label: "最近打印", value: row.lastPrintedAt }
+    ],
+    timeline: [
+      { title: "发票开具", status: row.status, time: row.issuedAt, description: `来源费用单 ${bill?.billNo || row.chargeBillId}。`, type: timelineType(row.status) },
+      { title: "发票重打", status: String(row.printedCount || 0), time: row.lastPrintedAt, description: `累计打印 ${row.printedCount || 0} 次。`, type: row.printedCount > 1 ? "warning" : "info" }
+    ],
+    sections: [{
+      title: "关联费用单",
+      items: [
+        { label: "账单号", value: bill?.billNo },
+        { label: "患者ID", value: bill?.patientId },
+        { label: "项目", value: bill?.itemName, span: 2 },
+        { label: "账单状态", value: bill ? paymentStatusText(bill.status) : undefined }
+      ]
+    }],
+    evidence: evidence.value,
+    raw: row
+  });
+}
+
+function openSettlementDetail(row: SettlementRecord) {
+  openEvidenceDetail({
+    title: `日结 ${row.settlementDate}`,
+    subtitle: "日结汇总、人工调整和确认记录证据",
+    summary: [
+      { label: "日结ID", value: row.id },
+      { label: "日期", value: row.settlementDate },
+      { label: "实收", value: `￥${Number(row.totalPaidAmount || 0).toFixed(2)}` },
+      { label: "退费", value: `￥${Number(row.totalRefundedAmount || 0).toFixed(2)}` },
+      { label: "人工关闭退费", value: `￥${Number(row.totalManualClosedRefundAmount || 0).toFixed(2)}` },
+      { label: "发票金额", value: `￥${Number(row.totalInvoiceAmount || 0).toFixed(2)}` },
+      { label: "收费笔数", value: row.paymentCount },
+      { label: "退费笔数", value: row.refundCount },
+      { label: "发票数", value: row.invoiceCount },
+      { label: "状态", value: row.status, tagType: timelineType(row.status) as any },
+      { label: "调整金额", value: row.adjustmentAmount },
+      { label: "调整原因", value: row.adjustmentReason, span: 2 }
+    ],
+    timeline: [
+      { title: "日结生成", status: "CREATED", description: `统计日期 ${row.settlementDate}。`, type: "info" },
+      { title: "日结确认", status: row.status, time: row.confirmedAt, description: `确认人 ${row.confirmedBy || "-"}。`, type: timelineType(row.status) },
+      ...(row.exportedAt ? [{ title: "日结导出", status: row.exportFormat || "EXPORTED", time: row.exportedAt, description: `导出次数 ${row.exportCount || 0}。`, type: "info" as const }] : [])
+    ],
+    sections: [{
+      title: "汇总口径",
+      records: [
+        `收费 ${row.paymentCount} 笔，退费 ${row.refundCount} 笔，人工关闭 ${row.manualClosedRefundCount || 0} 笔。`,
+        `发票 ${row.invoiceCount} 张，金额 ￥${Number(row.totalInvoiceAmount || 0).toFixed(2)}。`,
+        row.adjustmentReason ? `调整原因：${row.adjustmentReason}` : "无人工调整原因。"
+      ]
+    }],
+    evidence: evidence.value,
+    raw: row
+  });
 }
 
 function queryParams() {
@@ -431,8 +710,9 @@ onMounted(refresh);
           { prop: 'createdAt', label: '开立时间' }
         ]"
       >
-        <el-table-column label="操作" width="260" fixed="right">
+        <el-table-column label="操作" width="330" fixed="right">
           <template #default="{ row }">
+            <el-button size="small" plain @click="openBillDetail(row)">详情</el-button>
             <el-button v-if="!isReadOnly && row.status === 'UNPAID'" size="small" type="primary" :icon="Coin" @click="paySingleBill(row)">缴费</el-button>
             <el-button v-if="!isReadOnly && row.status === 'PAID'" size="small" type="warning" :icon="Money" @click="refundBill(row)">申请退费</el-button>
             <el-button v-if="!isReadOnly && (row.status === 'PAID' || row.status === 'REFUNDED')" size="small" :icon="Printer" @click="issueInvoice(row)">开票</el-button>
@@ -465,8 +745,9 @@ onMounted(refresh);
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isReadOnly" label="复核/关闭" width="300" fixed="right">
+        <el-table-column v-if="!isReadOnly" label="复核/关闭" width="370" fixed="right">
           <template #default="{ row }">
+            <el-button size="small" plain @click="openRefundDetail(row)">详情</el-button>
             <el-button size="small" type="success" :disabled="!['APPLIED', 'PROCESSING'].includes(row.status)" @click="approveRefund(row)">通过</el-button>
             <el-button size="small" type="warning" plain :disabled="!['APPLIED', 'PROCESSING'].includes(row.status)" @click="rejectRefund(row)">拒绝</el-button>
             <el-button size="small" type="danger" plain :disabled="!['APPLIED', 'PROCESSING'].includes(row.status)" @click="simulateRefundFailure(row)">模拟失败</el-button>
@@ -489,7 +770,13 @@ onMounted(refresh);
           { prop: 'printedCount', label: '打印次数', width: 100 },
           { prop: 'issuedAt', label: '开票时间' }
         ]"
-      />
+      >
+        <el-table-column label="操作" width="110" fixed="right">
+          <template #default="{ row }">
+            <el-button size="small" plain @click="openInvoiceDetail(row)">详情</el-button>
+          </template>
+        </el-table-column>
+      </DataTable>
     </section>
 
     <section v-if="isRecords && settlements.length" class="surface section">
@@ -508,8 +795,25 @@ onMounted(refresh);
           { prop: 'status', label: '状态' },
           { prop: 'confirmedAt', label: '确认时间' }
         ]"
-      />
+      >
+        <el-table-column label="操作" width="110" fixed="right">
+          <template #default="{ row }">
+            <el-button size="small" plain @click="openSettlementDetail(row)">详情</el-button>
+          </template>
+        </el-table-column>
+      </DataTable>
     </section>
+
+    <EvidenceDrawer
+      v-model="detailVisible"
+      :title="detailTitle"
+      :subtitle="detailSubtitle"
+      :summary="detailSummary"
+      :timeline="detailTimeline"
+      :sections="detailSections"
+      :evidence="detailEvidence"
+      :raw="detailRaw"
+    />
   </div>
 </template>
 

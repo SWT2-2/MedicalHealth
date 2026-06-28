@@ -6,6 +6,8 @@ import { treatmentApi } from "../../api/services";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { TreatmentTask } from "../../types";
 import DataTable from "../common/DataTable.vue";
+import EvidenceDrawer from "../common/EvidenceDrawer.vue";
+import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
 
 const props = defineProps<{ pageKey: string }>();
 const workflow = useWorkflowStore();
@@ -14,6 +16,14 @@ const selectedTaskId = ref<number>();
 const executionRecords = ref<any[]>([]);
 const manualReviews = ref<any[]>([]);
 const treatmentEvidence = ref<string[]>([]);
+const detailVisible = ref(false);
+const detailTitle = ref("处置详情");
+const detailSubtitle = ref("");
+const detailSummary = ref<EvidenceDetailItem[]>([]);
+const detailTimeline = ref<EvidenceTimelineItem[]>([]);
+const detailSections = ref<EvidenceSection[]>([]);
+const detailEvidence = ref<string[]>([]);
+const detailRaw = ref<unknown>();
 const form = reactive({
   executionContent: "",
   materialsUsed: "",
@@ -34,6 +44,139 @@ const canRecord = computed(() => selectedTask.value?.status === "IN_PROGRESS"
 const canComplete = computed(() => selectedTask.value?.status === "IN_PROGRESS"
   && form.executionSummary.trim().length > 0);
 const canManualClose = computed(() => selectedTask.value?.status === "IN_PROGRESS" || selectedTask.value?.status === "COMPLETED");
+
+function formatStatus(status?: string) {
+  const map: Record<string, string> = {
+    CREATED: "已创建",
+    ACCEPTED: "已接收",
+    IN_PROGRESS: "处置中",
+    COMPLETED: "已完成",
+    MANUAL_CLOSED: "人工关闭",
+    CONFIRMED: "已确认",
+    VOIDED: "已作废",
+    CORRECTED: "已纠错"
+  };
+  return map[status || ""] || status || "-";
+}
+
+function timelineType(status?: string): EvidenceTimelineItem["type"] {
+  const normalized = String(status || "").toUpperCase();
+  if (["COMPLETED", "CONFIRMED", "CORRECTED"].includes(normalized)) return "success";
+  if (["CREATED", "ACCEPTED", "IN_PROGRESS", "MANUAL_CLOSED"].includes(normalized)) return "warning";
+  if (["FAILED", "REJECTED", "VOIDED", "CANCELLED"].includes(normalized)) return "danger";
+  return "info";
+}
+
+function openEvidenceDetail(options: {
+  title: string;
+  subtitle?: string;
+  summary?: EvidenceDetailItem[];
+  timeline?: EvidenceTimelineItem[];
+  sections?: EvidenceSection[];
+  evidence?: string[];
+  raw?: unknown;
+}) {
+  detailTitle.value = options.title;
+  detailSubtitle.value = options.subtitle || "";
+  detailSummary.value = options.summary || [];
+  detailTimeline.value = options.timeline || [];
+  detailSections.value = options.sections || [];
+  detailEvidence.value = options.evidence || [];
+  detailRaw.value = options.raw;
+  detailVisible.value = true;
+}
+
+function treatmentTimeline(task: TreatmentTask): EvidenceTimelineItem[] {
+  return [
+    {
+      title: "处置任务创建",
+      status: "CREATED",
+      description: `就诊 ID ${task.visitCaseId}，项目 ${task.itemName}。`,
+      type: "info"
+    },
+    {
+      title: "接收执行",
+      status: formatStatus(task.status),
+      description: task.executionSummary || "任务状态由处置服务回写。",
+      type: timelineType(task.status)
+    },
+    ...(task.status === "COMPLETED" ? [{
+      title: "结果回流",
+      status: "COMPLETED",
+      description: "处置结果已回流医生端和患者端，可进入病历归档。",
+      type: "success" as const
+    }] : []),
+    ...(task.status === "MANUAL_CLOSED" ? [{
+      title: "人工关闭",
+      status: "MANUAL_CLOSED",
+      description: "异常处置经人工复核关闭，记录允许归档标记和财务参考。",
+      type: "warning" as const
+    }] : [])
+  ];
+}
+
+async function openTaskDetail(row: TreatmentTask) {
+  selectedTaskId.value = row.id;
+  await Promise.allSettled([loadRecords(), loadManualReviews()]);
+  openEvidenceDetail({
+    title: `处置任务 #${row.id}`,
+    subtitle: "处置执行、纠错、人工复核关闭和结果回流证据",
+    summary: [
+      { label: "任务ID", value: row.id },
+      { label: "就诊ID", value: row.visitCaseId },
+      { label: "患者ID", value: row.patientId },
+      { label: "患者", value: row.patientName },
+      { label: "项目", value: row.itemName, span: 2 },
+      { label: "状态", value: formatStatus(row.status), tagType: timelineType(row.status) as any },
+      { label: "执行摘要", value: row.executionSummary, span: 2 }
+    ],
+    timeline: treatmentTimeline(row),
+    sections: [
+      {
+        title: "执行记录明细",
+        table: {
+          title: "执行记录明细",
+          rows: executionRecords.value,
+          columns: [
+            { prop: "id", label: "记录ID", width: 90 },
+            { prop: "executionContent", label: "处置内容" },
+            { prop: "materialsUsed", label: "材料" },
+            { prop: "recordStatus", label: "状态", width: 110 },
+            { prop: "correctionReason", label: "纠错原因" },
+            { prop: "createdAt", label: "记录时间" }
+          ],
+          emptyText: "暂无执行记录"
+        }
+      },
+      {
+        title: "人工复核记录",
+        table: {
+          title: "人工复核记录",
+          rows: manualReviews.value,
+          columns: [
+            { prop: "id", label: "复核ID", width: 90 },
+            { prop: "resolution", label: "结论" },
+            { prop: "reason", label: "原因" },
+            { prop: "financialReference", label: "财务参考" },
+            { prop: "allowArchive", label: "允许归档", width: 100 },
+            { prop: "resolvedAt", label: "复核时间" }
+          ],
+          emptyText: "暂无人工复核记录"
+        }
+      },
+      {
+        title: "异常分支证据",
+        records: [
+          `执行记录数：${executionRecords.value.length}`,
+          `人工复核记录数：${manualReviews.value.length}`,
+          treatmentEvidence.value[0] || "暂无前端异常处理记录"
+        ]
+      }
+    ],
+    evidence: treatmentEvidence.value,
+    raw: row
+  });
+}
 
 function selectTask(row: TreatmentTask) {
   selectedTaskId.value = row.id;
@@ -199,9 +342,10 @@ onMounted(refreshTasks);
           { prop: 'status', label: '状态' }
         ]"
       >
-        <el-table-column label="操作" width="160">
+        <el-table-column label="操作" width="250">
           <template #default="{ row }">
             <el-button size="small" type="primary" :icon="DocumentChecked" @click="selectTask(row)">选择</el-button>
+            <el-button size="small" plain @click="openTaskDetail(row)">详情</el-button>
           </template>
         </el-table-column>
       </DataTable>
@@ -295,6 +439,17 @@ onMounted(refreshTasks);
         ]"
       />
     </section>
+
+    <EvidenceDrawer
+      v-model="detailVisible"
+      :title="detailTitle"
+      :subtitle="detailSubtitle"
+      :summary="detailSummary"
+      :timeline="detailTimeline"
+      :sections="detailSections"
+      :evidence="detailEvidence"
+      :raw="detailRaw"
+    />
   </div>
 </template>
 
