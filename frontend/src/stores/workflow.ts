@@ -781,16 +781,20 @@ export const useWorkflowStore = defineStore("workflow", {
       this.prescriptions = [this.prescription, ...this.prescriptions.filter((item) => item.id !== this.prescription?.id)];
       return review;
     },
-    async confirmReviewedPrescription() {
+    async confirmReviewedPrescription(manualOverrideReason?: string) {
       if (!this.prescription) throw new Error("请先开立处方");
       const review = this.prescriptionAiReview || this.prescription.aiReview;
       if (!review?.id || review.reviewStatus !== "READY_FOR_CONFIRM") {
         throw new Error("请先生成 AI 审核意见，医生确认后才能提交处方");
       }
+      const highRisk = ["HIGH", "CRITICAL"].includes(String(review.riskLevel || "").toUpperCase());
+      if (highRisk && !manualOverrideReason?.trim()) {
+        throw new Error("高风险处方必须填写医生人工覆盖原因");
+      }
       this.prescription = await this.run(() => prescriptionApi.confirm(this.prescription!.id, {
         aiReviewRecordId: review.id,
-        manualOverrideReason: ["HIGH", "CRITICAL"].includes(String(review.riskLevel || "").toUpperCase())
-          ? "医生已人工复核高风险提示并确认继续用药。"
+        manualOverrideReason: highRisk
+          ? manualOverrideReason?.trim()
           : undefined,
         approvalReference: "DOCTOR_CONFIRMED_WEB"
       }), "医生已确认处方，收费单已生成");

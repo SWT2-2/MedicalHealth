@@ -1,6 +1,8 @@
 package com.neusoft.cloudclinic.ops.controller;
 
 import com.neusoft.cloudclinic.common.api.Result;
+import com.neusoft.cloudclinic.common.api.ErrorCode;
+import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUser;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
@@ -32,28 +34,32 @@ public class OpsController {
 
     @GetMapping("/targets")
     public Result<List<String>> targets(@CurrentUser CurrentUserInfo currentUser) {
+        requireAdmin(currentUser);
         return Result.success(aggregationService.targetServiceNames());
     }
 
     @GetMapping("/events/outbox")
     public Result<OpsAggregateResponse> outbox(@CurrentUser CurrentUserInfo currentUser,
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId) {
+        CurrentUserInfo user = requireAdmin(currentUser);
         return Result.success(aggregationService.aggregate(OpsEventStream.OUTBOX, traceId,
-                OpsActorContext.fromCurrentUser(currentUser)));
+                OpsActorContext.fromCurrentUser(user)));
     }
 
     @GetMapping("/events/inbox")
     public Result<OpsAggregateResponse> inbox(@CurrentUser CurrentUserInfo currentUser,
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId) {
+        CurrentUserInfo user = requireAdmin(currentUser);
         return Result.success(aggregationService.aggregate(OpsEventStream.INBOX, traceId,
-                OpsActorContext.fromCurrentUser(currentUser)));
+                OpsActorContext.fromCurrentUser(user)));
     }
 
     @GetMapping("/events/dead-letters")
     public Result<OpsAggregateResponse> deadLetters(@CurrentUser CurrentUserInfo currentUser,
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId) {
+        CurrentUserInfo user = requireAdmin(currentUser);
         return Result.success(aggregationService.aggregate(OpsEventStream.DEAD_LETTER, traceId,
-                OpsActorContext.fromCurrentUser(currentUser)));
+                OpsActorContext.fromCurrentUser(user)));
     }
 
     @PostMapping("/events/{stream}/{eventId}/replay")
@@ -63,8 +69,9 @@ public class OpsController {
             @PathVariable String stream,
             @PathVariable Long eventId,
             @Valid @RequestBody OpsCommandRequest request) {
+        CurrentUserInfo user = requireAdmin(currentUser);
         return Result.success(aggregationService.replay(parseStream(stream), eventId, request, traceId,
-                idempotencyKey, OpsActorContext.fromCurrentUser(currentUser)));
+                idempotencyKey, OpsActorContext.fromCurrentUser(user)));
     }
 
     @PostMapping("/events/{stream}/{eventId}/skip")
@@ -74,8 +81,9 @@ public class OpsController {
             @PathVariable String stream,
             @PathVariable Long eventId,
             @Valid @RequestBody OpsCommandRequest request) {
+        CurrentUserInfo user = requireAdmin(currentUser);
         return Result.success(aggregationService.skip(parseStream(stream), eventId, request, traceId,
-                idempotencyKey, OpsActorContext.fromCurrentUser(currentUser)));
+                idempotencyKey, OpsActorContext.fromCurrentUser(user)));
     }
 
     private OpsEventStream parseStream(String stream) {
@@ -85,5 +93,15 @@ public class OpsController {
             case "dead-letters" -> OpsEventStream.DEAD_LETTER;
             default -> throw new IllegalArgumentException("Unsupported stream: " + stream);
         };
+    }
+
+    private CurrentUserInfo requireAdmin(CurrentUserInfo currentUser) {
+        if (currentUser == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if (!"ADMIN".equals(currentUser.getActiveRole())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only administrators can access ops events");
+        }
+        return currentUser;
     }
 }

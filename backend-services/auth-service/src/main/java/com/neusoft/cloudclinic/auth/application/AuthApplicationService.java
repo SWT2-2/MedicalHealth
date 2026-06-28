@@ -32,6 +32,7 @@ import com.neusoft.cloudclinic.auth.repository.RefreshTokenRepository;
 import com.neusoft.cloudclinic.auth.repository.RoleDefinitionRepository;
 import com.neusoft.cloudclinic.auth.repository.RolePermissionBindingRepository;
 import com.neusoft.cloudclinic.auth.repository.UserAccountRepository;
+import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.domain.OutboxEvent;
 import com.neusoft.cloudclinic.common.domain.OutboxStatus;
@@ -77,6 +78,7 @@ public class AuthApplicationService {
     private final PasswordEncoder passwordEncoder;
     private final ObjectMapper objectMapper;
     private final CaptchaService captchaService;
+    private final IdempotencyService idempotencyService;
 
     public AuthApplicationService(UserAccountRepository userAccountRepository,
             RoleDefinitionRepository roleDefinitionRepository,
@@ -88,7 +90,8 @@ public class AuthApplicationService {
             JwtProperties jwtProperties,
             PasswordEncoder passwordEncoder,
             ObjectMapper objectMapper,
-            CaptchaService captchaService) {
+            CaptchaService captchaService,
+            IdempotencyService idempotencyService) {
         this.userAccountRepository = userAccountRepository;
         this.roleDefinitionRepository = roleDefinitionRepository;
         this.permissionDefinitionRepository = permissionDefinitionRepository;
@@ -100,6 +103,7 @@ public class AuthApplicationService {
         this.passwordEncoder = passwordEncoder;
         this.objectMapper = objectMapper;
         this.captchaService = captchaService;
+        this.idempotencyService = idempotencyService;
     }
 
     @Transactional
@@ -299,6 +303,14 @@ public class AuthApplicationService {
 
     @Transactional
     public PermissionMutationResponse bindAccountRoles(Long accountId,
+            BindAccountRolesRequest request, String reason, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "AUTH_ACCOUNT_ROLES_BIND",
+                "account:" + accountId, request, PermissionMutationResponse.class,
+                () -> bindAccountRoles(accountId, request, reason));
+    }
+
+    @Transactional
+    public PermissionMutationResponse bindAccountRoles(Long accountId,
             BindAccountRolesRequest request, String reason) {
         UserAccount account = loadAccount(accountId);
         validateEnabledRoles(request.getRoles());
@@ -345,6 +357,14 @@ public class AuthApplicationService {
         revokeActiveRefreshTokens(account.getAccountId());
         publishPermissionChanged(account, account.getRoles(), oldVersion, newVersion, request.getReason());
         return mutationResponse(List.of(account.getAccountId()));
+    }
+
+    @Transactional
+    public PermissionMutationResponse replaceRolePermissions(String roleCode,
+            ReplaceRolePermissionsRequest request, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "AUTH_ROLE_PERMISSIONS_REPLACE",
+                "role:" + roleCode, request, PermissionMutationResponse.class,
+                () -> replaceRolePermissions(roleCode, request));
     }
 
     @Transactional

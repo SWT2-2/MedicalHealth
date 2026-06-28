@@ -28,6 +28,7 @@ import com.neusoft.cloudclinic.catalog.repository.DoctorScheduleRepository;
 import com.neusoft.cloudclinic.catalog.repository.ScheduleSuggestionDraftRepository;
 import com.neusoft.cloudclinic.catalog.repository.ScheduleSuggestionItemRepository;
 import com.neusoft.cloudclinic.catalog.repository.StaffProfileRepository;
+import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.domain.OperationAudit;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
@@ -59,12 +60,14 @@ public class ScheduleSuggestionApplicationService {
     private final CatalogOutboxEventPublisher outboxEventPublisher;
     private final AiSceneClient aiSceneClient;
     private final ObjectMapper objectMapper;
+    private final IdempotencyService idempotencyService;
 
     public ScheduleSuggestionApplicationService(ScheduleSuggestionDraftRepository draftRepository,
             ScheduleSuggestionItemRepository itemRepository, DoctorScheduleRepository scheduleRepository,
             DoctorProfileRepository doctorProfileRepository, StaffProfileRepository staffProfileRepository,
             DepartmentRepository departmentRepository, OperationAuditRepository operationAuditRepository,
-            CatalogOutboxEventPublisher outboxEventPublisher, AiSceneClient aiSceneClient, ObjectMapper objectMapper) {
+            CatalogOutboxEventPublisher outboxEventPublisher, AiSceneClient aiSceneClient, ObjectMapper objectMapper,
+            IdempotencyService idempotencyService) {
         this.draftRepository = draftRepository;
         this.itemRepository = itemRepository;
         this.scheduleRepository = scheduleRepository;
@@ -75,6 +78,16 @@ public class ScheduleSuggestionApplicationService {
         this.outboxEventPublisher = outboxEventPublisher;
         this.aiSceneClient = aiSceneClient;
         this.objectMapper = objectMapper;
+        this.idempotencyService = idempotencyService;
+    }
+
+    @Transactional
+    public ScheduleSuggestionResponse createScheduleSuggestion(ScheduleSuggestionCreateRequest request,
+            CurrentUserInfo operator, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "CATALOG_SCHEDULE_SUGGESTION_CREATE",
+                "department:" + request.getDepartmentId() + ":start:" + request.getStartDate(),
+                request, ScheduleSuggestionResponse.class,
+                () -> createScheduleSuggestion(request, operator));
     }
 
     @Transactional
@@ -210,6 +223,15 @@ public class ScheduleSuggestionApplicationService {
     }
 
     @Transactional
+    public ScheduleSuggestionConflictResponse checkConflicts(CurrentUserInfo operator, Long draftId,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "CATALOG_SCHEDULE_CONFLICT_CHECK",
+                "scheduleSuggestion:" + draftId, Map.of("draftId", draftId),
+                ScheduleSuggestionConflictResponse.class,
+                () -> checkConflicts(operator, draftId));
+    }
+
+    @Transactional
     public ScheduleSuggestionConflictResponse checkConflicts(CurrentUserInfo operator, Long draftId) {
         requireAdmin(operator);
         ScheduleSuggestionDraft draft = draftRepository.findById(draftId)
@@ -221,6 +243,14 @@ public class ScheduleSuggestionApplicationService {
                 .count();
         return new ScheduleSuggestionConflictResponse(draftId, items.size(), conflicts.size(), applicable,
                 conflicts.stream().map(this::toItemResponse).toList());
+    }
+
+    @Transactional
+    public ScheduleSuggestionResponse apply(Long draftId, ScheduleSuggestionApplyRequest request,
+            CurrentUserInfo operator, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "CATALOG_SCHEDULE_SUGGESTION_APPLY",
+                "scheduleSuggestion:" + draftId, request, ScheduleSuggestionResponse.class,
+                () -> apply(draftId, request, operator));
     }
 
     @Transactional

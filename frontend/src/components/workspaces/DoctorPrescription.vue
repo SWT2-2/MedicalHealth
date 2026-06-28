@@ -12,6 +12,7 @@ const auth = useAuthStore();
 const workflow = useWorkflowStore();
 const billsVisible = ref(false);
 const selectedMedicineId = ref<number>();
+const prescriptionAction = ref("");
 const prescriptionItems = reactive<PrescriptionItemDraft[]>([]);
 const draftTotal = computed(() => prescriptionItems.reduce((sum, item) => {
   return sum + Number(item.quantity || 0) * Number(item.unitPrice || 0);
@@ -82,31 +83,119 @@ function removePrescriptionItem(index: number) {
   prescriptionItems.splice(index, 1);
 }
 
+function draftSummary() {
+  return prescriptionItems
+    .slice(0, 5)
+    .map((item) => `${item.drugName || "未命名药品"} x${item.quantity || 0}，${item.dosage || "未填剂量"}，${item.usageMethod || "未填用法"}，${item.frequency || "未填频次"}`)
+    .join("；");
+}
+
 async function createPrescription() {
+  if (prescriptionAction.value || workflow.busy) {
+    ElMessage.warning("处方操作正在处理中，请勿重复点击");
+    return;
+  }
   if (!ensureDoctorContext()) return;
   if (!prescriptionItems.length) {
     ElMessage.warning("请先新增处方药品明细");
     return;
   }
-  await workflow.createPrescription(prescriptionItems);
+  const incomplete = prescriptionItems.filter((item) => {
+    return !item.drugName?.trim() || !item.dosage?.trim() || !item.usageMethod?.trim() || !item.frequency?.trim();
+  });
+  if (incomplete.length) {
+    ElMessage.warning("请补全药品名称、剂量、用法和频次后再开立处方");
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认开立处方草稿？\n患者：${workflow.patient.realName}\n药品：${draftSummary()}\n预计金额：￥${draftTotal.value.toFixed(2)}`,
+      "确认开立处方",
+      { type: "warning", confirmButtonText: "确认开立", cancelButtonText: "取消" }
+    );
+    prescriptionAction.value = "create";
+    const prescription = await workflow.createPrescription(prescriptionItems);
+    pushPrescriptionEvidence(`处方开立：prescriptionId=${prescription.id}，items=${prescription.items?.length || prescriptionItems.length}，amount=${prescription.totalAmount || draftTotal.value}`);
+  } catch (error) {
+    if (error === "cancel") return;
+    const message = error instanceof Error && error.message ? error.message : "处方开立失败";
+    ElMessage.error(message);
+  } finally {
+    prescriptionAction.value = "";
+  }
 }
 
 async function generateReview() {
+  if (prescriptionAction.value || workflow.busy) {
+    ElMessage.warning("处方操作正在处理中，请勿重复点击");
+    return;
+  }
   if (!ensureDoctorContext()) return;
   if (!workflow.prescription) {
     ElMessage.warning("请先开立处方草稿");
     return;
   }
-  await workflow.generatePrescriptionAiReview();
+  try {
+    await ElMessageBox.confirm(
+      "确认生成 AI 处方审核意见？AI 结果仅作为辅助，医生必须阅读后再确认处方。",
+      "生成 AI 审核",
+      { type: "warning", confirmButtonText: "确认生成", cancelButtonText: "取消" }
+    );
+    prescriptionAction.value = "review";
+    const result = await workflow.generatePrescriptionAiReview();
+    pushPrescriptionEvidence(`AI 审核生成：reviewId=${result.id || "-"}，risk=${result.riskLevel || "-"}，status=${result.reviewStatus || "-"}`);
+  } catch (error) {
+    if (error === "cancel") return;
+    const message = error instanceof Error && error.message ? error.message : "AI 审核生成失败";
+    ElMessage.error(message);
+  } finally {
+    prescriptionAction.value = "";
+  }
 }
 
 async function confirmPrescription() {
-  if (!ensureDoctorContext()) return;
-  const prescription = await workflow.confirmReviewedPrescription();
-  if (prescription?.chargeBillId) {
-    ElMessage.success(`已生成处方收费单 ${prescription.chargeBillId}`);
+  if (prescriptionAction.value || workflow.busy) {
+    ElMessage.warning("处方操作正在处理中，请勿重复点击");
+    return;
   }
-  billsVisible.value = true;
+  if (!ensureDoctorContext()) return;
+  const currentReview = review.value;
+  if (!currentReview?.id) {
+    ElMessage.warning("请先生成 AI 审核意见");
+    return;
+  }
+  let manualOverrideReason = "";
+  const riskLevel = String(currentReview.riskLevel || "").toUpperCase();
+  try {
+    if (["HIGH", "CRITICAL"].includes(riskLevel)) {
+      const result = await ElMessageBox.prompt("该处方存在高风险提示，请填写医生人工覆盖原因", "高风险处方确认", {
+        inputValue: "已人工核对诊断、过敏史和用药禁忌，确认继续用药。",
+        inputPattern: /\S{6,}/,
+        inputErrorMessage: "请填写至少 6 个字符的覆盖原因",
+        confirmButtonText: "继续确认",
+        cancelButtonText: "取消"
+      });
+      manualOverrideReason = result.value.trim();
+    }
+    await ElMessageBox.confirm(
+      `确认提交处方并生成收费单？\n处方：${workflow.prescription?.prescriptionNo || workflow.prescription?.id}\nAI 风险：${currentReview.riskLevel || "-"}\n医生已阅读审核意见并确认负责。`,
+      "医生确认处方",
+      { type: "warning", confirmButtonText: "确认提交", cancelButtonText: "取消" }
+    );
+    prescriptionAction.value = "confirm";
+    const prescription = await workflow.confirmReviewedPrescription(manualOverrideReason);
+    if (prescription?.chargeBillId) {
+      ElMessage.success(`已生成处方收费单 ${prescription.chargeBillId}`);
+    }
+    pushPrescriptionEvidence(`处方确认：prescriptionId=${prescription.id}，billId=${prescription.chargeBillId || "-"}，risk=${currentReview.riskLevel || "-"}`);
+    billsVisible.value = true;
+  } catch (error) {
+    if (error === "cancel") return;
+    const message = error instanceof Error && error.message ? error.message : "医生确认处方失败";
+    ElMessage.error(message);
+  } finally {
+    prescriptionAction.value = "";
+  }
 }
 
 function pushPrescriptionEvidence(message: string) {
@@ -171,9 +260,9 @@ async function viewPrescriptionBills() {
         <h2 class="section-title">开设处方</h2>
         <el-tag type="success">处方金额 {{ Number(total || 0).toFixed(2) }} 元</el-tag>
         <el-button :icon="Refresh" :loading="workflow.busy" @click="workflow.loadCatalogItems()">搜索药品</el-button>
-        <el-button :icon="CirclePlus" type="primary" :loading="workflow.busy" @click="createPrescription">开立处方</el-button>
-        <el-button :icon="MagicStick" type="warning" :loading="workflow.busy" @click="generateReview">生成 AI 审核意见</el-button>
-        <el-button :icon="DocumentChecked" type="primary" :loading="workflow.busy" @click="confirmPrescription">医生确认处方</el-button>
+        <el-button :icon="CirclePlus" type="primary" :loading="prescriptionAction === 'create' || workflow.busy" :disabled="Boolean(prescriptionAction) || workflow.busy" @click="createPrescription">开立处方</el-button>
+        <el-button :icon="MagicStick" type="warning" :loading="prescriptionAction === 'review' || workflow.busy" :disabled="Boolean(prescriptionAction) || workflow.busy" @click="generateReview">生成 AI 审核意见</el-button>
+        <el-button :icon="DocumentChecked" type="primary" :loading="prescriptionAction === 'confirm' || workflow.busy" :disabled="Boolean(prescriptionAction) || workflow.busy" @click="confirmPrescription">医生确认处方</el-button>
         <el-button :icon="Remove" type="danger" plain :disabled="!canWithdrawPrescription" :loading="workflow.busy" @click="withdrawPrescription">撤回纠错</el-button>
         <el-button :icon="Money" type="success" :loading="workflow.busy" @click="viewPrescriptionBills">查看待缴费</el-button>
       </div>
@@ -277,8 +366,8 @@ async function viewPrescriptionBills() {
         <el-descriptions-item label="状态">{{ workflow.prescription.status }}</el-descriptions-item>
         <el-descriptions-item label="收费单">{{ workflow.prescription.chargeBillId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="操作">
-          <el-button size="small" :icon="MagicStick" :loading="workflow.busy" @click="generateReview">AI 审核</el-button>
-          <el-button size="small" :icon="DocumentChecked" type="primary" :loading="workflow.busy" @click="confirmPrescription">医生确认</el-button>
+          <el-button size="small" :icon="MagicStick" :loading="prescriptionAction === 'review' || workflow.busy" :disabled="Boolean(prescriptionAction) || workflow.busy" @click="generateReview">AI 审核</el-button>
+          <el-button size="small" :icon="DocumentChecked" type="primary" :loading="prescriptionAction === 'confirm' || workflow.busy" :disabled="Boolean(prescriptionAction) || workflow.busy" @click="confirmPrescription">医生确认</el-button>
           <el-button size="small" :icon="Remove" type="danger" plain :disabled="!canWithdrawPrescription" :loading="workflow.busy" @click="withdrawPrescription">撤回</el-button>
         </el-descriptions-item>
       </el-descriptions>
@@ -296,7 +385,7 @@ async function viewPrescriptionBills() {
         type="error"
         :closable="false"
         title="高风险处方需医生人工覆盖确认"
-        description="确认时将带入人工覆盖说明；如需纠错，请先撤回未支付处方后重新开立。"
+        description="确认时必须填写人工覆盖原因；如需纠错，请先撤回未支付处方后重新开立。"
       />
     </section>
 

@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -60,39 +61,45 @@ public class PharmacyController {
 
     @PostMapping("/inventory")
     public Result<PharmacyInventoryResponse> createInventory(@CurrentUser CurrentUserInfo currentUser,
-            @Valid @RequestBody PharmacyInventoryRequest request) {
-        return Result.success(pharmacyApplicationService.createInventory(currentUser, request));
+            @Valid @RequestBody PharmacyInventoryRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return Result.success(pharmacyApplicationService.createInventory(currentUser, request, idempotencyKey));
     }
 
     @PutMapping("/inventory/{inventoryId}")
     public Result<PharmacyInventoryResponse> updateInventory(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long inventoryId,
-            @Valid @RequestBody PharmacyInventoryRequest request) {
-        return Result.success(pharmacyApplicationService.updateInventory(currentUser, inventoryId, request));
+            @Valid @RequestBody PharmacyInventoryRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return Result.success(pharmacyApplicationService.updateInventory(currentUser, inventoryId, request, idempotencyKey));
     }
 
     @PostMapping("/inventory/{inventoryId}/disable")
     public Result<PharmacyInventoryResponse> disableInventory(@CurrentUser CurrentUserInfo currentUser,
-            @PathVariable Long inventoryId) {
-        return Result.success(pharmacyApplicationService.disableInventory(currentUser, inventoryId));
+            @PathVariable Long inventoryId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return Result.success(pharmacyApplicationService.disableInventory(currentUser, inventoryId, idempotencyKey));
     }
 
     @PostMapping("/dispense-orders/{orderId}/prepare")
     public Result<DispenseOrderResponse> prepare(@PathVariable Long orderId,
-            @CurrentUser CurrentUserInfo currentUser, @Valid @RequestBody(required = false) PrepareDispenseRequest request) {
-        return Result.success(pharmacyApplicationService.prepare(orderId, currentUser, request));
+            @CurrentUser CurrentUserInfo currentUser, @Valid @RequestBody(required = false) PrepareDispenseRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return Result.success(pharmacyApplicationService.prepare(orderId, currentUser, request, idempotencyKey));
     }
 
     @PostMapping("/dispense-orders/{orderId}/dispense")
     public Result<DispenseOrderResponse> complete(@PathVariable Long orderId,
-            @CurrentUser CurrentUserInfo currentUser, @Valid @RequestBody(required = false) CompleteDispenseRequest request) {
-        return Result.success(pharmacyApplicationService.complete(orderId, currentUser, request));
+            @CurrentUser CurrentUserInfo currentUser, @Valid @RequestBody(required = false) CompleteDispenseRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return Result.success(pharmacyApplicationService.complete(orderId, currentUser, request, idempotencyKey));
     }
 
     @PostMapping("/dispense-orders/{orderId}/returns")
     public Result<PharmacyReturnResponse> requestReturn(@PathVariable Long orderId,
-            @CurrentUser CurrentUserInfo currentUser, @Valid @RequestBody RequestPharmacyReturnRequest request) {
-        return Result.success(pharmacyApplicationService.requestReturn(orderId, currentUser, request));
+            @CurrentUser CurrentUserInfo currentUser, @Valid @RequestBody RequestPharmacyReturnRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return Result.success(pharmacyApplicationService.requestReturn(orderId, currentUser, request, idempotencyKey));
     }
 
     @GetMapping("/dispense-orders/{orderId}/returns")
@@ -105,7 +112,8 @@ public class PharmacyController {
     @PostMapping("/returns/{returnId}/complete")
     public Result<PharmacyReturnResponse> completeReturn(@PathVariable Long returnId,
             @CurrentUser CurrentUserInfo currentUser,
-            @Valid @RequestBody(required = false) CompletePharmacyReturnRequest request) {
-        return Result.success(pharmacyApplicationService.completeReturn(returnId, currentUser, request));
+            @Valid @RequestBody(required = false) CompletePharmacyReturnRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return Result.success(pharmacyApplicationService.completeReturn(returnId, currentUser, request, idempotencyKey));
     }
 }

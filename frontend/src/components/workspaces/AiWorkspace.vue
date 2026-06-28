@@ -54,11 +54,23 @@ function resetForm(data: Record<string, any>) {
   Object.assign(form, data);
 }
 
+function isCancelled(error: unknown) {
+  return error === "cancel" || error === "close";
+}
+
 async function runAction(key: string, fn: () => Promise<void>, success?: string) {
+  if (actionLoading.value) {
+    ElMessage.warning("AI 管理操作正在处理中，请勿重复提交");
+    return;
+  }
   actionLoading.value = key;
   try {
     await fn();
     if (success) ElMessage.success(success);
+  } catch (error) {
+    if (isCancelled(error)) return;
+    const message = error instanceof Error && error.message ? error.message : "AI 管理操作失败";
+    ElMessage.error(message);
   } finally {
     actionLoading.value = "";
   }
@@ -111,8 +123,19 @@ function openImport() {
 }
 
 async function submitKnowledgeImport() {
-  await ElMessageBox.confirm("确认导入该知识文档并写入 AI 知识库？", "知识库导入", { type: "warning" });
   await runAction("knowledge-import", async () => {
+    const { value: reason } = await ElMessageBox.prompt("请输入知识库导入原因", "知识库导入", {
+      inputValue: "管理员维护 AI 知识库内容。",
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的导入原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm(
+      `确认导入该知识文档并写入 AI 知识库？\n标题：${form.title || "-"}\n场景：${form.scenario || "-"}\n原因：${reason.trim()}`,
+      "知识库导入终态确认",
+      { type: "warning", confirmButtonText: "确认导入", cancelButtonText: "取消" }
+    );
     await aiApi.importKnowledgeDocument({
       title: form.title,
       scenario: form.scenario,
@@ -120,7 +143,8 @@ async function submitKnowledgeImport() {
       sourceKey: form.sourceKey,
       versionLabel: form.versionLabel,
       keywords: String(form.keywordsText || "").split(/[,\s，]+/).filter(Boolean),
-      content: form.content
+      content: form.content,
+      operationReason: reason.trim()
     });
     promptDialog.value = false;
     await loadKnowledge();
@@ -128,26 +152,59 @@ async function submitKnowledgeImport() {
 }
 
 async function setDocumentEnabled(row: KnowledgeDocumentItem, enabled: boolean) {
-  await ElMessageBox.confirm(enabled ? "确认启用该知识文档？" : "确认停用该知识文档？", "知识库状态", { type: "warning" });
   await runAction(`doc-${row.id}-${enabled}`, async () => {
-    await aiApi.setKnowledgeDocumentEnabled(row.id, enabled);
+    const { value: reason } = await ElMessageBox.prompt(`请输入${enabled ? "启用" : "停用"}原因`, "知识库状态", {
+      inputValue: enabled ? "管理员确认该知识文档可用于 RAG 检索。" : "管理员确认该知识文档暂不用于 RAG 检索。",
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的操作原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm(
+      `确认${enabled ? "启用" : "停用"}该知识文档？\n文档：${row.documentNo || row.id}\n标题：${row.title || "-"}\n原因：${reason.trim()}`,
+      "知识文档状态终态确认",
+      { type: "warning", confirmButtonText: enabled ? "确认启用" : "确认停用", cancelButtonText: "取消" }
+    );
+    await aiApi.setKnowledgeDocumentEnabled(row.id, enabled, reason.trim());
     await loadKnowledge();
   }, enabled ? "文档已启用" : "文档已停用");
 }
 
 async function createAndExecuteJob(row: KnowledgeDocumentItem) {
-  await ElMessageBox.confirm(`确认为文档 ${row.documentNo || row.id} 创建并执行索引任务？`, "知识索引", { type: "warning" });
   await runAction(`embed-${row.id}`, async () => {
-    const job = await aiApi.createEmbeddingJob(row.id);
-    await aiApi.executeEmbeddingJob(job.jobNo);
+    const { value: reason } = await ElMessageBox.prompt("请输入索引任务原因", "知识索引", {
+      inputValue: "管理员确认文档内容已复核，创建并执行向量索引。",
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的索引原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm(
+      `确认为文档 ${row.documentNo || row.id} 创建并执行索引任务？\n标题：${row.title || "-"}\n原因：${reason.trim()}`,
+      "知识索引终态确认",
+      { type: "warning", confirmButtonText: "确认执行", cancelButtonText: "取消" }
+    );
+    const job = await aiApi.createEmbeddingJob(row.id, reason.trim());
+    await aiApi.executeEmbeddingJob(job.jobNo, reason.trim());
     await loadKnowledge();
   }, "索引任务已执行");
 }
 
 async function activateIndex(row: VectorIndexItem) {
-  await ElMessageBox.confirm(`确认激活向量索引 ${row.indexVersion}？`, "激活向量索引", { type: "warning" });
   await runAction(`activate-${row.indexVersion}`, async () => {
-    await aiApi.activateVectorIndex(row.indexVersion);
+    const { value: reason } = await ElMessageBox.prompt("请输入激活原因", "激活向量索引", {
+      inputValue: "管理员确认索引构建结果可作为当前 RAG 检索版本。",
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的激活原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm(
+      `确认激活向量索引 ${row.indexVersion}？\n片段数：${row.chunkCount || 0}\n原因：${reason.trim()}`,
+      "向量索引激活终态确认",
+      { type: "warning", confirmButtonText: "确认激活", cancelButtonText: "取消" }
+    );
+    await aiApi.activateVectorIndex(row.indexVersion, reason.trim());
     await loadKnowledge();
   }, "向量索引已激活");
 }
@@ -212,8 +269,16 @@ async function submitPromptAction() {
     ElMessage.error("原因必填。");
     return;
   }
-  if (promptActionDialog.value !== "create" && promptActionDialog.value !== "edit") {
-    await ElMessageBox.confirm("该操作会写入 ai-service Prompt 状态，确认继续？", "确认 Prompt 操作", { type: "warning" });
+  try {
+    if (promptActionDialog.value !== "create" && promptActionDialog.value !== "edit") {
+      await ElMessageBox.confirm("该操作会写入 ai-service Prompt 状态，确认继续？", "确认 Prompt 操作", { type: "warning" });
+    }
+  } catch (error) {
+    if (!isCancelled(error)) {
+      const message = error instanceof Error && error.message ? error.message : "Prompt 操作取消失败";
+      ElMessage.error(message);
+    }
+    return;
   }
   await runAction(`prompt-${promptActionDialog.value}`, async () => {
     if (promptActionDialog.value === "create") {

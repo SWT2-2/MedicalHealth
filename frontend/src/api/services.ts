@@ -68,12 +68,18 @@ export const authApi = {
     return request<AuthPermissionDefinition[]>({ method: "GET", url: "/api/auth/admin/permissions" });
   },
   bindAccountRoles(accountId: number, data: any) {
-    return request<any>({ method: "PUT", url: `/api/auth/admin/accounts/${accountId}/roles`, data });
+    return request<any>({
+      method: "PUT",
+      url: `/api/auth/admin/accounts/${accountId}/roles`,
+      headers: { "Idempotency-Key": idempotency("bind-roles") },
+      data
+    });
   },
   replaceRolePermissions(roleCode: string, permissionCodes: string[], reason: string) {
     return request<any>({
       method: "PUT",
       url: `/api/auth/admin/roles/${roleCode}/permissions`,
+      headers: { "Idempotency-Key": idempotency("role-permissions") },
       data: { permissionCodes, reason }
     });
   }
@@ -85,6 +91,7 @@ export const patientApi = {
       method: "POST",
       url: "/api/patient/register",
       skipAuth: true,
+      headers: { "Idempotency-Key": idempotency("patient-register") },
       data: {
         realName: patient.realName,
         phone: patient.phone,
@@ -125,7 +132,7 @@ export const patientApi = {
     return request<any>({
       method: "PUT",
       url: "/api/patient/profile",
-      headers: withBearer(token),
+      headers: withBearer(token, { "Idempotency-Key": idempotency("patient-profile") }),
       data
     });
   },
@@ -133,7 +140,7 @@ export const patientApi = {
     return request<any>({
       method: "POST",
       url: "/api/triage/consult",
-      headers: withBearer(token),
+      headers: withBearer(token, { "Idempotency-Key": idempotency("patient-triage") }),
       data
     });
   },
@@ -168,10 +175,20 @@ export const catalogApi = {
     return request<DepartmentCatalogItem[]>({ method: "GET", url: "/api/catalog/departments", params });
   },
   createDepartment(data: any) {
-    return request<DepartmentCatalogItem>({ method: "POST", url: "/api/catalog/departments", data });
+    return request<DepartmentCatalogItem>({
+      method: "POST",
+      url: "/api/catalog/departments",
+      headers: { "Idempotency-Key": idempotency("department-create") },
+      data
+    });
   },
   updateDepartment(id: number, data: any) {
-    return request<DepartmentCatalogItem>({ method: "PUT", url: `/api/catalog/departments/${id}`, data });
+    return request<DepartmentCatalogItem>({
+      method: "PUT",
+      url: `/api/catalog/departments/${id}`,
+      headers: { "Idempotency-Key": idempotency("department-update") },
+      data
+    });
   },
   staff(params: Record<string, any> = {}) {
     return request<PageResult<any>>({ method: "GET", url: "/api/catalog/staff", params: { size: 100, ...params } });
@@ -180,13 +197,28 @@ export const catalogApi = {
     return request<any>({ method: "GET", url: `/api/catalog/staff/${id}` });
   },
   createStaff(data: any) {
-    return request<any>({ method: "POST", url: "/api/catalog/staff", data });
+    return request<any>({
+      method: "POST",
+      url: "/api/catalog/staff",
+      headers: { "Idempotency-Key": idempotency("staff-create") },
+      data
+    });
   },
   updateStaff(id: number, data: any) {
-    return request<any>({ method: "PUT", url: `/api/catalog/staff/${id}`, data });
+    return request<any>({
+      method: "PUT",
+      url: `/api/catalog/staff/${id}`,
+      headers: { "Idempotency-Key": idempotency("staff-update") },
+      data
+    });
   },
   disableStaff(id: number, reason: string) {
-    return request<any>({ method: "POST", url: `/api/catalog/staff/${id}/disable`, data: { reason } });
+    return request<any>({
+      method: "POST",
+      url: `/api/catalog/staff/${id}/disable`,
+      headers: { "Idempotency-Key": idempotency("staff-disable") },
+      data: { reason }
+    });
   },
   prescriptionTemplates(params: Record<string, any> = {}) {
     return request<PageResult<PrescriptionTemplateCatalogItem>>({
@@ -199,34 +231,81 @@ export const catalogApi = {
     return request<PrescriptionTemplateCatalogItem>({ method: "GET", url: `/api/catalog/prescription-templates/${id}` });
   },
   createPrescriptionTemplate(data: any) {
-    return request<PrescriptionTemplateCatalogItem>({ method: "POST", url: "/api/catalog/prescription-templates", data });
+    return request<PrescriptionTemplateCatalogItem>({
+      method: "POST",
+      url: "/api/catalog/prescription-templates",
+      headers: { "Idempotency-Key": idempotency("template-create") },
+      data
+    });
   },
   updatePrescriptionTemplate(id: number, data: any) {
-    return request<PrescriptionTemplateCatalogItem>({ method: "PUT", url: `/api/catalog/prescription-templates/${id}`, data });
+    return request<PrescriptionTemplateCatalogItem>({
+      method: "PUT",
+      url: `/api/catalog/prescription-templates/${id}`,
+      headers: { "Idempotency-Key": idempotency("template-update") },
+      data
+    });
   },
   disablePrescriptionTemplate(id: number) {
-    return request<PrescriptionTemplateCatalogItem>({ method: "POST", url: `/api/catalog/prescription-templates/${id}/disable` });
+    return request<PrescriptionTemplateCatalogItem>({
+      method: "POST",
+      url: `/api/catalog/prescription-templates/${id}/disable`,
+      headers: { "Idempotency-Key": idempotency("template-disable") }
+    });
   },
   createMedicine(data: any) {
-    return request<MedicineCatalogItem>({ method: "POST", url: "/api/catalog/medicines", data });
+    return request<MedicineCatalogItem>({
+      method: "POST",
+      url: "/api/catalog/medicines",
+      headers: { "Idempotency-Key": idempotency("medicine-create") },
+      data
+    });
   },
   updateMedicine(id: number, data: any) {
-    return request<MedicineCatalogItem>({ method: "PUT", url: `/api/catalog/medicines/${id}`, data });
+    return request<MedicineCatalogItem>({
+      method: "PUT",
+      url: `/api/catalog/medicines/${id}`,
+      headers: { "Idempotency-Key": idempotency("medicine-update") },
+      data
+    });
   },
   disableMedicine(id: number) {
-    return request<MedicineCatalogItem>({ method: "POST", url: `/api/catalog/medicines/${id}/disable` });
+    return request<MedicineCatalogItem>({
+      method: "POST",
+      url: `/api/catalog/medicines/${id}/disable`,
+      headers: { "Idempotency-Key": idempotency("medicine-disable") }
+    });
   },
   createMedicalItem(data: any) {
-    return request<MedicalCatalogItem>({ method: "POST", url: "/api/catalog/medical-items", data });
+    return request<MedicalCatalogItem>({
+      method: "POST",
+      url: "/api/catalog/medical-items",
+      headers: { "Idempotency-Key": idempotency("medical-item-create") },
+      data
+    });
   },
   updateMedicalItem(id: number, data: any) {
-    return request<MedicalCatalogItem>({ method: "PUT", url: `/api/catalog/medical-items/${id}`, data });
+    return request<MedicalCatalogItem>({
+      method: "PUT",
+      url: `/api/catalog/medical-items/${id}`,
+      headers: { "Idempotency-Key": idempotency("medical-item-update") },
+      data
+    });
   },
   disableMedicalItem(id: number) {
-    return request<MedicalCatalogItem>({ method: "POST", url: `/api/catalog/medical-items/${id}/disable` });
+    return request<MedicalCatalogItem>({
+      method: "POST",
+      url: `/api/catalog/medical-items/${id}/disable`,
+      headers: { "Idempotency-Key": idempotency("medical-item-disable") }
+    });
   },
   createScheduleSuggestion(data: any) {
-    return request<ScheduleSuggestionDraft>({ method: "POST", url: "/api/catalog/schedule-suggestions", data });
+    return request<ScheduleSuggestionDraft>({
+      method: "POST",
+      url: "/api/catalog/schedule-suggestions",
+      headers: { "Idempotency-Key": idempotency("schedule-draft") },
+      data
+    });
   },
   scheduleSuggestions(params: Record<string, any> = {}) {
     return request<ScheduleSuggestionDraft[]>({ method: "GET", url: "/api/catalog/schedule-suggestions", params });
@@ -235,7 +314,11 @@ export const catalogApi = {
     return request<ScheduleSuggestionDraft>({ method: "GET", url: `/api/catalog/schedule-suggestions/${id}` });
   },
   checkScheduleConflicts(id: number) {
-    return request<any>({ method: "POST", url: `/api/catalog/schedule-suggestions/${id}/conflicts/check` });
+    return request<any>({
+      method: "POST",
+      url: `/api/catalog/schedule-suggestions/${id}/conflicts/check`,
+      headers: { "Idempotency-Key": idempotency("schedule-conflict") }
+    });
   },
   applyScheduleSuggestion(id: number, data: any) {
     return request<ScheduleSuggestionDraft>({
@@ -350,12 +433,12 @@ export const billingApi = {
   refunds(id: number) {
     return request<RefundRecord[]>({ method: "GET", url: `/api/billing/charge-bills/${id}/refunds` });
   },
-  approveRefund(id: number) {
+  approveRefund(id: number, note = "收费员复核通过退费") {
     return request<RefundRecord>({
       method: "POST",
       url: `/api/billing/refunds/${id}/approve`,
       headers: { "Idempotency-Key": idempotency("approve-refund") },
-      data: { operatorId: "cashier_demo" }
+      data: { operatorId: "cashier_demo", note }
     });
   },
   failRefund(id: number) {
@@ -452,13 +535,28 @@ export const outpatientApi = {
     return request<any[]>({ method: "GET", url: "/api/outpatient/doctor/visit-overviews" });
   },
   initial(visitCaseId: number, data: any) {
-    return request<any>({ method: "PUT", url: `/api/outpatient/visit-cases/${visitCaseId}/initial-consultation`, data });
+    return request<any>({
+      method: "PUT",
+      url: `/api/outpatient/visit-cases/${visitCaseId}/initial-consultation`,
+      headers: { "Idempotency-Key": idempotency("outpatient-initial") },
+      data
+    });
   },
   diagnosis(visitCaseId: number, data: any) {
-    return request<any>({ method: "POST", url: `/api/outpatient/visit-cases/${visitCaseId}/diagnoses`, data });
+    return request<any>({
+      method: "POST",
+      url: `/api/outpatient/visit-cases/${visitCaseId}/diagnoses`,
+      headers: { "Idempotency-Key": idempotency("outpatient-diagnosis") },
+      data
+    });
   },
   aiSuggestion(visitCaseId: number, data: any) {
-    return request<any>({ method: "POST", url: `/api/outpatient/visit-cases/${visitCaseId}/ai-suggestions`, data });
+    return request<any>({
+      method: "POST",
+      url: `/api/outpatient/visit-cases/${visitCaseId}/ai-suggestions`,
+      headers: { "Idempotency-Key": idempotency("outpatient-ai-suggestion") },
+      data
+    });
   },
   order(visitCaseId: number, data: any) {
     return request<any>({
@@ -485,27 +583,55 @@ export const medicalTechApi = {
     return request<any[]>({ method: "GET", url: "/api/medical-tech/visit-results", params: { visitCaseId } });
   },
   sampleCollect(id: number) {
-    return request<any>({ method: "POST", url: `/api/medical-tech/tasks/${id}/sample-collect` });
+    return request<any>({
+      method: "POST",
+      url: `/api/medical-tech/tasks/${id}/sample-collect`,
+      headers: { "Idempotency-Key": idempotency("sample-collect") }
+    });
   },
   accept(id: number) {
-    return request<any>({ method: "POST", url: `/api/medical-tech/tasks/${id}/accept` });
+    return request<any>({
+      method: "POST",
+      url: `/api/medical-tech/tasks/${id}/accept`,
+      headers: { "Idempotency-Key": idempotency("medical-tech-accept") }
+    });
   },
   start(id: number) {
-    return request<any>({ method: "POST", url: `/api/medical-tech/tasks/${id}/start` });
+    return request<any>({
+      method: "POST",
+      url: `/api/medical-tech/tasks/${id}/start`,
+      headers: { "Idempotency-Key": idempotency("medical-tech-start") }
+    });
   },
   complete(id: number, executionSummary = "项目执行完成。") {
-    return request<any>({ method: "POST", url: `/api/medical-tech/tasks/${id}/complete`, data: { executionSummary } });
+    return request<any>({
+      method: "POST",
+      url: `/api/medical-tech/tasks/${id}/complete`,
+      headers: { "Idempotency-Key": idempotency("medical-tech-complete") },
+      data: { executionSummary }
+    });
   },
   generateAiReport(id: number, extraInput: any) {
-    return request<any>({ method: "POST", url: `/api/medical-tech/tasks/${id}/ai-preliminary-reports/generate`, data: { extraInput } });
+    return request<any>({
+      method: "POST",
+      url: `/api/medical-tech/tasks/${id}/ai-preliminary-reports/generate`,
+      headers: { "Idempotency-Key": idempotency("medical-tech-ai-report") },
+      data: { extraInput }
+    });
   },
   imageAnalysis(id: number, extraInput: any) {
-    return request<any>({ method: "POST", url: `/api/medical-tech/tasks/${id}/image-analysis`, data: { extraInput } });
+    return request<any>({
+      method: "POST",
+      url: `/api/medical-tech/tasks/${id}/image-analysis`,
+      headers: { "Idempotency-Key": idempotency("medical-tech-image") },
+      data: { extraInput }
+    });
   },
   reviewReport(id: number, data: Record<string, any> = {}) {
     return request<any>({
       method: "POST",
       url: `/api/medical-tech/ai-preliminary-reports/${id}/review`,
+      headers: { "Idempotency-Key": idempotency("medical-tech-report-review") },
       data: { action: "ADOPT", reviewComment: "已复核采纳。", ...data }
     });
   },
@@ -513,11 +639,17 @@ export const medicalTechApi = {
     return request<any>({
       method: "POST",
       url: `/api/medical-tech/image-analysis/${id}/review`,
+      headers: { "Idempotency-Key": idempotency("medical-tech-image-review") },
       data: { action: "ADOPT", reviewComment: "影像分析已复核。", ...data }
     });
   },
   finalResult(id: number, data: any) {
-    return request<any>({ method: "POST", url: `/api/medical-tech/tasks/${id}/final-result`, data });
+    return request<any>({
+      method: "POST",
+      url: `/api/medical-tech/tasks/${id}/final-result`,
+      headers: { "Idempotency-Key": idempotency("medical-tech-final") },
+      data
+    });
   }
 };
 
@@ -533,25 +665,53 @@ export const treatmentApi = {
     });
   },
   accept(id: number) {
-    return request<any>({ method: "POST", url: `/api/treatment/tasks/${id}/accept` });
+    return request<any>({
+      method: "POST",
+      url: `/api/treatment/tasks/${id}/accept`,
+      headers: { "Idempotency-Key": idempotency("treatment-accept") }
+    });
   },
   start(id: number) {
-    return request<any>({ method: "POST", url: `/api/treatment/tasks/${id}/start` });
+    return request<any>({
+      method: "POST",
+      url: `/api/treatment/tasks/${id}/start`,
+      headers: { "Idempotency-Key": idempotency("treatment-start") }
+    });
   },
   record(id: number, data: any) {
-    return request<any>({ method: "POST", url: `/api/treatment/tasks/${id}/execution-records`, data });
+    return request<any>({
+      method: "POST",
+      url: `/api/treatment/tasks/${id}/execution-records`,
+      headers: { "Idempotency-Key": idempotency("treatment-record") },
+      data
+    });
   },
   records(id: number) {
     return request<any[]>({ method: "GET", url: `/api/treatment/tasks/${id}/execution-records` });
   },
   correctRecord(recordId: number, data: any) {
-    return request<any>({ method: "POST", url: `/api/treatment/execution-records/${recordId}/correct`, data });
+    return request<any>({
+      method: "POST",
+      url: `/api/treatment/execution-records/${recordId}/correct`,
+      headers: { "Idempotency-Key": idempotency("treatment-correct") },
+      data
+    });
   },
   complete(id: number, data: any) {
-    return request<any>({ method: "POST", url: `/api/treatment/tasks/${id}/complete`, data });
+    return request<any>({
+      method: "POST",
+      url: `/api/treatment/tasks/${id}/complete`,
+      headers: { "Idempotency-Key": idempotency("treatment-complete") },
+      data
+    });
   },
   manualReview(id: number, data: any) {
-    return request<any>({ method: "POST", url: `/api/treatment/tasks/${id}/manual-reviews/resolve`, data });
+    return request<any>({
+      method: "POST",
+      url: `/api/treatment/tasks/${id}/manual-reviews/resolve`,
+      headers: { "Idempotency-Key": idempotency("treatment-manual-review") },
+      data
+    });
   },
   manualReviews(id: number) {
     return request<any[]>({ method: "GET", url: `/api/treatment/tasks/${id}/manual-reviews` });
@@ -560,16 +720,31 @@ export const treatmentApi = {
 
 export const prescriptionApi = {
   create(data: any) {
-    return request<PrescriptionRecord>({ method: "POST", url: "/api/prescriptions", data });
+    return request<PrescriptionRecord>({
+      method: "POST",
+      url: "/api/prescriptions",
+      headers: { "Idempotency-Key": idempotency("prescription-create") },
+      data
+    });
   },
   detail(id: number) {
     return request<PrescriptionRecord>({ method: "GET", url: `/api/prescriptions/${id}` });
   },
   aiReview(id: number, data: any) {
-    return request<any>({ method: "POST", url: `/api/prescriptions/${id}/ai-review`, data });
+    return request<any>({
+      method: "POST",
+      url: `/api/prescriptions/${id}/ai-review`,
+      headers: { "Idempotency-Key": idempotency("prescription-ai-review") },
+      data
+    });
   },
   confirm(id: number, data: any) {
-    return request<PrescriptionRecord>({ method: "POST", url: `/api/prescriptions/${id}/confirm`, data });
+    return request<PrescriptionRecord>({
+      method: "POST",
+      url: `/api/prescriptions/${id}/confirm`,
+      headers: { "Idempotency-Key": idempotency("prescription-confirm") },
+      data
+    });
   },
   withdraw(id: number, reason = "医生撤回未支付处方") {
     return request<PrescriptionRecord>({
@@ -608,34 +783,73 @@ export const pharmacyApi = {
     return request<PharmacyInventory[]>({ method: "GET", url: "/api/pharmacy/inventory" });
   },
   createInventory(data: PharmacyInventoryDraft) {
-    return request<PharmacyInventory>({ method: "POST", url: "/api/pharmacy/inventory", data });
+    return request<PharmacyInventory>({
+      method: "POST",
+      url: "/api/pharmacy/inventory",
+      headers: { "Idempotency-Key": idempotency("inventory-create") },
+      data
+    });
   },
   updateInventory(id: number, data: PharmacyInventoryDraft) {
-    return request<PharmacyInventory>({ method: "PUT", url: `/api/pharmacy/inventory/${id}`, data });
+    return request<PharmacyInventory>({
+      method: "PUT",
+      url: `/api/pharmacy/inventory/${id}`,
+      headers: { "Idempotency-Key": idempotency("inventory-update") },
+      data
+    });
   },
   disableInventory(id: number) {
-    return request<PharmacyInventory>({ method: "POST", url: `/api/pharmacy/inventory/${id}/disable` });
+    return request<PharmacyInventory>({
+      method: "POST",
+      url: `/api/pharmacy/inventory/${id}/disable`,
+      headers: { "Idempotency-Key": idempotency("inventory-disable") }
+    });
   },
-  prepare(id: number) {
-    return request<DispenseOrder>({ method: "POST", url: `/api/pharmacy/dispense-orders/${id}/prepare`, data: { remarks: "备药完成。" } });
+  prepare(id: number, remarks = "备药完成。") {
+    return request<DispenseOrder>({
+      method: "POST",
+      url: `/api/pharmacy/dispense-orders/${id}/prepare`,
+      headers: { "Idempotency-Key": idempotency("pharmacy-prepare") },
+      data: { remarks }
+    });
   },
-  dispense(id: number) {
-    return request<DispenseOrder>({ method: "POST", url: `/api/pharmacy/dispense-orders/${id}/dispense`, data: { remarks: "发药完成。" } });
+  dispense(id: number, remarks = "发药完成。") {
+    return request<DispenseOrder>({
+      method: "POST",
+      url: `/api/pharmacy/dispense-orders/${id}/dispense`,
+      headers: { "Idempotency-Key": idempotency("pharmacy-dispense") },
+      data: { remarks }
+    });
   },
   returnOrder(id: number, reason = "窗口退药") {
-    return request<PharmacyReturn>({ method: "POST", url: `/api/pharmacy/dispense-orders/${id}/returns`, data: { reason } });
+    return request<PharmacyReturn>({
+      method: "POST",
+      url: `/api/pharmacy/dispense-orders/${id}/returns`,
+      headers: { "Idempotency-Key": idempotency("pharmacy-return") },
+      data: { reason }
+    });
   },
   listReturns(id: number) {
     return request<PharmacyReturn[]>({ method: "GET", url: `/api/pharmacy/dispense-orders/${id}/returns` });
   },
   completeReturn(id: number, data: Record<string, any> = {}) {
-    return request<PharmacyReturn>({ method: "POST", url: `/api/pharmacy/returns/${id}/complete`, data });
+    return request<PharmacyReturn>({
+      method: "POST",
+      url: `/api/pharmacy/returns/${id}/complete`,
+      headers: { "Idempotency-Key": idempotency("pharmacy-return-complete") },
+      data
+    });
   }
 };
 
 export const medicalRecordApi = {
   generate(data: any) {
-    return request<any>({ method: "POST", url: "/api/medical-record/generate", data });
+    return request<any>({
+      method: "POST",
+      url: "/api/medical-record/generate",
+      headers: { "Idempotency-Key": idempotency("medical-record-generate") },
+      data
+    });
   },
   save(data: any) {
     return request<any>({
@@ -662,7 +876,13 @@ export const medicalRecordApi = {
     });
   },
   check(visitCaseId: number, data: any) {
-    return request<any>({ method: "POST", url: "/api/case-archives/check", params: { visitCaseId }, data });
+    return request<any>({
+      method: "POST",
+      url: "/api/case-archives/check",
+      params: { visitCaseId },
+      headers: { "Idempotency-Key": idempotency("archive-check") },
+      data
+    });
   },
   archive(visitCaseId: number, checklist: any) {
     return request<any>({
@@ -728,28 +948,60 @@ export const aiApi = {
     return request<KnowledgeDocumentItem[]>({ method: "GET", url: "/api/ai/knowledge/documents", params });
   },
   importKnowledgeDocument(data: any) {
-    return request<KnowledgeDocumentItem>({ method: "POST", url: "/api/ai/knowledge/documents", data });
+    return request<KnowledgeDocumentItem>({
+      method: "POST",
+      url: "/api/ai/knowledge/documents",
+      headers: { "Idempotency-Key": idempotency("knowledge-import") },
+      data
+    });
   },
-  setKnowledgeDocumentEnabled(id: number, enabled: boolean) {
-    return request<KnowledgeDocumentItem>({ method: "PUT", url: `/api/ai/knowledge/documents/${id}/enabled`, params: { enabled } });
+  setKnowledgeDocumentEnabled(id: number, enabled: boolean, reason?: string) {
+    return request<KnowledgeDocumentItem>({
+      method: "PUT",
+      url: `/api/ai/knowledge/documents/${id}/enabled`,
+      params: { enabled },
+      headers: { "Idempotency-Key": idempotency("knowledge-enabled") },
+      data: reason ? { reason } : undefined
+    });
   },
   knowledgeChunks(id: number) {
     return request<KnowledgeChunkItem[]>({ method: "GET", url: `/api/ai/knowledge/documents/${id}/chunks` });
   },
-  createEmbeddingJob(documentId: number) {
-    return request<EmbeddingJobItem>({ method: "POST", url: `/api/ai/knowledge/documents/${documentId}/embedding-jobs` });
+  createEmbeddingJob(documentId: number, reason?: string) {
+    return request<EmbeddingJobItem>({
+      method: "POST",
+      url: `/api/ai/knowledge/documents/${documentId}/embedding-jobs`,
+      headers: { "Idempotency-Key": idempotency("embedding-job") },
+      data: reason ? { reason } : undefined
+    });
   },
-  executeEmbeddingJob(jobNo: string) {
-    return request<EmbeddingJobItem>({ method: "POST", url: `/api/ai/knowledge/embedding-jobs/${jobNo}/execute` });
+  executeEmbeddingJob(jobNo: string, reason?: string) {
+    return request<EmbeddingJobItem>({
+      method: "POST",
+      url: `/api/ai/knowledge/embedding-jobs/${jobNo}/execute`,
+      headers: { "Idempotency-Key": idempotency("embedding-execute") },
+      data: reason ? { reason } : undefined
+    });
   },
   vectorIndexes() {
     return request<VectorIndexItem[]>({ method: "GET", url: "/api/ai/knowledge/vector-indexes" });
   },
-  activateVectorIndex(indexVersion: string) {
-    return request<VectorIndexItem>({ method: "POST", url: `/api/ai/knowledge/vector-indexes/${indexVersion}/activate` });
+  activateVectorIndex(indexVersion: string, reason?: string) {
+    return request<VectorIndexItem>({
+      method: "POST",
+      url: `/api/ai/knowledge/vector-indexes/${indexVersion}/activate`,
+      headers: { "Idempotency-Key": idempotency("vector-activate") },
+      data: reason ? { reason } : undefined
+    });
   },
-  setVectorIndexEnabled(indexVersion: string, enabled: boolean) {
-    return request<VectorIndexItem>({ method: "PUT", url: `/api/ai/knowledge/vector-indexes/${indexVersion}/enabled`, params: { enabled } });
+  setVectorIndexEnabled(indexVersion: string, enabled: boolean, reason?: string) {
+    return request<VectorIndexItem>({
+      method: "PUT",
+      url: `/api/ai/knowledge/vector-indexes/${indexVersion}/enabled`,
+      params: { enabled },
+      headers: { "Idempotency-Key": idempotency("vector-enabled") },
+      data: reason ? { reason } : undefined
+    });
   },
   rag(data: any) {
     return request<RagQueryResult>({ method: "POST", url: "/api/ai/knowledge/rag/query", data });

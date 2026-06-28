@@ -17,6 +17,7 @@ const pageTitle = computed(() => isLab.value ? "检验工作台" : "检查工作
 const selectedTaskId = ref<number>();
 const aiReport = ref<any>();
 const imageAnalysis = ref<any>();
+const actionInProgress = ref("");
 const reviewEvidence = ref<string[]>([]);
 const detailVisible = ref(false);
 const detailTitle = ref("任务详情");
@@ -190,6 +191,23 @@ function pushReviewEvidence(message: string) {
   reviewEvidence.value = [`${new Date().toLocaleTimeString()} ${message}`, ...reviewEvidence.value].slice(0, 8);
 }
 
+function isCancelled(error: unknown) {
+  return error === "cancel" || error === "close";
+}
+
+async function confirmOrCancel(message: string, title: string, options: Record<string, any> = {}) {
+  try {
+    await ElMessageBox.confirm(message, title, options);
+    return true;
+  } catch (error) {
+    if (!isCancelled(error)) {
+      const detail = error instanceof Error && error.message ? error.message : "确认操作失败";
+      ElMessage.error(detail);
+    }
+    return false;
+  }
+}
+
 function reportDraftText(report: any) {
   return report?.reportContent || report?.content || report?.draftContent || report?.resultContent || report?.findingText || "";
 }
@@ -203,130 +221,196 @@ async function refreshCurrentTasks() {
   if (!selectedTask.value && rows.value[0]) selectedTaskId.value = rows.value[0].id;
 }
 
-async function runForSelected(action: () => Promise<unknown>, message: string) {
+async function runForSelected(action: () => Promise<unknown>, message: string, key = "task-action") {
+  if (actionInProgress.value || workflow.busy) {
+    ElMessage.warning("医技操作正在处理中，请勿重复提交");
+    return;
+  }
   if (!selectedTask.value) throw new Error("请先选择任务");
-  await workflow.run(action, message);
+  actionInProgress.value = key;
   try {
-    await refreshCurrentTasks();
-  } catch (error) {
-    const detail = error instanceof Error && error.message ? `：${error.message}` : "";
-    ElMessage.warning(`任务动作已提交，但列表刷新失败，请手动查询确认${detail}`);
+    await workflow.run(action, message);
+    try {
+      await refreshCurrentTasks();
+    } catch (error) {
+      const detail = error instanceof Error && error.message ? `：${error.message}` : "";
+      ElMessage.warning(`任务动作已提交，但列表刷新失败，请手动查询确认${detail}`);
+    }
+  } finally {
+    actionInProgress.value = "";
   }
 }
 
 async function collectSample() {
-  await runForSelected(() => medicalTechApi.sampleCollect(selectedTask.value!.id), "标本采集已登记");
+  const confirmed = await confirmOrCancel(
+    `确认登记标本采集？\n任务：${selectedTask.value?.id || "-"} / ${selectedTask.value?.itemName || "-"}\n患者：${selectedTask.value?.patientName || "-"}`,
+    "确认标本采集",
+    { type: "warning", confirmButtonText: "确认采集", cancelButtonText: "取消" }
+  );
+  if (!confirmed) return;
+  await runForSelected(() => medicalTechApi.sampleCollect(selectedTask.value!.id), "标本采集已登记", "sample");
 }
 
 async function acceptTask() {
-  await runForSelected(() => medicalTechApi.accept(selectedTask.value!.id), "任务已接收");
+  const confirmed = await confirmOrCancel(
+    `确认接收任务 ${selectedTask.value?.id || "-"} / ${selectedTask.value?.itemName || "-"}？`,
+    "确认接收任务",
+    { type: "warning", confirmButtonText: "确认接收", cancelButtonText: "取消" }
+  );
+  if (!confirmed) return;
+  await runForSelected(() => medicalTechApi.accept(selectedTask.value!.id), "任务已接收", "accept");
 }
 
 async function startTask() {
-  await ElMessageBox.confirm(
+  const confirmed = await confirmOrCancel(
     `确认开始执行任务 ${selectedTask.value?.id} / ${selectedTask.value?.itemName}？`,
     "确认开始执行",
     { type: "warning", confirmButtonText: "确认开始", cancelButtonText: "取消" }
   );
-  await runForSelected(() => medicalTechApi.start(selectedTask.value!.id), "任务已开始执行");
+  if (!confirmed) return;
+  await runForSelected(() => medicalTechApi.start(selectedTask.value!.id), "任务已开始执行", "start");
 }
 
 async function completeExecution() {
-  await ElMessageBox.confirm(
+  const confirmed = await confirmOrCancel(
     "确认执行摘要已来自真实检查/检验过程，并将任务推进为已完成执行状态？",
     "确认完成执行",
     { type: "warning", confirmButtonText: "确认完成", cancelButtonText: "取消" }
   );
+  if (!confirmed) return;
   await runForSelected(
     () => medicalTechApi.complete(selectedTask.value!.id, form.executionSummary.trim()),
-    "执行状态已完成"
+    "执行状态已完成",
+    "complete"
   );
 }
 
 async function generateAiReport() {
+  if (actionInProgress.value || workflow.busy) {
+    ElMessage.warning("医技操作正在处理中，请勿重复提交");
+    return;
+  }
   if (!selectedTask.value) throw new Error("请先选择任务");
-  await ElMessageBox.confirm("AI 初步报告只作为辅助草稿，必须人工复核后才能保存最终结果。确认生成？", "生成 AI 初步报告", {
+  const confirmed = await confirmOrCancel("AI 初步报告只作为辅助草稿，必须人工复核后才能保存最终结果。确认生成？", "生成 AI 初步报告", {
     type: "warning"
   });
-  aiReport.value = await workflow.run(() => medicalTechApi.generateAiReport(selectedTask.value!.id, {
-    symptom: form.symptom.trim(),
-    itemName: selectedTask.value!.itemName,
-    executionSummary: form.executionSummary.trim()
-  }), "AI 初步报告已生成，待人工复核");
-  form.modifiedReportContent = reportDraftText(aiReport.value);
-  pushReviewEvidence(`AI 初步报告生成：reportId=${aiReport.value?.id || "-"}，status=${aiReport.value?.status || aiReport.value?.reviewStatus || "-"}`);
+  if (!confirmed) return;
+  actionInProgress.value = "ai-report";
+  try {
+    aiReport.value = await workflow.run(() => medicalTechApi.generateAiReport(selectedTask.value!.id, {
+      symptom: form.symptom.trim(),
+      itemName: selectedTask.value!.itemName,
+      executionSummary: form.executionSummary.trim()
+    }), "AI 初步报告已生成，待人工复核");
+    form.modifiedReportContent = reportDraftText(aiReport.value);
+    pushReviewEvidence(`AI 初步报告生成：reportId=${aiReport.value?.id || "-"}，status=${aiReport.value?.status || aiReport.value?.reviewStatus || "-"}`);
+  } finally {
+    actionInProgress.value = "";
+  }
 }
 
 async function reviewAiReport(action: "ADOPT" | "MODIFY" | "REJECT") {
+  if (actionInProgress.value || workflow.busy) {
+    ElMessage.warning("医技操作正在处理中，请勿重复提交");
+    return;
+  }
   if (!aiReport.value?.id) throw new Error("请先生成 AI 初步报告");
   if (action === "MODIFY" && !form.modifiedReportContent.trim()) {
     ElMessage.warning("请填写修改后的报告内容");
     return;
   }
-  if (action === "REJECT") {
-    await ElMessageBox.confirm("确认拒绝该 AI 初步报告？拒绝后需人工录入最终结果。", "拒绝 AI 报告", {
-      type: "warning",
-      confirmButtonText: "确认拒绝",
-      cancelButtonText: "取消"
-    });
+  const confirmed = await confirmOrCancel(
+    action === "REJECT" ? "确认拒绝该 AI 初步报告？拒绝后需人工录入最终结果。" : `确认${action === "MODIFY" ? "修改采纳" : "采纳"} AI 初步报告？`,
+    action === "REJECT" ? "拒绝 AI 报告" : "确认 AI 报告复核",
+    { type: "warning", confirmButtonText: "确认", cancelButtonText: "取消" }
+  );
+  if (!confirmed) return;
+  actionInProgress.value = `review-report-${action}`;
+  try {
+    aiReport.value = await workflow.run(() => medicalTechApi.reviewReport(aiReport.value.id, {
+      action,
+      modifiedReportContent: action === "MODIFY" ? form.modifiedReportContent.trim() : undefined,
+      reviewComment: form.reportReviewComment.trim()
+        || (action === "REJECT" ? "人工复核拒绝，改由人工录入最终报告。" : action === "MODIFY" ? "人工修改后采纳。" : "人工复核采纳。")
+    }), action === "REJECT" ? "AI 初步报告已拒绝" : "AI 初步报告已人工复核");
+    pushReviewEvidence(`报告复核：reportId=${aiReport.value?.id || "-"}，action=${action}，status=${aiReport.value?.status || aiReport.value?.reviewStatus || "-"}`);
+  } finally {
+    actionInProgress.value = "";
   }
-  aiReport.value = await workflow.run(() => medicalTechApi.reviewReport(aiReport.value.id, {
-    action,
-    modifiedReportContent: action === "MODIFY" ? form.modifiedReportContent.trim() : undefined,
-    reviewComment: form.reportReviewComment.trim()
-      || (action === "REJECT" ? "人工复核拒绝，改由人工录入最终报告。" : action === "MODIFY" ? "人工修改后采纳。" : "人工复核采纳。")
-  }), action === "REJECT" ? "AI 初步报告已拒绝" : "AI 初步报告已人工复核");
-  pushReviewEvidence(`报告复核：reportId=${aiReport.value?.id || "-"}，action=${action}，status=${aiReport.value?.status || aiReport.value?.reviewStatus || "-"}`);
 }
 
 async function generateImageAnalysis() {
+  if (actionInProgress.value || workflow.busy) {
+    ElMessage.warning("医技操作正在处理中，请勿重复提交");
+    return;
+  }
   if (!selectedTask.value) throw new Error("请先选择任务");
   if (!form.imageId.trim()) {
     ElMessage.warning("请填写来自影像设备或附件系统的影像编号");
     return;
   }
-  await ElMessageBox.confirm("影像分析只作为辅助判断，必须人工复核后才能保存最终结果。确认生成？", "生成影像分析", {
+  const confirmed = await confirmOrCancel("影像分析只作为辅助判断，必须人工复核后才能保存最终结果。确认生成？", "生成影像分析", {
     type: "warning"
   });
-  imageAnalysis.value = await workflow.run(() => medicalTechApi.imageAnalysis(selectedTask.value!.id, {
-    imageId: form.imageId.trim(),
-    itemName: selectedTask.value!.itemName,
-    symptom: form.symptom.trim()
-  }), "AI 影像分析已生成，待人工复核");
-  form.modifiedFindingText = imageFindingText(imageAnalysis.value);
-  form.modifiedOverlayJson = imageAnalysis.value?.overlayJson || "";
-  pushReviewEvidence(`AI 影像分析生成：analysisId=${imageAnalysis.value?.id || "-"}，status=${imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status || "-"}`);
+  if (!confirmed) return;
+  actionInProgress.value = "image-analysis";
+  try {
+    imageAnalysis.value = await workflow.run(() => medicalTechApi.imageAnalysis(selectedTask.value!.id, {
+      imageId: form.imageId.trim(),
+      itemName: selectedTask.value!.itemName,
+      symptom: form.symptom.trim()
+    }), "AI 影像分析已生成，待人工复核");
+    form.modifiedFindingText = imageFindingText(imageAnalysis.value);
+    form.modifiedOverlayJson = imageAnalysis.value?.overlayJson || "";
+    pushReviewEvidence(`AI 影像分析生成：analysisId=${imageAnalysis.value?.id || "-"}，status=${imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status || "-"}`);
+  } finally {
+    actionInProgress.value = "";
+  }
 }
 
 async function reviewImageAnalysis(action: "ADOPT" | "MODIFY" | "REJECT") {
+  if (actionInProgress.value || workflow.busy) {
+    ElMessage.warning("医技操作正在处理中，请勿重复提交");
+    return;
+  }
   if (!imageAnalysis.value?.id) throw new Error("请先生成影像分析");
   if (action === "MODIFY" && !form.modifiedFindingText.trim()) {
     ElMessage.warning("请填写修改后的影像结论");
     return;
   }
-  if (action === "REJECT") {
-    await ElMessageBox.confirm("确认拒绝该 AI 影像分析？拒绝后需人工录入最终影像结论。", "拒绝影像分析", {
-      type: "warning",
-      confirmButtonText: "确认拒绝",
-      cancelButtonText: "取消"
-    });
+  const confirmed = await confirmOrCancel(
+    action === "REJECT" ? "确认拒绝该 AI 影像分析？拒绝后需人工录入最终影像结论。" : `确认${action === "MODIFY" ? "修改采纳" : "采纳"} AI 影像分析？`,
+    action === "REJECT" ? "拒绝影像分析" : "确认影像分析复核",
+    { type: "warning", confirmButtonText: "确认", cancelButtonText: "取消" }
+  );
+  if (!confirmed) return;
+  actionInProgress.value = `review-image-${action}`;
+  try {
+    imageAnalysis.value = await workflow.run(() => medicalTechApi.reviewImage(imageAnalysis.value.id, {
+      action,
+      version: imageAnalysis.value.version,
+      modifiedFindingText: action === "MODIFY" ? form.modifiedFindingText.trim() : undefined,
+      modifiedOverlayJson: action === "MODIFY" && form.modifiedOverlayJson.trim() ? form.modifiedOverlayJson.trim() : undefined,
+      reviewComment: form.imageReviewComment.trim()
+        || (action === "REJECT" ? "人工复核拒绝，改由人工录入最终影像结论。" : action === "MODIFY" ? "人工修正影像结论后采纳。" : "影像分析人工复核采纳。")
+    }), action === "REJECT" ? "影像分析已拒绝" : "影像分析已人工复核");
+    pushReviewEvidence(`影像复核：analysisId=${imageAnalysis.value?.id || "-"}，action=${action}，status=${imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status || "-"}`);
+  } finally {
+    actionInProgress.value = "";
   }
-  imageAnalysis.value = await workflow.run(() => medicalTechApi.reviewImage(imageAnalysis.value.id, {
-    action,
-    version: imageAnalysis.value.version,
-    modifiedFindingText: action === "MODIFY" ? form.modifiedFindingText.trim() : undefined,
-    modifiedOverlayJson: action === "MODIFY" && form.modifiedOverlayJson.trim() ? form.modifiedOverlayJson.trim() : undefined,
-    reviewComment: form.imageReviewComment.trim()
-      || (action === "REJECT" ? "人工复核拒绝，改由人工录入最终影像结论。" : action === "MODIFY" ? "人工修正影像结论后采纳。" : "影像分析人工复核采纳。")
-  }), action === "REJECT" ? "影像分析已拒绝" : "影像分析已人工复核");
-  pushReviewEvidence(`影像复核：analysisId=${imageAnalysis.value?.id || "-"}，action=${action}，status=${imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status || "-"}`);
 }
 
 async function submitFinalResult() {
+  const confirmed = await confirmOrCancel(
+    "确认最终结果和结论已由医技人员复核，并回流医生端/患者端？",
+    "确认最终结果回流",
+    { type: "warning", confirmButtonText: "确认回流", cancelButtonText: "取消" }
+  );
+  if (!confirmed) return;
   await runForSelected(() => medicalTechApi.finalResult(selectedTask.value!.id, {
     resultContent: form.resultContent.trim(),
     conclusion: form.conclusion.trim()
-  }), isLab.value ? "检验最终结果已保存" : "检查最终结果已保存");
+  }), isLab.value ? "检验最终结果已保存" : "检查最终结果已保存", "final");
 }
 
 watch(selectedTask, (task) => {
@@ -372,10 +456,10 @@ onMounted(refreshCurrentTasks);
         <h2 class="section-title">{{ pageTitle }}</h2>
         <el-input placeholder="请输入患者病历号" style="max-width: 220px" />
         <el-input placeholder="请输入患者姓名" style="max-width: 220px" />
-        <el-button :icon="Refresh" @click="refreshCurrentTasks">查询</el-button>
-        <el-button v-if="isLab" :icon="Select" :disabled="!canCollectSample" @click="collectSample">标本采集</el-button>
-        <el-button :icon="Select" :disabled="!canAccept" @click="acceptTask">接收任务</el-button>
-        <el-button :icon="VideoPlay" type="primary" :disabled="!canStart" @click="startTask">开始执行</el-button>
+        <el-button :icon="Refresh" :disabled="Boolean(actionInProgress) || workflow.busy" @click="refreshCurrentTasks">查询</el-button>
+        <el-button v-if="isLab" :icon="Select" :loading="actionInProgress === 'sample'" :disabled="Boolean(actionInProgress) || workflow.busy || !canCollectSample" @click="collectSample">标本采集</el-button>
+        <el-button :icon="Select" :loading="actionInProgress === 'accept'" :disabled="Boolean(actionInProgress) || workflow.busy || !canAccept" @click="acceptTask">接收任务</el-button>
+        <el-button :icon="VideoPlay" type="primary" :loading="actionInProgress === 'start'" :disabled="Boolean(actionInProgress) || workflow.busy || !canStart" @click="startTask">开始执行</el-button>
       </div>
       <DataTable
         :rows="rows"
@@ -406,16 +490,16 @@ onMounted(refreshCurrentTasks);
           <el-input v-model="form.executionSummary" type="textarea" :rows="2" placeholder="录入真实执行摘要后完成执行状态" />
         </el-form-item>
         <el-form-item>
-          <el-button :disabled="!canCompleteExecution" @click="completeExecution">完成执行状态</el-button>
+          <el-button :loading="actionInProgress === 'complete'" :disabled="Boolean(actionInProgress) || workflow.busy || !canCompleteExecution" @click="completeExecution">完成执行状态</el-button>
         </el-form-item>
         <el-form-item label="症状/依据">
           <el-input v-model="form.symptom" placeholder="供 AI 辅助生成使用，不替代人工结果" />
         </el-form-item>
         <el-form-item label="AI 初步报告">
-          <el-button :icon="MagicStick" type="warning" :disabled="!canRequestAi" @click="generateAiReport">生成初步报告</el-button>
-          <el-button :disabled="!aiReport?.id" @click="reviewAiReport('ADOPT')">采纳</el-button>
-          <el-button type="primary" plain :disabled="!aiReport?.id" @click="reviewAiReport('MODIFY')">修改采纳</el-button>
-          <el-button type="danger" plain :disabled="!aiReport?.id" @click="reviewAiReport('REJECT')">拒绝</el-button>
+          <el-button :icon="MagicStick" type="warning" :loading="actionInProgress === 'ai-report'" :disabled="Boolean(actionInProgress) || workflow.busy || !canRequestAi" @click="generateAiReport">生成初步报告</el-button>
+          <el-button :disabled="Boolean(actionInProgress) || workflow.busy || !aiReport?.id" @click="reviewAiReport('ADOPT')">采纳</el-button>
+          <el-button type="primary" plain :disabled="Boolean(actionInProgress) || workflow.busy || !aiReport?.id" @click="reviewAiReport('MODIFY')">修改采纳</el-button>
+          <el-button type="danger" plain :disabled="Boolean(actionInProgress) || workflow.busy || !aiReport?.id" @click="reviewAiReport('REJECT')">拒绝</el-button>
         </el-form-item>
         <el-form-item v-if="aiReport?.id" label="报告复核状态">
           <el-descriptions :column="3" border class="full-width">
@@ -431,10 +515,10 @@ onMounted(refreshCurrentTasks);
           <el-input v-model="form.imageId" placeholder="填写真实影像附件或设备编号后再调用影像分析" />
         </el-form-item>
         <el-form-item v-if="!isLab" label="影像分析">
-          <el-button :icon="MagicStick" type="warning" :disabled="!canRequestAi" @click="generateImageAnalysis">生成影像分析</el-button>
-          <el-button :disabled="!imageAnalysis?.id" @click="reviewImageAnalysis('ADOPT')">采纳</el-button>
-          <el-button type="primary" plain :disabled="!imageAnalysis?.id" @click="reviewImageAnalysis('MODIFY')">修改采纳</el-button>
-          <el-button type="danger" plain :disabled="!imageAnalysis?.id" @click="reviewImageAnalysis('REJECT')">拒绝</el-button>
+          <el-button :icon="MagicStick" type="warning" :loading="actionInProgress === 'image-analysis'" :disabled="Boolean(actionInProgress) || workflow.busy || !canRequestAi" @click="generateImageAnalysis">生成影像分析</el-button>
+          <el-button :disabled="Boolean(actionInProgress) || workflow.busy || !imageAnalysis?.id" @click="reviewImageAnalysis('ADOPT')">采纳</el-button>
+          <el-button type="primary" plain :disabled="Boolean(actionInProgress) || workflow.busy || !imageAnalysis?.id" @click="reviewImageAnalysis('MODIFY')">修改采纳</el-button>
+          <el-button type="danger" plain :disabled="Boolean(actionInProgress) || workflow.busy || !imageAnalysis?.id" @click="reviewImageAnalysis('REJECT')">拒绝</el-button>
         </el-form-item>
         <el-form-item v-if="!isLab && imageAnalysis?.id" label="影像复核状态">
           <el-descriptions :column="3" border class="full-width">
@@ -462,7 +546,7 @@ onMounted(refreshCurrentTasks);
           <el-input v-model="form.conclusion" placeholder="最终结论" />
         </el-form-item>
         <el-form-item>
-          <el-button type="success" :disabled="!canSubmitFinal" @click="submitFinalResult">保存最终结果并回流</el-button>
+          <el-button type="success" :loading="actionInProgress === 'final'" :disabled="Boolean(actionInProgress) || workflow.busy || !canSubmitFinal" @click="submitFinalResult">保存最终结果并回流</el-button>
         </el-form-item>
       </el-form>
     </section>

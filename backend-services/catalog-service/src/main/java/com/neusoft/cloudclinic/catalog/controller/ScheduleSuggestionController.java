@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -32,8 +33,9 @@ public class ScheduleSuggestionController {
 
     @PostMapping
     public Result<ScheduleSuggestionResponse> create(@RequestBody @Valid ScheduleSuggestionCreateRequest request,
-            @CurrentUser CurrentUserInfo currentUser) {
-        return Result.success(applicationService.createScheduleSuggestion(request, currentUser));
+            @CurrentUser CurrentUserInfo currentUser,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return Result.success(applicationService.createScheduleSuggestion(request, currentUser, idempotencyKey));
     }
 
     @GetMapping
@@ -57,14 +59,16 @@ public class ScheduleSuggestionController {
 
     @PostMapping("/{draftId}/conflicts/check")
     public Result<ScheduleSuggestionConflictResponse> checkConflicts(@CurrentUser CurrentUserInfo currentUser,
-            @PathVariable Long draftId) {
-        return Result.success(applicationService.checkConflicts(currentUser, draftId));
+            @PathVariable Long draftId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return Result.success(applicationService.checkConflicts(currentUser, draftId, idempotencyKey));
     }
 
     @PostMapping("/{draftId}/apply")
     public Result<ScheduleSuggestionResponse> apply(@PathVariable Long draftId,
             @RequestBody(required = false) ScheduleSuggestionApplyRequest request,
-            @CurrentUser CurrentUserInfo currentUser) {
-        return Result.success(applicationService.apply(draftId, request, currentUser));
+            @CurrentUser CurrentUserInfo currentUser,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return Result.success(applicationService.apply(draftId, request, currentUser, idempotencyKey));
     }
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { ElMessage } from "element-plus";
 import { Bell, Fold, SwitchButton } from "@element-plus/icons-vue";
 import NotificationCenter from "../components/common/NotificationCenter.vue";
 import { visibleMenus } from "../config/menu";
@@ -15,6 +16,7 @@ const notifications = useNotificationStore();
 const workflow = useWorkflowStore();
 const collapsed = ref(false);
 const notificationVisible = ref(false);
+const lastRouteNotice = ref("");
 
 const menus = computed(() => visibleMenus(auth.role));
 const grouped = computed(() => {
@@ -38,9 +40,22 @@ function openNotifications() {
   notificationVisible.value = true;
 }
 
+function showRouteNotice() {
+  const reason = String(route.query.reason || "");
+  const denied = String(route.query.denied || "");
+  const key = `${reason}:${denied}`;
+  if (!reason || key === lastRouteNotice.value) return;
+  lastRouteNotice.value = key;
+  if (reason === "forbidden") {
+    ElMessage.warning("权限不足，已返回当前角色首页");
+  }
+}
+
 onMounted(() => {
   notifications.loadLatest(20, workflow.patientToken || auth.token).catch(() => undefined);
 });
+
+watch(() => [route.query.reason, route.query.denied], showRouteNotice, { immediate: true });
 </script>
 
 <template>
@@ -91,6 +106,15 @@ onMounted(() => {
         </div>
       </el-header>
       <el-main class="main-area">
+        <el-alert
+          v-if="route.query.reason === 'forbidden'"
+          class="route-alert"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="权限不足，已返回当前角色首页"
+          description="当前账号角色不能访问刚才的页面，请切换到有权限的账号后再操作。"
+        />
         <RouterView />
       </el-main>
     </el-container>
@@ -151,5 +175,9 @@ onMounted(() => {
   min-height: calc(100vh - 64px);
   padding: 18px;
   background: #eef3f8;
+}
+
+.route-alert {
+  margin-bottom: 14px;
 }
 </style>

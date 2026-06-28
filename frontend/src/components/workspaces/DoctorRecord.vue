@@ -9,6 +9,7 @@ const props = defineProps<{ mode: string }>();
 const workflow = useWorkflowStore();
 const loading = ref(false);
 const loadError = ref("");
+const recordAction = ref("");
 
 const form = reactive({
   chiefComplaint: "",
@@ -50,50 +51,91 @@ async function load() {
   }
 }
 
+async function withRecordAction<T>(key: string, action: () => Promise<T>): Promise<T | undefined> {
+  if (recordAction.value || workflow.busy) {
+    ElMessage.warning("病历操作正在处理中，请勿重复提交");
+    return undefined;
+  }
+  recordAction.value = key;
+  try {
+    return await action();
+  } catch (error) {
+    if (error === "cancel") return undefined;
+    const message = error instanceof Error && error.message ? error.message : "病历操作失败";
+    ElMessage.error(message);
+    return undefined;
+  } finally {
+    recordAction.value = "";
+  }
+}
+
 async function save() {
-  if (!form.chiefComplaint.trim()) {
+  if (!isDiagnosis.value && !form.chiefComplaint.trim()) {
     ElMessage.warning("请填写主诉");
     return;
   }
-  await workflow.saveInitialRecord({
-    chiefComplaint: form.chiefComplaint.trim(),
-    presentIllness: form.presentIllness.trim(),
-    physicalExam: form.physicalExam.trim()
-  });
-  if (form.diagnosisName.trim()) {
-    await workflow.saveDiagnosisRecord({
-      diagnosisCode: form.diagnosisCode.trim(),
-      diagnosisName: form.diagnosisName.trim(),
-      primaryDiagnosis: true
-    });
+  if (isDiagnosis.value && !form.diagnosisName.trim()) {
+    ElMessage.warning("请填写诊断结果");
+    return;
   }
-  fillFormFromHome();
+  await withRecordAction("save", async () => {
+    await ElMessageBox.confirm(
+      isDiagnosis.value
+        ? `确认提交诊断？\n诊断：${form.diagnosisName.trim()}`
+        : `确认保存病历首页？\n主诉：${form.chiefComplaint.trim()}`,
+      isDiagnosis.value ? "确认诊断提交" : "确认保存病历",
+      { type: "warning", confirmButtonText: "确认提交", cancelButtonText: "取消" }
+    );
+    if (!isDiagnosis.value) {
+      await workflow.saveInitialRecord({
+        chiefComplaint: form.chiefComplaint.trim(),
+        presentIllness: form.presentIllness.trim(),
+        physicalExam: form.physicalExam.trim()
+      });
+    }
+    if (form.diagnosisName.trim()) {
+      await workflow.saveDiagnosisRecord({
+        diagnosisCode: form.diagnosisCode.trim(),
+        diagnosisName: form.diagnosisName.trim(),
+        primaryDiagnosis: true
+      });
+    }
+    fillFormFromHome();
+  });
 }
 
 async function generateAiSuggestion() {
-  await workflow.createAiSuggestionDraft({
-    chiefComplaint: form.chiefComplaint,
-    presentIllness: form.presentIllness,
-    physicalExam: form.physicalExam,
-    diagnosisName: form.diagnosisName,
-    treatmentAdvice: form.treatmentAdvice
-  }, isDiagnosis.value ? "DIAGNOSIS" : "ORDER");
+  if (!form.chiefComplaint.trim() && !form.diagnosisName.trim()) {
+    ElMessage.warning("请先填写主诉或诊断上下文");
+    return;
+  }
+  await withRecordAction("ai-suggestion", async () => {
+    await ElMessageBox.confirm(
+      "确认生成 AI 建议？AI 内容仅作为辅助，医生需复核后再用于诊疗记录。",
+      "生成 AI 建议",
+      { type: "warning", confirmButtonText: "确认生成", cancelButtonText: "取消" }
+    );
+    await workflow.createAiSuggestionDraft({
+      chiefComplaint: form.chiefComplaint,
+      presentIllness: form.presentIllness,
+      physicalExam: form.physicalExam,
+      diagnosisName: form.diagnosisName,
+      treatmentAdvice: form.treatmentAdvice
+    }, isDiagnosis.value ? "DIAGNOSIS" : "ORDER");
+  });
 }
 
 async function archive() {
-  await ElMessageBox.confirm("确认基于后端材料检查结果生成正式病历并归档？", "确认归档", {
-    type: "warning",
-    confirmButtonText: "确认归档",
-    cancelButtonText: "取消"
-  });
-  try {
+  await withRecordAction("archive", async () => {
+    await ElMessageBox.confirm("确认基于后端材料检查结果生成正式病历并归档？", "确认归档", {
+      type: "warning",
+      confirmButtonText: "确认归档",
+      cancelButtonText: "取消"
+    });
     await workflow.generateRecordAndArchive();
     if (workflow.visitCase?.id) await workflow.loadMedicalRecordHome(workflow.visitCase.id);
     ElMessage.success("病案已归档");
-  } catch (error: any) {
-    ElMessage.error(error?.message || "归档失败，请查看材料检查结果");
-    throw error;
-  }
+  });
 }
 
 function clear() {
@@ -167,16 +209,16 @@ onMounted(load);
         </el-form>
 
         <div class="toolbar">
-          <el-button :icon="DocumentChecked" type="primary" :loading="workflow.busy" @click="save">
+          <el-button :icon="DocumentChecked" type="primary" :loading="recordAction === 'save' || workflow.busy" :disabled="Boolean(recordAction) || workflow.busy" @click="save">
             {{ isDiagnosis ? "确诊提交" : "保存" }}
           </el-button>
-          <el-button :icon="MagicStick" type="success" :loading="workflow.busy" @click="generateAiSuggestion">
+          <el-button :icon="MagicStick" type="success" :loading="recordAction === 'ai-suggestion' || workflow.busy" :disabled="Boolean(recordAction) || workflow.busy" @click="generateAiSuggestion">
             生成 AI 建议
           </el-button>
-          <el-button :icon="DocumentChecked" :loading="workflow.busy" @click="archive">
+          <el-button :icon="DocumentChecked" :loading="recordAction === 'archive' || workflow.busy" :disabled="Boolean(recordAction) || workflow.busy" @click="archive">
             归档检查并生成病历
           </el-button>
-          <el-button :icon="Refresh" @click="clear">清空</el-button>
+          <el-button :icon="Refresh" :disabled="Boolean(recordAction) || workflow.busy" @click="clear">清空</el-button>
         </div>
 
         <el-divider />

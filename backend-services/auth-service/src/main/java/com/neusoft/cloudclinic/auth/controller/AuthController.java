@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -98,16 +99,19 @@ public class AuthController {
 
     @PutMapping("/admin/accounts/{accountId}/roles")
     public Result<PermissionMutationResponse> adminBindAccountRoles(@CurrentUser CurrentUserInfo currentUser,
-            @PathVariable Long accountId, @RequestBody @Valid BindAccountRolesRequest request) {
+            @PathVariable Long accountId, @RequestBody @Valid BindAccountRolesRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         requireAdmin(currentUser);
-        return Result.success(authApplicationService.bindAccountRoles(accountId, request, "admin bind account roles"));
+        return Result.success(authApplicationService.bindAccountRoles(accountId, request,
+                "admin bind account roles", idempotencyKey));
     }
 
     @PutMapping("/admin/roles/{roleCode}/permissions")
     public Result<PermissionMutationResponse> adminReplaceRolePermissions(@CurrentUser CurrentUserInfo currentUser,
-            @PathVariable String roleCode, @RequestBody @Valid ReplaceRolePermissionsRequest request) {
+            @PathVariable String roleCode, @RequestBody @Valid ReplaceRolePermissionsRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         requireAdmin(currentUser);
-        return Result.success(authApplicationService.replaceRolePermissions(roleCode, request));
+        return Result.success(authApplicationService.replaceRolePermissions(roleCode, request, idempotencyKey));
     }
 
     private CurrentUserInfo requireCurrentUser(CurrentUserInfo currentUser) {

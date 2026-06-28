@@ -33,6 +33,7 @@ import com.neusoft.cloudclinic.pharmacy.repository.DispenseItemRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseOrderRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.PharmacyReturnRecordRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.PharmacyInventoryItemRepository;
+import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -61,13 +62,14 @@ public class PharmacyApplicationService {
     private final BillingServiceClient billingServiceClient;
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
     private final NotificationPublishClient notificationPublishClient;
+    private final IdempotencyService idempotencyService;
 
     public PharmacyApplicationService(DispenseOrderRepository dispenseOrderRepository,
             DispenseItemRepository dispenseItemRepository, PharmacyReturnRecordRepository returnRecordRepository,
             PharmacyInventoryItemRepository inventoryRepository, InboxEventRepository inboxEventRepository,
             PharmacyOutboxEventPublisher outboxEventPublisher,
             BillingServiceClient billingServiceClient, MedicalRecordArchiveReadinessClient archiveReadinessClient,
-            NotificationPublishClient notificationPublishClient) {
+            NotificationPublishClient notificationPublishClient, IdempotencyService idempotencyService) {
         this.dispenseOrderRepository = dispenseOrderRepository;
         this.dispenseItemRepository = dispenseItemRepository;
         this.returnRecordRepository = returnRecordRepository;
@@ -77,6 +79,7 @@ public class PharmacyApplicationService {
         this.billingServiceClient = billingServiceClient;
         this.archiveReadinessClient = archiveReadinessClient;
         this.notificationPublishClient = notificationPublishClient;
+        this.idempotencyService = idempotencyService;
     }
 
     @Transactional
@@ -153,11 +156,27 @@ public class PharmacyApplicationService {
     }
 
     @Transactional
+    public PharmacyInventoryResponse createInventory(CurrentUserInfo currentUser, PharmacyInventoryRequest request,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "PHARMACY_INVENTORY_CREATE",
+                "drug:" + request.drugId(), request, PharmacyInventoryResponse.class,
+                () -> createInventory(currentUser, request));
+    }
+
+    @Transactional
     public PharmacyInventoryResponse createInventory(CurrentUserInfo currentUser, PharmacyInventoryRequest request) {
         requirePharmacyOperator(currentUser);
         PharmacyInventoryItem item = new PharmacyInventoryItem();
         applyInventory(item, request);
         return toInventoryResponse(inventoryRepository.save(item));
+    }
+
+    @Transactional
+    public PharmacyInventoryResponse updateInventory(CurrentUserInfo currentUser, Long inventoryId,
+            PharmacyInventoryRequest request, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "PHARMACY_INVENTORY_UPDATE",
+                "inventory:" + inventoryId, request, PharmacyInventoryResponse.class,
+                () -> updateInventory(currentUser, inventoryId, request));
     }
 
     @Transactional
@@ -171,12 +190,28 @@ public class PharmacyApplicationService {
     }
 
     @Transactional
+    public PharmacyInventoryResponse disableInventory(CurrentUserInfo currentUser, Long inventoryId,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "PHARMACY_INVENTORY_DISABLE",
+                "inventory:" + inventoryId, Map.of("inventoryId", inventoryId), PharmacyInventoryResponse.class,
+                () -> disableInventory(currentUser, inventoryId));
+    }
+
+    @Transactional
     public PharmacyInventoryResponse disableInventory(CurrentUserInfo currentUser, Long inventoryId) {
         requirePharmacyOperator(currentUser);
         PharmacyInventoryItem item = inventoryRepository.findById(inventoryId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         item.setStatus("DISABLED");
         return toInventoryResponse(item);
+    }
+
+    @Transactional
+    public DispenseOrderResponse prepare(Long orderId, CurrentUserInfo currentUser, PrepareDispenseRequest request,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "PHARMACY_DISPENSE_PREPARE",
+                "dispenseOrder:" + orderId, request, DispenseOrderResponse.class,
+                () -> prepare(orderId, currentUser, request));
     }
 
     @Transactional
@@ -195,6 +230,14 @@ public class PharmacyApplicationService {
         order.setPreparedAt(LocalDateTime.now());
         order.setRemarks(mergeRemarks(order.getRemarks(), request == null ? null : request.remarks()));
         return toResponse(order, orderItems);
+    }
+
+    @Transactional
+    public DispenseOrderResponse complete(Long orderId, CurrentUserInfo currentUser, CompleteDispenseRequest request,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "PHARMACY_DISPENSE_COMPLETE",
+                "dispenseOrder:" + orderId, request, DispenseOrderResponse.class,
+                () -> complete(orderId, currentUser, request));
     }
 
     @Transactional
@@ -243,6 +286,14 @@ public class PharmacyApplicationService {
 
     @Transactional
     public PharmacyReturnResponse requestReturn(Long orderId, CurrentUserInfo currentUser,
+            RequestPharmacyReturnRequest request, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "PHARMACY_RETURN_REQUEST",
+                "dispenseOrder:" + orderId, request, PharmacyReturnResponse.class,
+                () -> requestReturn(orderId, currentUser, request));
+    }
+
+    @Transactional
+    public PharmacyReturnResponse requestReturn(Long orderId, CurrentUserInfo currentUser,
             RequestPharmacyReturnRequest request) {
         requirePharmacyOperator(currentUser);
         DispenseOrder order = requireOrder(orderId);
@@ -272,6 +323,14 @@ public class PharmacyApplicationService {
         order.setReturnStatus(PharmacyReturnStatus.RETURN_REQUESTED);
         publishPharmacyReturnRequested(order, record);
         return toReturnResponse(record);
+    }
+
+    @Transactional
+    public PharmacyReturnResponse completeReturn(Long returnId, CurrentUserInfo currentUser,
+            CompletePharmacyReturnRequest request, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "PHARMACY_RETURN_COMPLETE",
+                "pharmacyReturn:" + returnId, request, PharmacyReturnResponse.class,
+                () -> completeReturn(returnId, currentUser, request));
     }
 
     @Transactional

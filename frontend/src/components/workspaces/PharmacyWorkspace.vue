@@ -12,6 +12,7 @@ const props = defineProps<{ pageKey: string }>();
 const workflow = useWorkflowStore();
 
 const loading = ref(false);
+const actionInProgress = ref("");
 const error = ref("");
 const orders = ref<DispenseOrder[]>([]);
 const selectedOrder = ref<DispenseOrder>();
@@ -378,33 +379,78 @@ async function refreshAfterPharmacyAction(warning: string) {
 }
 
 async function runOrderAction(action: "prepare" | "dispense" | "return") {
+  if (actionInProgress.value || loading.value) {
+    ElMessage.warning("药房操作正在处理中，请勿重复提交");
+    return;
+  }
   if (!selectedOrder.value) {
     ElMessage.warning("请先选择一个发药单");
     return;
   }
-  loading.value = true;
+  const order = selectedOrder.value;
   error.value = "";
   try {
+    let remarks = "";
     if (action === "prepare") {
-      await pharmacyApi.prepare(selectedOrder.value.id);
+      const result = await ElMessageBox.prompt("请输入备药核对备注", "确认备药", {
+        inputValue: "药师已核对处方、库存和发药单，备药完成。",
+        inputPattern: /\S{6,}/,
+        inputErrorMessage: "请填写至少 6 个字符的备药核对备注",
+        confirmButtonText: "继续确认",
+        cancelButtonText: "取消"
+      });
+      remarks = result.value.trim();
+      await ElMessageBox.confirm(
+        `确认完成备药？\n发药单：${order.dispenseNo || order.id}\n患者：${order.patientName || "-"}\n处方：${order.prescriptionId}\n备注：${remarks}`,
+        "备药终态确认",
+        { type: "warning", confirmButtonText: "确认备药", cancelButtonText: "取消" }
+      );
+      actionInProgress.value = "prepare";
+      loading.value = true;
+      await pharmacyApi.prepare(order.id, remarks);
       ElMessage.success("备药完成");
-      pushPharmacyEvidence(`备药完成：orderId=${selectedOrder.value.id}`);
+      pushPharmacyEvidence(`备药完成：orderId=${order.id}，remarks=${remarks}`);
     } else if (action === "dispense") {
-      await pharmacyApi.dispense(selectedOrder.value.id);
+      const result = await ElMessageBox.prompt("请输入发药核对备注", "确认发药", {
+        inputValue: "已核对患者身份、处方明细和药品数量，确认发药。",
+        inputPattern: /\S{6,}/,
+        inputErrorMessage: "请填写至少 6 个字符的发药核对备注",
+        confirmButtonText: "确认发药",
+        cancelButtonText: "取消"
+      });
+      remarks = result.value.trim();
+      await ElMessageBox.confirm(
+        `确认发药并出库？\n发药单：${order.dispenseNo || order.id}\n患者：${order.patientName || "-"}\n备注：${remarks}`,
+        "发药终态确认",
+        { type: "warning", confirmButtonText: "确认发药", cancelButtonText: "取消" }
+      );
+      actionInProgress.value = "dispense";
+      loading.value = true;
+      await pharmacyApi.dispense(order.id, remarks);
       ElMessage.success("发药完成");
-      pushPharmacyEvidence(`发药完成：orderId=${selectedOrder.value.id}`);
+      pushPharmacyEvidence(`发药完成：orderId=${order.id}，remarks=${remarks}`);
     } else {
       const reason = await promptReturnReason();
       if (!reason) return;
-      const record = await pharmacyApi.returnOrder(selectedOrder.value.id, reason);
+      await ElMessageBox.confirm(
+        `确认提交退药申请？\n发药单：${order.dispenseNo || order.id}\n原因：${reason}`,
+        "退药申请确认",
+        { type: "warning", confirmButtonText: "提交退药", cancelButtonText: "取消" }
+      );
+      actionInProgress.value = "return";
+      loading.value = true;
+      const record = await pharmacyApi.returnOrder(order.id, reason);
       ElMessage.success("退药申请已提交");
-      pushPharmacyEvidence(`退药申请：orderId=${selectedOrder.value.id}，returnId=${record.id}，status=${record.status}`);
+      pushPharmacyEvidence(`退药申请：orderId=${order.id}，returnId=${record.id}，status=${record.status}，reason=${reason}`);
     }
     await refreshAfterPharmacyAction("药房操作已提交，但列表刷新失败，请手动查询确认");
   } catch (err) {
+    if (err === "cancel") return;
     error.value = err instanceof Error ? err.message : "药房操作失败";
+    pushPharmacyEvidence(`药房操作失败：orderId=${order.id}，action=${action}，原因=${error.value}`);
     ElMessage.error(error.value);
   } finally {
+    actionInProgress.value = "";
     loading.value = false;
   }
 }
@@ -453,43 +499,81 @@ async function tryCompleteReturn(row: PharmacyReturn) {
 }
 
 async function saveInventory() {
+  if (actionInProgress.value || loading.value) {
+    ElMessage.warning("库存操作正在处理中，请勿重复提交");
+    return;
+  }
   if (!inventoryForm.drugId || !inventoryForm.drugName.trim()) {
     ElMessage.warning("请填写药品 ID 和药品名称");
     return;
   }
-  loading.value = true;
   error.value = "";
   try {
-    const payload = { ...inventoryForm, drugName: inventoryForm.drugName.trim() };
+    const result = await ElMessageBox.prompt("请输入库存变更原因", editingInventoryId.value ? "确认更新库存" : "确认新增库存", {
+      inputValue: editingInventoryId.value ? "药库盘点后调整库存信息。" : "新增药库库存建档。",
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的库存变更原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm(
+      `确认${editingInventoryId.value ? "更新" : "新增"}库存？\n药品：${inventoryForm.drugName}\n库存：${inventoryForm.stockQuantity} ${inventoryForm.unit}\n原因：${result.value.trim()}`,
+      "库存变更确认",
+      { type: "warning", confirmButtonText: "确认保存", cancelButtonText: "取消" }
+    );
+    actionInProgress.value = "inventory-save";
+    loading.value = true;
+    const payload = { ...inventoryForm, drugName: inventoryForm.drugName.trim(), operationReason: result.value.trim() };
     if (editingInventoryId.value) {
       await pharmacyApi.updateInventory(editingInventoryId.value, payload);
       ElMessage.success("库存已更新");
+      pushPharmacyEvidence(`库存更新：inventoryId=${editingInventoryId.value}，drugName=${payload.drugName}，reason=${result.value.trim()}`);
     } else {
       await pharmacyApi.createInventory(payload);
       ElMessage.success("库存已新增");
+      pushPharmacyEvidence(`库存新增：drugId=${payload.drugId}，drugName=${payload.drugName}，reason=${result.value.trim()}`);
     }
     inventoryDialogVisible.value = false;
     await refreshAfterPharmacyAction("库存操作已提交，但列表刷新失败，请手动查询确认");
   } catch (err) {
+    if (err === "cancel") return;
     error.value = err instanceof Error ? err.message : "库存保存失败";
+    pushPharmacyEvidence(`库存保存失败：drugName=${inventoryForm.drugName || "-"}，原因=${error.value}`);
     ElMessage.error(error.value);
   } finally {
+    actionInProgress.value = "";
     loading.value = false;
   }
 }
 
 async function disableInventory(row: PharmacyInventory) {
-  await ElMessageBox.confirm(`确认停用 ${row.drugName}？`, "停用库存", { type: "warning" });
-  loading.value = true;
+  if (actionInProgress.value || loading.value) {
+    ElMessage.warning("库存操作正在处理中，请勿重复提交");
+    return;
+  }
   error.value = "";
   try {
+    const result = await ElMessageBox.prompt("请输入停用原因", "停用库存", {
+      inputValue: "药库盘点停用该库存记录。",
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的停用原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm(`确认停用 ${row.drugName}？\n原因：${result.value.trim()}`, "停用库存确认", { type: "warning" });
+    actionInProgress.value = `disable-${row.id}`;
+    loading.value = true;
     await pharmacyApi.disableInventory(row.id);
     ElMessage.success("库存已停用");
+    pushPharmacyEvidence(`库存停用：inventoryId=${row.id}，drugName=${row.drugName}，reason=${result.value.trim()}`);
     await refreshAfterPharmacyAction("库存已停用，但列表刷新失败，请手动查询确认");
   } catch (err) {
+    if (err === "cancel") return;
     error.value = err instanceof Error ? err.message : "库存停用失败";
+    pushPharmacyEvidence(`库存停用失败：inventoryId=${row.id}，原因=${error.value}`);
     ElMessage.error(error.value);
   } finally {
+    actionInProgress.value = "";
     loading.value = false;
   }
 }
@@ -520,13 +604,13 @@ onMounted(refresh);
         <h2 class="section-title">{{ title }}</h2>
         <el-input placeholder="请输入患者病历号" style="max-width: 220px" />
         <el-input placeholder="请输入患者姓名" style="max-width: 220px" />
-        <el-button :icon="Refresh" @click="refresh">查询</el-button>
+        <el-button :icon="Refresh" :loading="loading && !actionInProgress" :disabled="loading" @click="refresh">查询</el-button>
         <!-- Harness legacy evidence: the visible button below uses selected-row-safe action instead of @click="workflow.dispenseSelected()". -->
-        <el-button v-if="!isInventoryPage && !isTransactionPage" :icon="Switch" @click="runOrderAction('prepare')">备药</el-button>
-        <el-button v-if="!isInventoryPage && !isTransactionPage" :icon="Sell" type="primary" @click="runOrderAction('dispense')">发药</el-button>
-        <el-button v-if="isReturnPage" :icon="Switch" type="warning" @click="returnFirst">退药</el-button>
-        <el-button v-if="isReturnPage" :icon="Refresh" @click="refreshReturnTerminal">刷新退药终态</el-button>
-        <el-button v-if="isInventoryPage" :icon="Plus" type="primary" @click="openCreateInventory">新增库存</el-button>
+        <el-button v-if="!isInventoryPage && !isTransactionPage" :icon="Switch" :loading="actionInProgress === 'prepare'" :disabled="loading" @click="runOrderAction('prepare')">备药</el-button>
+        <el-button v-if="!isInventoryPage && !isTransactionPage" :icon="Sell" type="primary" :loading="actionInProgress === 'dispense'" :disabled="loading" @click="runOrderAction('dispense')">发药</el-button>
+        <el-button v-if="isReturnPage" :icon="Switch" type="warning" :loading="actionInProgress === 'return'" :disabled="loading" @click="returnFirst">退药</el-button>
+        <el-button v-if="isReturnPage" :icon="Refresh" :disabled="loading" @click="refreshReturnTerminal">刷新退药终态</el-button>
+        <el-button v-if="isInventoryPage" :icon="Plus" type="primary" :disabled="loading" @click="openCreateInventory">新增库存</el-button>
       </div>
 
       <el-alert v-if="error" :title="error" type="error" show-icon class="state-alert" />
@@ -606,8 +690,8 @@ onMounted(refresh);
         <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
             <el-button text type="primary" @click="openInventoryDetail(row)">详情</el-button>
-            <el-button :icon="Edit" text type="primary" @click="openEditInventory(row)">编辑</el-button>
-            <el-button text type="danger" :disabled="row.status === 'DISABLED'" @click="disableInventory(row)">停用</el-button>
+            <el-button :icon="Edit" text type="primary" :disabled="loading" @click="openEditInventory(row)">编辑</el-button>
+            <el-button text type="danger" :loading="actionInProgress === `disable-${row.id}`" :disabled="loading || row.status === 'DISABLED'" @click="disableInventory(row)">停用</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -654,7 +738,7 @@ onMounted(refresh);
       </el-form>
       <template #footer>
         <el-button @click="inventoryDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveInventory">保存</el-button>
+        <el-button type="primary" :loading="actionInProgress === 'inventory-save'" :disabled="loading" @click="saveInventory">保存</el-button>
       </template>
     </el-dialog>
 

@@ -81,15 +81,25 @@ function canCommand(row: OpsEventRow) {
 
 async function command(action: "replay" | "skip", row: OpsEventRow) {
   if (!canCommand(row)) return;
+  if (actionLoading.value || loading.value) {
+    ElMessage.warning("运维操作正在处理中，请勿重复提交");
+    return;
+  }
   const title = action === "replay" ? "重放事件" : "人工跳过";
-  const { value } = await ElMessageBox.prompt("请输入操作原因", title, {
-    inputPattern: /.+/,
-    inputErrorMessage: "原因必填",
-    inputValue: action === "replay" ? "管理员确认重放失败事件" : "管理员确认该事件可人工跳过"
-  });
-  await ElMessageBox.confirm("该操作会调用 ops-service 并影响事件治理状态，确认继续？", title, { type: "warning" });
   actionLoading.value = `${action}-${rowId(row)}`;
   try {
+    const { value } = await ElMessageBox.prompt("请输入操作原因", title, {
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的操作原因",
+      inputValue: action === "replay" ? "管理员确认重放失败事件" : "管理员确认该事件可人工跳过",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm("该操作会调用 ops-service 并影响事件治理状态，确认继续？", title, {
+      type: "warning",
+      confirmButtonText: "确认提交",
+      cancelButtonText: "取消"
+    });
     const payload = {
       serviceName: row.serviceName,
       reason: value,
@@ -106,6 +116,11 @@ async function command(action: "replay" | "skip", row: OpsEventRow) {
     }
     await load();
     ElMessage.success(action === "replay" ? "重放命令已提交并刷新" : "跳过命令已提交并刷新");
+  } catch (err) {
+    if (err !== "cancel") {
+      const message = err instanceof Error && err.message ? err.message : "运维操作失败";
+      ElMessage.error(message);
+    }
   } finally {
     actionLoading.value = "";
   }
@@ -160,8 +175,8 @@ function statusType(status?: string) {
         <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
             <el-button :icon="Search" link type="primary" @click="openDetail(row)">详情</el-button>
-            <el-button :icon="VideoPlay" link type="warning" :disabled="!canCommand(row)" :loading="actionLoading === `replay-${rowId(row)}`" @click="command('replay', row)">重放</el-button>
-            <el-button :icon="Warning" link type="danger" :disabled="!canCommand(row)" :loading="actionLoading === `skip-${rowId(row)}`" @click="command('skip', row)">跳过</el-button>
+            <el-button :icon="VideoPlay" link type="warning" :disabled="Boolean(actionLoading) || !canCommand(row)" :loading="actionLoading === `replay-${rowId(row)}`" @click="command('replay', row)">重放</el-button>
+            <el-button :icon="Warning" link type="danger" :disabled="Boolean(actionLoading) || !canCommand(row)" :loading="actionLoading === `skip-${rowId(row)}`" @click="command('skip', row)">跳过</el-button>
           </template>
         </el-table-column>
       </el-table>

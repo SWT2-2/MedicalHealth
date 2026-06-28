@@ -13,6 +13,7 @@ const props = defineProps<{ pageKey: string }>();
 const workflow = useWorkflowStore();
 const title = computed(() => props.pageKey.includes("management") ? "处置管理" : props.pageKey.includes("result") ? "录入处置结果" : "处置申请");
 const selectedTaskId = ref<number>();
+const actionInProgress = ref("");
 const executionRecords = ref<any[]>([]);
 const manualReviews = ref<any[]>([]);
 const treatmentEvidence = ref<string[]>([]);
@@ -188,58 +189,93 @@ function pushTreatmentEvidence(message: string) {
   treatmentEvidence.value = [`${new Date().toLocaleTimeString()} ${message}`, ...treatmentEvidence.value].slice(0, 8);
 }
 
+function isCancelled(error: unknown) {
+  return error === "cancel" || error === "close";
+}
+
+async function confirmOrCancel(message: string, title: string, options: Record<string, any> = {}) {
+  try {
+    await ElMessageBox.confirm(message, title, options);
+    return true;
+  } catch (error) {
+    if (!isCancelled(error)) {
+      const detail = error instanceof Error && error.message ? error.message : "确认操作失败";
+      ElMessage.error(detail);
+    }
+    return false;
+  }
+}
+
 async function refreshTasks() {
   await workflow.refreshTreatmentTasks();
   if (!selectedTask.value && workflow.treatmentTasks[0]) selectedTaskId.value = workflow.treatmentTasks[0].id;
 }
 
-async function runForSelected(action: () => Promise<unknown>, message: string) {
+async function runForSelected(action: () => Promise<unknown>, message: string, key = "task-action") {
+  if (actionInProgress.value || workflow.busy) {
+    ElMessage.warning("处置操作正在处理中，请勿重复提交");
+    return;
+  }
   if (!selectedTask.value) throw new Error("请先选择处置任务");
-  await workflow.run(action, message);
+  actionInProgress.value = key;
   try {
-    await refreshTasks();
-    await loadRecords();
-  } catch (error) {
-    const detail = error instanceof Error && error.message ? `：${error.message}` : "";
-    ElMessage.warning(`处置动作已提交，但任务列表刷新失败，请手动查询确认${detail}`);
+    await workflow.run(action, message);
+    try {
+      await refreshTasks();
+      await loadRecords();
+    } catch (error) {
+      const detail = error instanceof Error && error.message ? `：${error.message}` : "";
+      ElMessage.warning(`处置动作已提交，但任务列表刷新失败，请手动查询确认${detail}`);
+    }
+  } finally {
+    actionInProgress.value = "";
   }
 }
 
 async function acceptTask() {
-  await runForSelected(() => treatmentApi.accept(selectedTask.value!.id), "处置任务已接收");
+  const confirmed = await confirmOrCancel(
+    `确认接收处置任务 ${selectedTask.value?.id || "-"} / ${selectedTask.value?.itemName || "-"}？`,
+    "确认接收处置任务",
+    { type: "warning", confirmButtonText: "确认接收", cancelButtonText: "取消" }
+  );
+  if (!confirmed) return;
+  await runForSelected(() => treatmentApi.accept(selectedTask.value!.id), "处置任务已接收", "accept");
 }
 
 async function startTask() {
-  await ElMessageBox.confirm(
+  const confirmed = await confirmOrCancel(
     `确认开始处置任务 ${selectedTask.value?.id} / ${selectedTask.value?.itemName}？`,
     "确认开始处置",
     { type: "warning", confirmButtonText: "确认开始", cancelButtonText: "取消" }
   );
-  await runForSelected(() => treatmentApi.start(selectedTask.value!.id), "处置已开始");
+  if (!confirmed) return;
+  await runForSelected(() => treatmentApi.start(selectedTask.value!.id), "处置已开始", "start");
 }
 
 async function saveRecord() {
-  await ElMessageBox.confirm(
+  const confirmed = await confirmOrCancel(
     "确认处置内容和材料使用来自本次真实执行记录？",
     "确认保存处置记录",
     { type: "warning", confirmButtonText: "确认保存", cancelButtonText: "取消" }
   );
+  if (!confirmed) return;
   await runForSelected(() => treatmentApi.record(selectedTask.value!.id, {
     executionContent: form.executionContent.trim(),
     materialsUsed: form.materialsUsed.trim()
-  }), "处置记录已保存");
+  }), "处置记录已保存", "record");
 }
 
 async function completeTask() {
-  await ElMessageBox.confirm(
+  const confirmed = await confirmOrCancel(
     "确认处置已完成并允许结果回流医生端和病案材料？",
     "确认完成处置",
     { type: "warning", confirmButtonText: "确认完成", cancelButtonText: "取消" }
   );
+  if (!confirmed) return;
   await runForSelected(() => treatmentApi.complete(selectedTask.value!.id, {
     executionSummary: form.executionSummary.trim(),
     materialsUsed: form.materialsUsed.trim()
-  }), "处置已完成并回流");
+  }), "处置已完成并回流", "complete");
 }
 
 async function loadRecords() {
@@ -259,26 +295,40 @@ async function loadManualReviews() {
 }
 
 async function correctRecord(row: any) {
+  if (actionInProgress.value || workflow.busy) {
+    ElMessage.warning("处置操作正在处理中，请勿重复提交");
+    return;
+  }
   if (!row?.id) return;
   if (!form.correctionContent.trim() || !form.correctionReason.trim()) {
     ElMessage.warning("请填写纠错内容和纠错原因");
     return;
   }
-  await ElMessageBox.confirm(
+  const confirmed = await confirmOrCancel(
     `确认纠正执行记录 ${row.id}？原记录会标记为已作废并保留追溯。`,
     "确认纠错",
     { type: "warning", confirmButtonText: "确认纠错", cancelButtonText: "取消" }
   );
-  const corrected = await workflow.run(() => treatmentApi.correctRecord(row.id, {
-    executionContent: form.correctionContent.trim(),
-    materialsUsed: form.correctionMaterials.trim(),
-    reason: form.correctionReason.trim()
-  }), "处置记录已纠错");
-  pushTreatmentEvidence(`处置纠错：oldRecordId=${row.id}，newRecordId=${corrected.id}，reason=${corrected.correctionReason || form.correctionReason}`);
-  await loadRecords();
+  if (!confirmed) return;
+  actionInProgress.value = `correct-${row.id}`;
+  try {
+    const corrected = await workflow.run(() => treatmentApi.correctRecord(row.id, {
+      executionContent: form.correctionContent.trim(),
+      materialsUsed: form.correctionMaterials.trim(),
+      reason: form.correctionReason.trim()
+    }), "处置记录已纠错");
+    pushTreatmentEvidence(`处置纠错：oldRecordId=${row.id}，newRecordId=${corrected.id}，reason=${corrected.correctionReason || form.correctionReason}`);
+    await loadRecords();
+  } finally {
+    actionInProgress.value = "";
+  }
 }
 
 async function resolveManualReview() {
+  if (actionInProgress.value || workflow.busy) {
+    ElMessage.warning("处置操作正在处理中，请勿重复提交");
+    return;
+  }
   if (!selectedTask.value) return;
   if (!canManualClose.value) {
     ElMessage.warning("仅开始后或完成后的处置任务可人工复核关闭");
@@ -288,20 +338,26 @@ async function resolveManualReview() {
     ElMessage.warning("请填写复核结论和原因");
     return;
   }
-  await ElMessageBox.confirm(
+  const confirmed = await confirmOrCancel(
     "确认提交人工复核关闭？该任务会进入人工关闭终态并记录是否允许归档。",
     "人工复核关闭",
     { type: "warning", confirmButtonText: "确认关闭", cancelButtonText: "取消" }
   );
-  const review = await workflow.run(() => treatmentApi.manualReview(selectedTask.value!.id, {
-    resolution: form.reviewResolution.trim(),
-    reason: form.reviewReason.trim(),
-    financialReference: form.financialReference.trim(),
-    allowArchive: form.allowArchive
-  }), "处置任务已人工复核关闭");
-  pushTreatmentEvidence(`人工复核关闭：taskId=${review.taskId}，reviewId=${review.id}，allowArchive=${review.allowArchive ? "是" : "否"}`);
-  await refreshTasks();
-  await loadManualReviews();
+  if (!confirmed) return;
+  actionInProgress.value = "manual-review";
+  try {
+    const review = await workflow.run(() => treatmentApi.manualReview(selectedTask.value!.id, {
+      resolution: form.reviewResolution.trim(),
+      reason: form.reviewReason.trim(),
+      financialReference: form.financialReference.trim(),
+      allowArchive: form.allowArchive
+    }), "处置任务已人工复核关闭");
+    pushTreatmentEvidence(`人工复核关闭：taskId=${review.taskId}，reviewId=${review.id}，allowArchive=${review.allowArchive ? "是" : "否"}`);
+    await refreshTasks();
+    await loadManualReviews();
+  } finally {
+    actionInProgress.value = "";
+  }
 }
 
 watch(selectedTask, (task) => {
@@ -328,9 +384,9 @@ onMounted(refreshTasks);
         <h2 class="section-title">{{ title }}</h2>
         <el-input placeholder="请输入患者病历号" style="max-width: 220px" />
         <el-input placeholder="请输入患者姓名" style="max-width: 220px" />
-        <el-button :icon="Refresh" @click="refreshTasks">查询</el-button>
-        <el-button :icon="Select" :disabled="!canAccept" @click="acceptTask">接收任务</el-button>
-        <el-button :icon="VideoPlay" type="primary" :disabled="!canStart" @click="startTask">开始处置</el-button>
+        <el-button :icon="Refresh" :disabled="Boolean(actionInProgress) || workflow.busy" @click="refreshTasks">查询</el-button>
+        <el-button :icon="Select" :loading="actionInProgress === 'accept'" :disabled="Boolean(actionInProgress) || workflow.busy || !canAccept" @click="acceptTask">接收任务</el-button>
+        <el-button :icon="VideoPlay" type="primary" :loading="actionInProgress === 'start'" :disabled="Boolean(actionInProgress) || workflow.busy || !canStart" @click="startTask">开始处置</el-button>
       </div>
       <DataTable
         :rows="workflow.treatmentTasks"
@@ -363,13 +419,13 @@ onMounted(refreshTasks);
           <el-input v-model="form.materialsUsed" placeholder="录入本次实际材料使用" />
         </el-form-item>
         <el-form-item>
-          <el-button :disabled="!canRecord" @click="saveRecord">保存执行记录</el-button>
+          <el-button :loading="actionInProgress === 'record'" :disabled="Boolean(actionInProgress) || workflow.busy || !canRecord" @click="saveRecord">保存执行记录</el-button>
         </el-form-item>
         <el-form-item label="完成摘要">
           <el-input v-model="form.executionSummary" type="textarea" :rows="2" placeholder="完成处置前填写人工确认摘要" />
         </el-form-item>
         <el-form-item>
-          <el-button type="success" :disabled="!canComplete" @click="completeTask">完成处置并回流</el-button>
+          <el-button type="success" :loading="actionInProgress === 'complete'" :disabled="Boolean(actionInProgress) || workflow.busy || !canComplete" @click="completeTask">完成处置并回流</el-button>
         </el-form-item>
         <el-divider />
         <el-form-item label="纠错内容">
@@ -395,7 +451,7 @@ onMounted(refreshTasks);
           <el-switch v-model="form.allowArchive" />
         </el-form-item>
         <el-form-item>
-          <el-button type="warning" :icon="Warning" :disabled="!canManualClose" @click="resolveManualReview">人工复核关闭</el-button>
+          <el-button type="warning" :icon="Warning" :loading="actionInProgress === 'manual-review'" :disabled="Boolean(actionInProgress) || workflow.busy || !canManualClose" @click="resolveManualReview">人工复核关闭</el-button>
         </el-form-item>
       </el-form>
       <DataTable
@@ -409,7 +465,7 @@ onMounted(refreshTasks);
       >
         <el-table-column label="纠错" width="120">
           <template #default="{ row }">
-            <el-button size="small" :icon="Edit" type="warning" plain :disabled="selectedTask?.status !== 'COMPLETED' || row.recordStatus !== 'CONFIRMED'" @click="correctRecord(row)">纠错</el-button>
+            <el-button size="small" :icon="Edit" type="warning" plain :loading="actionInProgress === `correct-${row.id}`" :disabled="Boolean(actionInProgress) || workflow.busy || selectedTask?.status !== 'COMPLETED' || row.recordStatus !== 'CONFIRMED'" @click="correctRecord(row)">纠错</el-button>
           </template>
         </el-table-column>
       </DataTable>

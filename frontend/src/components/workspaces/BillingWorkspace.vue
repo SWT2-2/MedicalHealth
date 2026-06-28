@@ -24,6 +24,7 @@ const total = computed(() => workflow.bills.reduce((sum, bill) => sum + billAmou
 const latestInvoices = ref<InvoiceRecord[]>([]);
 const refundRecords = ref<RefundRecord[]>([]);
 const settlements = ref<SettlementRecord[]>([]);
+const billingAction = ref("");
 const evidence = ref<string[]>([]);
 const coordinationItems = ref<string[]>([]);
 const detailVisible = ref(false);
@@ -394,6 +395,19 @@ function reportOperationError(error: unknown, fallback: string) {
   ElMessage.error(message);
 }
 
+async function withBillingAction<T>(key: string, action: () => Promise<T>): Promise<T | undefined> {
+  if (billingAction.value || workflow.busy) {
+    ElMessage.warning("收费操作正在处理中，请勿重复提交");
+    return undefined;
+  }
+  billingAction.value = key;
+  try {
+    return await action();
+  } finally {
+    billingAction.value = "";
+  }
+}
+
 async function refreshAfterBillingAction(warning: string) {
   try {
     await refresh();
@@ -404,11 +418,18 @@ async function refreshAfterBillingAction(warning: string) {
 }
 
 async function paySingleBill(row: ChargeBill) {
-  const payment = await workflow.payBill(row, false);
-  if (!payment) return;
-  assertPaymentSucceeded(payment);
-  pushEvidence(`缴费成功：billId=${payment.chargeBillId}，paymentRecordId=${payment.paymentRecordId}，paymentNo=${payment.paymentNo}`);
-  await refreshAfterBillingAction("收费已完成，但列表刷新失败，请手动搜索确认");
+  await withBillingAction(`pay-${row.id}`, async () => {
+    await ElMessageBox.confirm(
+      `确认收取该费用？\n账单：${row.billNo || row.id}\n项目：${row.itemName || "-"}\n金额：￥${billAmount(row).toFixed(2)}`,
+      "确认收费",
+      { type: "warning", confirmButtonText: "确认收费", cancelButtonText: "取消" }
+    );
+    const payment = await workflow.payBill(row, false);
+    if (!payment) return;
+    assertPaymentSucceeded(payment);
+    pushEvidence(`缴费成功：billId=${payment.chargeBillId}，paymentRecordId=${payment.paymentRecordId}，paymentNo=${payment.paymentNo}`);
+    await refreshAfterBillingAction("收费已完成，但列表刷新失败，请手动搜索确认");
+  }).catch((error) => reportOperationError(error, "收费失败"));
 }
 
 async function settleAll() {
@@ -417,19 +438,23 @@ async function settleAll() {
     ElMessage.info("没有待收费项目");
     return;
   }
-  await ElMessageBox.confirm(`确认结算 ${pending.length} 笔待收费项目？`, "收费结算", {
-    type: "warning"
-  });
-  const payments: PaymentRecord[] = [];
-  for (const bill of pending) {
-    const payment = await workflow.payBill(bill, false);
-    if (payment) {
-      assertPaymentSucceeded(payment);
-      payments.push(payment);
+  await withBillingAction("settle-all", async () => {
+    await ElMessageBox.confirm(`确认结算 ${pending.length} 笔待收费项目？\n合计：￥${pending.reduce((sum, bill) => sum + billAmount(bill), 0).toFixed(2)}`, "收费结算", {
+      type: "warning",
+      confirmButtonText: "确认结算",
+      cancelButtonText: "取消"
+    });
+    const payments: PaymentRecord[] = [];
+    for (const bill of pending) {
+      const payment = await workflow.payBill(bill, false);
+      if (payment) {
+        assertPaymentSucceeded(payment);
+        payments.push(payment);
+      }
     }
-  }
-  pushEvidence(`批量缴费成功：${payments.length} 笔，流水 ${payments.map((item) => item.paymentNo).join("、")}`);
-  await refreshAfterBillingAction("批量收费已完成，但列表刷新失败，请手动搜索确认");
+    pushEvidence(`批量缴费成功：${payments.length} 笔，流水 ${payments.map((item) => item.paymentNo).join("、")}`);
+    await refreshAfterBillingAction("批量收费已完成，但列表刷新失败，请手动搜索确认");
+  }).catch((error) => reportOperationError(error, "批量收费失败"));
 }
 
 async function refundBill(row?: ChargeBill, defaultReason = "窗口退费"): Promise<RefundRecord | undefined> {
@@ -443,72 +468,101 @@ async function refundBill(row?: ChargeBill, defaultReason = "窗口退费"): Pro
     ElMessage.info("该项目没有可退金额");
     return;
   }
-  let result;
-  try {
-    result = await ElMessageBox.prompt("请输入退费金额", "退费结算", {
+  return await withBillingAction(`refund-${target.id}`, async () => {
+    const result = await ElMessageBox.prompt("请输入退费金额", "退费结算", {
       inputValue: remaining.toFixed(2),
       inputPattern: /^(?:[1-9]\d*|0)(?:\.\d{1,2})?$/,
-      inputErrorMessage: "请输入有效金额"
+      inputErrorMessage: "请输入有效金额",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
     });
-  } catch {
-    return;
-  }
-  const amount = Number(result.value);
-  if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) {
-    ElMessage.error("退费金额超出可退范围");
-    return;
-  }
-  const refund = await workflow.run(() => billingApi.refund(target.id, amount, defaultReason));
-  if (!refund?.id || refund.status !== "APPLIED") {
-    throw new Error("后端未返回退费申请记录");
-  }
-  ElMessage.success(`退费申请已提交，退费单 ${refund.refundNo}`);
-  pushEvidence(`退费申请：billId=${refund.chargeBillId}，refundId=${refund.id}，refundNo=${refund.refundNo}，amount=${refund.amount}，status=${refund.status}`);
-  await refreshAfterBillingAction("退费申请已提交，但列表刷新失败，请手动搜索确认");
-  return refund;
+    const amount = Number(result.value);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) {
+      ElMessage.error("退费金额超出可退范围");
+      return undefined;
+    }
+    const reasonResult = await ElMessageBox.prompt("请输入退费原因", "退费原因确认", {
+      inputValue: defaultReason,
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的退费原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    const reason = reasonResult.value.trim();
+    await ElMessageBox.confirm(
+      `确认提交退费申请？\n账单：${target.billNo || target.id}\n金额：￥${amount.toFixed(2)}\n原因：${reason}`,
+      "确认退费申请",
+      { type: "warning", confirmButtonText: "提交退费", cancelButtonText: "取消" }
+    );
+    const refund = await workflow.run(() => billingApi.refund(target.id, amount, reason));
+    if (!refund?.id || refund.status !== "APPLIED") {
+      throw new Error("后端未返回退费申请记录");
+    }
+    ElMessage.success(`退费申请已提交，退费单 ${refund.refundNo}`);
+    pushEvidence(`退费申请：billId=${refund.chargeBillId}，refundId=${refund.id}，refundNo=${refund.refundNo}，amount=${refund.amount}，status=${refund.status}，reason=${reason}`);
+    await refreshAfterBillingAction("退费申请已提交，但列表刷新失败，请手动搜索确认");
+    return refund;
+  }).catch((error) => {
+    reportOperationError(error, "退费申请失败");
+    return undefined;
+  });
 }
 
 async function approveRefund(row: RefundRecord) {
-  try {
-    await ElMessageBox.confirm(`确认通过退费单 ${row.refundNo}？`, "通过退费", {
-      type: "warning",
-      confirmButtonText: "确认通过",
+  await withBillingAction(`approve-refund-${row.id}`, async () => {
+    const result = await ElMessageBox.prompt("请输入退费通过复核说明", "通过退费", {
+      inputValue: "收费员已核对原支付流水、退费金额和业务凭证，确认通过退费。",
+      inputPattern: /\S{6,}/,
+      inputErrorMessage: "请填写至少 6 个字符的复核说明",
+      confirmButtonText: "继续确认",
       cancelButtonText: "取消"
     });
-    const approved = await workflow.run(() => billingApi.approveRefund(row.id));
+    const note = result.value.trim();
+    await ElMessageBox.confirm(
+      `确认通过退费单？\n退费单：${row.refundNo || row.id}\n金额：￥${Number(row.amount || 0).toFixed(2)}\n复核说明：${note}`,
+      "退费通过终态确认",
+      { type: "warning", confirmButtonText: "确认通过", cancelButtonText: "取消" }
+    );
+    const approved = await workflow.run(() => billingApi.approveRefund(row.id, note));
     if (approved.status !== "SUCCEEDED") {
       throw new Error(`退费未成功，当前状态 ${approved.status}`);
     }
     ElMessage.success(`退费结算完成，退费单 ${approved.refundNo}`);
-    pushEvidence(`退费通过：billId=${approved.chargeBillId}，refundId=${approved.id}，refundNo=${approved.refundNo}，amount=${approved.amount}`);
+    pushEvidence(`退费通过：billId=${approved.chargeBillId}，refundId=${approved.id}，refundNo=${approved.refundNo}，amount=${approved.amount}，note=${note}`);
     await refreshAfterBillingAction("退费已完成，但列表刷新失败，请手动搜索确认");
-  } catch (error) {
+  }).catch((error) => {
     reportOperationError(error, "退费通过失败");
-  }
+  });
 }
 
 async function rejectRefund(row: RefundRecord) {
-  try {
+  await withBillingAction(`reject-refund-${row.id}`, async () => {
     const result = await ElMessageBox.prompt("请输入拒绝原因", "拒绝退费", {
       inputValue: "资料不完整，退费申请退回修改。",
       inputPattern: /\S{2,}/,
       inputErrorMessage: "请填写至少 2 个字符的拒绝原因",
-      confirmButtonText: "确认拒绝",
+      confirmButtonText: "继续确认",
       cancelButtonText: "取消"
     });
-    const rejected = await workflow.run(() => billingApi.rejectRefund(row.id, result.value.trim()));
+    const rejectReason = result.value.trim();
+    await ElMessageBox.confirm(
+      `确认拒绝退费单？\n退费单：${row.refundNo || row.id}\n金额：￥${Number(row.amount || 0).toFixed(2)}\n拒绝原因：${rejectReason}`,
+      "退费拒绝终态确认",
+      { type: "warning", confirmButtonText: "确认拒绝", cancelButtonText: "取消" }
+    );
+    const rejected = await workflow.run(() => billingApi.rejectRefund(row.id, rejectReason));
     if (rejected.status !== "REJECTED") {
       throw new Error(`退费未进入拒绝终态，当前状态 ${rejected.status}`);
     }
-    pushEvidence(`退费拒绝：refundId=${rejected.id}，reason=${rejected.rejectReason || result.value.trim()}`);
+    pushEvidence(`退费拒绝：refundId=${rejected.id}，reason=${rejected.rejectReason || rejectReason}`);
     await refreshAfterBillingAction("退费已拒绝，但列表刷新失败，请手动搜索确认");
-  } catch (error) {
+  }).catch((error) => {
     reportOperationError(error, "退费拒绝失败");
-  }
+  });
 }
 
 async function simulateRefundFailure(row: RefundRecord) {
-  try {
+  await withBillingAction(`fail-refund-${row.id}`, async () => {
     await ElMessageBox.confirm(
       `确认模拟退费单 ${row.refundNo} 的渠道失败？失败后可走人工关闭。`,
       "模拟退费失败",
@@ -520,33 +574,43 @@ async function simulateRefundFailure(row: RefundRecord) {
     }
     pushEvidence(`退费失败：refundId=${failed.id}，status=${failed.status}`);
     await refreshAfterBillingAction("退费失败状态已记录，但列表刷新失败，请手动搜索确认");
-  } catch (error) {
+  }).catch((error) => {
     reportOperationError(error, "模拟退费失败未完成");
-  }
+  });
 }
 
 async function manualCloseRefund(row: RefundRecord) {
-  try {
+  await withBillingAction(`manual-close-refund-${row.id}`, async () => {
     const result = await ElMessageBox.prompt("请输入人工关闭原因", "人工关闭失败退费", {
       inputValue: "退款渠道失败，线下人工核销后关闭。",
       inputPattern: /\S{2,}/,
       inputErrorMessage: "请填写至少 2 个字符的关闭原因",
-      confirmButtonText: "确认关闭",
+      confirmButtonText: "继续确认",
       cancelButtonText: "取消"
     });
-    const closed = await workflow.run(() => billingApi.manualCloseRefund(row.id, result.value.trim(), true));
+    const reason = result.value.trim();
+    await ElMessageBox.confirm(
+      `确认人工关闭失败退费？\n退费单：${row.refundNo || row.id}\n金额：￥${Number(row.amount || 0).toFixed(2)}\n关闭后允许归档：是\n原因：${reason}`,
+      "人工关闭终态确认",
+      { type: "warning", confirmButtonText: "确认关闭", cancelButtonText: "取消" }
+    );
+    const closed = await workflow.run(() => billingApi.manualCloseRefund(row.id, reason, true));
     if (closed.status !== "MANUAL_CLOSED") {
       throw new Error(`退费未人工关闭，当前状态 ${closed.status}`);
     }
-    pushEvidence(`退费人工关闭：refundId=${closed.id}，allowArchive=${closed.allowArchive ? "是" : "否"}，reason=${closed.manualCloseReason || result.value.trim()}`);
+    pushEvidence(`退费人工关闭：refundId=${closed.id}，allowArchive=${closed.allowArchive ? "是" : "否"}，reason=${closed.manualCloseReason || reason}`);
     await refreshAfterBillingAction("退费已人工关闭，但列表刷新失败，请手动搜索确认");
-  } catch (error) {
+  }).catch((error) => {
     reportOperationError(error, "人工关闭失败");
-  }
+  });
 }
 
 async function cancelRegistration(row?: ChargeBill) {
   try {
+    if (billingAction.value || workflow.busy) {
+      ElMessage.warning("收费操作正在处理中，请勿重复提交");
+      return;
+    }
     const registrationId = row?.registrationId || (row?.businessType === "REGISTRATION" ? row.businessId : undefined)
       || workflow.registration?.id;
     if (!registrationId) {
@@ -566,6 +630,19 @@ async function cancelRegistration(row?: ChargeBill) {
         ...coordinationItems.value
       ]));
     } else {
+      const reasonResult = await ElMessageBox.prompt("请输入退号原因", "确认退号", {
+        inputValue: "患者窗口退号。",
+        inputPattern: /\S{4,}/,
+        inputErrorMessage: "请填写至少 4 个字符的退号原因",
+        confirmButtonText: "继续确认",
+        cancelButtonText: "取消"
+      });
+      await ElMessageBox.confirm(`确认取消挂号单 ${registrationId}？\n原因：${reasonResult.value.trim()}`, "退号终态确认", {
+        type: "warning",
+        confirmButtonText: "确认退号",
+        cancelButtonText: "取消"
+      });
+      billingAction.value = `cancel-${registrationId}`;
       const cancelled = await workflow.run(() => registrationApi.cancel(registrationId));
       if (cancelled.status !== "CANCELLED" && cancelled.paymentStatus !== "CANCELLED") {
         throw new Error(`退号未进入取消终态，当前状态 ${cancelled.status}/${cancelled.paymentStatus}`);
@@ -576,16 +653,23 @@ async function cancelRegistration(row?: ChargeBill) {
     await refreshAfterBillingAction("退号已完成，但列表刷新失败，请手动搜索确认");
   } catch (error) {
     reportOperationError(error, "退号失败");
+  } finally {
+    billingAction.value = "";
   }
 }
 
 async function issueInvoice(row?: ChargeBill) {
-  try {
+  await withBillingAction(row ? `invoice-${row.id}` : "invoice", async () => {
     const target = row || workflow.paidBills[0];
     if (!target) {
       ElMessage.info("没有可开票账单");
       return;
     }
+    await ElMessageBox.confirm(
+      `确认开具发票？\n账单：${target.billNo || target.id}\n金额：￥${billAmount(target).toFixed(2)}`,
+      "确认开票",
+      { type: "warning", confirmButtonText: "确认开票", cancelButtonText: "取消" }
+    );
     const invoice = await workflow.run(() => billingApi.invoice(target.id));
     if (!invoice.id || invoice.status !== "ISSUED") {
       throw new Error("后端未返回已开具发票");
@@ -593,30 +677,46 @@ async function issueInvoice(row?: ChargeBill) {
     ElMessage.success(`发票号 ${invoice.invoiceNo}`);
     pushEvidence(`发票开具：billId=${invoice.chargeBillId}，invoiceId=${invoice.id}，invoiceNo=${invoice.invoiceNo}`);
     await refreshBillingEvidence();
-  } catch (error) {
-    reportOperationError(error, "开票失败");
-  }
+  }).catch((error) => reportOperationError(error, "开票失败"));
 }
 
 async function reprintInvoice(row: ChargeBill) {
-  try {
-    let invoices = await billingApi.invoices(row.id);
+  await withBillingAction(`reprint-${row.id}`, async () => {
+    const invoices = await billingApi.invoices(row.id);
     if (!invoices.length) {
-      const invoice = await billingApi.invoice(row.id);
-      invoices = [invoice];
+      ElMessage.warning("该账单暂无已开具发票，请先完成开票后再重打");
+      return;
     }
+    await ElMessageBox.confirm(
+      `确认重打发票？\n发票：${invoices[0].invoiceNo}\n账单：${row.billNo || row.id}`,
+      "确认发票重打",
+      { type: "warning", confirmButtonText: "确认重打", cancelButtonText: "取消" }
+    );
     const invoice = await workflow.run(() => billingApi.reprintInvoice(invoices[0].id), "发票已重打");
     ElMessage.success(`打印次数 ${invoice.printedCount}`);
     pushEvidence(`发票重打：invoiceId=${invoice.id}，invoiceNo=${invoice.invoiceNo}，printedCount=${invoice.printedCount}`);
     await refreshBillingEvidence();
-  } catch (error) {
+  }).catch((error) => {
     reportOperationError(error, "发票重打失败");
-  }
+  });
 }
 
 async function createDailySettlement() {
-  try {
-    const settlement = await workflow.run(() => billingApi.createSettlement(dayjs().format("YYYY-MM-DD")));
+  await withBillingAction("daily-settlement", async () => {
+    const date = dayjs().format("YYYY-MM-DD");
+    const result = await ElMessageBox.prompt("请输入日结确认说明", "生成日结", {
+      inputValue: `收费员确认 ${date} 当日收费、退费、发票汇总无误。`,
+      inputPattern: /\S{6,}/,
+      inputErrorMessage: "请填写至少 6 个字符的日结说明",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm(
+      `确认生成并确认 ${date} 日结？\n说明：${result.value.trim()}`,
+      "日结终态确认",
+      { type: "warning", confirmButtonText: "确认日结", cancelButtonText: "取消" }
+    );
+    const settlement = await workflow.run(() => billingApi.createSettlement(date));
     const confirmed = settlement.status === "CONFIRMED"
       ? settlement
       : await workflow.run(() => billingApi.confirmSettlement(settlement.id));
@@ -624,11 +724,9 @@ async function createDailySettlement() {
       throw new Error(`日结未确认，当前状态 ${confirmed.status}`);
     }
     ElMessage.success(`日结已完成，日结单 ${confirmed.id}`);
-    pushEvidence(`日结确认：settlementId=${confirmed.id}，date=${confirmed.settlementDate}，paid=${confirmed.totalPaidAmount}，refund=${confirmed.totalRefundedAmount}，invoice=${confirmed.totalInvoiceAmount}`);
+    pushEvidence(`日结确认：settlementId=${confirmed.id}，date=${confirmed.settlementDate}，paid=${confirmed.totalPaidAmount}，refund=${confirmed.totalRefundedAmount}，invoice=${confirmed.totalInvoiceAmount}，reason=${result.value.trim()}`);
     await refreshBillingEvidence();
-  } catch (error) {
-    reportOperationError(error, "日结失败");
-  }
+  }).catch((error) => reportOperationError(error, "日结失败"));
 }
 
 onMounted(refresh);
@@ -655,12 +753,12 @@ onMounted(refresh);
         </el-select>
         <el-date-picker v-model="query.dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" />
         <el-input v-model="workflow.patient.realName" placeholder="患者姓名" style="max-width: 180px" />
-        <el-button :icon="Refresh" @click="refresh">搜索</el-button>
-        <el-button v-if="!isReadOnly && isCancel" :icon="Money" type="warning" @click="cancelRegistration()">退号</el-button>
-        <el-button v-else-if="!isReadOnly && isRefund" :icon="Money" type="warning" @click="refundBill()">申请退费</el-button>
-        <el-button v-else-if="!isReadOnly" :icon="Wallet" type="primary" @click="settleAll">收费结算</el-button>
-        <el-button v-if="!isReadOnly" :icon="Printer" @click="issueInvoice()">发票</el-button>
-        <el-button v-if="!isReadOnly && isRecords" :icon="Coin" @click="createDailySettlement">日结</el-button>
+        <el-button :icon="Refresh" :loading="workflow.busy && !billingAction" :disabled="Boolean(billingAction)" @click="refresh">搜索</el-button>
+        <el-button v-if="!isReadOnly && isCancel" :icon="Money" type="warning" :loading="billingAction.startsWith('cancel-')" :disabled="Boolean(billingAction) || workflow.busy" @click="cancelRegistration()">退号</el-button>
+        <el-button v-else-if="!isReadOnly && isRefund" :icon="Money" type="warning" :loading="billingAction.startsWith('refund-')" :disabled="Boolean(billingAction) || workflow.busy" @click="refundBill()">申请退费</el-button>
+        <el-button v-else-if="!isReadOnly" :icon="Wallet" type="primary" :loading="billingAction === 'settle-all'" :disabled="Boolean(billingAction) || workflow.busy" @click="settleAll">收费结算</el-button>
+        <el-button v-if="!isReadOnly" :icon="Printer" :loading="billingAction === 'invoice'" :disabled="Boolean(billingAction) || workflow.busy" @click="issueInvoice()">发票</el-button>
+        <el-button v-if="!isReadOnly && isRecords" :icon="Coin" :loading="billingAction === 'daily-settlement'" :disabled="Boolean(billingAction) || workflow.busy" @click="createDailySettlement">日结</el-button>
       </div>
     </section>
 
@@ -713,11 +811,11 @@ onMounted(refresh);
         <el-table-column label="操作" width="330" fixed="right">
           <template #default="{ row }">
             <el-button size="small" plain @click="openBillDetail(row)">详情</el-button>
-            <el-button v-if="!isReadOnly && row.status === 'UNPAID'" size="small" type="primary" :icon="Coin" @click="paySingleBill(row)">缴费</el-button>
-            <el-button v-if="!isReadOnly && row.status === 'PAID'" size="small" type="warning" :icon="Money" @click="refundBill(row)">申请退费</el-button>
-            <el-button v-if="!isReadOnly && (row.status === 'PAID' || row.status === 'REFUNDED')" size="small" :icon="Printer" @click="issueInvoice(row)">开票</el-button>
-            <el-button v-if="!isReadOnly && (row.status === 'PAID' || row.status === 'REFUNDED')" size="small" :icon="Printer" @click="reprintInvoice(row)">重打</el-button>
-            <el-button v-if="!isReadOnly && row.businessType === 'REGISTRATION' && row.status !== 'CANCELLED' && row.status !== 'REFUNDED'" size="small" type="danger" @click="cancelRegistration(row)">退号</el-button>
+            <el-button v-if="!isReadOnly && row.status === 'UNPAID'" size="small" type="primary" :icon="Coin" :loading="billingAction === `pay-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="paySingleBill(row)">缴费</el-button>
+            <el-button v-if="!isReadOnly && row.status === 'PAID'" size="small" type="warning" :icon="Money" :loading="billingAction === `refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="refundBill(row)">申请退费</el-button>
+            <el-button v-if="!isReadOnly && (row.status === 'PAID' || row.status === 'REFUNDED')" size="small" :icon="Printer" :loading="billingAction === `invoice-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="issueInvoice(row)">开票</el-button>
+            <el-button v-if="!isReadOnly && (row.status === 'PAID' || row.status === 'REFUNDED')" size="small" :icon="Printer" :loading="billingAction === `reprint-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="reprintInvoice(row)">重打</el-button>
+            <el-button v-if="!isReadOnly && row.businessType === 'REGISTRATION' && row.status !== 'CANCELLED' && row.status !== 'REFUNDED'" size="small" type="danger" :loading="billingAction === `cancel-${row.registrationId || row.businessId}`" :disabled="Boolean(billingAction) || workflow.busy" @click="cancelRegistration(row)">退号</el-button>
           </template>
         </el-table-column>
       </DataTable>
@@ -748,10 +846,10 @@ onMounted(refresh);
         <el-table-column v-if="!isReadOnly" label="复核/关闭" width="370" fixed="right">
           <template #default="{ row }">
             <el-button size="small" plain @click="openRefundDetail(row)">详情</el-button>
-            <el-button size="small" type="success" :disabled="!['APPLIED', 'PROCESSING'].includes(row.status)" @click="approveRefund(row)">通过</el-button>
-            <el-button size="small" type="warning" plain :disabled="!['APPLIED', 'PROCESSING'].includes(row.status)" @click="rejectRefund(row)">拒绝</el-button>
-            <el-button size="small" type="danger" plain :disabled="!['APPLIED', 'PROCESSING'].includes(row.status)" @click="simulateRefundFailure(row)">模拟失败</el-button>
-            <el-button size="small" type="primary" plain :disabled="row.status !== 'FAILED'" @click="manualCloseRefund(row)">人工关闭</el-button>
+            <el-button size="small" type="success" :loading="billingAction === `approve-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || !['APPLIED', 'PROCESSING'].includes(row.status)" @click="approveRefund(row)">通过</el-button>
+            <el-button size="small" type="warning" plain :loading="billingAction === `reject-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || !['APPLIED', 'PROCESSING'].includes(row.status)" @click="rejectRefund(row)">拒绝</el-button>
+            <el-button size="small" type="danger" plain :loading="billingAction === `fail-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || !['APPLIED', 'PROCESSING'].includes(row.status)" @click="simulateRefundFailure(row)">模拟失败</el-button>
+            <el-button size="small" type="primary" plain :loading="billingAction === `manual-close-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || row.status !== 'FAILED'" @click="manualCloseRefund(row)">人工关闭</el-button>
           </template>
         </el-table-column>
       </DataTable>

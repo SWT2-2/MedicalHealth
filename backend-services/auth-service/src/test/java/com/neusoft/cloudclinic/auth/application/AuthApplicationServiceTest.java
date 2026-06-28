@@ -29,6 +29,7 @@ import com.neusoft.cloudclinic.auth.repository.RefreshTokenRepository;
 import com.neusoft.cloudclinic.auth.repository.RoleDefinitionRepository;
 import com.neusoft.cloudclinic.auth.repository.RolePermissionBindingRepository;
 import com.neusoft.cloudclinic.auth.repository.UserAccountRepository;
+import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.domain.OutboxEvent;
 import com.neusoft.cloudclinic.common.domain.OutboxStatus;
@@ -81,6 +82,8 @@ class AuthApplicationServiceTest {
     private PasswordEncoder passwordEncoder;
     @Mock
     private CaptchaService captchaService;
+    @Mock
+    private IdempotencyService idempotencyService;
 
     private AuthApplicationService service;
     private ObjectMapper objectMapper;
@@ -93,7 +96,8 @@ class AuthApplicationServiceTest {
         objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
         service = new AuthApplicationService(userAccountRepository, roleDefinitionRepository,
                 permissionDefinitionRepository, rolePermissionBindingRepository, refreshTokenRepository,
-                outboxEventRepository, jwtTokenProvider, jwtProperties, passwordEncoder, objectMapper, captchaService);
+                outboxEventRepository, jwtTokenProvider, jwtProperties, passwordEncoder, objectMapper, captchaService,
+                idempotencyService);
     }
 
     @Test

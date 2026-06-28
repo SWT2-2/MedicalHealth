@@ -12,6 +12,7 @@ interface AuthState {
   displayName: string;
   apiBaseUrl: string;
   expiresAt?: number;
+  lastSyncedAt?: number;
 }
 
 function defaultState(): AuthState {
@@ -26,6 +27,7 @@ function defaultState(): AuthState {
 }
 
 const knownRoleCodes = new Set<RoleCode>(roleOptions.map((item) => item.code));
+let sessionSync: Promise<void> | undefined;
 
 function normalizeRole(value: unknown, fallback: RoleCode): RoleCode {
   return typeof value === "string" && knownRoleCodes.has(value as RoleCode) ? value as RoleCode : fallback;
@@ -58,7 +60,8 @@ function loadState(): AuthState {
         roles: normalizeRoles(parsed.roles, role),
         username: typeof parsed.username === "string" ? parsed.username : "",
         displayName: typeof parsed.displayName === "string" ? parsed.displayName : defaultState().displayName,
-        apiBaseUrl
+        apiBaseUrl,
+        lastSyncedAt: undefined
       };
       return isExpired(state) ? defaultState() : state;
     }
@@ -131,7 +134,27 @@ export const useAuthStore = defineStore("auth", {
       this.username = username;
       this.displayName = displayName || roleOptions.find((item) => item.code === role)?.label || role;
       this.expiresAt = undefined;
+      this.lastSyncedAt = undefined;
       this.persist();
+    },
+    async syncSession(force = false) {
+      if (!this.loggedIn) return;
+      if (!force && this.lastSyncedAt && Date.now() - this.lastSyncedAt < 30000) return;
+      if (sessionSync) return sessionSync;
+      sessionSync = authApi.me()
+        .then((data) => {
+          const activeRole = normalizeRole(data?.activeRole, this.role === "ROOT" ? "ADMIN" : this.role);
+          this.role = activeRole;
+          this.roles = normalizeRoles(data?.roles, activeRole);
+          this.username = typeof data?.username === "string" ? data.username : this.username;
+          this.displayName = roleOptions.find((item) => item.code === activeRole)?.label || activeRole;
+          this.lastSyncedAt = Date.now();
+          this.persist();
+        })
+        .finally(() => {
+          sessionSync = undefined;
+        });
+      return sessionSync;
     },
     nextLanding() {
       const role = this.role === "ROOT" ? "ADMIN" : this.role;
@@ -148,6 +171,7 @@ export const useAuthStore = defineStore("auth", {
       this.username = "";
       this.displayName = "未登录";
       this.expiresAt = undefined;
+      this.lastSyncedAt = undefined;
       this.persist();
     }
   }

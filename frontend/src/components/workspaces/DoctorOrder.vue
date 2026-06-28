@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { CirclePlus, Money, Refresh } from "@element-plus/icons-vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { useAuthStore } from "../../stores/auth";
 import { useWorkflowStore } from "../../stores/workflow";
 import DataTable from "../common/DataTable.vue";
@@ -11,6 +11,7 @@ const props = defineProps<{ orderType: "EXAMINATION" | "LAB_TEST" | "TREATMENT" 
 const auth = useAuthStore();
 const workflow = useWorkflowStore();
 const billsVisible = ref(false);
+const submittingOrder = ref(false);
 const title = computed(() => props.orderType === "EXAMINATION" ? "检查申请" : props.orderType === "LAB_TEST" ? "检验申请" : "处置申请");
 const items = computed(() => workflow.medicalItems.filter((item) => item.itemType === props.orderType));
 const form = reactive({
@@ -71,6 +72,10 @@ function buildInstructions() {
 }
 
 async function submitOrder() {
+  if (submittingOrder.value || workflow.busy) {
+    ElMessage.warning("医嘱正在提交，请勿重复点击");
+    return;
+  }
   if (!workflow.visitCase?.id) {
     ElMessage.warning("请先在门诊队列中接诊或选择患者");
     return;
@@ -79,17 +84,42 @@ async function submitOrder() {
     ElMessage.warning(`请选择${title.value}项目`);
     return;
   }
-  const order = await workflow.createOrder(props.orderType, {
-    itemId: form.itemId,
-    itemName: form.itemName,
-    quantity: form.quantity,
-    instructions: buildInstructions()
-  });
-  if (order?.chargeBillId) {
-    ElMessage.success(`已生成收费单 ${order.chargeBillId}`);
+  let instructions = buildInstructions();
+  try {
+    if (!instructions) {
+      const result = await ElMessageBox.prompt("请填写申请目的、临床依据或执行备注", "补充医嘱说明", {
+        inputValue: "",
+        inputPattern: /\S{2,}/,
+        inputErrorMessage: "请填写至少 2 个字符的说明",
+        confirmButtonText: "继续确认",
+        cancelButtonText: "取消"
+      });
+      instructions = result.value.trim();
+    }
+    await ElMessageBox.confirm(
+      `确认提交${title.value}医嘱？\n项目：${form.itemName}\n数量：${form.quantity}\n说明：${instructions}`,
+      "确认提交医嘱",
+      { type: "warning", confirmButtonText: "确认提交", cancelButtonText: "取消" }
+    );
+    submittingOrder.value = true;
+    const order = await workflow.createOrder(props.orderType, {
+      itemId: form.itemId,
+      itemName: form.itemName,
+      quantity: form.quantity,
+      instructions
+    });
+    if (order?.chargeBillId) {
+      ElMessage.success(`已生成收费单 ${order.chargeBillId}`);
+    }
+    resetForm();
+    billsVisible.value = true;
+  } catch (error) {
+    if (error === "cancel") return;
+    const message = error instanceof Error && error.message ? error.message : "医嘱提交失败";
+    ElMessage.error(message);
+  } finally {
+    submittingOrder.value = false;
   }
-  resetForm();
-  billsVisible.value = true;
 }
 
 async function viewPendingBills() {
@@ -126,7 +156,7 @@ async function viewPendingBills() {
         <h2 class="section-title">{{ title }}</h2>
         <el-tag type="success">目录项目 {{ items.length }}</el-tag>
         <el-button :icon="Refresh" :loading="workflow.busy" @click="workflow.loadCatalogItems()">刷新目录</el-button>
-        <el-button :icon="CirclePlus" type="primary" :loading="workflow.busy" @click="submitOrder">新增项目并提交</el-button>
+        <el-button :icon="CirclePlus" type="primary" :loading="submittingOrder || workflow.busy" :disabled="submittingOrder || workflow.busy" @click="submitOrder">新增项目并提交</el-button>
         <el-button :icon="Money" type="success" :loading="workflow.busy" @click="viewPendingBills">查看待缴费</el-button>
       </div>
       <el-alert

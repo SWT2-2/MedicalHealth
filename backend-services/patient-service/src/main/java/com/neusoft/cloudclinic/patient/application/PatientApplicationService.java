@@ -136,8 +136,11 @@ public class PatientApplicationService {
     }
 
     PatientProfile loadCurrentProfile(CurrentUserInfo currentUser) {
-        if (currentUser == null || currentUser.getPatientId() == null) {
+        if (currentUser == null) {
             throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if (currentUser.getPatientId() == null || !"PATIENT".equals(currentUser.getActiveRole())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only patients can access patient profile");
         }
         return patientProfileRepository.findById(currentUser.getPatientId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));

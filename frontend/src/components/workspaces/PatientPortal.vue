@@ -25,6 +25,7 @@ const workflow = useWorkflowStore();
 const activeTab = ref("triage");
 const streamText = computed(() => workflow.patientStreamText);
 const refreshing = ref(false);
+const patientAction = ref("");
 const detailVisible = ref(false);
 const detailTitle = ref("详情");
 const detailSubtitle = ref("");
@@ -634,15 +635,42 @@ async function refreshAll() {
   }
 }
 
+async function withPatientAction<T>(key: string, action: () => Promise<T>): Promise<T | undefined> {
+  if (patientAction.value || workflow.busy) {
+    ElMessage.warning("患者端操作正在处理中，请勿重复提交");
+    return undefined;
+  }
+  patientAction.value = key;
+  try {
+    return await action();
+  } catch (error) {
+    if (error === "cancel") return undefined;
+    const message = error instanceof Error && error.message ? error.message : "操作失败";
+    ElMessage.error(message);
+    return undefined;
+  } finally {
+    patientAction.value = "";
+  }
+}
+
 async function updateProfile() {
-  await workflow.updatePatientProfile(profileForm);
-  syncProfileForm();
+  await withPatientAction("profile", async () => {
+    await ElMessageBox.confirm("确认保存个人资料变更？保存后将同步患者档案。", "确认保存资料", {
+      type: "warning",
+      confirmButtonText: "确认保存",
+      cancelButtonText: "取消"
+    });
+    await workflow.updatePatientProfile(profileForm);
+    syncProfileForm();
+  });
 }
 
 async function runTriage() {
-  await workflow.triageConsult({ ...triageForm });
-  await workflow.loadSchedules();
-  activeTab.value = "register";
+  await withPatientAction("triage", async () => {
+    await workflow.triageConsult({ ...triageForm });
+    await workflow.loadSchedules();
+    activeTab.value = "register";
+  });
 }
 
 async function loadSchedules() {
@@ -651,23 +679,47 @@ async function loadSchedules() {
 }
 
 async function createRegistration() {
-  await workflow.createRegistration();
-  await workflow.refreshPatientDashboard();
-  activeTab.value = "queue";
+  if (!workflow.selectedSchedule) {
+    ElMessage.warning("请先选择可用排班");
+    return;
+  }
+  await withPatientAction("registration", async () => {
+    await ElMessageBox.confirm(
+      `确认线上挂号？\n号源：${selectedScheduleText.value}\n挂号后需完成缴费才能进入候诊队列。`,
+      "确认线上挂号",
+      { type: "warning", confirmButtonText: "确认挂号", cancelButtonText: "取消" }
+    );
+    await workflow.createRegistration();
+    await workflow.refreshPatientDashboard();
+    activeTab.value = "queue";
+  });
 }
 
 async function payBill(bill: ChargeBill) {
-  await ElMessageBox.confirm(`确认支付 ${billTitle(bill)} ￥${amount(bill)}？`, "确认支付", { type: "warning" });
-  await workflow.payBill(bill, true);
-  await workflow.refreshPatientDashboard();
+  await withPatientAction(`pay-${bill.id}`, async () => {
+    await ElMessageBox.confirm(`确认支付 ${billTitle(bill)} ￥${amount(bill)}？`, "确认支付", {
+      type: "warning",
+      confirmButtonText: "确认支付",
+      cancelButtonText: "取消"
+    });
+    await workflow.payBill(bill, true);
+    await workflow.refreshPatientDashboard();
+  });
 }
 
 async function runStream() {
-  await workflow.runPatientStreamDemo();
+  await withPatientAction("stream", () => workflow.runPatientStreamDemo());
 }
 
 async function cancelStream() {
-  await workflow.cancelPatientStreamDemo();
+  await withPatientAction("stream-cancel", async () => {
+    await ElMessageBox.confirm("确认取消当前流式说明？已生成片段会保留为取消证据。", "取消流式说明", {
+      type: "warning",
+      confirmButtonText: "确认取消",
+      cancelButtonText: "返回"
+    });
+    await workflow.cancelPatientStreamDemo();
+  });
 }
 
 async function cancelRegistration(item: any) {
@@ -675,13 +727,22 @@ async function cancelRegistration(item: any) {
     ElMessage.warning("已支付挂号需到收费员端发起退号退费");
     return;
   }
-  await ElMessageBox.confirm(
-    `确认取消 ${item.departmentName} ${item.appointmentDate} 的挂号？`,
-    "取消挂号",
-    { type: "warning", confirmButtonText: "确认取消", cancelButtonText: "返回" }
-  );
-  await workflow.cancelPatientRegistration(item);
-  await workflow.refreshPatientDashboard();
+  await withPatientAction(`cancel-registration-${item.id}`, async () => {
+    const result = await ElMessageBox.prompt("请输入取消原因", "取消挂号原因", {
+      inputValue: "患者计划调整，取消未支付挂号。",
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的取消原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "返回"
+    });
+    await ElMessageBox.confirm(
+      `确认取消 ${item.departmentName} ${item.appointmentDate} 的挂号？\n原因：${result.value.trim()}`,
+      "取消挂号终态确认",
+      { type: "warning", confirmButtonText: "确认取消", cancelButtonText: "返回" }
+    );
+    await workflow.cancelPatientRegistration(item, result.value.trim());
+    await workflow.refreshPatientDashboard();
+  });
 }
 
 onMounted(refreshAll);
@@ -734,9 +795,9 @@ onMounted(refreshAll);
                 <el-input v-model="triageForm.visitPurpose" />
               </el-form-item>
               <div class="action-row">
-                <el-button type="primary" :loading="workflow.busy" @click="runTriage">开始分诊</el-button>
-                <el-button :loading="workflow.busy" @click="runStream">流式说明</el-button>
-                <el-button :loading="workflow.busy" @click="cancelStream">取消流式</el-button>
+                <el-button type="primary" :loading="patientAction === 'triage' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="runTriage">开始分诊</el-button>
+                <el-button :loading="patientAction === 'stream' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="runStream">流式说明</el-button>
+                <el-button :loading="patientAction === 'stream-cancel' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="cancelStream">取消流式</el-button>
               </div>
             </el-form>
 
@@ -767,8 +828,8 @@ onMounted(refreshAll);
               <span>{{ selectedScheduleText }}</span>
             </div>
             <div class="action-row">
-              <el-button :loading="workflow.busy" @click="loadSchedules">刷新排班</el-button>
-              <el-button type="primary" :disabled="!workflow.selectedSchedule" :loading="workflow.busy" @click="createRegistration">
+              <el-button :loading="workflow.busy" :disabled="Boolean(patientAction)" @click="loadSchedules">刷新排班</el-button>
+              <el-button type="primary" :disabled="!workflow.selectedSchedule || Boolean(patientAction) || workflow.busy" :loading="patientAction === 'registration' || workflow.busy" @click="createRegistration">
                 确认线上挂号
               </el-button>
             </div>
@@ -806,6 +867,8 @@ onMounted(refreshAll);
                       size="small"
                       type="danger"
                       plain
+                      :loading="patientAction === `cancel-registration-${item.id}`"
+                      :disabled="Boolean(patientAction) || workflow.busy"
                       @click="cancelRegistration(item)"
                     >
                       取消挂号
@@ -815,6 +878,7 @@ onMounted(refreshAll);
                       size="small"
                       type="warning"
                       plain
+                      :disabled="Boolean(patientAction) || workflow.busy"
                       @click="cancelRegistration(item)"
                     >
                       退号退费
@@ -852,7 +916,7 @@ onMounted(refreshAll);
                     已退 ￥{{ Number(bill.refundedAmount || 0).toFixed(2) }}
                   </el-tag>
                   <el-button size="small" plain @click.stop="openBillDetail(bill)">查看详情</el-button>
-                  <el-button v-if="bill.status === 'UNPAID'" size="small" type="primary" @click="payBill(bill)">确认支付</el-button>
+                  <el-button v-if="bill.status === 'UNPAID'" size="small" type="primary" :loading="patientAction === `pay-${bill.id}`" :disabled="Boolean(patientAction) || workflow.busy" @click="payBill(bill)">确认支付</el-button>
                 </div>
               </article>
             </div>
@@ -999,7 +1063,7 @@ onMounted(refreshAll);
           <el-form-item label="地址">
             <el-input v-model="profileForm.address" />
           </el-form-item>
-          <el-button type="primary" :loading="workflow.busy" @click="updateProfile">保存资料</el-button>
+          <el-button type="primary" :loading="patientAction === 'profile' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="updateProfile">保存资料</el-button>
         </el-form>
       </section>
 

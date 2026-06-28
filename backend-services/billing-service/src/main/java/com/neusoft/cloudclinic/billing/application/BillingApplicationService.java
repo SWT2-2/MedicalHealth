@@ -221,6 +221,10 @@ public class BillingApplicationService {
         return String.valueOf(currentUser.getAccountId());
     }
 
+    private String safeOperatorId(String operatorId) {
+        return operatorId == null || operatorId.isBlank() ? "system" : operatorId;
+    }
+
     private boolean isBillingOperator(CurrentUserInfo currentUser) {
         return currentUser != null && currentUser.getAccountId() != null
                 && ("CASHIER".equals(currentUser.getActiveRole())
@@ -283,6 +287,16 @@ public class BillingApplicationService {
     }
 
     @Transactional
+    public RefundResponse applyRefund(Long chargeBillId, ApplyRefundRequest request, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "BILLING_REFUND_APPLY",
+                "chargeBill:" + chargeBillId + ":operator:" + safeOperatorId(request == null ? null : request.operatorId()),
+                request, RefundResponse.class, () -> {
+                    ChargeBill bill = requireBill(chargeBillId);
+                    return applyRefundToBill(bill, request);
+                });
+    }
+
+    @Transactional
     public RefundResponse applyRefundForCurrentPatient(CurrentUserInfo currentUser, Long chargeBillId,
             ApplyRefundRequest request) {
         if (isBillingOperator(currentUser)) {
@@ -296,9 +310,40 @@ public class BillingApplicationService {
     }
 
     @Transactional
+    public RefundResponse applyRefundForCurrentPatient(CurrentUserInfo currentUser, Long chargeBillId,
+            ApplyRefundRequest request, String idempotencyKey) {
+        if (isBillingOperator(currentUser)) {
+            String operatorId = requireBillingOperator(currentUser);
+            return idempotencyService.execute(idempotencyKey, "BILLING_REFUND_APPLY",
+                    "chargeBill:" + chargeBillId + ":operator:" + operatorId,
+                    request, RefundResponse.class, () -> {
+                        ChargeBill bill = requireBill(chargeBillId);
+                        return applyRefundToBill(bill, request);
+                    });
+        }
+        Long patientId = requirePatientId(currentUser);
+        return idempotencyService.execute(idempotencyKey, "BILLING_REFUND_APPLY",
+                "chargeBill:" + chargeBillId + ":patient:" + patientId,
+                request, RefundResponse.class, () -> {
+                    ChargeBill bill = requireBill(chargeBillId);
+                    requirePatientOwnership(bill, patientId);
+                    return applyRefundToBill(bill, request);
+                });
+    }
+
+    @Transactional
     public RefundResponse approveRefund(Long refundId, ApproveRefundRequest request) {
         String operatorId = request == null ? null : request.operatorId();
         return approveRefundWithOperator(refundId, request, operatorId, true);
+    }
+
+    @Transactional
+    public RefundResponse approveRefund(Long refundId, ApproveRefundRequest request, String idempotencyKey) {
+        String operatorId = request == null ? null : request.operatorId();
+        return idempotencyService.execute(idempotencyKey, "BILLING_REFUND_APPROVE",
+                "refund:" + refundId + ":operator:" + safeOperatorId(operatorId),
+                request, RefundResponse.class,
+                () -> approveRefundWithOperator(refundId, request, operatorId, true));
     }
 
     @Transactional
@@ -306,6 +351,16 @@ public class BillingApplicationService {
             ApproveRefundRequest request) {
         String operatorId = requireBillingOperator(currentUser);
         return approveRefundWithOperator(refundId, request, operatorId, false);
+    }
+
+    @Transactional
+    public RefundResponse approveRefundForOperator(CurrentUserInfo currentUser, Long refundId,
+            ApproveRefundRequest request, String idempotencyKey) {
+        String operatorId = requireBillingOperator(currentUser);
+        return idempotencyService.execute(idempotencyKey, "BILLING_REFUND_APPROVE",
+                "refund:" + refundId + ":operator:" + operatorId,
+                request, RefundResponse.class,
+                () -> approveRefundWithOperator(refundId, request, operatorId, false));
     }
 
     private RefundResponse approveRefundWithOperator(Long refundId, ApproveRefundRequest request, String operatorId,
@@ -339,10 +394,29 @@ public class BillingApplicationService {
     }
 
     @Transactional
+    public RefundResponse rejectRefund(Long refundId, RejectRefundRequest request, String idempotencyKey) {
+        String operatorId = request == null ? null : request.operatorId();
+        return idempotencyService.execute(idempotencyKey, "BILLING_REFUND_REJECT",
+                "refund:" + refundId + ":operator:" + safeOperatorId(operatorId),
+                request, RefundResponse.class,
+                () -> rejectRefundWithOperator(refundId, request, operatorId));
+    }
+
+    @Transactional
     public RefundResponse rejectRefundForOperator(CurrentUserInfo currentUser, Long refundId,
             RejectRefundRequest request) {
         String operatorId = requireBillingOperator(currentUser);
         return rejectRefundWithOperator(refundId, request, operatorId);
+    }
+
+    @Transactional
+    public RefundResponse rejectRefundForOperator(CurrentUserInfo currentUser, Long refundId,
+            RejectRefundRequest request, String idempotencyKey) {
+        String operatorId = requireBillingOperator(currentUser);
+        return idempotencyService.execute(idempotencyKey, "BILLING_REFUND_REJECT",
+                "refund:" + refundId + ":operator:" + operatorId,
+                request, RefundResponse.class,
+                () -> rejectRefundWithOperator(refundId, request, operatorId));
     }
 
     private RefundResponse rejectRefundWithOperator(Long refundId, RejectRefundRequest request, String operatorId) {
@@ -365,10 +439,29 @@ public class BillingApplicationService {
     }
 
     @Transactional
+    public RefundResponse closeFailedRefund(Long refundId, CloseRefundRequest request, String idempotencyKey) {
+        String operatorId = request == null ? null : request.operatorId();
+        return idempotencyService.execute(idempotencyKey, "BILLING_REFUND_MANUAL_CLOSE",
+                "refund:" + refundId + ":operator:" + safeOperatorId(operatorId),
+                request, RefundResponse.class,
+                () -> closeFailedRefundWithOperator(refundId, request, operatorId));
+    }
+
+    @Transactional
     public RefundResponse closeFailedRefundForOperator(CurrentUserInfo currentUser, Long refundId,
             CloseRefundRequest request) {
         String operatorId = requireBillingOperator(currentUser);
         return closeFailedRefundWithOperator(refundId, request, operatorId);
+    }
+
+    @Transactional
+    public RefundResponse closeFailedRefundForOperator(CurrentUserInfo currentUser, Long refundId,
+            CloseRefundRequest request, String idempotencyKey) {
+        String operatorId = requireBillingOperator(currentUser);
+        return idempotencyService.execute(idempotencyKey, "BILLING_REFUND_MANUAL_CLOSE",
+                "refund:" + refundId + ":operator:" + operatorId,
+                request, RefundResponse.class,
+                () -> closeFailedRefundWithOperator(refundId, request, operatorId));
     }
 
     private RefundResponse closeFailedRefundWithOperator(Long refundId, CloseRefundRequest request,
@@ -420,10 +513,26 @@ public class BillingApplicationService {
     }
 
     @Transactional
+    public InvoiceResponse issueInvoice(Long chargeBillId, IssueInvoiceRequest request, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "BILLING_INVOICE_ISSUE",
+                "chargeBill:" + chargeBillId + ":operator:" + safeOperatorId(request == null ? null : request.operatorId()),
+                request, InvoiceResponse.class, () -> issueInvoice(chargeBillId, request));
+    }
+
+    @Transactional
     public InvoiceResponse issueInvoiceForOperator(CurrentUserInfo currentUser, Long chargeBillId,
             IssueInvoiceRequest request) {
         requireBillingOperator(currentUser);
         return issueInvoice(chargeBillId, request);
+    }
+
+    @Transactional
+    public InvoiceResponse issueInvoiceForOperator(CurrentUserInfo currentUser, Long chargeBillId,
+            IssueInvoiceRequest request, String idempotencyKey) {
+        String operatorId = requireBillingOperator(currentUser);
+        return idempotencyService.execute(idempotencyKey, "BILLING_INVOICE_ISSUE",
+                "chargeBill:" + chargeBillId + ":operator:" + operatorId,
+                request, InvoiceResponse.class, () -> issueInvoice(chargeBillId, request));
     }
 
     @Transactional
@@ -438,9 +547,26 @@ public class BillingApplicationService {
     }
 
     @Transactional
+    public InvoiceResponse reprintInvoice(Long invoiceId, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "BILLING_INVOICE_REPRINT",
+                "invoice:" + invoiceId, Map.of("invoiceId", invoiceId), InvoiceResponse.class,
+                () -> reprintInvoice(invoiceId));
+    }
+
+    @Transactional
     public InvoiceResponse reprintInvoiceForOperator(CurrentUserInfo currentUser, Long invoiceId) {
         requireBillingOperator(currentUser);
         return reprintInvoice(invoiceId);
+    }
+
+    @Transactional
+    public InvoiceResponse reprintInvoiceForOperator(CurrentUserInfo currentUser, Long invoiceId,
+            String idempotencyKey) {
+        String operatorId = requireBillingOperator(currentUser);
+        return idempotencyService.execute(idempotencyKey, "BILLING_INVOICE_REPRINT",
+                "invoice:" + invoiceId + ":operator:" + operatorId,
+                Map.of("invoiceId", invoiceId, "operatorId", operatorId), InvoiceResponse.class,
+                () -> reprintInvoice(invoiceId));
     }
 
     @Transactional(readOnly = true)
@@ -463,9 +589,25 @@ public class BillingApplicationService {
     }
 
     @Transactional
+    public SettlementResponse createSettlement(CreateSettlementRequest request, String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "BILLING_SETTLEMENT_CREATE",
+                "settlementDate:" + request.settlementDate(),
+                request, SettlementResponse.class, () -> createSettlement(request));
+    }
+
+    @Transactional
     public SettlementResponse createSettlementForOperator(CurrentUserInfo currentUser, CreateSettlementRequest request) {
         requireBillingOperator(currentUser);
         return createSettlement(request);
+    }
+
+    @Transactional
+    public SettlementResponse createSettlementForOperator(CurrentUserInfo currentUser, CreateSettlementRequest request,
+            String idempotencyKey) {
+        String operatorId = requireBillingOperator(currentUser);
+        return idempotencyService.execute(idempotencyKey, "BILLING_SETTLEMENT_CREATE",
+                "settlementDate:" + request.settlementDate() + ":operator:" + operatorId,
+                request, SettlementResponse.class, () -> createSettlement(request));
     }
 
     @Transactional
@@ -475,10 +617,30 @@ public class BillingApplicationService {
     }
 
     @Transactional
+    public SettlementResponse confirmSettlement(Long settlementId, ConfirmSettlementRequest request,
+            String idempotencyKey) {
+        String operatorId = request == null ? null : request.operatorId();
+        return idempotencyService.execute(idempotencyKey, "BILLING_SETTLEMENT_CONFIRM",
+                "settlement:" + settlementId + ":operator:" + safeOperatorId(operatorId),
+                request, SettlementResponse.class,
+                () -> confirmSettlementWithOperator(settlementId, operatorId));
+    }
+
+    @Transactional
     public SettlementResponse confirmSettlementForOperator(CurrentUserInfo currentUser, Long settlementId,
             ConfirmSettlementRequest request) {
         String operatorId = requireBillingOperator(currentUser);
         return confirmSettlementWithOperator(settlementId, operatorId);
+    }
+
+    @Transactional
+    public SettlementResponse confirmSettlementForOperator(CurrentUserInfo currentUser, Long settlementId,
+            ConfirmSettlementRequest request, String idempotencyKey) {
+        String operatorId = requireBillingOperator(currentUser);
+        return idempotencyService.execute(idempotencyKey, "BILLING_SETTLEMENT_CONFIRM",
+                "settlement:" + settlementId + ":operator:" + operatorId,
+                request, SettlementResponse.class,
+                () -> confirmSettlementWithOperator(settlementId, operatorId));
     }
 
     @Transactional

@@ -34,6 +34,7 @@ const permissions = ref<AuthPermissionDefinition[]>([]);
 const drafts = ref<ScheduleSuggestionDraft[]>([]);
 const selectedDraft = ref<ScheduleSuggestionDraft | null>(null);
 const conflictResult = ref<any>(null);
+const conflictDraftId = ref<number | null>(null);
 
 const catalogTab = ref<"departments" | "medicines" | "medicalItems">("departments");
 const dialogVisible = ref(false);
@@ -69,11 +70,42 @@ function normalizePage<T>(page: any): T[] {
   return Array.isArray(page) ? page : page?.items || [];
 }
 
+function isCancelled(error: unknown) {
+  return error === "cancel" || error === "close";
+}
+
+function dialogKindLabel() {
+  const map: Record<typeof dialogKind.value, string> = {
+    department: "科室",
+    medicine: "药品",
+    medicalItem: "检查/检验/处置项目",
+    staff: "员工/账号",
+    template: "处方模板"
+  };
+  return map[dialogKind.value];
+}
+
+function dialogResourceName() {
+  if (dialogKind.value === "department") return form.name || form.code || "未命名科室";
+  if (dialogKind.value === "medicine") return form.genericName || form.medicineCode || "未命名药品";
+  if (dialogKind.value === "medicalItem") return form.name || form.itemCode || "未命名项目";
+  if (dialogKind.value === "staff") return form.name || form.staffNo || "未命名员工";
+  return form.name || form.templateCode || "未命名模板";
+}
+
 async function runAction(key: string, fn: () => Promise<void>, success?: string) {
+  if (actionLoading.value) {
+    ElMessage.warning("操作正在处理中，请勿重复提交");
+    return;
+  }
   actionLoading.value = key;
   try {
     await fn();
     if (success) ElMessage.success(success);
+  } catch (error) {
+    if (isCancelled(error)) return;
+    const message = error instanceof Error && error.message ? error.message : "操作失败";
+    ElMessage.error(message);
   } finally {
     actionLoading.value = "";
   }
@@ -177,16 +209,32 @@ function openTemplate(row?: PrescriptionTemplateCatalogItem) {
 
 async function submitForm() {
   await runAction("submit", async () => {
+    const actionText = editingId.value ? "保存" : "新增";
+    const kindLabel = dialogKindLabel();
+    const resourceName = dialogResourceName();
+    const { value: reason } = await ElMessageBox.prompt(`请输入${actionText}${kindLabel}原因`, `${actionText}${kindLabel}`, {
+      inputValue: editingId.value ? `管理员维护${kindLabel}基础信息。` : `管理员新增${kindLabel}基础信息。`,
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的变更原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm(
+      `确认${actionText}${kindLabel}？\n对象：${resourceName}\n原因：${reason.trim()}`,
+      `${kindLabel}变更终态确认`,
+      { type: "warning", confirmButtonText: "确认提交", cancelButtonText: "取消" }
+    );
+    const payload = { ...form, operationReason: reason.trim() };
     if (dialogKind.value === "department") {
-      editingId.value ? await catalogApi.updateDepartment(editingId.value, form) : await catalogApi.createDepartment(form);
+      editingId.value ? await catalogApi.updateDepartment(editingId.value, payload) : await catalogApi.createDepartment(payload);
     } else if (dialogKind.value === "medicine") {
-      editingId.value ? await catalogApi.updateMedicine(editingId.value, form) : await catalogApi.createMedicine(form);
+      editingId.value ? await catalogApi.updateMedicine(editingId.value, payload) : await catalogApi.createMedicine(payload);
     } else if (dialogKind.value === "medicalItem") {
-      editingId.value ? await catalogApi.updateMedicalItem(editingId.value, form) : await catalogApi.createMedicalItem(form);
+      editingId.value ? await catalogApi.updateMedicalItem(editingId.value, payload) : await catalogApi.createMedicalItem(payload);
     } else if (dialogKind.value === "staff") {
-      editingId.value ? await catalogApi.updateStaff(editingId.value, form) : await catalogApi.createStaff(form);
+      editingId.value ? await catalogApi.updateStaff(editingId.value, payload) : await catalogApi.createStaff(payload);
     } else if (dialogKind.value === "template") {
-      editingId.value ? await catalogApi.updatePrescriptionTemplate(editingId.value, form) : await catalogApi.createPrescriptionTemplate(form);
+      editingId.value ? await catalogApi.updatePrescriptionTemplate(editingId.value, payload) : await catalogApi.createPrescriptionTemplate(payload);
     }
     dialogVisible.value = false;
     await load();
@@ -194,20 +242,27 @@ async function submitForm() {
 }
 
 async function disableResource(kind: string, row: any) {
-  const title = kind === "staff" ? "停用员工" : "停用基础资料";
-  const reason = await ElMessageBox.prompt("请输入停用原因", title, {
-    inputValue: kind === "staff" ? "管理员停用" : "管理员停用基础资料",
-    inputPattern: /.+/,
-    inputErrorMessage: "原因必填"
-  }).then((res) => res.value);
-  await ElMessageBox.confirm("该操作会写入后端状态，确认继续？", "确认操作", { type: "warning" });
-  await runAction(`disable-${kind}-${row.id}`, async () => {
-    if (kind === "medicine") await catalogApi.disableMedicine(row.id);
-    if (kind === "medicalItem") await catalogApi.disableMedicalItem(row.id);
-    if (kind === "template") await catalogApi.disablePrescriptionTemplate(row.id);
-    if (kind === "staff") await catalogApi.disableStaff(row.id, reason);
-    await load();
-  }, "已提交后端停用");
+  try {
+    const title = kind === "staff" ? "停用员工" : "停用基础资料";
+    const reason = await ElMessageBox.prompt("请输入停用原因", title, {
+      inputValue: kind === "staff" ? "管理员停用" : "管理员停用基础资料",
+      inputPattern: /.+/,
+      inputErrorMessage: "原因必填"
+    }).then((res) => res.value);
+    await ElMessageBox.confirm("该操作会写入后端状态，确认继续？", "确认操作", { type: "warning" });
+    await runAction(`disable-${kind}-${row.id}`, async () => {
+      if (kind === "medicine") await catalogApi.disableMedicine(row.id);
+      if (kind === "medicalItem") await catalogApi.disableMedicalItem(row.id);
+      if (kind === "template") await catalogApi.disablePrescriptionTemplate(row.id);
+      if (kind === "staff") await catalogApi.disableStaff(row.id, reason);
+      await load();
+    }, "已提交后端停用");
+  } catch (error) {
+    if (!isCancelled(error)) {
+      const message = error instanceof Error && error.message ? error.message : "停用失败";
+      ElMessage.error(message);
+    }
+  }
 }
 
 async function bindRoles(row: StaffCatalogItem) {
@@ -217,14 +272,26 @@ async function bindRoles(row: StaffCatalogItem) {
   }
   const roleValues = form.roles?.length ? form.roles : [row.staffRole === "ADMIN" ? "ADMIN" : "DOCTOR"];
   await runAction(`bind-${row.id}`, async () => {
-    await ElMessageBox.confirm(`确认将账号 ${row.authAccountId} 的角色更新为 ${roleValues.join("、")}？`, "确认账号角色变更", { type: "warning" });
+    const { value: reason } = await ElMessageBox.prompt("请输入账号角色变更原因", "账号角色变更", {
+      inputValue: `管理员调整员工 ${row.name || row.staffNo} 的账号角色。`,
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的变更原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm(
+      `确认将账号 ${row.authAccountId} 的角色更新为 ${roleValues.join("、")}？\n默认角色：${form.defaultRole || roleValues[0]}\n原因：${reason.trim()}`,
+      "确认账号角色变更",
+      { type: "warning" }
+    );
     const result = await authStore.bindAccountRoles(row.authAccountId!, {
       roles: roleValues,
       defaultRole: form.defaultRole || roleValues[0],
       staffId: row.id,
       departmentId: row.departmentId,
       profileId: row.id,
-      tenant: row.tenant || "default"
+      tenant: row.tenant || "default",
+      reason: reason.trim()
     });
     await load();
     ElMessage.success(`账号角色已由 auth-service 更新，影响账号 ${result?.affectedAccountCount ?? 1} 个`);
@@ -249,22 +316,39 @@ async function saveRolePermissions() {
     ElMessage.error("至少保留一个权限，后端不接受空权限集合。");
     return;
   }
-  const { value: reason } = await ElMessageBox.prompt("请输入权限变更原因", "确认角色权限变更", {
-    inputValue: `管理员调整 ${rolePermissionForm.roleName} 权限`,
-    inputPattern: /.+/,
-    inputErrorMessage: "原因必填"
-  });
-  await runAction(`permissions-${rolePermissionForm.roleCode}`, async () => {
-    const result = await authStore.replaceRolePermissions(rolePermissionForm.roleCode, rolePermissionForm.permissionCodes, reason);
-    await load();
-    const refreshedRole = roles.value.find((item) => item.roleCode === rolePermissionForm.roleCode);
-    if (!refreshedRole || !sameCodes(refreshedRole.permissions || [], rolePermissionForm.permissionCodes)) {
-      ElMessage.error("权限已提交，但刷新后的角色权限与提交内容不一致。");
-      throw new Error("Refreshed role permissions do not match submitted permissions");
+  try {
+    const { value: reason } = await ElMessageBox.prompt("请输入权限变更原因", "确认角色权限变更", {
+      inputValue: `管理员调整 ${rolePermissionForm.roleName} 权限`,
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的权限变更原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    const original = roles.value.find((item) => item.roleCode === rolePermissionForm.roleCode)?.permissions || [];
+    const added = rolePermissionForm.permissionCodes.filter((item) => !original.includes(item));
+    const removed = original.filter((item) => !rolePermissionForm.permissionCodes.includes(item));
+    await runAction(`permissions-${rolePermissionForm.roleCode}`, async () => {
+      await ElMessageBox.confirm(
+        `确认更新 ${rolePermissionForm.roleName} 权限？\n当前权限数：${original.length}\n调整后权限数：${rolePermissionForm.permissionCodes.length}\n新增：${added.length} 项，移除：${removed.length} 项\n原因：${reason.trim()}`,
+        "权限终态确认",
+        { type: "warning", confirmButtonText: "确认保存", cancelButtonText: "取消" }
+      );
+      const result = await authStore.replaceRolePermissions(rolePermissionForm.roleCode, rolePermissionForm.permissionCodes, reason);
+      await load();
+      const refreshedRole = roles.value.find((item) => item.roleCode === rolePermissionForm.roleCode);
+      if (!refreshedRole || !sameCodes(refreshedRole.permissions || [], rolePermissionForm.permissionCodes)) {
+        ElMessage.error("权限已提交，但刷新后的角色权限与提交内容不一致。");
+        throw new Error("Refreshed role permissions do not match submitted permissions");
+      }
+      rolePermissionDialogVisible.value = false;
+      ElMessage.success(`角色权限已由 auth-service 更新，影响账号 ${result?.affectedAccountCount ?? 0} 个`);
+    });
+  } catch (error) {
+    if (!isCancelled(error)) {
+      const message = error instanceof Error && error.message ? error.message : "权限保存失败";
+      ElMessage.error(message);
     }
-    rolePermissionDialogVisible.value = false;
-    ElMessage.success(`角色权限已由 auth-service 更新，影响账号 ${result?.affectedAccountCount ?? 0} 个`);
-  });
+  }
 }
 
 async function generateDraft() {
@@ -273,14 +357,27 @@ async function generateDraft() {
     ElMessage.error("缺少可用科室或医生，无法生成真实草案。");
     return;
   }
-  await ElMessageBox.confirm("确认调用 catalog-service 创建 AI 排班草案？", "生成排班草案", { type: "warning" });
   await runAction("generate-draft", async () => {
+    const startDate = dayjs().add(1, "day").format("YYYY-MM-DD");
+    const endDate = dayjs().add(7, "day").format("YYYY-MM-DD");
+    const { value: reason } = await ElMessageBox.prompt("请输入生成排班草案原因", "生成排班草案", {
+      inputValue: "管理员根据近期门诊量生成未来一周 AI 排班草案。",
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的生成原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm(
+      `确认调用 catalog-service 创建 AI 排班草案？\n科室：${departments.value[0].name}\n周期：${startDate} 至 ${endDate}\n医生数：${doctorIds.length}\n原因：${reason.trim()}`,
+      "排班草案生成终态确认",
+      { type: "warning", confirmButtonText: "确认生成", cancelButtonText: "取消" }
+    );
     selectedDraft.value = await catalogApi.createScheduleSuggestion({
       departmentId: departments.value[0].id,
-      startDate: dayjs().add(1, "day").format("YYYY-MM-DD"),
-      endDate: dayjs().add(7, "day").format("YYYY-MM-DD"),
+      startDate,
+      endDate,
       doctorProfileIds: doctorIds,
-      constraints: { targetDailyQuota: 30, source: "admin-workspace" },
+      constraints: { targetDailyQuota: 30, source: "admin-workspace", operationReason: reason.trim() },
       stream: false
     });
     drafts.value = await catalogApi.scheduleSuggestions();
@@ -290,20 +387,45 @@ async function generateDraft() {
 async function checkConflicts(draft: ScheduleSuggestionDraft) {
   await runAction(`conflict-${draft.id}`, async () => {
     conflictResult.value = await catalogApi.checkScheduleConflicts(draft.id);
+    conflictDraftId.value = draft.id;
     selectedDraft.value = await catalogApi.scheduleSuggestion(draft.id);
   }, "冲突检查完成");
 }
 
 async function applyDraft(draft: ScheduleSuggestionDraft) {
-  const { value } = await ElMessageBox.prompt("请输入应用原因", "应用正式排班", {
-    inputValue: "管理员确认 AI 排班草案",
-    inputPattern: /.+/,
-    inputErrorMessage: "原因必填"
-  });
-  await runAction(`apply-${draft.id}`, async () => {
-    selectedDraft.value = await catalogApi.applyScheduleSuggestion(draft.id, { applyReason: value, applyAll: true });
-    drafts.value = await catalogApi.scheduleSuggestions();
-  }, "正式排班已由 catalog-service 应用");
+  if (draft.status === "APPLIED") {
+    ElMessage.info("该草案已应用，无需重复提交");
+    return;
+  }
+  if (!conflictResult.value || conflictDraftId.value !== draft.id || selectedDraft.value?.id !== draft.id) {
+    ElMessage.warning("请先完成该草案的冲突检查，再应用正式排班");
+    return;
+  }
+  try {
+    const { value } = await ElMessageBox.prompt("请输入应用原因", "应用正式排班", {
+      inputValue: "管理员确认 AI 排班草案",
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的应用原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await runAction(`apply-${draft.id}`, async () => {
+      const conflictCount = Number(conflictResult.value?.conflictCount || 0);
+      const applicableCount = Number(conflictResult.value?.applicableItemCount || draft.items?.length || 0);
+      await ElMessageBox.confirm(
+        `确认应用 AI 排班草案？\n草案：${draft.draftNo || draft.id}\n冲突：${conflictCount} 项\n可应用：${applicableCount} 项\n原因：${value.trim()}`,
+        conflictCount > 0 ? "冲突排班应用确认" : "排班应用确认",
+        { type: conflictCount > 0 ? "warning" : "info", confirmButtonText: "确认应用", cancelButtonText: "取消" }
+      );
+      selectedDraft.value = await catalogApi.applyScheduleSuggestion(draft.id, { applyReason: value.trim(), applyAll: conflictCount === 0 });
+      drafts.value = await catalogApi.scheduleSuggestions();
+    }, "正式排班已由 catalog-service 应用");
+  } catch (error) {
+    if (!isCancelled(error)) {
+      const message = error instanceof Error && error.message ? error.message : "排班应用失败";
+      ElMessage.error(message);
+    }
+  }
 }
 
 function statusTag(status?: string) {
@@ -502,8 +624,8 @@ onMounted(load);
         <el-table-column label="操作" width="260">
           <template #default="{ row }">
             <el-button :icon="Search" link type="primary" @click="selectedDraft = row">详情</el-button>
-            <el-button :icon="Warning" link type="warning" @click="checkConflicts(row)">冲突检查</el-button>
-            <el-button :icon="Check" link type="success" :disabled="row.status === 'APPLIED'" @click="applyDraft(row)">应用</el-button>
+            <el-button :icon="Warning" link type="warning" :loading="actionLoading === `conflict-${row.id}`" :disabled="Boolean(actionLoading)" @click="checkConflicts(row)">冲突检查</el-button>
+            <el-button :icon="Check" link type="success" :loading="actionLoading === `apply-${row.id}`" :disabled="Boolean(actionLoading) || row.status === 'APPLIED'" @click="applyDraft(row)">应用</el-button>
           </template>
         </el-table-column>
       </el-table>

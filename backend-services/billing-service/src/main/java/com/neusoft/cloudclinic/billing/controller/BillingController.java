@@ -82,9 +82,10 @@ public class BillingController {
 
     @PostMapping("/charge-bills/{chargeBillId}/refunds")
     public Result<RefundResponse> applyRefund(@CurrentUser CurrentUserInfo currentUser, @PathVariable Long chargeBillId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody ApplyRefundRequest request) {
         return Result.success(billingApplicationService.applyRefundForCurrentPatient(currentUser, chargeBillId,
-                request));
+                request, idempotencyKey));
     }
 
     @GetMapping("/charge-bills/{chargeBillId}/refunds")
@@ -95,27 +96,35 @@ public class BillingController {
 
     @PostMapping("/refunds/{refundId}/approve")
     public Result<RefundResponse> approveRefund(@CurrentUser CurrentUserInfo currentUser, @PathVariable Long refundId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody(required = false) ApproveRefundRequest request) {
-        return Result.success(billingApplicationService.approveRefundForOperator(currentUser, refundId, request));
+        return Result.success(billingApplicationService.approveRefundForOperator(currentUser, refundId, request,
+                idempotencyKey));
     }
 
     @PostMapping("/refunds/{refundId}/reject")
     public Result<RefundResponse> rejectRefund(@CurrentUser CurrentUserInfo currentUser, @PathVariable Long refundId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody RejectRefundRequest request) {
-        return Result.success(billingApplicationService.rejectRefundForOperator(currentUser, refundId, request));
+        return Result.success(billingApplicationService.rejectRefundForOperator(currentUser, refundId, request,
+                idempotencyKey));
     }
 
     @PostMapping("/refunds/{refundId}/manual-close")
     public Result<RefundResponse> closeRefund(@CurrentUser CurrentUserInfo currentUser, @PathVariable Long refundId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody CloseRefundRequest request) {
-        return Result.success(billingApplicationService.closeFailedRefundForOperator(currentUser, refundId, request));
+        return Result.success(billingApplicationService.closeFailedRefundForOperator(currentUser, refundId, request,
+                idempotencyKey));
     }
 
     @PostMapping("/charge-bills/{chargeBillId}/invoices")
     public Result<InvoiceResponse> issueInvoice(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long chargeBillId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody(required = false) IssueInvoiceRequest request) {
-        return Result.success(billingApplicationService.issueInvoiceForOperator(currentUser, chargeBillId, request));
+        return Result.success(billingApplicationService.issueInvoiceForOperator(currentUser, chargeBillId, request,
+                idempotencyKey));
     }
 
     @GetMapping("/charge-bills/{chargeBillId}/invoices")
@@ -126,14 +135,18 @@ public class BillingController {
 
     @PostMapping("/invoices/{invoiceId}/reprint")
     public Result<InvoiceResponse> reprintInvoice(@CurrentUser CurrentUserInfo currentUser,
-            @PathVariable Long invoiceId) {
-        return Result.success(billingApplicationService.reprintInvoiceForOperator(currentUser, invoiceId));
+            @PathVariable Long invoiceId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey) {
+        return Result.success(billingApplicationService.reprintInvoiceForOperator(currentUser, invoiceId,
+                idempotencyKey));
     }
 
     @PostMapping("/settlements")
     public Result<SettlementResponse> createSettlement(@CurrentUser CurrentUserInfo currentUser,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody CreateSettlementRequest request) {
-        return Result.success(billingApplicationService.createSettlementForOperator(currentUser, request));
+        return Result.success(billingApplicationService.createSettlementForOperator(currentUser, request,
+                idempotencyKey));
     }
 
     @GetMapping("/settlements/{settlementId}")
@@ -154,9 +167,10 @@ public class BillingController {
     @PostMapping("/settlements/{settlementId}/confirm")
     public Result<SettlementResponse> confirmSettlement(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long settlementId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody(required = false) ConfirmSettlementRequest request) {
         return Result.success(billingApplicationService.confirmSettlementForOperator(currentUser, settlementId,
-                request));
+                request, idempotencyKey));
     }
 
     @PostMapping("/settlements/{settlementId}/adjustments/confirm")

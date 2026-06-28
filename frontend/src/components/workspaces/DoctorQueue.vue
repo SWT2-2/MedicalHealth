@@ -10,6 +10,7 @@ const props = defineProps<{ mode: string }>();
 const workflow = useWorkflowStore();
 const detailVisible = ref(false);
 const queueEvidence = ref<string[]>([]);
+const queueAction = ref("");
 const filters = reactive({
   patientKeyword: "",
   status: ""
@@ -59,15 +60,31 @@ async function refreshAll() {
 }
 
 async function callAndAccept(registration?: any) {
-  await ElMessageBox.confirm(
-    registration
-      ? `确认接诊挂号单 ${registration.registrationNo || registration.id}？接诊后将创建或绑定真实就诊记录。`
-      : "确认叫号并接诊下一位患者？该操作会推进候诊队列并创建或绑定真实就诊记录。",
-    "确认接诊",
-    { type: "warning", confirmButtonText: "确认接诊", cancelButtonText: "取消" }
-  );
-  await workflow.callAndAccept(registration);
-  await refreshAll();
+  const key = registration ? `accept-registration-${registration.id}` : "call-accept-next";
+  if (queueAction.value || workflow.busy) {
+    ElMessage.warning("队列操作正在处理中，请勿重复提交");
+    return;
+  }
+  queueAction.value = key;
+  try {
+    await ElMessageBox.confirm(
+      registration
+        ? `确认接诊挂号单 ${registration.registrationNo || registration.id}？接诊后将创建或绑定真实就诊记录。`
+        : "确认叫号并接诊下一位患者？该操作会推进候诊队列并创建或绑定真实就诊记录。",
+      "确认接诊",
+      { type: "warning", confirmButtonText: "确认接诊", cancelButtonText: "取消" }
+    );
+    await workflow.callAndAccept(registration);
+    await refreshAll();
+    pushQueueEvidence(`接诊完成：registrationId=${registration?.id || workflow.registration?.id || "-"}`);
+  } catch (error) {
+    if (error === "cancel") return;
+    const message = error instanceof Error && error.message ? error.message : "接诊失败";
+    pushQueueEvidence(`接诊失败：${message}`);
+    ElMessage.error(message);
+  } finally {
+    queueAction.value = "";
+  }
 }
 
 function queueStatusText(status?: string) {
@@ -81,10 +98,16 @@ function pushQueueEvidence(message: string) {
 async function runQueueAction(
   ticket: any,
   action: () => Promise<unknown>,
+  key: string,
   confirmTitle: string,
   confirmMessage: string,
   successMessage: string
 ) {
+  if (queueAction.value || workflow.busy) {
+    ElMessage.warning("队列操作正在处理中，请勿重复提交");
+    return;
+  }
+  queueAction.value = key;
   try {
     await ElMessageBox.confirm(confirmMessage, confirmTitle, {
       type: "warning",
@@ -98,6 +121,8 @@ async function runQueueAction(
     const message = error instanceof Error && error.message ? error.message : `${successMessage}失败`;
     pushQueueEvidence(`操作失败：ticketId=${ticket.id}，${message}`);
     ElMessage.error(message);
+  } finally {
+    queueAction.value = "";
   }
 }
 
@@ -105,6 +130,7 @@ async function callTicket(ticket: any) {
   await runQueueAction(
     ticket,
     () => workflow.callQueueTicket(ticket),
+    `call-${ticket.id}`,
     "确认叫号",
     `确认叫号 ${ticket.ticketNo || ticket.no || ticket.id}？`,
     "叫号完成"
@@ -115,6 +141,7 @@ async function skipTicket(ticket: any) {
   await runQueueAction(
     ticket,
     () => workflow.skipQueueTicket(ticket),
+    `skip-${ticket.id}`,
     "跳过候诊号",
     `确认跳过 ${ticket.ticketNo || ticket.no || ticket.id}？后续可重叫。`,
     "跳过完成"
@@ -125,6 +152,7 @@ async function recallTicket(ticket: any) {
   await runQueueAction(
     ticket,
     () => workflow.recallQueueTicket(ticket),
+    `recall-${ticket.id}`,
     "重叫候诊号",
     `确认重叫 ${ticket.ticketNo || ticket.no || ticket.id}？`,
     "重叫完成"
@@ -135,6 +163,7 @@ async function acceptTicket(ticket: any) {
   await runQueueAction(
     ticket,
     () => workflow.acceptQueueTicket(ticket),
+    `accept-${ticket.id}`,
     "确认接诊",
     `确认接诊 ${ticket.patientName || ticket.patient || ticket.ticketNo || ticket.id}？`,
     "接诊完成"
@@ -145,6 +174,7 @@ async function completeTicket(ticket: any) {
   await runQueueAction(
     ticket,
     () => workflow.completeQueueTicket(ticket),
+    `complete-${ticket.id}`,
     "完成就诊",
     `确认 ${ticket.ticketNo || ticket.no || ticket.id} 已完成本次就诊？`,
     "就诊完成"
@@ -190,8 +220,8 @@ onMounted(refreshAll);
         <div class="toolbar">
           <el-input placeholder="请输入患者病历号" style="max-width: 220px" />
           <el-input v-model="workflow.patient.realName" placeholder="请输入患者姓名" style="max-width: 220px" />
-          <el-button :icon="Refresh" :loading="workflow.busy" @click="refreshAll">查询</el-button>
-          <el-button :icon="Phone" type="primary" :loading="workflow.busy" @click="callAndAccept()">叫号并接诊</el-button>
+          <el-button :icon="Refresh" :loading="workflow.busy" :disabled="Boolean(queueAction)" @click="refreshAll">查询</el-button>
+          <el-button :icon="Phone" type="primary" :loading="queueAction === 'call-accept-next' || workflow.busy" :disabled="Boolean(queueAction) || workflow.busy" @click="callAndAccept()">叫号并接诊</el-button>
         </div>
       </section>
 
@@ -226,11 +256,11 @@ onMounted(refreshAll);
           </el-table-column>
           <el-table-column label="异常/终态操作" width="390" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" :icon="Bell" :disabled="row.status !== 'WAITING'" @click="callTicket(row)">叫号</el-button>
-              <el-button size="small" :icon="Close" type="warning" :disabled="row.status !== 'CALLED'" @click="skipTicket(row)">跳过</el-button>
-              <el-button size="small" :icon="Bell" :disabled="row.status !== 'SKIPPED'" @click="recallTicket(row)">重叫</el-button>
-              <el-button size="small" :icon="User" type="primary" :disabled="row.status !== 'CALLED'" @click="acceptTicket(row)">接诊</el-button>
-              <el-button size="small" :icon="Check" type="success" :disabled="row.status !== 'IN_CONSULTATION'" @click="completeTicket(row)">完成</el-button>
+              <el-button size="small" :icon="Bell" :loading="queueAction === `call-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || row.status !== 'WAITING'" @click="callTicket(row)">叫号</el-button>
+              <el-button size="small" :icon="Close" type="warning" :loading="queueAction === `skip-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || row.status !== 'CALLED'" @click="skipTicket(row)">跳过</el-button>
+              <el-button size="small" :icon="Bell" :loading="queueAction === `recall-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || row.status !== 'SKIPPED'" @click="recallTicket(row)">重叫</el-button>
+              <el-button size="small" :icon="User" type="primary" :loading="queueAction === `accept-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || row.status !== 'CALLED'" @click="acceptTicket(row)">接诊</el-button>
+              <el-button size="small" :icon="Check" type="success" :loading="queueAction === `complete-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || row.status !== 'IN_CONSULTATION'" @click="completeTicket(row)">完成</el-button>
             </template>
           </el-table-column>
         </DataTable>
@@ -264,7 +294,7 @@ onMounted(refreshAll);
         >
           <el-table-column label="操作" width="170">
             <template #default="{ row }">
-              <el-button size="small" :icon="User" type="primary" @click="callAndAccept(row)">接诊</el-button>
+              <el-button size="small" :icon="User" type="primary" :loading="queueAction === `accept-registration-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy" @click="callAndAccept(row)">接诊</el-button>
             </template>
           </el-table-column>
         </DataTable>

@@ -59,6 +59,16 @@ function showError(message: string) {
   ElMessage.error(message);
 }
 
+function errorMessage(error: any) {
+  const status = error?.response?.status;
+  const code = error?.response?.data?.code;
+  const message = error?.response?.data?.message || error?.message || "请求失败";
+  if (status === 403 || code === "FORBIDDEN") {
+    return message && message !== "无权访问" ? `权限不足：${message}` : "权限不足，当前角色不能执行该操作";
+  }
+  return message;
+}
+
 function shouldClearAuth(error: any) {
   if (error?.response?.status !== 401) return false;
   const code = error?.response?.data?.code;
@@ -94,8 +104,7 @@ export async function request<T>(config: AppRequestConfig) {
     if (shouldClearAuth(error)) {
       clearStoredAuth();
     }
-    const message = error?.response?.data?.message || error?.message || "请求失败";
-    showError(message);
+    showError(errorMessage(error));
     throw error;
   }
 }
