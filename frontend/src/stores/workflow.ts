@@ -580,6 +580,8 @@ export const useWorkflowStore = defineStore("workflow", {
       if (!this.medicines.length) await this.loadCatalogItems();
       const medicine = this.medicines.find((item) => item.genericName?.includes("氨溴索")) || this.medicines[0];
       if (!medicine) throw new Error("未找到药品目录");
+      const registrationId = this.registration?.id || this.visitCase?.registrationId;
+      if (!registrationId) throw new Error("当前就诊缺少挂号单，无法开立处方");
       const primaryDiagnosis = this.recordHome?.diagnoses.find((item) => item.primaryDiagnosis)
         || this.recordHome?.diagnoses[0];
       if (!primaryDiagnosis?.diagnosisName) {
@@ -587,7 +589,7 @@ export const useWorkflowStore = defineStore("workflow", {
       }
       this.prescription = await this.run(() => prescriptionApi.create({
         visitCaseId: this.visitCase!.id,
-        registrationId: this.registration!.id,
+        registrationId,
         patientId: this.patient.patientId,
         departmentId: this.visitCase!.departmentId,
         diagnosisSummary: primaryDiagnosis.diagnosisName,
@@ -605,6 +607,7 @@ export const useWorkflowStore = defineStore("workflow", {
       }), "处方草稿已开立");
       this.prescriptions = [this.prescription, ...this.prescriptions.filter((item) => item.id !== this.prescription?.id)];
       this.prescriptionAiReview = undefined;
+      return this.prescription;
     },
     async generatePrescriptionAiReview() {
       if (!this.prescription) await this.createPrescription();
@@ -633,7 +636,8 @@ export const useWorkflowStore = defineStore("workflow", {
       }), "医生已确认处方，收费单已生成");
       this.prescriptionAiReview = this.prescription.aiReview;
       this.prescriptions = [this.prescription, ...this.prescriptions.filter((item) => item.id !== this.prescription?.id)];
-      await this.refreshBills(false, { patientId: this.patient.patientId });
+      await this.refreshCurrentVisitBills({ usePatientToken: Boolean(this.patientToken), status: "UNPAID" });
+      return this.prescription;
     },
     async reviewAndConfirmPrescription() {
       await this.generatePrescriptionAiReview();

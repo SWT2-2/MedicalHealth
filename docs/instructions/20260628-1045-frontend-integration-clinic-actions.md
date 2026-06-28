@@ -99,3 +99,47 @@
 - 注意事项：
   - 未推送。
   - 未合并回 `meilingluo-fix`。
+
+### 2026-06-28 10:57
+
+- 操作人：Codex
+- 当前分支：meilingluo/frontend-integration-clinic-actions
+- 当前状态：继续修复
+- 已做事项：
+  - 用户追加要求继续修复“开立处方”“处置申请”类似按钮问题。
+  - 已重新执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 发现当前分支相对 `origin/meilingluo-fix` 为 ahead 1、behind 1。
+- 下一步：
+  - 先合入最新 `origin/meilingluo-fix`，再定位处方和处置按钮与后端/鉴权问题。
+- 注意事项：
+  - 继续沿用当前功能分支，不触碰 `main`。
+
+### 2026-06-28 11:03
+
+- 操作人：Codex
+- 当前分支：meilingluo/frontend-integration-clinic-actions
+- 当前状态：已完成待提交
+- 已做事项：
+  - 已合入最新 `origin/meilingluo-fix`，无冲突。
+  - 修复处方确认后医生端因收费查询鉴权失败导致按钮表现失败的问题。
+  - 为开立处方、生成 AI 审核、医生确认处方、查看待缴费增加当前就诊和角色提示。
+  - 处方待缴费改为可查询时显示真实收费单；医生无收费查询权限时展示处方收费单号并明确提示患者端/收费员端继续缴费。
+  - 处置申请复用 `DoctorOrder.vue`，已继承医嘱提交和待缴费修复；同时补充 ROOT 全功能查看账号的收费查询判断。
+  - 已使用 Node 24.16.0 执行 `npm run build`，构建通过。
+- 下一步：
+  - 提交本轮修复。
+- 注意事项：
+  - 构建仍有既有 Rolldown `INVALID_ANNOTATION` 和 chunk size 警告，不影响本次打包成功。
+
+### 2026-06-28 11:04
+
+- 操作人：Codex
+- 当前分支：meilingluo/frontend-integration-clinic-actions
+- 当前状态：已完成
+- 已做事项：
+  - 已创建本地提交 `c17dc41 fix(frontend): repair prescription and treatment action feedback`。
+- 下一步：
+  - 等待用户确认是否继续修复其他页面、推送功能分支或合并回 `meilingluo-fix`。
+- 注意事项：
+  - 未推送。
+  - 未合并回 `meilingluo-fix`。

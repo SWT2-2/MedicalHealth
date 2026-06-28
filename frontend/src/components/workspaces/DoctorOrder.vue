@@ -26,7 +26,7 @@ const unpaidBills = computed(() => currentBills.value.filter((bill) => bill.stat
 const unresolvedOrders = computed(() => currentOrders.value.filter((order) => {
   return order.chargeBillId && !currentBills.value.some((bill) => bill.id === order.chargeBillId);
 }));
-const canQueryBills = computed(() => Boolean(workflow.patientToken) || ["CASHIER", "ADMIN"].includes(auth.role));
+const canQueryBills = computed(() => Boolean(workflow.patientToken) || ["CASHIER", "ADMIN", "ROOT"].includes(auth.role));
 
 onMounted(() => {
   if (!workflow.medicalItems.length) workflow.loadCatalogItems();
@@ -51,7 +51,7 @@ async function viewPendingBills() {
   }
   const loaded = await workflow.refreshCurrentVisitBills({
     usePatientToken: Boolean(workflow.patientToken),
-    allowStaffQuery: ["CASHIER", "ADMIN"].includes(auth.role),
+    allowStaffQuery: ["CASHIER", "ADMIN", "ROOT"].includes(auth.role),
     status: "UNPAID"
   });
   billsVisible.value = true;
