@@ -9,13 +9,42 @@ export const http = axios.create({
   timeout: 30000
 });
 
+let lastErrorMessage = "";
+let lastErrorAt = 0;
+
 function readAuthToken() {
   try {
     const raw = localStorage.getItem("cloudclinic.auth");
-    return raw ? JSON.parse(raw).token as string | undefined : undefined;
+    if (!raw) return undefined;
+    const state = JSON.parse(raw) as { token?: string; expiresAt?: number };
+    if (state.expiresAt && Date.now() >= state.expiresAt) return undefined;
+    return state.token;
   } catch {
     return undefined;
   }
+}
+
+function clearStoredAuth() {
+  try {
+    const raw = localStorage.getItem("cloudclinic.auth");
+    if (raw) {
+      const state = JSON.parse(raw);
+      localStorage.setItem("cloudclinic.auth", JSON.stringify({ ...state, token: "", expiresAt: undefined }));
+    }
+  } catch {
+    localStorage.removeItem("cloudclinic.auth");
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("cloudclinic:auth-expired"));
+  }
+}
+
+function showError(message: string) {
+  const now = Date.now();
+  if (message === lastErrorMessage && now - lastErrorAt < 1500) return;
+  lastErrorMessage = message;
+  lastErrorAt = now;
+  ElMessage.error(message);
 }
 
 http.interceptors.request.use((config) => {
@@ -38,8 +67,11 @@ export async function request<T>(config: AxiosRequestConfig) {
     }
     return body.data;
   } catch (error: any) {
+    if (error?.response?.status === 401) {
+      clearStoredAuth();
+    }
     const message = error?.response?.data?.message || error?.message || "请求失败";
-    ElMessage.error(message);
+    showError(message);
     throw error;
   }
 }
