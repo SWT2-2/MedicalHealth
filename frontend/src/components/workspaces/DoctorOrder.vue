@@ -56,7 +56,6 @@ async function viewPendingBills() {
   });
   billsVisible.value = true;
   if (!loaded) {
-    ElMessage.warning("当前医生账号不能直接查询收费明细，请患者端或收费员端查看缴费单");
     return;
   }
   if (unpaidBills.value.length) {

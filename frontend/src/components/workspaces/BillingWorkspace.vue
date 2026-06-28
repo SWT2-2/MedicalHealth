@@ -4,6 +4,7 @@ import { Coin, Money, Printer, Refresh, Wallet } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import dayjs from "dayjs";
 import { billingApi, registrationApi } from "../../api/services";
+import { useAuthStore } from "../../stores/auth";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { ChargeBill, InvoiceRecord, PaymentRecord, RefundRecord, SettlementRecord } from "../../types";
 import DataTable from "../common/DataTable.vue";
@@ -11,10 +12,12 @@ import PatientSummary from "../common/PatientSummary.vue";
 
 const props = defineProps<{ mode: string }>();
 const workflow = useWorkflowStore();
+const auth = useAuthStore();
 const isRefund = computed(() => props.mode.includes("refund"));
 const isCancel = computed(() => props.mode.includes("cancel"));
 const isRecords = computed(() => props.mode.includes("records") || props.mode.includes("fees"));
 const isReadOnly = computed(() => props.mode === "doctor-fees");
+const canQueryBilling = computed(() => Boolean(workflow.patientToken) || ["CASHIER", "ADMIN", "ROOT"].includes(auth.role));
 const total = computed(() => workflow.bills.reduce((sum, bill) => sum + billAmount(bill), 0));
 const latestInvoices = ref<InvoiceRecord[]>([]);
 const settlements = ref<SettlementRecord[]>([]);
@@ -51,6 +54,12 @@ function queryParams() {
 }
 
 async function refresh() {
+  if (isReadOnly.value && !canQueryBilling.value) {
+    workflow.bills = [];
+    latestInvoices.value = [];
+    settlements.value = [];
+    return;
+  }
   await workflow.refreshBills(props.mode === "doctor-fees", queryParams());
   await refreshBillingEvidence();
 }

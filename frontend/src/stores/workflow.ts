@@ -363,6 +363,7 @@ export const useWorkflowStore = defineStore("workflow", {
       }
     },
     async refreshPatientArtifacts() {
+      if (!this.patientToken) return;
       const token = this.patientToken || undefined;
       const [prescriptions, dispenseOrders, medicalRecords, visitOverviews, medicalTasks, treatmentTasks] = await Promise.allSettled([
         prescriptionApi.mine(token),
@@ -392,11 +393,15 @@ export const useWorkflowStore = defineStore("workflow", {
       await Promise.allSettled([
         this.patientToken ? this.loadPatientProfile(this.patientToken) : Promise.resolve(),
         this.refreshPatientRegistrations(),
-        this.refreshBills(true),
+        this.patientToken ? this.refreshBills(true) : Promise.resolve(),
         this.refreshPatientArtifacts()
       ]);
     },
     async refreshBills(usePatient = false, params: Record<string, any> = {}) {
+      if (usePatient && !this.patientToken) {
+        this.bills = [];
+        return;
+      }
       this.bills = await billingApi.bills(usePatient ? this.patientToken : undefined, params);
     },
     async refreshCurrentVisitBills(options: { usePatientToken?: boolean; allowStaffQuery?: boolean; status?: string } = {}) {
