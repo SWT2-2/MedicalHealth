@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import dayjs from "dayjs";
 import { Refresh, Search, Tickets, Wallet } from "@element-plus/icons-vue";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { useWorkflowStore } from "../../stores/workflow";
 import PatientSummary from "../common/PatientSummary.vue";
 
@@ -37,6 +38,53 @@ async function loadAllSchedules() {
   scheduleScope.value = "all";
   departmentFilter.value = undefined;
   await workflow.loadSchedules(false);
+}
+
+async function clearPatient() {
+  workflow.resetPatient();
+  ElMessage.info("已清空当前窗口患者信息");
+}
+
+async function loadSchedulesForCurrentScope() {
+  if (scheduleScope.value === "recommended") {
+    await loadRecommendedSchedules();
+  } else {
+    await loadAllSchedules();
+  }
+}
+
+async function createCashierRegistration() {
+  if (!workflow.patient.realName.trim()) {
+    ElMessage.warning("请先填写患者姓名");
+    return;
+  }
+  if (!workflow.patient.idDocumentNo.trim() && !workflow.patient.phone.trim()) {
+    ElMessage.warning("请至少填写身份证号或手机号，用于建立/匹配患者");
+    return;
+  }
+  if (!workflow.selectedSchedule) {
+    ElMessage.warning("请先读取并选择可用排班");
+    return;
+  }
+  await ElMessageBox.confirm(
+    `确认为 ${workflow.patient.realName} 挂 ${workflow.selectedSchedule.departmentName} / ${workflow.selectedSchedule.doctorName}，应收 ${fee.value.toFixed(2)} 元？`,
+    "确认窗口挂号",
+    { type: "warning", confirmButtonText: "确认挂号", cancelButtonText: "取消" }
+  );
+  await workflow.createRegistration(true);
+}
+
+async function payRegistrationBill() {
+  if (!workflow.registration?.chargeBillId) {
+    ElMessage.warning("当前挂号未返回收费单，缴挂号费未就绪，请先完成挂号或到收费页查询");
+    return;
+  }
+  await ElMessageBox.confirm(
+    `确认收取挂号费 ${fee.value.toFixed(2)} 元？`,
+    "确认缴挂号费",
+    { type: "warning", confirmButtonText: "确认收费", cancelButtonText: "取消" }
+  );
+  await workflow.payBill(undefined, false);
 }
 
 onMounted(async () => {
@@ -130,10 +178,10 @@ onMounted(async () => {
         </el-form-item>
       </el-form>
       <div class="toolbar">
-        <el-button :icon="Refresh" @click="workflow.resetPatient()">清空</el-button>
-        <el-button :icon="Search" @click="scheduleScope === 'recommended' ? loadRecommendedSchedules() : loadAllSchedules()">读取排班</el-button>
-        <el-button :icon="Tickets" type="primary" :loading="workflow.busy" @click="workflow.createRegistration(true)">挂号</el-button>
-        <el-button :icon="Wallet" type="success" :disabled="!workflow.registration?.chargeBillId" @click="workflow.payBill(undefined, false)">缴挂号费</el-button>
+        <el-button :icon="Refresh" @click="clearPatient">清空</el-button>
+        <el-button :icon="Search" :loading="workflow.busy" @click="loadSchedulesForCurrentScope">读取排班</el-button>
+        <el-button :icon="Tickets" type="primary" :loading="workflow.busy" @click="createCashierRegistration">挂号</el-button>
+        <el-button :icon="Wallet" type="success" :loading="workflow.busy" :disabled="!workflow.registration?.chargeBillId" @click="payRegistrationBill">缴挂号费</el-button>
       </div>
     </section>
   </div>

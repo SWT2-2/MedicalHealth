@@ -322,6 +322,16 @@ export const useWorkflowStore = defineStore("workflow", {
         || this.schedules.find((item) => item.remainingQuota > 0)
         || this.schedules[0];
     },
+    async refreshAfterPrimaryAction(action: () => Promise<unknown>, warning: string) {
+      try {
+        await action();
+        return true;
+      } catch (error) {
+        const message = error instanceof Error && error.message ? `：${error.message}` : "";
+        ElMessage.warning(`${warning}${message}`);
+        return false;
+      }
+    },
     async createRegistration(asCashier = false) {
       await this.ensurePatient();
       if (!this.triage) await this.triageConsult();
@@ -335,8 +345,12 @@ export const useWorkflowStore = defineStore("workflow", {
       this.registration = await this.run(() => asCashier
         ? registrationApi.create(request)
         : registrationApi.createAsPatient(this.patientToken, request), "挂号完成");
-      await this.refreshPatientRegistrations();
-      await this.refreshBills(!asCashier, asCashier ? { patientId: this.patient.patientId } : {});
+      await this.refreshAfterPrimaryAction(async () => {
+        if (!asCashier && this.patientToken) {
+          await this.refreshPatientRegistrations();
+        }
+        await this.refreshBills(!asCashier, asCashier ? { patientId: this.patient.patientId } : {});
+      }, asCashier ? "挂号已完成，但收费单刷新失败，请在收费查询页按患者检索" : "挂号已完成，但后续挂号/费用刷新失败，请手动刷新");
     },
     async refreshPatientRegistrations() {
       this.registrations = await registrationApi.list(this.patientToken);
@@ -402,8 +416,12 @@ export const useWorkflowStore = defineStore("workflow", {
           return;
         }
         const payment = await this.run(() => billingApi.pay(target.id, usePatient ? this.patientToken : undefined));
-        await this.refreshBills(usePatient);
-        await this.refreshPatientRegistrations();
+        await this.refreshAfterPrimaryAction(async () => {
+          await this.refreshBills(usePatient, usePatient ? {} : { patientId: target.patientId });
+          if (usePatient && this.patientToken) {
+            await this.refreshPatientRegistrations();
+          }
+        }, usePatient ? "缴费已完成，但后续费用/候诊刷新失败，请手动刷新" : "收费已完成，但列表刷新失败，请手动查询");
         ElMessage.success(`收费结算完成，流水号 ${payment.paymentNo}`);
         return payment;
       } catch (error) {

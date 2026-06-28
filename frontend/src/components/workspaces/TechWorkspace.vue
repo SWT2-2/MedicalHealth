@@ -48,7 +48,12 @@ async function refreshCurrentTasks() {
 async function runForSelected(action: () => Promise<unknown>, message: string) {
   if (!selectedTask.value) throw new Error("请先选择任务");
   await workflow.run(action, message);
-  await refreshCurrentTasks();
+  try {
+    await refreshCurrentTasks();
+  } catch (error) {
+    const detail = error instanceof Error && error.message ? `：${error.message}` : "";
+    ElMessage.warning(`任务动作已提交，但列表刷新失败，请手动查询确认${detail}`);
+  }
 }
 
 async function collectSample() {

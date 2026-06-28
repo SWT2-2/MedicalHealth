@@ -85,12 +85,21 @@ function reportOperationError(error: unknown, fallback: string) {
   ElMessage.error(message);
 }
 
+async function refreshAfterBillingAction(warning: string) {
+  try {
+    await refresh();
+  } catch (error) {
+    const message = error instanceof Error && error.message ? `：${error.message}` : "";
+    ElMessage.warning(`${warning}${message}`);
+  }
+}
+
 async function paySingleBill(row: ChargeBill) {
   const payment = await workflow.payBill(row, false);
   if (!payment) return;
   assertPaymentSucceeded(payment);
   pushEvidence(`缴费成功：billId=${payment.chargeBillId}，paymentRecordId=${payment.paymentRecordId}，paymentNo=${payment.paymentNo}`);
-  await refresh();
+  await refreshAfterBillingAction("收费已完成，但列表刷新失败，请手动搜索确认");
 }
 
 async function settleAll() {
@@ -111,7 +120,7 @@ async function settleAll() {
     }
   }
   pushEvidence(`批量缴费成功：${payments.length} 笔，流水 ${payments.map((item) => item.paymentNo).join("、")}`);
-  await refresh();
+  await refreshAfterBillingAction("批量收费已完成，但列表刷新失败，请手动搜索确认");
 }
 
 async function refundBill(row?: ChargeBill, defaultReason = "窗口退费"): Promise<RefundRecord | undefined> {
@@ -150,7 +159,7 @@ async function refundBill(row?: ChargeBill, defaultReason = "窗口退费"): Pro
   }
   ElMessage.success(`退费结算完成，退费单 ${approved.refundNo}`);
   pushEvidence(`退费成功：billId=${approved.chargeBillId}，refundId=${approved.id}，refundNo=${approved.refundNo}，amount=${approved.amount}`);
-  await refresh();
+  await refreshAfterBillingAction("退费已完成，但列表刷新失败，请手动搜索确认");
   return approved;
 }
 
@@ -182,8 +191,7 @@ async function cancelRegistration(row?: ChargeBill) {
       ElMessage.success(`退号完成，挂号单 ${cancelled.registrationNo}`);
       pushEvidence(`未支付退号成功：registrationId=${cancelled.id}，status=${cancelled.status}，paymentStatus=${cancelled.paymentStatus}`);
     }
-    await workflow.refreshPatientRegistrations();
-    await refresh();
+    await refreshAfterBillingAction("退号已完成，但列表刷新失败，请手动搜索确认");
   } catch (error) {
     reportOperationError(error, "退号失败");
   }

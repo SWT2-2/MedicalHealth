@@ -100,6 +100,44 @@
   - 未推送。
   - 未合并回 `meilingluo-fix`。
 
+### 2026-06-28 11:13
+
+- 操作人：Codex
+- 当前分支：meilingluo/frontend-integration-clinic-actions
+- 当前状态：进行中
+- 已做事项：
+  - 用户追加要求接手全端按钮闭环专项扫描与修复。
+  - 已重新读取 `docs/docker-build-runbook-for-agents.md`、`docs/instructions-writing-standard.md`、`docs/meilingluo-development-management.md`。
+  - 已执行 `git status --short --branch`、`git branch --show-current`、`git fetch origin`。
+  - 确认当前分支相对 `origin/meilingluo-fix` 为 ahead 3、behind 1。
+- 下一步：
+  - 扫描 `frontend/src` 按钮点击、workflow/api 裸调、跨角色刷新接口。
+  - 按角色优先修复 P0/P1 按钮闭环问题。
+  - 使用 Node 24.16.0 执行 `npm run build`，完成后提交本地 commit。
+- 注意事项：
+  - 不触碰 `main`。
+  - 未经用户确认不 push、不 merge 回 `meilingluo-fix`。
+  - 不执行 Docker 重建，不删除数据库卷。
+
+### 2026-06-28 11:17
+
+- 操作人：Codex
+- 当前分支：meilingluo/frontend-integration-clinic-actions
+- 当前状态：已完成待提交
+- 已做事项：
+  - 已扫描 `frontend/src` 的按钮点击、`workflow` 裸调、收费/处方/任务/药房等跨角色接口调用。
+  - 修复患者端/收费员端挂号、缴费共享动作：主业务成功后，挂号单/收费单后置刷新失败只提示手动刷新，不再拖垮按钮结果。
+  - 修复收费员窗口挂号页面：挂号、缴挂号费改为页面级函数，补前置校验、确认弹窗、未就绪提示和 loading。
+  - 修复收费员收费/退费/退号页面：主收费、批量收费、退费、退号成功后列表刷新失败降级提示。
+  - 修复检查/检验、处置任务按钮：接收、开始、完成等主动作成功后任务列表刷新失败降级提示。
+  - 检查药房发药、退药、库存动作，保留主动作成功反馈并补充后置刷新降级入口。
+  - 已使用 Node 24.16.0 执行 `npm run build`，构建通过。
+- 下一步：
+  - 提交本轮按钮闭环扫描修复。
+- 注意事项：
+  - 构建仍有既有 Rolldown `INVALID_ANNOTATION`、chunk size 和插件耗时警告，不影响本次打包成功。
+  - 当前分支仍相对 `origin/meilingluo-fix` ahead 3、behind 1；本轮不 push、不 merge。
+
 ### 2026-06-28 10:57
 
 - 操作人：Codex

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch, onMounted } from "vue";
 import { DocumentChecked, Refresh, Select, VideoPlay } from "@element-plus/icons-vue";
-import { ElMessageBox } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { treatmentApi } from "../../api/services";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { TreatmentTask } from "../../types";
@@ -38,8 +38,13 @@ async function refreshTasks() {
 async function runForSelected(action: () => Promise<unknown>, message: string) {
   if (!selectedTask.value) throw new Error("请先选择处置任务");
   await workflow.run(action, message);
-  await refreshTasks();
-  await loadRecords();
+  try {
+    await refreshTasks();
+    await loadRecords();
+  } catch (error) {
+    const detail = error instanceof Error && error.message ? `：${error.message}` : "";
+    ElMessage.warning(`处置动作已提交，但任务列表刷新失败，请手动查询确认${detail}`);
+  }
 }
 
 async function acceptTask() {

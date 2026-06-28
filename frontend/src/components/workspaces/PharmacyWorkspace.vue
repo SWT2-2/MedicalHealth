@@ -105,6 +105,15 @@ async function refresh() {
   }
 }
 
+async function refreshAfterPharmacyAction(warning: string) {
+  try {
+    await refresh();
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : warning;
+    ElMessage.warning(`${warning}${error.value ? `：${error.value}` : ""}`);
+  }
+}
+
 async function runOrderAction(action: "prepare" | "dispense" | "return") {
   if (!selectedOrder.value) {
     ElMessage.warning("请先选择一个发药单");
@@ -123,7 +132,7 @@ async function runOrderAction(action: "prepare" | "dispense" | "return") {
       await pharmacyApi.returnOrder(selectedOrder.value.id);
       ElMessage.success("退药申请已提交");
     }
-    await refresh();
+    await refreshAfterPharmacyAction("药房操作已提交，但列表刷新失败，请手动查询确认");
   } catch (err) {
     error.value = err instanceof Error ? err.message : "药房操作失败";
     ElMessage.error(error.value);
@@ -153,7 +162,7 @@ async function saveInventory() {
       ElMessage.success("库存已新增");
     }
     inventoryDialogVisible.value = false;
-    await refresh();
+    await refreshAfterPharmacyAction("库存操作已提交，但列表刷新失败，请手动查询确认");
   } catch (err) {
     error.value = err instanceof Error ? err.message : "库存保存失败";
     ElMessage.error(error.value);
@@ -169,7 +178,7 @@ async function disableInventory(row: PharmacyInventory) {
   try {
     await pharmacyApi.disableInventory(row.id);
     ElMessage.success("库存已停用");
-    await refresh();
+    await refreshAfterPharmacyAction("库存已停用，但列表刷新失败，请手动查询确认");
   } catch (err) {
     error.value = err instanceof Error ? err.message : "库存停用失败";
     ElMessage.error(error.value);
