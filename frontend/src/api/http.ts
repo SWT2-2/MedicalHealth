@@ -12,11 +12,19 @@ export const http = axios.create({
 let lastErrorMessage = "";
 let lastErrorAt = 0;
 
+const AUTH_SESSION_EXPIRED_CODES = new Set([
+  "TOKEN_EXPIRED",
+  "TOKEN_REVOKED",
+  "PERMISSION_VERSION_EXPIRED",
+  "ROLE_SWITCH_REQUIRED"
+]);
+
 function readAuthToken() {
   try {
     const raw = localStorage.getItem("cloudclinic.auth");
     if (!raw) return undefined;
     const state = JSON.parse(raw) as { token?: string; expiresAt?: number };
+    if (state.token && !state.expiresAt) return undefined;
     if (state.expiresAt && Date.now() >= state.expiresAt) return undefined;
     return state.token;
   } catch {
@@ -47,6 +55,14 @@ function showError(message: string) {
   ElMessage.error(message);
 }
 
+function shouldClearAuth(error: any) {
+  if (error?.response?.status !== 401) return false;
+  const code = error?.response?.data?.code;
+  if (AUTH_SESSION_EXPIRED_CODES.has(code)) return true;
+  const url = String(error?.config?.url || "");
+  return code === "AUTH_REQUIRED" && url.startsWith("/api/auth/me");
+}
+
 http.interceptors.request.use((config) => {
   const token = config.headers?.Authorization ? undefined : readAuthToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
@@ -67,7 +83,7 @@ export async function request<T>(config: AxiosRequestConfig) {
     }
     return body.data;
   } catch (error: any) {
-    if (error?.response?.status === 401) {
+    if (shouldClearAuth(error)) {
       clearStoredAuth();
     }
     const message = error?.response?.data?.message || error?.message || "请求失败";

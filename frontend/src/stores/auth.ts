@@ -49,10 +49,12 @@ function loadState(): AuthState {
     if (saved) {
       const parsed = JSON.parse(saved) as Partial<AuthState>;
       const role = normalizeRole(parsed.role, "PATIENT");
+      const token = typeof parsed.token === "string" ? parsed.token : "";
+      if (token && !parsed.expiresAt) return defaultState();
       const state = {
         ...defaultState(),
         ...parsed,
-        token: typeof parsed.token === "string" ? parsed.token : "",
+        token,
         role,
         roles: normalizeRoles(parsed.roles, role),
         username: typeof parsed.username === "string" ? parsed.username : "",

@@ -353,6 +353,10 @@ export const useWorkflowStore = defineStore("workflow", {
       }, asCashier ? "挂号已完成，但收费单刷新失败，请在收费查询页按患者检索" : "挂号已完成，但后续挂号/费用刷新失败，请手动刷新");
     },
     async refreshPatientRegistrations() {
+      if (!this.patientToken) {
+        this.registrations = [];
+        return;
+      }
       this.registrations = await registrationApi.list(this.patientToken);
       if (this.registration) {
         this.registration = this.registrations.find((item) => item.id === this.registration?.id) || this.registration;
@@ -433,9 +437,9 @@ export const useWorkflowStore = defineStore("workflow", {
       if (registration) {
         this.registration = registration;
       }
-      if (!this.registration) await this.refreshPatientRegistrations();
-      if (!this.registration?.queueTicketId) await this.refreshPatientRegistrations();
-      if (!this.registration?.queueTicketId && !this.selectedSchedule?.doctorProfileId && !this.registration?.doctorProfileId) {
+      if (this.patientToken && !this.registration) await this.refreshPatientRegistrations();
+      if (this.patientToken && !this.registration?.queueTicketId) await this.refreshPatientRegistrations();
+      if (this.patientToken && !this.registration?.queueTicketId && !this.selectedSchedule?.doctorProfileId && !this.registration?.doctorProfileId) {
         throw new Error("未找到可接诊的挂号单或队列票");
       }
       const schedule = this.selectedSchedule;

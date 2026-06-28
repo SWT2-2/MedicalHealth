@@ -42,10 +42,7 @@ async function refreshAll() {
   if (isVisitRecords.value) {
     await workflow.loadDoctorVisitOverviews();
   } else {
-    await Promise.allSettled([
-      workflow.refreshQueue(),
-      workflow.refreshPatientRegistrations()
-    ]);
+    await workflow.refreshQueue();
   }
 }
 
