@@ -13,7 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
-import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.DefaultToolCallingManager;
@@ -35,6 +35,7 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
     private final DeepSeekAiProperties properties;
     private final ObjectMapper objectMapper;
     private final OpenAiChatModel chatModel;
+    private final ChatClient chatClient;
 
     public DeepSeekSpringAiModelAdapter(SpringAiBoundary springAiBoundary, DeepSeekAiProperties properties,
             ObjectMapper objectMapper) {
@@ -62,19 +63,23 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
                 .retryTemplate(RetryTemplate.defaultInstance())
                 .observationRegistry(ObservationRegistry.NOOP)
                 .build();
+        this.chatClient = ChatClient.builder(this.chatModel)
+                .defaultOptions(options)
+                .build();
     }
 
     @Override
     public AiModelResult generate(AiModelRequest request) {
-        String content = chatModel.call(new Prompt(new UserMessage(promptText(request))))
-                .getResult().getOutput().getText();
+        String content = chatClient.prompt(prompt(request)).call().content();
         return resultFromContent(request, content);
     }
 
     @Override
     public AiModelResult stream(AiModelRequest request, Consumer<String> chunkConsumer) {
         StringBuilder finalText = new StringBuilder();
-        chatModel.stream(new Prompt(new UserMessage(promptText(request))))
+        chatClient.prompt(prompt(request))
+                .stream()
+                .chatResponse()
                 .map(this::contentOf)
                 .filter(chunk -> chunk != null && !chunk.isBlank())
                 .doOnNext(chunk -> {
@@ -83,6 +88,10 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
                 })
                 .blockLast();
         return resultFromContent(request, finalText.toString());
+    }
+
+    private Prompt prompt(AiModelRequest request) {
+        return new Prompt(promptText(request));
     }
 
     private String promptText(AiModelRequest request) {

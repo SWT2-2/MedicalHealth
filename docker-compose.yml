@@ -8,76 +8,151 @@ services:
     extends:
       file: backend-services/docker-compose.yml
       service: auth-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: auth-service
 
   catalog-service:
     extends:
       file: backend-services/docker-compose.yml
       service: catalog-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: catalog-service
 
   patient-service:
     extends:
       file: backend-services/docker-compose.yml
       service: patient-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: patient-service
 
   registration-service:
     extends:
       file: backend-services/docker-compose.yml
       service: registration-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: registration-service
 
   outpatient-service:
     extends:
       file: backend-services/docker-compose.yml
       service: outpatient-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: outpatient-service
 
   medical-tech-service:
     extends:
       file: backend-services/docker-compose.yml
       service: medical-tech-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: medical-tech-service
 
   treatment-service:
     extends:
       file: backend-services/docker-compose.yml
       service: treatment-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: treatment-service
 
   prescription-service:
     extends:
       file: backend-services/docker-compose.yml
       service: prescription-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: prescription-service
 
   billing-service:
     extends:
       file: backend-services/docker-compose.yml
       service: billing-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: billing-service
 
   pharmacy-service:
     extends:
       file: backend-services/docker-compose.yml
       service: pharmacy-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: pharmacy-service
 
   medical-record-service:
     extends:
       file: backend-services/docker-compose.yml
       service: medical-record-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: medical-record-service
 
   ai-service:
     extends:
       file: backend-services/docker-compose.yml
       service: ai-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: ai-service
 
   notification-service:
     extends:
       file: backend-services/docker-compose.yml
       service: notification-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: notification-service
 
   ops-service:
     extends:
       file: backend-services/docker-compose.yml
       service: ops-service
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: ops-service
 
   api-gateway:
     extends:
       file: backend-services/docker-compose.yml
       service: api-gateway
+    build:
+      context: ./backend-services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: api-gateway
 
   frontend:
     build:
