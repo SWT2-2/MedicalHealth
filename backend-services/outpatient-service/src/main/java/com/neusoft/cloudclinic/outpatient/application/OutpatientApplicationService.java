@@ -43,6 +43,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -124,8 +125,7 @@ public class OutpatientApplicationService {
     public MedicalRecordHomeResponse getMedicalRecordHome(CurrentUserInfo currentUser, Long visitCaseId) {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseReadAccess(currentUser, visitCase);
-        PatientSummaryResponse patientSummary = patientServiceClient.getSummary(visitCase.getId(),
-                visitCase.getPatientId(), null);
+        PatientSummaryResponse patientSummary = summaryFor(visitCase);
         InitialConsultationResponse initial = initialRepository.findByVisitCaseId(visitCaseId)
                 .map(this::toInitialResponse)
                 .orElse(null);
@@ -258,13 +258,24 @@ public class OutpatientApplicationService {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseWriteAccess(currentUser, visitCase);
         validateOrderReasonableness(visitCaseId, request);
+        AiSuggestionDraft acceptedDraft = null;
+        if (request.aiSuggestionDraftId() != null) {
+            acceptedDraft = aiSuggestionRepository.findById(request.aiSuggestionDraftId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "AI suggestion draft not found"));
+            if (!Objects.equals(acceptedDraft.getVisitCaseId(), visitCaseId)
+                    || acceptedDraft.getSuggestionType() != com.neusoft.cloudclinic.outpatient.domain.SuggestionType.MEDICAL_ORDER) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                        "medical order can only accept AI medical-order suggestions from the same visit");
+            }
+            acceptedDraft.setStatus(AiSuggestionStatus.ACCEPTED);
+        }
         MedicalOrder order = new MedicalOrder();
         order.setVisitCaseId(visitCaseId);
         order.setOrderType(request.orderType());
         order.setItemId(request.itemId());
         order.setItemName(request.itemName());
         order.setQuantity(request.quantity());
-        order.setInstructions(request.instructions());
+        order.setInstructions(reviewedInstructions(request, acceptedDraft));
         order.setConfirmedByStaffId(currentUser == null ? null : currentUser.getStaffId());
         medicalOrderRepository.save(order);
         Long billingBusinessId = billingBusinessId(visitCase.getId(), order.getId());
@@ -278,6 +289,20 @@ public class OutpatientApplicationService {
         visitCase.setStatus(VisitCaseStatus.ORDER_CONFIRMED);
         publishMedicalOrderConfirmed(visitCase, order);
         return toMedicalOrderResponse(order);
+    }
+
+    private String reviewedInstructions(ConfirmMedicalOrderRequest request, AiSuggestionDraft acceptedDraft) {
+        List<String> parts = new ArrayList<>();
+        if (request.instructions() != null && !request.instructions().isBlank()) {
+            parts.add(request.instructions().trim());
+        }
+        if (request.doctorReviewConclusion() != null && !request.doctorReviewConclusion().isBlank()) {
+            parts.add("医生复核：" + request.doctorReviewConclusion().trim());
+        }
+        if (acceptedDraft != null) {
+            parts.add("AI建议草稿#" + acceptedDraft.getId() + "已由医生审核采纳后确认");
+        }
+        return String.join("；", parts);
     }
 
     private String billingBusinessType(MedicalOrderType orderType) {
@@ -421,6 +446,7 @@ public class OutpatientApplicationService {
         payload.put("itemName", order.getItemName());
         payload.put("quantity", order.getQuantity());
         payload.put("chargeBillId", order.getChargeBillId());
+        payload.put("instructions", order.getInstructions());
         outboxEventPublisher.publish("MedicalOrderConfirmedEvent", "MedicalOrder", order.getId(),
                 order.getVersion(), "medical-order.confirmed.v1", payload);
     }
@@ -512,8 +538,7 @@ public class OutpatientApplicationService {
     }
 
     private VisitOverviewResponse toOverview(VisitCase visitCase) {
-        PatientSummaryResponse patientSummary = patientServiceClient.getSummary(visitCase.getId(),
-                visitCase.getPatientId(), null);
+        PatientSummaryResponse patientSummary = summaryFor(visitCase);
         return new VisitOverviewResponse(visitCase.getId(), visitCase.getVisitNo(), visitCase.getRegistrationId(),
                 visitCase.getPatientId(), patientSummary.patientName(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
                 visitCase.getDoctorProfileId(), visitCase.getDoctorName(), visitCase.getAppointmentDate(),
@@ -523,13 +548,18 @@ public class OutpatientApplicationService {
     }
 
     private VisitCaseResponse toVisitCaseResponse(VisitCase visitCase) {
-        PatientSummaryResponse patientSummary = patientServiceClient.getSummary(visitCase.getId(),
-                visitCase.getPatientId(), null);
+        PatientSummaryResponse patientSummary = summaryFor(visitCase);
         return new VisitCaseResponse(visitCase.getId(), visitCase.getVisitNo(), visitCase.getRegistrationId(),
                 visitCase.getPatientId(), patientSummary.patientName(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
                 visitCase.getDoctorProfileId(), visitCase.getDoctorStaffId(), visitCase.getDoctorName(),
                 visitCase.getAppointmentDate(), visitCase.getChargeBillId(), visitCase.getStatus(),
                 visitCase.getVersion());
+    }
+
+    private PatientSummaryResponse summaryFor(VisitCase visitCase) {
+        PatientSummaryResponse summary = patientServiceClient.getSummary(visitCase.getId(),
+                visitCase.getRegistrationId(), visitCase.getPatientId(), null);
+        return summary == null ? new PatientSummaryResponse(visitCase.getPatientId(), null) : summary;
     }
 
     private MedicalRecordHomeStatusResponse toMedicalRecordHomeStatus(VisitCase visitCase,

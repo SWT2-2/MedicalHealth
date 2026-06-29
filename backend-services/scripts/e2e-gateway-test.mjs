@@ -37,21 +37,32 @@ async function raw(method, path, { role, body, headers = {}, query } = {}) {
   }
   let response;
   let text;
+  let lastFetchError;
   for (let attempt = 1; attempt <= 8; attempt += 1) {
-    response = await fetch(url, {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        ...authHeaders(role),
-        ...headers
-      },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    });
-    text = await response.text();
-    if (![500, 502, 503, 504].includes(response.status) || attempt === 8) {
-      break;
+    try {
+      response = await fetch(url, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders(role),
+          ...headers
+        },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      text = await response.text();
+      if (![500, 502, 503, 504].includes(response.status) || attempt === 8) {
+        break;
+      }
+    } catch (error) {
+      lastFetchError = error;
+      if (attempt === 8) {
+        throw error;
+      }
     }
     await sleep(1000 * attempt);
+  }
+  if (!response) {
+    throw lastFetchError || new Error(`${method} ${path} failed without response`);
   }
   let json;
   try {
@@ -73,6 +84,21 @@ const patch = (path, options) => raw("PATCH", path, options);
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+function suggestionItemNames(value) {
+  const list = Array.isArray(value) ? value : [value].filter(Boolean);
+  return list.map((item) => {
+    if (typeof item === "string") return item;
+    if (item && typeof item === "object") {
+      return String(item.itemName || item.name || item.projectName || item.title || "");
+    }
+    return String(item || "");
+  });
+}
+
+function hasCtItem(value) {
+  return suggestionItemNames(value).some((name) => /(^|[^a-z])ct([^a-z]|$)|计算机断层/i.test(name));
 }
 
 function idCardFor(tag) {
@@ -311,7 +337,33 @@ async function main() {
       source: "SPRING_AI"
     }
   });
-  log("医生初诊/诊断/AI 建议完成", `aiSuggestionId=${aiSuggestion.id}`);
+  const orderAiSuggestion = await post(`/api/outpatient/visit-cases/${visitCase.id}/ai-suggestions`, {
+    role: "doctor",
+    body: {
+      suggestionType: "MEDICAL_ORDER",
+      contentJson: JSON.stringify({
+        input: "咳嗽咽痛低热，体格检查未见肺部湿啰音",
+        requirement: "给出需要医生审核的检查、检验和门诊处置建议，避免普通感冒直接开 CT"
+      }),
+      source: "SPRING_AI"
+    }
+  });
+  const orderSuggestionContent = JSON.parse(orderAiSuggestion.contentJson || "{}");
+  const orderSuggestionResult = orderSuggestionContent.result || {};
+  assert(orderAiSuggestion.suggestionType === "MEDICAL_ORDER", "AI medical order suggestion type mismatch");
+  assert(orderSuggestionResult.doctorReviewRequired === true, "AI medical order suggestion does not require doctor review");
+  assert(Array.isArray(orderSuggestionResult.labSuggestions) && orderSuggestionResult.labSuggestions.length > 0,
+    "AI medical order suggestion lacks lab suggestions");
+  assert(Array.isArray(orderSuggestionResult.treatmentSuggestions) && orderSuggestionResult.treatmentSuggestions.length > 0,
+    "AI medical order suggestion lacks treatment suggestions");
+  assert(!hasCtItem(orderSuggestionResult.examSuggestions),
+    "AI order suggestion recommended CT for ordinary cold-like context");
+  Object.assign(state.ids, {
+    diagnosisAiSuggestionId: aiSuggestion.id,
+    orderAiSuggestionId: orderAiSuggestion.id,
+    orderAiRecordId: Number(orderSuggestionContent.aiRecordId || 0)
+  });
+  log("医生初诊/诊断/AI 建议完成", `aiSuggestionId=${aiSuggestion.id}, orderAiSuggestionId=${orderAiSuggestion.id}`);
 
   const medicalItems = await get("/api/catalog/medical-items", {
     role: "doctor",
@@ -340,12 +392,24 @@ async function main() {
         itemId: item.id,
         itemName: item.name,
         quantity: 1,
-        instructions
+        instructions,
+        aiSuggestionDraftId: orderAiSuggestion.id,
+        doctorReviewConclusion: `已人工复核 AI 建议，确认 ${item.name} 与当前初诊资料匹配。`
       }
     });
     orders.push(order);
+    assert(String(order.instructions || "").includes(`AI建议草稿#${orderAiSuggestion.id}`),
+      "confirmed medical order lacks AI suggestion review evidence");
   }
   log("检查/检验/处置医嘱确认", `orderIds=${orders.map((item) => item.id).join(",")}`);
+
+  const homeAfterOrders = await get(`/api/outpatient/visit-cases/${visitCase.id}/medical-record-home`, {
+    role: "doctor"
+  });
+  const acceptedAiSuggestion = homeAfterOrders.aiSuggestions.find((item) => item.id === orderAiSuggestion.id);
+  assert(acceptedAiSuggestion?.status === "ACCEPTED", "AI medical order suggestion was not marked accepted after doctor confirmation");
+  assert(homeAfterOrders.patientSummary?.preConsultationSessionId === triage.sessionId,
+    "doctor medical-record home does not echo pre-consultation summary");
 
   let bills = await get("/api/billing/charge-bills", { role: "patient" });
   const unpaidOrderBills = bills.filter((bill) => bill.status === "UNPAID"
@@ -523,6 +587,10 @@ async function main() {
     query: { visitCaseId: visitCase.id }
   });
   if (medTechResults.length < 2) throw new Error("Visit medical tech results are incomplete");
+  const returnedExam = medTechResults.find((item) => item.id === examTask.id && item.finalResult?.conclusion);
+  const returnedLab = medTechResults.find((item) => item.id === labTask.id && item.finalResult?.conclusion);
+  assert(returnedExam, "doctor cannot read returned examination final result");
+  assert(returnedLab, "doctor cannot read returned lab final result");
   log("门诊医生查看结果", `resultTasks=${medTechResults.length}`);
 
   const draft = await post("/api/medical-record/generate", {
@@ -700,6 +768,9 @@ async function main() {
     triageAiRecordId: state.ids.triageAiRecordId,
     triageStreamSessionNo: state.ids.triageStreamSessionNo,
     triageStreamAiRecordId: state.ids.triageStreamAiRecordId,
+    diagnosisAiSuggestionId: state.ids.diagnosisAiSuggestionId,
+    orderAiSuggestionId: state.ids.orderAiSuggestionId,
+    orderAiRecordId: state.ids.orderAiRecordId,
     registrationId: registration.id,
     visitCaseId: visitCase.id,
     examTaskId: examTask.id,

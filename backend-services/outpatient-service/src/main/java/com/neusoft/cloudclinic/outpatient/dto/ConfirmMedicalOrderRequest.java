@@ -6,5 +6,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
 public record ConfirmMedicalOrderRequest(@NotNull MedicalOrderType orderType, Long itemId,
-        @NotBlank String itemName, @NotNull @Min(1) Integer quantity, String instructions) {
+        @NotBlank String itemName, @NotNull @Min(1) Integer quantity, String instructions,
+        Long aiSuggestionDraftId, String doctorReviewConclusion) {
 }

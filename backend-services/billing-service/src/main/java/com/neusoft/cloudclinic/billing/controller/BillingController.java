@@ -130,7 +130,7 @@ public class BillingController {
     @GetMapping("/charge-bills/{chargeBillId}/invoices")
     public Result<List<InvoiceResponse>> listInvoices(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long chargeBillId) {
-        return Result.success(billingApplicationService.listInvoicesForOperator(currentUser, chargeBillId));
+        return Result.success(billingApplicationService.listInvoicesForCurrentPatient(currentUser, chargeBillId));
     }
 
     @PostMapping("/invoices/{invoiceId}/reprint")

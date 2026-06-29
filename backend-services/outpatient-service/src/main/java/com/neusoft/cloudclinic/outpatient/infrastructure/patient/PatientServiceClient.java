@@ -27,26 +27,58 @@ public class PatientServiceClient {
     }
 
     public PatientSummaryResponse getSummary(Long visitCaseId, Long patientId, String traceId) {
+        return getSummary(visitCaseId, null, patientId, traceId);
+    }
+
+    public PatientSummaryResponse getSummary(Long visitCaseId, Long registrationId, Long patientId, String traceId) {
         String activeTraceId = activeTraceId(traceId);
         String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE, "patient.summary.read",
                 activeTraceId, null);
+        PatientSummaryResponse visitSummary = getPreConsultationSummary(
+                "/api/internal/patient/pre-consultations/visit-cases/{id}/summary", visitCaseId, patientId,
+                activeTraceId, token);
+        if (hasPreConsultation(visitSummary)) {
+            return visitSummary;
+        }
+        PatientSummaryResponse registrationSummary = getPreConsultationSummary(
+                "/api/internal/patient/pre-consultations/registrations/{id}/summary", registrationId, patientId,
+                activeTraceId, token);
+        if (hasPreConsultation(registrationSummary)) {
+            return registrationSummary;
+        }
+        if (visitSummary != null && visitSummary.patientName() != null && !visitSummary.patientName().isBlank()) {
+            return visitSummary;
+        }
+        if (registrationSummary != null && registrationSummary.patientName() != null
+                && !registrationSummary.patientName().isBlank()) {
+            return registrationSummary;
+        }
+        return getProfileSummary(patientId, activeTraceId);
+    }
+
+    private PatientSummaryResponse getPreConsultationSummary(String uri, Long id, Long patientId, String traceId,
+            String token) {
+        if (id == null) {
+            return null;
+        }
         try {
             JsonNode response = patientRestClient.get()
-                    .uri("/api/internal/patient/pre-consultations/visit-cases/{visitCaseId}/summary", visitCaseId)
+                    .uri(uri, id)
                     .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
-                    .header(SecurityConstants.X_TRACE_ID, activeTraceId)
+                    .header(SecurityConstants.X_TRACE_ID, traceId)
                     .retrieve()
                     .body(JsonNode.class);
             if (response != null && response.get("data") != null && !response.get("data").isNull()) {
-                PatientSummaryResponse summary = readPatientSummary(response.get("data"), patientId);
-                if (summary.patientName() != null && !summary.patientName().isBlank()) {
-                    return summary;
-                }
+                return readPatientSummary(response.get("data"), patientId);
             }
         } catch (RestClientException e) {
-            return getProfileSummary(patientId, activeTraceId);
+            return null;
         }
-        return getProfileSummary(patientId, activeTraceId);
+        return null;
+    }
+
+    private boolean hasPreConsultation(PatientSummaryResponse summary) {
+        return summary != null && summary.preConsultationSessionId() != null;
     }
 
     private PatientSummaryResponse getProfileSummary(Long patientId, String traceId) {
@@ -77,7 +109,30 @@ public class PatientServiceClient {
             name = data.path("realName").asText(null);
         }
         Long id = data.path("patientId").canConvertToLong() ? data.path("patientId").asLong() : fallbackPatientId;
-        return new PatientSummaryResponse(id, name);
+        return new PatientSummaryResponse(id, name,
+                data.path("sessionId").canConvertToLong() ? data.path("sessionId").asLong() : null,
+                text(data, "chiefComplaint"),
+                text(data, "conversationSummary"),
+                text(data, "triageSummary"),
+                text(data, "ragHitSummary"),
+                text(data, "urgency"),
+                parseDateTime(text(data, "updatedAt")));
+    }
+
+    private String text(JsonNode data, String field) {
+        String value = data.path(field).asText(null);
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    private java.time.LocalDateTime parseDateTime(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.LocalDateTime.parse(value);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private String activeTraceId(String traceId) {

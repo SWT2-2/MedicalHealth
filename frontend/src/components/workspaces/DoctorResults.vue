@@ -24,6 +24,8 @@ const detailTimeline = ref<EvidenceTimelineItem[]>([]);
 const detailSections = ref<EvidenceSection[]>([]);
 const detailEvidence = ref<string[]>([]);
 const detailRaw = ref<unknown>();
+const aiReportsByTask = ref<Record<number, any[]>>({});
+const imageAnalysesByTask = ref<Record<number, any[]>>({});
 const title = computed(() => props.mode === "LAB_TEST" ? "检验结果" : "检查结果");
 const filteredResults = computed(() => results.value.filter((item) => item.taskType === props.mode));
 const currentVisitLabel = computed(() => {
@@ -55,6 +57,34 @@ function formatStatus(status?: string) {
   return map[status || ""] || status || "-";
 }
 
+function reportStatus(report?: any) {
+  return String(report?.status || report?.reviewStatus || "-");
+}
+
+function reportContent(report?: any) {
+  return report?.reportContent || report?.content || report?.draftContent || report?.resultContent || "-";
+}
+
+function imageFindingText(analysis?: any) {
+  return analysis?.findingText || analysis?.analysisText || analysis?.resultContent || analysis?.content || "-";
+}
+
+async function loadAiEvidence(taskId: number, taskType: string) {
+  if (!taskId) return { reports: [], images: [] };
+  const [reports, images] = await Promise.allSettled([
+    medicalTechApi.aiReports(taskId),
+    taskType === "EXAMINATION" ? medicalTechApi.imageAnalyses(taskId) : Promise.resolve([])
+  ]);
+  const reportRows = reports.status === "fulfilled" ? reports.value : [];
+  const imageRows = images.status === "fulfilled" ? images.value : [];
+  aiReportsByTask.value = { ...aiReportsByTask.value, [taskId]: reportRows };
+  imageAnalysesByTask.value = { ...imageAnalysesByTask.value, [taskId]: imageRows };
+  if (reports.status === "rejected" || images.status === "rejected") {
+    ElMessage.warning("AI 复核证据加载不完整，请刷新后重试");
+  }
+  return { reports: reportRows, images: imageRows };
+}
+
 function timelineType(status?: string): EvidenceTimelineItem["type"] {
   const normalized = String(status || "").toUpperCase();
   if (["COMPLETED", "FINAL_RESULT", "FINAL_RESULT_CONFIRMED", "REPORTED", "ARCHIVED"].includes(normalized)) return "success";
@@ -63,10 +93,13 @@ function timelineType(status?: string): EvidenceTimelineItem["type"] {
   return "info";
 }
 
-function openResultDetail(row: any) {
+async function openResultDetail(row: any) {
+  const evidence = await loadAiEvidence(Number(row.id), String(row.taskType || props.mode));
+  const latestReport = evidence.reports[0];
+  const latestImage = evidence.images[0];
   const finalResult = row.finalResult || row;
   detailTitle.value = `${props.mode === "LAB_TEST" ? "检验" : "检查"}结果 #${row.id}`;
-  detailSubtitle.value = "结果明细、结论、状态变化和就诊关联证据";
+  detailSubtitle.value = "结果明细、AI 初步报告、影像分析复核、状态变化和就诊关联证据";
   detailSummary.value = [
     { label: "任务ID", value: row.id },
     { label: "类型", value: row.taskType },
@@ -92,6 +125,61 @@ function openResultDetail(row: any) {
       text: resultContent(row)
     },
     {
+      title: "AI 初步报告复核",
+      items: [
+        { label: "报告ID", value: latestReport?.id },
+        { label: "AI记录", value: latestReport?.aiRecordNo || latestReport?.aiRecordId },
+        { label: "场景", value: latestReport?.aiScenario },
+        { label: "状态", value: reportStatus(latestReport) },
+        { label: "复核人", value: latestReport?.reviewedByStaffId },
+        { label: "复核时间", value: latestReport?.reviewedAt },
+        { label: "复核意见", value: latestReport?.reviewComment, span: 2 },
+        { label: "结构化结果", value: latestReport?.structuredResultJson, span: 2 }
+      ],
+      text: reportContent(latestReport),
+      table: evidence.reports.length > 1 ? {
+        title: "历史 AI 初步报告",
+        rows: evidence.reports,
+        columns: [
+          { prop: "id", label: "报告ID", width: 90 },
+          { prop: "aiScenario", label: "场景" },
+          { prop: "status", label: "状态", width: 130 },
+          { prop: "reviewComment", label: "复核意见" },
+          { prop: "reviewedAt", label: "复核时间" }
+        ],
+        emptyText: "暂无 AI 初步报告"
+      } : undefined
+    },
+    ...(props.mode === "EXAMINATION" ? [{
+      title: "影像 AI 分析复核",
+      items: [
+        { label: "分析ID", value: latestImage?.id },
+        { label: "影像编号", value: latestImage?.imageId },
+        { label: "AI记录", value: latestImage?.aiRecordNo || latestImage?.aiRecordId },
+        { label: "状态", value: latestImage?.reviewStatus || latestImage?.status },
+        { label: "风险等级", value: latestImage?.riskLevel },
+        { label: "置信度", value: latestImage?.confidence },
+        { label: "复核人", value: latestImage?.reviewedByStaffId },
+        { label: "复核时间", value: latestImage?.reviewedAt },
+        { label: "复核意见", value: latestImage?.reviewComment, span: 2 },
+        { label: "Overlay", value: latestImage?.overlayJson, span: 2 },
+        { label: "结构化结果", value: latestImage?.structuredResultJson, span: 2 }
+      ],
+      text: imageFindingText(latestImage),
+      table: evidence.images.length > 1 ? {
+        title: "历史影像 AI 分析",
+        rows: evidence.images,
+        columns: [
+          { prop: "id", label: "分析ID", width: 90 },
+          { prop: "imageId", label: "影像编号" },
+          { prop: "reviewStatus", label: "状态", width: 130 },
+          { prop: "reviewComment", label: "复核意见" },
+          { prop: "reviewedAt", label: "复核时间" }
+        ],
+        emptyText: "暂无影像 AI 分析"
+      } : undefined
+    }] : []),
+    {
       title: "病案归档关联",
       records: [
         `就诊：${workflow.visitCase?.visitNo || selectedVisitCaseId.value || "-"}`,
@@ -102,7 +190,11 @@ function openResultDetail(row: any) {
   ];
   detailEvidence.value = [
     `结果查询来源：/api/medical-tech/visit-results?visitCaseId=${selectedVisitCaseId.value || workflow.visitCase?.id || "-"}`,
-    `当前筛选类型：${props.mode}`
+    `当前筛选类型：${props.mode}`,
+    `AI 初步报告：${evidence.reports.length ? `${evidence.reports.length} 条，最新状态 ${reportStatus(latestReport)}` : "暂无"}`,
+    ...(props.mode === "EXAMINATION" ? [
+      `影像 AI 分析：${evidence.images.length ? `${evidence.images.length} 条，最新状态 ${latestImage?.reviewStatus || latestImage?.status || "-"}` : "暂无"}`
+    ] : [])
   ];
   detailRaw.value = row;
   detailVisible.value = true;

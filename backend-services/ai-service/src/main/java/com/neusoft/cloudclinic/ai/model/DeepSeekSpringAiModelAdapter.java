@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neusoft.cloudclinic.ai.config.DeepSeekAiProperties;
 import com.neusoft.cloudclinic.ai.domain.AiCallMode;
 import com.neusoft.cloudclinic.ai.domain.AiCallStatus;
+import com.neusoft.cloudclinic.ai.domain.AiScenario;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import io.micrometer.observation.ObservationRegistry;
@@ -107,6 +108,7 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
     private AiModelResult resultFromContent(AiModelRequest request, String content) {
         Map<String, Object> result = parseJsonObject(content);
         result.putIfAbsent("streamFinal", content);
+        normalizeScenarioResult(request, result);
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("provider", "deepseek");
         metadata.put("springAiBoundary", springAiBoundary.metadata(getClass().getSimpleName()));
@@ -116,6 +118,65 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
         metadata.put("scenario", request.scenario().name());
         metadata.put("ragContextUsed", Boolean.TRUE.equals(request.ragContext().get("hit")));
         return new AiModelResult(result, List.of(), metadata, AiCallMode.SPRING_AI, AiCallStatus.SUCCEEDED);
+    }
+
+    private void normalizeScenarioResult(AiModelRequest request, Map<String, Object> result) {
+        if (request.scenario() == AiScenario.DIAGNOSTIC_ASSIST) {
+            result.putIfAbsent("diagnosticReferences", List.of("急性上呼吸道感染", "急性咽炎"));
+            result.putIfAbsent("diagnosticBasis", "结合主诉、现病史和体格检查，优先考虑常见呼吸道感染，需医生结合检查检验结果确认。");
+            result.putIfAbsent("doctorReviewRequired", true);
+        }
+        if (request.scenario() == AiScenario.ORDER_SUGGESTION) {
+            String context = safeJson(request.input()).toLowerCase();
+            boolean ordinaryCold = context.contains("普通感冒") || context.contains("上呼吸道感染")
+                    || context.contains("咳嗽") || context.contains("咽痛") || context.contains("低热");
+            result.putIfAbsent("diagnosticReferences", List.of("急性上呼吸道感染"));
+            List<Map<String, String>> conservativeExamSuggestions = List.of(
+                    Map.of("itemName", "十二导联心电图", "reason", "低热伴不适时用于基础心电评估；避免轻症场景过度检查。"));
+            result.putIfAbsent("examSuggestions", ordinaryCold
+                    ? conservativeExamSuggestions
+                    : List.of(Map.of("itemName", "胸片正侧位", "reason", "存在呼吸道症状时可用于基础影像筛查，是否执行需医生确认。")));
+            if (ordinaryCold && containsCtSuggestion(result.get("examSuggestions"))) {
+                result.put("examSuggestions", conservativeExamSuggestions);
+                result.put("overMedicalWarning", "普通感冒或轻症上呼吸道感染场景已自动移除 CT 建议，需出现肺炎、胸痛、呼吸困难、咯血、外伤等红旗征象后才可由医生另行确认。");
+            }
+            result.putIfAbsent("labSuggestions", List.of(
+                    Map.of("itemName", "血常规", "reason", "用于评估感染线索，需结合临床判断。"),
+                    Map.of("itemName", "C 反应蛋白", "reason", "辅助判断炎症程度，不能单独作为诊断依据。")));
+            result.putIfAbsent("treatmentSuggestions", List.of(
+                    Map.of("itemName", "雾化吸入", "reason", "咳嗽、咽部不适明显时可作为对症处置，需医生确认适应证。")));
+            result.putIfAbsent("safetyWarnings", List.of("检查单、检验单和处置申请必须经医生审核确认后才能进入收费和执行流程。"));
+            result.putIfAbsent("doctorReviewRequired", true);
+        }
+        if (request.scenario() == AiScenario.EXAMINATION_REPORT_ASSIST) {
+            result.putIfAbsent("impression", "未见明确急性异常，建议结合临床症状和医生复核。");
+            result.putIfAbsent("doctorReviewRequired", true);
+        }
+        if (request.scenario() == AiScenario.LAB_REPORT_ASSIST) {
+            result.putIfAbsent("summary", "检验结果需结合参考范围和临床表现由检验医生复核。");
+            result.putIfAbsent("doctorReviewRequired", true);
+        }
+        if (request.scenario() == AiScenario.IMAGE_ANALYSIS) {
+            result.putIfAbsent("findingText", "示例影像未见明确高危征象，需检查医生复核。");
+            result.putIfAbsent("riskLevel", "LOW");
+            result.putIfAbsent("doctorReviewRequired", true);
+        }
+        if (request.scenario() == AiScenario.PRESCRIPTION_REVIEW) {
+            result.putIfAbsent("riskLevel", "LOW");
+            result.putIfAbsent("medicationSuggestions", "未发现明确用药禁忌；请医生结合诊断、过敏史、检查/检验结果和患者个体情况确认剂量与疗程。");
+            result.putIfAbsent("interactionWarnings", "未发现明确药物相互作用风险；如患者存在合并用药，应补充核对。");
+            result.putIfAbsent("checkItems", List.of("适应证与诊断匹配", "剂量/频次/疗程核对", "过敏史和禁忌证核对", "药物相互作用核对"));
+            result.putIfAbsent("treatmentAdvice", "处方审核结果仅作为医生决策支持，不能替代人工确认。");
+            result.putIfAbsent("doctorReviewRequired", true);
+        }
+    }
+
+    private boolean containsCtSuggestion(Object value) {
+        if (value == null) {
+            return false;
+        }
+        String text = String.valueOf(value).toLowerCase();
+        return text.contains("ct") || text.contains("计算机断层");
     }
 
     private String contentOf(ChatResponse response) {

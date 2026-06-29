@@ -9,4 +9,5 @@ public interface PrescriptionRepository extends JpaRepository<Prescription, Long
     List<Prescription> findByDoctorStaffIdOrderByCreatedAtDesc(Long doctorStaffId);
     List<Prescription> findByDoctorStaffIdAndPatientIdOrderByCreatedAtDesc(Long doctorStaffId, Long patientId);
     List<Prescription> findByDoctorStaffIdAndVisitCaseIdOrderByCreatedAtDesc(Long doctorStaffId, Long visitCaseId);
+    List<Prescription> findAllByOrderByCreatedAtDesc();
 }

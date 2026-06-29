@@ -22,7 +22,7 @@ export const useAiStatusStore = defineStore("ai-status", () => {
     return workflow.triageConsult(input);
   }
 
-  async function createAiSuggestionDraft(content: Record<string, any>, suggestionType: "DIAGNOSIS" | "ORDER" = "DIAGNOSIS") {
+  async function createAiSuggestionDraft(content: Record<string, any>, suggestionType: "DIAGNOSIS" | "MEDICAL_ORDER" = "DIAGNOSIS") {
     return workflow.createAiSuggestionDraft(content, suggestionType);
   }
 

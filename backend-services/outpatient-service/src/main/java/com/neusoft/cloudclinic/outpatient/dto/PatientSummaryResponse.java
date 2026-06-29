@@ -1,4 +1,12 @@
 package com.neusoft.cloudclinic.outpatient.dto;
 
-public record PatientSummaryResponse(Long patientId, String patientName) {
+import java.time.LocalDateTime;
+
+public record PatientSummaryResponse(Long patientId, String patientName, Long preConsultationSessionId,
+        String preConsultationChiefComplaint, String preConsultationSummary, String preConsultationTriageSummary,
+        String preConsultationRagHitSummary, String preConsultationUrgency, LocalDateTime preConsultationUpdatedAt) {
+
+    public PatientSummaryResponse(Long patientId, String patientName) {
+        this(patientId, patientName, null, null, null, null, null, null, null);
+    }
 }

@@ -17,6 +17,8 @@ const pageTitle = computed(() => isLab.value ? "检验工作台" : "检查工作
 const selectedTaskId = ref<number>();
 const aiReport = ref<any>();
 const imageAnalysis = ref<any>();
+const aiReportHistory = ref<any[]>([]);
+const imageAnalysisHistory = ref<any[]>([]);
 const actionInProgress = ref("");
 const reviewEvidence = ref<string[]>([]);
 const detailVisible = ref(false);
@@ -127,8 +129,9 @@ function taskTimeline(task: MedicalTask): EvidenceTimelineItem[] {
   return steps;
 }
 
-function openTaskDetail(row: MedicalTask) {
+async function openTaskDetail(row: MedicalTask) {
   selectTask(row);
+  await loadAiEvidenceForTask(row);
   const result = row.finalResult;
   const detailKind = row.taskType === "LAB_TEST" ? "检验" : "检查";
   openEvidenceDetail({
@@ -158,21 +161,56 @@ function openTaskDetail(row: MedicalTask) {
         title: "AI 报告复核证据",
         items: [
           { label: "报告ID", value: aiReport.value?.id },
+          { label: "AI记录", value: aiReport.value?.aiRecordNo || aiReport.value?.aiRecordId },
+          { label: "场景", value: aiReport.value?.aiScenario },
           { label: "状态", value: aiReport.value?.status || aiReport.value?.reviewStatus },
+          { label: "复核人", value: aiReport.value?.reviewedByStaffId },
+          { label: "复核时间", value: aiReport.value?.reviewedAt },
           { label: "复核意见", value: aiReport.value?.reviewComment || form.reportReviewComment, span: 2 },
-          { label: "报告草稿", value: reportDraftText(aiReport.value), span: 2 }
-        ]
+          { label: "结构化结果", value: aiReport.value?.structuredResultJson, span: 2 }
+        ],
+        text: reportDraftText(aiReport.value),
+        table: aiReportHistory.value.length > 1 ? {
+          title: "历史 AI 初步报告",
+          rows: aiReportHistory.value,
+          columns: [
+            { prop: "id", label: "报告ID", width: 90 },
+            { prop: "aiScenario", label: "场景" },
+            { prop: "status", label: "状态", width: 130 },
+            { prop: "reviewComment", label: "复核意见" },
+            { prop: "reviewedAt", label: "复核时间" }
+          ],
+          emptyText: "暂无 AI 初步报告"
+        } : undefined
       },
       {
         title: "影像分析复核证据",
         items: [
           { label: "分析ID", value: imageAnalysis.value?.id },
-          { label: "影像编号", value: form.imageId },
+          { label: "影像编号", value: imageAnalysis.value?.imageId || form.imageId },
+          { label: "AI记录", value: imageAnalysis.value?.aiRecordNo || imageAnalysis.value?.aiRecordId },
           { label: "状态", value: imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status },
+          { label: "风险等级", value: imageAnalysis.value?.riskLevel },
+          { label: "置信度", value: imageAnalysis.value?.confidence },
+          { label: "复核人", value: imageAnalysis.value?.reviewedByStaffId },
+          { label: "复核时间", value: imageAnalysis.value?.reviewedAt },
           { label: "复核意见", value: imageAnalysis.value?.reviewComment || form.imageReviewComment, span: 2 },
           { label: "影像结论", value: imageFindingText(imageAnalysis.value), span: 2 },
-          { label: "Overlay", value: imageAnalysis.value?.overlayJson || form.modifiedOverlayJson, span: 2 }
-        ]
+          { label: "Overlay", value: imageAnalysis.value?.overlayJson || form.modifiedOverlayJson, span: 2 },
+          { label: "结构化结果", value: imageAnalysis.value?.structuredResultJson, span: 2 }
+        ],
+        table: imageAnalysisHistory.value.length > 1 ? {
+          title: "历史影像 AI 分析",
+          rows: imageAnalysisHistory.value,
+          columns: [
+            { prop: "id", label: "分析ID", width: 90 },
+            { prop: "imageId", label: "影像编号" },
+            { prop: "reviewStatus", label: "状态", width: 130 },
+            { prop: "reviewComment", label: "复核意见" },
+            { prop: "reviewedAt", label: "复核时间" }
+          ],
+          emptyText: "暂无影像 AI 分析"
+        } : undefined
       }
     ],
     evidence: reviewEvidence.value,
@@ -184,6 +222,8 @@ function selectTask(row: MedicalTask) {
   selectedTaskId.value = row.id;
   aiReport.value = undefined;
   imageAnalysis.value = undefined;
+  aiReportHistory.value = [];
+  imageAnalysisHistory.value = [];
   reviewEvidence.value = [];
 }
 
@@ -214,6 +254,24 @@ function reportDraftText(report: any) {
 
 function imageFindingText(analysis: any) {
   return analysis?.findingText || analysis?.analysisText || analysis?.resultContent || analysis?.content || "";
+}
+
+async function loadAiEvidenceForTask(task: MedicalTask) {
+  const [reports, images] = await Promise.allSettled([
+    medicalTechApi.aiReports(task.id),
+    task.taskType === "EXAMINATION" ? medicalTechApi.imageAnalyses(task.id) : Promise.resolve([])
+  ]);
+  aiReportHistory.value = reports.status === "fulfilled" ? reports.value : [];
+  imageAnalysisHistory.value = images.status === "fulfilled" ? images.value : [];
+  aiReport.value = aiReportHistory.value[0] || aiReport.value;
+  imageAnalysis.value = imageAnalysisHistory.value[0] || imageAnalysis.value;
+  reviewEvidence.value = [
+    ...reviewEvidence.value,
+    aiReportHistory.value.length ? `历史 AI 初步报告 ${aiReportHistory.value.length} 条，最新状态 ${aiReport.value?.status || "-"}` : "暂无历史 AI 初步报告",
+    ...(!isLab.value ? [
+      imageAnalysisHistory.value.length ? `历史影像 AI 分析 ${imageAnalysisHistory.value.length} 条，最新状态 ${imageAnalysis.value?.reviewStatus || "-"}` : "暂无历史影像 AI 分析"
+    ] : [])
+  ].slice(0, 8);
 }
 
 async function refreshCurrentTasks() {

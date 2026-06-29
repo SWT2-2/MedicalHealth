@@ -75,7 +75,7 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
                 patientServiceClient, registrationServiceClient, idempotencyService, aiSceneClient, new ObjectMapper());
         visitCase = visitCase();
         when(visitCaseRepository.findById(1L)).thenReturn(Optional.of(visitCase));
-        when(patientServiceClient.getSummary(1L, 100L, null)).thenReturn(new PatientSummaryResponse(100L, "Alice"));
+        when(patientServiceClient.getSummary(1L, 200L, 100L, null)).thenReturn(new PatientSummaryResponse(100L, "Alice"));
         when(initialRepository.findByVisitCaseId(1L)).thenAnswer(invocation -> Optional.ofNullable(initial));
         when(diagnosisRepository.findByVisitCaseIdOrderByIdAsc(1L)).thenReturn(diagnoses);
         when(medicalOrderRepository.findByVisitCaseIdOrderByIdAsc(1L)).thenReturn(orders);
@@ -136,7 +136,8 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
     @Test
     void confirmedMedicalOrderUpdatesHomeStatusAndChargeLink() {
         service.confirmMedicalOrder(doctor(), 1L,
-                new ConfirmMedicalOrderRequest(MedicalOrderType.LAB_TEST, 20L, "Blood test", 1, "routine"),
+                new ConfirmMedicalOrderRequest(MedicalOrderType.LAB_TEST, 20L, "Blood test", 1, "routine",
+                        null, "doctor reviewed"),
                 "order-key-1");
 
         MedicalRecordHomeResponse home = service.getMedicalRecordHome(doctor(), 1L);

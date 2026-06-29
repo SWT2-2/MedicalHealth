@@ -25,6 +25,29 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function suggestionItemNames(value) {
+  let parsed = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      parsed = value;
+    }
+  }
+  const list = Array.isArray(parsed) ? parsed : [parsed].filter(Boolean);
+  return list.map((item) => {
+    if (typeof item === "string") return item;
+    if (item && typeof item === "object") {
+      return String(item.itemName || item.name || item.projectName || item.title || "");
+    }
+    return String(item || "");
+  });
+}
+
+function hasCtItem(value) {
+  return suggestionItemNames(value).some((name) => /(^|[^a-z])ct([^a-z]|$)|计算机断层/i.test(name));
+}
+
 function truthyDb(value) {
   return value === true || value === 1 || value === "1" || value === "true";
 }
@@ -115,6 +138,13 @@ async function patientLogin(phone) {
   });
 }
 
+async function staffLogin(username, activeRole) {
+  const challenge = await captchaChallenge();
+  return fetchJson("POST", "/api/auth/login", {
+    body: { username, password: TEST_PASSWORD, activeRole, captchaId: challenge.captchaId, captcha: challenge.captcha }
+  });
+}
+
 function parseSummary(output, marker) {
   const line = output.split("\n").find((item) => item.startsWith(marker));
   assert(line, `${marker} not found in script output`);
@@ -149,6 +179,7 @@ function dbAssertions(summary) {
   const dispenseOrderId = Number(summary.dispenseOrderId);
   const medicalRecordId = Number(summary.medicalRecordId);
   const archiveId = Number(summary.archiveId);
+  const orderAiSuggestionId = Number(summary.orderAiSuggestionId || 0);
 
   const rows = {
     patient: queryOne(`SELECT JSON_OBJECT('id', id, 'phone', phone, 'realName', real_name, 'status', status) FROM his_patient.patient_profile WHERE id = ${patientId}`),
@@ -197,9 +228,74 @@ function dbAssertions(summary) {
     registration: queryOne(`SELECT JSON_OBJECT('id', id, 'status', status, 'paymentStatus', payment_status, 'queueTicketId', queue_ticket_id, 'chargeBillId', charge_bill_id) FROM his_registration.registration WHERE id = ${registrationId}`),
     queueTicket: queryOne(`SELECT JSON_OBJECT('id', id, 'registrationId', registration_id, 'status', status) FROM his_registration.queue_ticket WHERE registration_id = ${registrationId} ORDER BY id DESC LIMIT 1`),
     visitCase: queryOne(`SELECT JSON_OBJECT('id', id, 'registrationId', registration_id, 'patientId', patient_id, 'status', status, 'visitNo', visit_no) FROM his_outpatient.visit_case WHERE id = ${visitCaseId}`),
+    initial: queryOne(`SELECT JSON_OBJECT('visitCaseId', visit_case_id, 'chiefComplaint', chief_complaint, 'hasPresentIllness', present_illness IS NOT NULL AND present_illness <> '', 'hasPhysicalExam', physical_exam IS NOT NULL AND physical_exam <> '') FROM his_outpatient.initial_consultation_record WHERE visit_case_id = ${visitCaseId}`),
+    diagnoses: mysql(`SELECT JSON_OBJECT('diagnosisName', diagnosis_name, 'primaryDiagnosis', primary_diagnosis) FROM his_outpatient.diagnosis_record WHERE visit_case_id = ${visitCaseId} ORDER BY id`, { json: true }),
+    aiSuggestions: mysql(`
+      SELECT JSON_OBJECT(
+        'id', id,
+        'suggestionType', suggestion_type,
+        'status', status,
+        'source', source,
+        'aiRecordId', JSON_UNQUOTE(JSON_EXTRACT(content_json, '$.aiRecordId')),
+        'promptVersion', JSON_UNQUOTE(JSON_EXTRACT(content_json, '$.promptVersion')),
+        'doctorReviewRequired', JSON_EXTRACT(content_json, '$.result.doctorReviewRequired') = true,
+        'hasLabSuggestions', JSON_LENGTH(JSON_EXTRACT(content_json, '$.result.labSuggestions')) > 0,
+        'hasTreatmentSuggestions', JSON_LENGTH(JSON_EXTRACT(content_json, '$.result.treatmentSuggestions')) > 0,
+        'examSuggestionsText', JSON_EXTRACT(content_json, '$.result.examSuggestions')
+      )
+      FROM his_outpatient.ai_suggestion_draft
+      WHERE visit_case_id = ${visitCaseId}
+      ORDER BY id
+    `, { json: true }),
+    medicalOrders: mysql(`
+      SELECT JSON_OBJECT(
+        'id', id,
+        'orderType', order_type,
+        'itemName', item_name,
+        'chargeBillId', charge_bill_id,
+        'hasAiReviewEvidence', instructions LIKE ${sqlString(`%AI建议草稿#${orderAiSuggestionId}%`)}
+      )
+      FROM his_outpatient.medical_order
+      WHERE visit_case_id = ${visitCaseId}
+      ORDER BY id
+    `, { json: true }),
     bills: mysql(`SELECT JSON_OBJECT('businessType', business_type, 'status', status, 'count', COUNT(*)) FROM his_billing.charge_bill WHERE patient_id = ${patientId} GROUP BY business_type, status ORDER BY business_type, status`, { json: true }),
     medicalTech: mysql(`SELECT JSON_OBJECT('taskType', task_type, 'status', status, 'count', COUNT(*)) FROM his_medical_tech.medical_tech_task WHERE visit_case_id = ${visitCaseId} GROUP BY task_type, status ORDER BY task_type`, { json: true }),
+    medicalTechDetails: mysql(`
+      SELECT JSON_OBJECT(
+        'id', t.id,
+        'taskType', t.task_type,
+        'status', t.status,
+        'itemName', t.item_name,
+        'executionSummary', t.execution_summary,
+        'finalConclusion', fr.conclusion,
+        'finalContent', fr.result_content,
+        'aiReportStatus', ar.status,
+        'imageReviewStatus', img.review_status
+      )
+      FROM his_medical_tech.medical_tech_task t
+      LEFT JOIN his_medical_tech.final_result fr ON fr.task_id = t.id
+      LEFT JOIN his_medical_tech.ai_preliminary_report ar ON ar.task_id = t.id
+      LEFT JOIN his_medical_tech.image_ai_analysis_record img ON img.task_id = t.id
+      WHERE t.visit_case_id = ${visitCaseId}
+      ORDER BY t.id
+    `, { json: true }),
     treatment: queryOne(`SELECT JSON_OBJECT('count', COUNT(*), 'completed', SUM(status = 'COMPLETED')) FROM his_treatment.treatment_execution_task WHERE visit_case_id = ${visitCaseId}`),
+    treatmentDetails: mysql(`
+      SELECT JSON_OBJECT(
+        'taskId', t.id,
+        'status', t.status,
+        'itemName', t.item_name,
+        'executionSummary', t.execution_summary,
+        'recordCount', COUNT(r.id),
+        'hasConfirmedRecord', SUM(r.record_status = 'CONFIRMED') > 0
+      )
+      FROM his_treatment.treatment_execution_task t
+      LEFT JOIN his_treatment.treatment_execution_record r ON r.task_id = t.id
+      WHERE t.visit_case_id = ${visitCaseId}
+      GROUP BY t.id
+      ORDER BY t.id
+    `, { json: true }),
     prescription: queryOne(`SELECT JSON_OBJECT('id', id, 'status', status, 'chargeBillId', charge_bill_id, 'aiReviewId', confirmed_ai_review_id) FROM his_prescription.prescription WHERE id = ${prescriptionId}`),
     dispense: queryOne(`SELECT JSON_OBJECT('id', id, 'status', status, 'returnStatus', return_status, 'chargeBillId', charge_bill_id) FROM his_pharmacy.dispense_order WHERE id = ${dispenseOrderId}`),
     medicalRecord: queryOne(`SELECT JSON_OBJECT('id', id, 'status', status, 'patientId', patient_id, 'visitCaseId', visit_case_id, 'diagnosis', diagnosis) FROM his_medical_record.medical_record WHERE id = ${medicalRecordId}`),
@@ -282,12 +378,37 @@ function dbAssertions(summary) {
   assert(rows.registration.status === "COMPLETED", `registration did not reach COMPLETED after archive: ${rows.registration.status}`);
   assert(rows.queueTicket.status === "DONE", `queue ticket did not reach DONE after archive: ${rows.queueTicket.status}`);
   assert(rows.visitCase.status === "COMPLETED", `visit case did not reach COMPLETED: ${rows.visitCase.status}`);
+  assert(rows.initial.visitCaseId === visitCaseId && truthyDb(rows.initial.hasPresentIllness) && truthyDb(rows.initial.hasPhysicalExam),
+    "initial consultation record was not fully persisted");
+  assert(rows.diagnoses.some((item) => item.diagnosisName && truthyDb(item.primaryDiagnosis)),
+    "doctor diagnosis record was not persisted");
+  assert(rows.aiSuggestions.some((item) => item.suggestionType === "DIAGNOSIS" && item.aiRecordId && item.promptVersion),
+    "diagnostic AI suggestion lacks persisted AI evidence");
+  const orderSuggestion = rows.aiSuggestions.find((item) => item.id === orderAiSuggestionId);
+  assert(orderSuggestion && orderSuggestion.suggestionType === "MEDICAL_ORDER" && orderSuggestion.status === "ACCEPTED",
+    "medical-order AI suggestion was not accepted by doctor review");
+  assert(truthyDb(orderSuggestion.doctorReviewRequired) && truthyDb(orderSuggestion.hasLabSuggestions)
+    && truthyDb(orderSuggestion.hasTreatmentSuggestions), "medical-order AI suggestion lacks structured reviewable recommendations");
+  assert(!hasCtItem(orderSuggestion.examSuggestionsText),
+    "medical-order AI suggestion contains CT for ordinary cold-like context");
+  ["EXAMINATION", "LAB_TEST", "TREATMENT"].forEach((type) => {
+    assert(rows.medicalOrders.some((order) => order.orderType === type && order.chargeBillId && truthyDb(order.hasAiReviewEvidence)),
+      `${type} medical order lacks charge bill or AI doctor-review evidence`);
+  });
   ["REGISTRATION", "EXAMINATION", "LAB_TEST", "TREATMENT", "PRESCRIPTION"].forEach((type) => {
     assert(rows.bills.some((bill) => bill.businessType === type && bill.status === "PAID"), `${type} bill was not PAID`);
   });
   assert(rows.medicalTech.some((task) => task.taskType === "EXAMINATION" && task.status === "FINAL_RESULT_CONFIRMED"), "examination result did not reach FINAL_RESULT_CONFIRMED");
   assert(rows.medicalTech.some((task) => task.taskType === "LAB_TEST" && task.status === "FINAL_RESULT_CONFIRMED"), "lab result did not reach FINAL_RESULT_CONFIRMED");
+  assert(rows.medicalTechDetails.some((task) => task.taskType === "EXAMINATION" && task.finalConclusion
+    && task.aiReportStatus === "ADOPTED" && task.imageReviewStatus === "ADOPTED"),
+    "examination task lacks final result plus reviewed AI report/image analysis");
+  assert(rows.medicalTechDetails.some((task) => task.taskType === "LAB_TEST" && task.finalConclusion
+    && task.aiReportStatus === "ADOPTED"),
+    "lab task lacks final result plus reviewed AI report");
   assert(Number(rows.treatment.completed || 0) >= 1, "treatment task did not reach COMPLETED");
+  assert(rows.treatmentDetails.some((task) => task.status === "COMPLETED" && Number(task.recordCount || 0) >= 1
+    && truthyDb(task.hasConfirmedRecord)), "treatment task lacks confirmed execution record");
   assert(rows.prescription.status === "PAID" && rows.prescription.aiReviewId, "prescription is not paid or lacks AI review binding");
   assert(rows.dispense.status === "DISPENSED", `dispense order did not reach DISPENSED: ${rows.dispense.status}`);
   assert(rows.medicalRecord.status === "ARCHIVED", `medical record did not reach ARCHIVED: ${rows.medicalRecord.status}`);
@@ -350,6 +471,33 @@ async function patientReadModelAssertions(summary) {
     visits: visits.filter((item) => item.visitCaseId === summary.visitCaseId),
     techTasks: techTasks.filter((item) => item.visitCaseId === summary.visitCaseId),
     treatmentTasks: treatmentTasks.filter((item) => item.visitCaseId === summary.visitCaseId)
+  };
+}
+
+async function medicalTechAiEvidenceAssertions(summary) {
+  const login = await staffLogin("doctor_resp_demo", "DOCTOR");
+  const token = login.accessToken;
+  const results = await fetchJson("GET", `/api/medical-tech/visit-results?visitCaseId=${summary.visitCaseId}`, { token });
+  const examTask = results.find((item) => item.taskType === "EXAMINATION" && item.id === summary.examTaskId);
+  const labTask = results.find((item) => item.taskType === "LAB_TEST" && item.id === summary.labTaskId);
+  assert(examTask?.finalResult?.conclusion, "doctor result read model is missing examination final result");
+  assert(labTask?.finalResult?.conclusion, "doctor result read model is missing lab final result");
+  const [examReports, examImages, labReports] = await Promise.all([
+    fetchJson("GET", `/api/medical-tech/tasks/${summary.examTaskId}/ai-preliminary-reports`, { token }),
+    fetchJson("GET", `/api/medical-tech/tasks/${summary.examTaskId}/image-analysis`, { token }),
+    fetchJson("GET", `/api/medical-tech/tasks/${summary.labTaskId}/ai-preliminary-reports`, { token })
+  ]);
+  assert(examReports.some((item) => item.status === "ADOPTED" && item.aiRecordId),
+    "examination AI preliminary report evidence is not readable through gateway");
+  assert(examImages.some((item) => item.reviewStatus === "ADOPTED" && item.aiRecordId),
+    "examination image AI analysis evidence is not readable through gateway");
+  assert(labReports.some((item) => item.status === "ADOPTED" && item.aiRecordId),
+    "lab AI preliminary report evidence is not readable through gateway");
+  return {
+    results: results.filter((item) => item.visitCaseId === summary.visitCaseId),
+    examReports,
+    examImages,
+    labReports
   };
 }
 
@@ -520,6 +668,10 @@ function writeArtifacts(report) {
     "",
     "Patient-facing API read models returned pre-consultation conversation evidence, paid registration, paid bills, prescription, dispensed order, confirmed medical-tech/treatment results, completed visit overview, and archived medical record.",
     "",
+    "## Medical-Tech AI Evidence Assertions",
+    "",
+    "Doctor-facing result APIs returned final examination/lab results plus reviewed AI preliminary report evidence and reviewed image AI analysis evidence through the gateway.",
+    "",
     "## Cleanup",
     "",
     `Dry-run cleanup SQL: \`${cleanupPath}\``,
@@ -547,6 +699,7 @@ async function validate() {
     gateway: undefined,
     database: undefined,
     patientReadModel: undefined,
+    medicalTechAiEvidence: undefined,
     extraIds: {}
   };
 
@@ -564,6 +717,7 @@ async function validate() {
 
   report.database = dbAssertions(report.fullFlowSummary);
   report.patientReadModel = await patientReadModelAssertions(report.fullFlowSummary);
+  report.medicalTechAiEvidence = await medicalTechAiEvidenceAssertions(report.fullFlowSummary);
   report.cleanupResidualCountsBefore = coreResidualCounts(report);
 
   const artifacts = writeArtifacts(report);

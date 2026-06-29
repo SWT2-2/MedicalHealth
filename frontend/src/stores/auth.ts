@@ -13,6 +13,9 @@ interface AuthState {
   username: string;
   displayName: string;
   apiBaseUrl: string;
+  staffId?: number;
+  departmentId?: number;
+  profileId?: number;
   expiresAt?: number;
   lastSyncedAt?: number;
 }
@@ -106,6 +109,9 @@ export const useAuthStore = defineStore("auth", {
         this.roles = normalizeRoles(data.roles, this.role);
         this.username = data.username || username || option.username;
         this.displayName = option.label;
+        this.staffId = data.staffId;
+        this.departmentId = data.departmentId;
+        this.profileId = data.profileId;
         this.expiresAt = expiresAt(data);
         await this.syncPermissions(data.accessToken);
         this.persist();
@@ -118,6 +124,9 @@ export const useAuthStore = defineStore("auth", {
       this.roles = normalizeRoles(data.roles, this.role);
       this.username = data.username || username || option.username;
       this.displayName = roleOptions.find((item) => item.code === this.role)?.label || option.label;
+      this.staffId = data.staffId;
+      this.departmentId = data.departmentId;
+      this.profileId = data.profileId;
       this.expiresAt = expiresAt(data);
       await this.syncPermissions(data.accessToken);
       this.persist();
@@ -174,6 +183,9 @@ export const useAuthStore = defineStore("auth", {
             this.roles = ["PATIENT"];
             this.username = typeof data?.phone === "string" ? data.phone : this.username;
             this.displayName = typeof data?.realName === "string" ? data.realName : "患者端";
+            this.staffId = undefined;
+            this.departmentId = undefined;
+            this.profileId = undefined;
             await this.syncPermissions();
             this.lastSyncedAt = Date.now();
             this.persist();
@@ -190,6 +202,9 @@ export const useAuthStore = defineStore("auth", {
           this.roles = normalizeRoles(data?.roles, activeRole);
           this.username = typeof data?.username === "string" ? data.username : this.username;
           this.displayName = roleOptions.find((item) => item.code === activeRole)?.label || activeRole;
+          this.staffId = typeof data?.staffId === "number" ? data.staffId : this.staffId;
+          this.departmentId = typeof data?.departmentId === "number" ? data.departmentId : this.departmentId;
+          this.profileId = typeof data?.profileId === "number" ? data.profileId : this.profileId;
           await this.syncPermissions();
           this.lastSyncedAt = Date.now();
           this.persist();
@@ -215,6 +230,9 @@ export const useAuthStore = defineStore("auth", {
       this.permissionsVersion = 0;
       this.username = "";
       this.displayName = "未登录";
+      this.staffId = undefined;
+      this.departmentId = undefined;
+      this.profileId = undefined;
       this.expiresAt = undefined;
       this.lastSyncedAt = undefined;
       this.persist();

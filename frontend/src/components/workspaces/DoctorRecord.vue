@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { useRoute } from "vue-router";
-import { DocumentChecked, MagicStick, Refresh } from "@element-plus/icons-vue";
+import { useRoute, useRouter } from "vue-router";
+import { DocumentChecked, MagicStick, Refresh, Search } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useWorkflowStore } from "../../stores/workflow";
 import PatientSummary from "../common/PatientSummary.vue";
@@ -9,16 +9,24 @@ import PatientSummary from "../common/PatientSummary.vue";
 const props = defineProps<{ mode: string }>();
 const workflow = useWorkflowStore();
 const route = useRoute();
+const router = useRouter();
 const loading = ref(false);
 const loadError = ref("");
 const recordAction = ref("");
+const recordDetailVisible = ref(false);
+const recordQuery = ref("");
+const selectedRecord = ref<any>(null);
 
 const form = reactive({
   chiefComplaint: "",
   presentIllness: "",
+  pastHistory: "",
   physicalExam: "",
+  auxiliaryExamSummary: "",
   diagnosisCode: "",
   diagnosisName: "",
+  diagnosis: "",
+  treatmentSummary: "",
   treatmentAdvice: ""
 });
 
@@ -26,17 +34,91 @@ const isDiagnosis = computed(() => props.mode.includes("diagnosis"));
 const home = computed(() => workflow.recordHome);
 const primaryDiagnosis = computed(() => home.value?.diagnoses.find((item) => item.primaryDiagnosis) || home.value?.diagnoses[0]);
 const latestAiSuggestion = computed(() => home.value?.aiSuggestions[0]);
+const latestMedicalOrderSuggestion = computed(() => home.value?.aiSuggestions.find((item) => item.suggestionType === "MEDICAL_ORDER"));
 const archived = computed(() => Boolean(home.value?.workflowStatus.archived || workflow.archive?.status === "ARCHIVED"));
-const terminalLocked = computed(() => archived.value || String(home.value?.visitCase.status || "").toUpperCase() === "COMPLETED");
+const terminalLocked = computed(() => archived.value);
+const recordConfirmed = computed(() => Boolean(currentRecord.value?.id));
+const recordEditLocked = computed(() => terminalLocked.value || recordConfirmed.value);
 const operationDisabled = computed(() => Boolean(recordAction.value) || workflow.busy || terminalLocked.value);
+const preConsultation = computed(() => home.value?.patientSummary);
+const orderSuggestions = computed(() => {
+  return (home.value?.aiSuggestions || [])
+    .filter((suggestion) => suggestion.suggestionType === "MEDICAL_ORDER")
+    .flatMap((suggestion) => extractOrderSuggestions(suggestion));
+});
+const draft = computed(() => workflow.medicalRecordDraft);
+const archiveCheck = computed(() => workflow.archiveCheck || workflow.archive);
+const archiveBlocking = computed(() => archiveCheck.value?.blocking || []);
+const archiveWarnings = computed(() => archiveCheck.value?.warnings || []);
+const currentRecord = computed(() => workflow.record || workflow.medicalRecords[0]);
+const archiveReady = computed(() => {
+  return Boolean(currentRecord.value?.id && archiveCheck.value && archiveBlocking.value.length === 0);
+});
+const archiveDisabledReason = computed(() => {
+  if (!currentRecord.value?.id) return "请先由医生确认保存正式病历";
+  if (!archiveCheck.value) return "请先完成归档材料检查";
+  if (archiveBlocking.value.length > 0) return "存在归档阻断项，请处理后重新检查";
+  return "";
+});
+const recordFields = [
+  { key: "chiefComplaint", label: "主诉", rows: 2 },
+  { key: "presentIllness", label: "现病史", rows: 3 },
+  { key: "pastHistory", label: "既往史", rows: 2 },
+  { key: "physicalExam", label: "体格检查", rows: 2 },
+  { key: "auxiliaryExamSummary", label: "检查/检验摘要", rows: 3 },
+  { key: "treatmentSummary", label: "处置摘要", rows: 2 },
+  { key: "diagnosis", label: "诊断结论", rows: 2 },
+  { key: "treatmentAdvice", label: "治疗意见", rows: 3 }
+] as const;
+
+type SuggestedOrderType = "EXAMINATION" | "LAB_TEST" | "TREATMENT";
+
+interface SuggestedOrder {
+  aiSuggestionDraftId: number;
+  orderType: SuggestedOrderType;
+  itemName: string;
+  reason: string;
+  instructions: string;
+}
 
 function fillFormFromHome() {
   const initial = home.value?.initialConsultation;
   form.chiefComplaint = initial?.chiefComplaint || "";
   form.presentIllness = initial?.presentIllness || "";
+  form.pastHistory = workflow.patientPreConsultation?.medicalHistory || "";
   form.physicalExam = initial?.physicalExam || "";
+  form.auxiliaryExamSummary = "";
   form.diagnosisCode = primaryDiagnosis.value?.diagnosisCode || "";
   form.diagnosisName = primaryDiagnosis.value?.diagnosisName || "";
+  form.diagnosis = primaryDiagnosis.value?.diagnosisName || "";
+  form.treatmentSummary = "";
+  form.treatmentAdvice = "";
+}
+
+function fillFormFromRecord(record: any) {
+  if (!record) return;
+  form.chiefComplaint = record.chiefComplaint || "";
+  form.presentIllness = record.presentIllness || "";
+  form.pastHistory = record.pastHistory || "";
+  form.physicalExam = record.physicalExam || "";
+  form.auxiliaryExamSummary = record.auxiliaryExamSummary || "";
+  form.diagnosis = record.diagnosis || form.diagnosisName || "";
+  form.diagnosisName = record.diagnosis || form.diagnosisName || "";
+  form.treatmentSummary = record.treatmentSummary || "";
+  form.treatmentAdvice = record.treatmentAdvice || "";
+}
+
+function recordContentFromForm() {
+  return {
+    chiefComplaint: form.chiefComplaint.trim(),
+    presentIllness: form.presentIllness.trim(),
+    pastHistory: form.pastHistory.trim(),
+    physicalExam: form.physicalExam.trim(),
+    auxiliaryExamSummary: form.auxiliaryExamSummary.trim(),
+    treatmentSummary: form.treatmentSummary.trim(),
+    diagnosis: (form.diagnosis || form.diagnosisName).trim(),
+    treatmentAdvice: form.treatmentAdvice.trim()
+  };
 }
 
 async function load() {
@@ -133,21 +215,174 @@ async function generateAiSuggestion() {
       physicalExam: form.physicalExam,
       diagnosisName: form.diagnosisName,
       treatmentAdvice: form.treatmentAdvice
-    }, isDiagnosis.value ? "DIAGNOSIS" : "ORDER");
+    }, isDiagnosis.value ? "DIAGNOSIS" : "MEDICAL_ORDER");
+  });
+}
+
+function parseSuggestionContent(contentJson?: string) {
+  if (!contentJson) return {};
+  try {
+    return JSON.parse(contentJson);
+  } catch {
+    return { rawText: contentJson };
+  }
+}
+
+function formattedSuggestion(contentJson?: string) {
+  const parsed = parseSuggestionContent(contentJson);
+  return JSON.stringify(parsed, null, 2);
+}
+
+function suggestionResult(suggestion: any) {
+  const parsed = parseSuggestionContent(suggestion?.contentJson);
+  return parsed.result && typeof parsed.result === "object" ? parsed.result : parsed;
+}
+
+function asSuggestionRows(value: unknown): Array<Record<string, any>> {
+  if (!value) return [];
+  const source = Array.isArray(value) ? value : String(value).split(/[，,；;、\n]/);
+  return source
+    .map((item) => {
+      if (typeof item === "string") return { itemName: item.trim() };
+      if (item && typeof item === "object") return item as Record<string, any>;
+      return { itemName: String(item || "").trim() };
+    })
+    .filter((item) => String(item.itemName || item.name || item.projectName || item.title || "").trim());
+}
+
+function rowText(row: Record<string, any>, fallback = "") {
+  return String(row.itemName || row.name || row.projectName || row.title || row.text || fallback || "").trim();
+}
+
+function rowReason(row: Record<string, any>, fallback = "") {
+  return String(row.reason || row.rationale || row.indication || row.description || fallback || "").trim();
+}
+
+function extractByKeys(result: Record<string, any>, keys: string[]) {
+  for (const key of keys) {
+    if (result[key]) return asSuggestionRows(result[key]);
+  }
+  return [];
+}
+
+function extractOrderSuggestions(suggestion: any): SuggestedOrder[] {
+  const result = suggestionResult(suggestion);
+  const groups: Array<{ orderType: SuggestedOrderType; keys: string[]; fallback: string }> = [
+    { orderType: "EXAMINATION", keys: ["examSuggestions", "examinationSuggestions", "inspectionSuggestions", "checkSuggestions"], fallback: "AI 建议检查项目" },
+    { orderType: "LAB_TEST", keys: ["labSuggestions", "laboratorySuggestions", "testSuggestions", "labTestSuggestions"], fallback: "AI 建议检验项目" },
+    { orderType: "TREATMENT", keys: ["treatmentSuggestions", "procedureSuggestions", "disposalSuggestions", "careSuggestions"], fallback: "AI 建议门诊处置项目" }
+  ];
+  return groups.flatMap((group) => extractByKeys(result, group.keys).map((row) => {
+    const itemName = rowText(row, group.fallback);
+    const reason = rowReason(row, group.fallback);
+    return {
+      aiSuggestionDraftId: Number(suggestion.id),
+      orderType: group.orderType,
+      itemName,
+      reason,
+      instructions: [
+        reason,
+        row.bodyPart ? `部位/标本：${row.bodyPart}` : "",
+        row.sampleRequirement ? `标本要求：${row.sampleRequirement}` : "",
+        row.note || row.remark || ""
+      ].filter(Boolean).join("；") || `根据初诊记录人工复核后申请：${itemName}`
+    };
+  }));
+}
+
+function orderPath(orderType: SuggestedOrderType) {
+  if (orderType === "LAB_TEST") return "/app/doctor-lab-order";
+  if (orderType === "TREATMENT") return "/app/doctor-treatment-order";
+  return "/app/doctor-exam-order";
+}
+
+async function applySuggestionToOrder(row: SuggestedOrder) {
+  if (!workflow.visitCase?.id) {
+    ElMessage.warning("请先选择就诊病例");
+    return;
+  }
+  await router.push({
+    path: orderPath(row.orderType),
+    query: {
+      visitCaseId: workflow.visitCase.id,
+      aiSuggestionDraftId: row.aiSuggestionDraftId,
+      suggestedItemName: row.itemName,
+      suggestedInstructions: row.instructions,
+      doctorReviewConclusion: `已结合初诊记录人工复核，${row.reason || "同意该 AI 建议"}。`
+    }
   });
 }
 
 async function archive() {
   await withRecordAction("archive", async () => {
-    await ElMessageBox.confirm("确认基于后端材料检查结果生成正式病历并归档？", "确认归档", {
+    await ElMessageBox.confirm("确认基于当前已保存的正式病历和后端材料检查结果归档？归档后患者端可查看电子病历。", "确认归档", {
       type: "warning",
       confirmButtonText: "确认归档",
       cancelButtonText: "取消"
     });
-    await workflow.generateRecordAndArchive();
+    await workflow.archiveConfirmedCase();
     if (workflow.visitCase?.id) await workflow.loadMedicalRecordHome(workflow.visitCase.id);
     ElMessage.success("病案已归档");
   });
+}
+
+async function generateMedicalRecordDraft() {
+  await withRecordAction("record-draft", async () => {
+    await ElMessageBox.confirm(
+      "确认调用 AI 生成结构化病历草稿？生成结果会回填到表单，仍需医生人工编辑确认后才能保存正式病历。",
+      "AI 生成病历草稿",
+      { type: "warning", confirmButtonText: "确认生成", cancelButtonText: "取消" }
+    );
+    const generated = await workflow.generateMedicalRecordDraft();
+    fillFormFromRecord(generated);
+  });
+}
+
+async function saveConfirmedRecord() {
+  const content = recordContentFromForm();
+  if (!content.chiefComplaint) {
+    ElMessage.warning("请填写病历主诉");
+    return;
+  }
+  if (!content.diagnosis) {
+    ElMessage.warning("请填写诊断结论");
+    return;
+  }
+  await withRecordAction("record-save", async () => {
+    await ElMessageBox.confirm(
+      `确认保存正式病历？\n主诉：${content.chiefComplaint}\n诊断：${content.diagnosis}`,
+      "医生确认病历",
+      { type: "warning", confirmButtonText: "确认保存", cancelButtonText: "取消" }
+    );
+    const saved = await workflow.saveConfirmedMedicalRecord(content, draft.value?.id);
+    fillFormFromRecord(saved);
+  });
+}
+
+async function checkArchive() {
+  await withRecordAction("archive-check", async () => {
+    await workflow.checkCaseArchive();
+  });
+}
+
+async function searchRecords() {
+  const keyword = recordQuery.value.trim();
+  const params = keyword
+    ? (/^\d+$/.test(keyword) ? { patientId: Number(keyword) } : { patientKeyword: keyword })
+    : workflow.visitCase?.id
+      ? { visitCaseId: workflow.visitCase.id }
+      : workflow.patient.patientId
+        ? { patientId: workflow.patient.patientId }
+        : {};
+  await withRecordAction("record-search", async () => {
+    await workflow.refreshMedicalRecords(params);
+  });
+}
+
+async function openRecord(row: any) {
+  const detail = await workflow.loadMedicalRecordDetail(row.id);
+  selectedRecord.value = detail;
+  recordDetailVisible.value = true;
 }
 
 function clear() {
@@ -157,9 +392,13 @@ function clear() {
   }
   form.chiefComplaint = "";
   form.presentIllness = "";
+  form.pastHistory = "";
   form.physicalExam = "";
+  form.auxiliaryExamSummary = "";
   form.diagnosisCode = "";
   form.diagnosisName = "";
+  form.diagnosis = "";
+  form.treatmentSummary = "";
   form.treatmentAdvice = "";
 }
 
@@ -195,7 +434,7 @@ onMounted(load);
         title="该就诊已完成归档，诊断、AI 建议和归档操作已锁定。"
       />
 
-      <el-descriptions v-if="home" :column="4" border class="summary-grid">
+        <el-descriptions v-if="home" :column="4" border class="summary-grid">
         <el-descriptions-item label="就诊号">{{ home.visitCase.visitNo }}</el-descriptions-item>
         <el-descriptions-item label="科室">{{ home.visitCase.departmentName }}</el-descriptions-item>
         <el-descriptions-item label="医生">{{ home.visitCase.doctorName }}</el-descriptions-item>
@@ -204,7 +443,25 @@ onMounted(load);
         <el-descriptions-item label="医嘱收费">{{ home.workflowStatus.orderChargeLinked ? "已关联" : "待关联" }}</el-descriptions-item>
         <el-descriptions-item label="诊断数">{{ home.diagnoses.length }}</el-descriptions-item>
         <el-descriptions-item label="医嘱数">{{ home.medicalOrders.length }}</el-descriptions-item>
-      </el-descriptions>
+        </el-descriptions>
+
+        <el-alert
+          v-if="preConsultation?.preConsultationSessionId"
+          class="ai-suggestion"
+          type="info"
+          :closable="false"
+          title="AI 预问诊摘要"
+        >
+          <template #default>
+            <el-descriptions :column="2" border class="full-width">
+              <el-descriptions-item label="预问诊ID">{{ preConsultation.preConsultationSessionId }}</el-descriptions-item>
+              <el-descriptions-item label="紧急程度">{{ preConsultation.preConsultationUrgency || '-' }}</el-descriptions-item>
+              <el-descriptions-item label="患者主诉" :span="2">{{ preConsultation.preConsultationChiefComplaint || '-' }}</el-descriptions-item>
+              <el-descriptions-item label="分诊摘要" :span="2">{{ preConsultation.preConsultationTriageSummary || preConsultation.preConsultationSummary || '-' }}</el-descriptions-item>
+              <el-descriptions-item label="RAG 依据" :span="2">{{ preConsultation.preConsultationRagHitSummary || '-' }}</el-descriptions-item>
+            </el-descriptions>
+          </template>
+        </el-alert>
 
       <el-empty v-if="!home" description="请先从医生队列接诊或选择一个就诊病例" />
 
@@ -212,40 +469,137 @@ onMounted(load);
         <el-form label-width="110px" class="record-form">
           <template v-if="!isDiagnosis">
             <el-form-item label="主诉">
-              <el-input v-model="form.chiefComplaint" type="textarea" :rows="2" :disabled="terminalLocked" />
+              <el-input v-model="form.chiefComplaint" type="textarea" :rows="2" :disabled="recordEditLocked" />
             </el-form-item>
             <el-form-item label="现病史">
-              <el-input v-model="form.presentIllness" type="textarea" :rows="3" :disabled="terminalLocked" />
+              <el-input v-model="form.presentIllness" type="textarea" :rows="3" :disabled="recordEditLocked" />
             </el-form-item>
             <el-form-item label="体格检查">
-              <el-input v-model="form.physicalExam" type="textarea" :rows="2" :disabled="terminalLocked" />
+              <el-input v-model="form.physicalExam" type="textarea" :rows="2" :disabled="recordEditLocked" />
             </el-form-item>
           </template>
+          <el-form-item label="既往史">
+            <el-input v-model="form.pastHistory" type="textarea" :rows="2" :disabled="recordEditLocked" />
+          </el-form-item>
+          <el-form-item label="检查/检验摘要">
+            <el-input v-model="form.auxiliaryExamSummary" type="textarea" :rows="3" :disabled="recordEditLocked" />
+          </el-form-item>
+          <el-form-item label="处置摘要">
+            <el-input v-model="form.treatmentSummary" type="textarea" :rows="2" :disabled="recordEditLocked" />
+          </el-form-item>
           <el-form-item label="诊断编码">
-            <el-input v-model="form.diagnosisCode" :disabled="terminalLocked" />
+            <el-input v-model="form.diagnosisCode" :disabled="recordEditLocked" />
           </el-form-item>
           <el-form-item label="诊断结果">
-            <el-input v-model="form.diagnosisName" :disabled="terminalLocked" />
+            <el-input v-model="form.diagnosisName" :disabled="recordEditLocked" />
+          </el-form-item>
+          <el-form-item label="病历诊断">
+            <el-input v-model="form.diagnosis" type="textarea" :rows="2" :disabled="recordEditLocked" />
           </el-form-item>
           <el-form-item label="处理意见">
-            <el-input v-model="form.treatmentAdvice" type="textarea" :rows="3" :disabled="terminalLocked" />
+            <el-input v-model="form.treatmentAdvice" type="textarea" :rows="3" :disabled="recordEditLocked" />
           </el-form-item>
         </el-form>
 
         <div class="toolbar">
-          <el-button :icon="DocumentChecked" type="primary" :loading="recordAction === 'save' || workflow.busy" :disabled="operationDisabled" @click="save">
+          <el-button :icon="DocumentChecked" type="primary" :loading="recordAction === 'save' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="save">
             {{ isDiagnosis ? "确诊提交" : "保存" }}
           </el-button>
-          <el-button :icon="MagicStick" type="success" :loading="recordAction === 'ai-suggestion' || workflow.busy" :disabled="operationDisabled" @click="generateAiSuggestion">
+          <el-button :icon="MagicStick" type="success" :loading="recordAction === 'ai-suggestion' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="generateAiSuggestion">
             生成 AI 建议
           </el-button>
-          <el-button :icon="DocumentChecked" :loading="recordAction === 'archive' || workflow.busy" :disabled="operationDisabled" @click="archive">
-            归档检查并生成病历
+          <el-button :icon="MagicStick" type="warning" :loading="recordAction === 'record-draft' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="generateMedicalRecordDraft">
+            AI 生成病历草稿
           </el-button>
-          <el-button :icon="Refresh" :disabled="operationDisabled" @click="clear">清空</el-button>
+          <el-button :icon="DocumentChecked" :loading="recordAction === 'record-save' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="saveConfirmedRecord">
+            医生确认保存病历
+          </el-button>
+          <el-button :icon="Search" :loading="recordAction === 'archive-check' || workflow.busy" :disabled="operationDisabled" @click="checkArchive">
+            归档材料检查
+          </el-button>
+          <el-tooltip :disabled="!archiveDisabledReason" :content="archiveDisabledReason" placement="top">
+            <span class="inline-action">
+              <el-button
+                :icon="DocumentChecked"
+                type="danger"
+                plain
+                :loading="recordAction === 'archive' || workflow.busy"
+                :disabled="operationDisabled || !archiveReady"
+                @click="archive"
+              >
+                确认归档
+              </el-button>
+            </span>
+          </el-tooltip>
+          <el-button :icon="Refresh" :disabled="operationDisabled || recordEditLocked" @click="clear">清空</el-button>
         </div>
 
         <el-divider />
+
+        <section v-if="draft" class="ai-panel">
+          <div class="section-head">
+            <h3>AI 病历草稿</h3>
+            <div class="tag-row">
+              <el-tag :type="draft.status === 'READY' ? 'success' : 'warning'">{{ draft.status }}</el-tag>
+              <el-tag :type="draft.ragHit ? 'success' : 'warning'">RAG {{ draft.ragHit ? '命中' : '未命中' }}</el-tag>
+              <el-tag v-if="draft.aiDegraded" type="danger">AI 已降级</el-tag>
+            </div>
+          </div>
+          <el-descriptions :column="4" border class="summary-grid">
+            <el-descriptions-item label="草稿ID">{{ draft.id }}</el-descriptions-item>
+            <el-descriptions-item label="草稿号">{{ draft.draftNo }}</el-descriptions-item>
+            <el-descriptions-item label="AI记录">{{ draft.aiRecordId || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="流式会话">{{ draft.aiStreamSessionId || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="生成时间">{{ draft.finalWrittenAt || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="版本">{{ draft.version }}</el-descriptions-item>
+          </el-descriptions>
+          <el-alert
+            class="terminal-alert"
+            type="warning"
+            :closable="false"
+            title="AI 草稿已回填到上方表单，医生需要逐项复核和编辑后点击“医生确认保存病历”。"
+          />
+        </section>
+
+        <section v-if="currentRecord" class="ai-panel">
+          <div class="section-head">
+            <h3>正式病历</h3>
+            <el-button size="small" plain @click="openRecord(currentRecord)">查看详情</el-button>
+          </div>
+          <el-descriptions :column="4" border class="summary-grid">
+            <el-descriptions-item label="病历ID">{{ currentRecord.id }}</el-descriptions-item>
+            <el-descriptions-item label="病历号">{{ currentRecord.recordNo }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ currentRecord.status }}</el-descriptions-item>
+            <el-descriptions-item label="确认医生">{{ currentRecord.confirmedByStaffId || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="确认时间">{{ currentRecord.confirmedAt || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="关联草稿">{{ currentRecord.draftId || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="诊断" :span="2">{{ currentRecord.diagnosis || '-' }}</el-descriptions-item>
+          </el-descriptions>
+        </section>
+
+        <section v-if="archiveCheck" class="ai-panel">
+          <div class="section-head">
+            <h3>归档材料检查</h3>
+            <el-tag :type="archiveCheck.status === 'ARCHIVED' ? 'success' : archiveBlocking.length ? 'danger' : 'warning'">{{ archiveCheck.status }}</el-tag>
+          </div>
+          <el-descriptions :column="4" border class="summary-grid">
+            <el-descriptions-item label="归档ID">{{ archiveCheck.id }}</el-descriptions-item>
+            <el-descriptions-item label="归档号">{{ archiveCheck.archiveNo }}</el-descriptions-item>
+            <el-descriptions-item label="病历ID">{{ archiveCheck.medicalRecordId || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="阻断项">{{ archiveBlocking.length }}</el-descriptions-item>
+            <el-descriptions-item label="警告项">{{ archiveWarnings.length }}</el-descriptions-item>
+            <el-descriptions-item label="归档时间">{{ archiveCheck.archivedAt || '-' }}</el-descriptions-item>
+          </el-descriptions>
+          <div v-if="archiveBlocking.length || archiveWarnings.length" class="issue-list">
+            <el-alert
+              v-for="item in [...archiveBlocking, ...archiveWarnings]"
+              :key="`${item.severity}-${item.code}`"
+              :type="item.severity === 'BLOCKING' ? 'error' : 'warning'"
+              :closable="false"
+              :title="`${item.code}：${item.message}`"
+            />
+          </div>
+        </section>
 
         <el-table :data="home.diagnoses" empty-text="暂无诊断记录">
           <el-table-column prop="diagnosisCode" label="编码" width="140" />
@@ -262,15 +616,64 @@ onMounted(load);
           <el-table-column prop="chargeBillId" label="收费单" width="140" />
         </el-table>
 
-        <el-alert
-          v-if="latestAiSuggestion"
-          class="ai-suggestion"
-          type="success"
-          :closable="false"
-          title="最新 AI 建议"
-          :description="latestAiSuggestion.contentJson"
-        />
+        <section v-if="latestAiSuggestion" class="ai-panel">
+          <div class="section-head">
+            <h3>最新 AI 建议证据</h3>
+            <el-tag :type="latestAiSuggestion.status === 'ACCEPTED' ? 'success' : 'warning'">{{ latestAiSuggestion.status }}</el-tag>
+          </div>
+          <el-descriptions :column="4" border class="summary-grid">
+            <el-descriptions-item label="草稿ID">{{ latestAiSuggestion.id }}</el-descriptions-item>
+            <el-descriptions-item label="类型">{{ latestAiSuggestion.suggestionType }}</el-descriptions-item>
+            <el-descriptions-item label="来源">{{ latestAiSuggestion.source || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="AI记录">{{ parseSuggestionContent(latestAiSuggestion.contentJson).aiRecordNo || parseSuggestionContent(latestAiSuggestion.contentJson).aiRecordId || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="Prompt">{{ parseSuggestionContent(latestAiSuggestion.contentJson).promptVersion || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="RAG">{{ parseSuggestionContent(latestAiSuggestion.contentJson).ragHit ? '命中' : '未命中/未返回' }}</el-descriptions-item>
+            <el-descriptions-item label="调用状态">{{ parseSuggestionContent(latestAiSuggestion.contentJson).status || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="模式">{{ parseSuggestionContent(latestAiSuggestion.contentJson).mode || '-' }}</el-descriptions-item>
+          </el-descriptions>
+          <pre class="ai-json">{{ formattedSuggestion(latestAiSuggestion.contentJson) }}</pre>
+        </section>
+
+        <section v-if="latestMedicalOrderSuggestion" class="ai-panel">
+          <div class="section-head">
+            <h3>AI 检查/检验/处置建议</h3>
+            <el-tag type="warning">需医生复核确认</el-tag>
+          </div>
+          <el-table :data="orderSuggestions" empty-text="AI 暂未返回可带入的检查、检验或处置项目">
+            <el-table-column prop="orderType" label="类别" width="130" />
+            <el-table-column prop="itemName" label="建议项目" min-width="180" />
+            <el-table-column prop="reason" label="推荐依据" min-width="220" />
+            <el-table-column label="操作" width="150">
+              <template #default="{ row }">
+                <el-button size="small" type="primary" @click="applySuggestionToOrder(row)">带入申请</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </section>
       </template>
+    </section>
+
+    <section class="surface section">
+      <div class="section-head">
+        <h2 class="section-title">病历列表与详情</h2>
+        <div class="search-bar">
+          <el-input v-model="recordQuery" clearable placeholder="患者ID或姓名" />
+          <el-button :icon="Search" :loading="recordAction === 'record-search' || workflow.busy" @click="searchRecords">查询</el-button>
+        </div>
+      </div>
+      <el-table :data="workflow.medicalRecords" empty-text="暂无正式病历">
+        <el-table-column prop="recordNo" label="病历号" min-width="170" />
+        <el-table-column prop="patientName" label="患者" width="140" />
+        <el-table-column prop="visitCaseId" label="就诊ID" width="110" />
+        <el-table-column prop="status" label="状态" width="110" />
+        <el-table-column prop="chiefComplaint" label="主诉" min-width="180" />
+        <el-table-column prop="diagnosis" label="诊断" min-width="180" />
+        <el-table-column label="操作" width="110">
+          <template #default="{ row }">
+            <el-button size="small" plain @click="openRecord(row)">详情</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </section>
 
     <section v-if="workflow.archive" class="surface section">
@@ -282,6 +685,27 @@ onMounted(load);
         <el-descriptions-item label="就诊号">{{ workflow.visitCase?.visitNo }}</el-descriptions-item>
       </el-descriptions>
     </section>
+
+    <el-drawer v-model="recordDetailVisible" size="64%" title="电子病历详情">
+      <div v-if="selectedRecord" class="record-detail">
+        <el-descriptions :column="3" border>
+          <el-descriptions-item label="病历ID">{{ selectedRecord.id }}</el-descriptions-item>
+          <el-descriptions-item label="病历号">{{ selectedRecord.recordNo }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ selectedRecord.status }}</el-descriptions-item>
+          <el-descriptions-item label="患者ID">{{ selectedRecord.patientId }}</el-descriptions-item>
+          <el-descriptions-item label="患者">{{ selectedRecord.patientName }}</el-descriptions-item>
+          <el-descriptions-item label="就诊ID">{{ selectedRecord.visitCaseId }}</el-descriptions-item>
+          <el-descriptions-item label="确认医生">{{ selectedRecord.confirmedByStaffId || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="确认时间">{{ selectedRecord.confirmedAt || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="版本">{{ selectedRecord.version }}</el-descriptions-item>
+        </el-descriptions>
+        <el-descriptions :column="1" border class="summary-grid">
+          <el-descriptions-item v-for="field in recordFields" :key="field.key" :label="field.label">
+            {{ selectedRecord[field.key] || '-' }}
+          </el-descriptions-item>
+        </el-descriptions>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -301,10 +725,61 @@ onMounted(load);
   margin-top: 16px;
 }
 
+.ai-panel {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+
+.ai-panel h3 {
+  font-size: 16px;
+  letter-spacing: 0;
+  margin: 0;
+}
+
+.ai-json {
+  background: #0f172a;
+  border-radius: 8px;
+  color: #e5e7eb;
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 12px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 12px;
+  white-space: pre-wrap;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   margin-top: 16px;
+}
+
+.tag-row,
+.search-bar {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.inline-action {
+  display: inline-flex;
+}
+
+.search-bar {
+  min-width: 320px;
+}
+
+.issue-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.record-detail {
+  display: grid;
+  gap: 16px;
 }
 </style>

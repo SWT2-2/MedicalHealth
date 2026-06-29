@@ -157,6 +157,10 @@ function billTitle(bill: ChargeBill) {
   return map[bill.businessType] || bill.businessType || "费用";
 }
 
+function billInvoices(billId?: number) {
+  return workflow.invoices.filter((invoice) => invoice.chargeBillId === billId);
+}
+
 function formatTimeSlot(slot?: string) {
   const map: Record<string, string> = {
     MORNING: "上午",
@@ -270,6 +274,7 @@ function openEvidenceDetail(options: {
 }
 
 function billTimeline(bill: ChargeBill): EvidenceTimelineItem[] {
+  const invoices = billInvoices(bill.id);
   return [
     {
       title: "费用单创建",
@@ -289,6 +294,13 @@ function billTimeline(bill: ChargeBill): EvidenceTimelineItem[] {
       title: "退款回写",
       status: "已退款",
       description: `已退金额 ￥${Number(bill.refundedAmount || 0).toFixed(2)}，患者端费用状态同步为 ${formatPaymentStatus(bill.status)}。`,
+      type: "success" as const
+    }] : []),
+    ...(invoices.length ? [{
+      title: "发票查看",
+      status: "ISSUED",
+      time: invoices[0].issuedAt,
+      description: `发票 ${invoices.map((invoice) => invoice.invoiceNo).join("、")}，可在患者端查看，重打由收费员端完成。`,
       type: "success" as const
     }] : [])
   ];
@@ -390,9 +402,10 @@ function dispenseTimeline(item: DispenseOrder): EvidenceTimelineItem[] {
 }
 
 function openBillDetail(bill: ChargeBill) {
+  const invoices = billInvoices(bill.id);
   openEvidenceDetail({
     title: `${billTitle(bill)}详情`,
-    subtitle: "费用单、支付、退款和业务关联证据",
+    subtitle: "费用单、支付、退款、发票和业务关联证据",
     summary: [
       { label: "费用单ID", value: bill.id },
       { label: "费用单号", value: bill.billNo },
@@ -406,15 +419,33 @@ function openBillDetail(bill: ChargeBill) {
       { label: "就诊ID", value: bill.visitCaseId }
     ],
     timeline: billTimeline(bill),
-    sections: [{
-      title: "关联证据",
-      records: [
-        `患者 ID：${bill.patientId || workflow.patient.patientId || "-"}`,
-        `挂号单 ID：${bill.registrationId || "-"}`,
-        `医嘱/业务 ID：${bill.medicalOrderId || bill.businessId || "-"}`,
-        `支付时间：${bill.paidAt || "未支付或后端未返回"}`
-      ]
-    }],
+    sections: [
+      {
+        title: "关联证据",
+        records: [
+          `患者 ID：${bill.patientId || workflow.patient.patientId || "-"}`,
+          `挂号单 ID：${bill.registrationId || "-"}`,
+          `医嘱/业务 ID：${bill.medicalOrderId || bill.businessId || "-"}`,
+          `支付时间：${bill.paidAt || "未支付或后端未返回"}`
+        ]
+      },
+      {
+        title: "发票记录",
+        table: {
+          title: "发票记录",
+          rows: invoices as any[],
+          columns: [
+            { prop: "invoiceNo", label: "发票号" },
+            { prop: "invoiceAmount", label: "金额", width: 100 },
+            { prop: "status", label: "状态", width: 100 },
+            { prop: "printedCount", label: "打印次数", width: 100 },
+            { prop: "issuedAt", label: "开票时间" },
+            { prop: "lastPrintedAt", label: "最近打印" }
+          ],
+          emptyText: "暂无发票记录"
+        }
+      }
+    ],
     raw: bill
   });
 }
@@ -537,8 +568,11 @@ function openRecordDetail(item: any) {
     {
       title: "病历正文",
       items: [
+        { label: "主诉", value: item.chiefComplaint, span: 2 },
         { label: "现病史", value: item.presentIllness || item.medicalRecordContent || item.content, span: 2 },
-        { label: "体格检查", value: item.physicalExam, span: 2 }
+        { label: "既往史", value: item.pastHistory, span: 2 },
+        { label: "体格检查", value: item.physicalExam, span: 2 },
+        { label: "诊断结论", value: item.diagnosis || item.diagnosisName, span: 2 }
       ]
     },
     {
@@ -566,11 +600,14 @@ function openRecordDetail(item: any) {
       { label: "患者", value: item.patientName || workflow.patient.realName },
       { label: "状态", value: formatOrderStatus(item.status) || item.status, tagType: timelineType(item.status) as any },
       { label: "版本", value: item.version },
+      { label: "医生确认", value: item.confirmedByStaffId ? `医生 #${item.confirmedByStaffId}` : "-" },
+      { label: "确认时间", value: item.confirmedAt || "-" },
+      { label: "关联草稿", value: item.draftId || "-" },
       { label: "主诉", value: item.chiefComplaint, span: 2 },
       { label: "诊断", value: item.diagnosis || item.diagnosisName, span: 2 }
     ],
     timeline: [
-      { title: "病历生成", status: "SAVED", time: item.createdAt, description: item.chiefComplaint || "病历首页已保存。", type: "info" },
+      { title: "AI 草稿与医生确认", status: "CONFIRMED", time: item.confirmedAt || item.createdAt, description: item.draftId ? `AI 草稿 #${item.draftId} 经医生编辑确认。` : "医生人工确认正式病历。", type: "info" },
       { title: "病历归档", status: formatOrderStatus(item.status) || item.status, time: item.archivedAt || item.updatedAt, description: "归档后患者端可查看病案资料。", type: timelineType(item.status) }
     ],
     sections,
@@ -985,6 +1022,9 @@ onMounted(refreshAll);
                   <el-tag :type="billTagType(bill.status)">{{ formatPaymentStatus(bill.status) }}</el-tag>
                   <el-tag v-if="Number(bill.refundedAmount || 0) > 0" type="info">
                     已退 ￥{{ Number(bill.refundedAmount || 0).toFixed(2) }}
+                  </el-tag>
+                  <el-tag v-for="invoice in billInvoices(bill.id)" :key="invoice.id" type="success">
+                    发票 {{ invoice.invoiceNo }} · 打印 {{ invoice.printedCount }} 次
                   </el-tag>
                   <el-button size="small" plain @click.stop="openBillDetail(bill)">查看详情</el-button>
                   <el-button v-if="bill.status === 'UNPAID'" size="small" type="primary" :loading="patientAction === `pay-${bill.id}`" :disabled="Boolean(patientAction) || workflow.busy" @click="payBill(bill)">确认支付</el-button>

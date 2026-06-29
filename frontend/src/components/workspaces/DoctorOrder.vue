@@ -22,7 +22,9 @@ const form = reactive({
   quantity: 1,
   purpose: "",
   bodyPart: "",
-  note: ""
+  note: "",
+  aiSuggestionDraftId: undefined as number | undefined,
+  doctorReviewConclusion: ""
 });
 const currentOrders = computed(() => workflow.orders.filter((order) => {
   return order.orderType === props.orderType && (!workflow.visitCase?.id || order.visitCaseId === workflow.visitCase.id);
@@ -44,6 +46,7 @@ async function restoreRouteVisitContext() {
   if (visitCaseId && workflow.visitCase?.id !== visitCaseId) {
     await workflow.loadVisitCaseById(visitCaseId);
   }
+  applySuggestionFromRoute();
 }
 
 onMounted(async () => {
@@ -51,7 +54,10 @@ onMounted(async () => {
     const message = error instanceof Error && error.message ? error.message : "就诊上下文加载失败";
     ElMessage.warning(message);
   });
-  if (!workflow.medicalItems.length) workflow.loadCatalogItems();
+  if (!workflow.medicalItems.length) {
+    await workflow.loadCatalogItems();
+  }
+  applySuggestionFromRoute();
 });
 
 watch(() => props.orderType, () => resetForm());
@@ -63,6 +69,37 @@ function resetForm() {
   form.purpose = "";
   form.bodyPart = "";
   form.note = "";
+  form.aiSuggestionDraftId = undefined;
+  form.doctorReviewConclusion = "";
+}
+
+function queryText(key: string) {
+  const value = route.query[key];
+  if (Array.isArray(value)) return String(value[0] || "");
+  return value == null ? "" : String(value);
+}
+
+function applySuggestionFromRoute() {
+  const suggestedItemName = queryText("suggestedItemName").trim();
+  const suggestedInstructions = queryText("suggestedInstructions").trim();
+  const doctorReviewConclusion = queryText("doctorReviewConclusion").trim();
+  const aiSuggestionDraftId = Number(route.query.aiSuggestionDraftId || 0);
+  if (!suggestedItemName && !suggestedInstructions && !aiSuggestionDraftId) return;
+  form.itemName = suggestedItemName || form.itemName;
+  form.purpose = suggestedInstructions || form.purpose;
+  form.doctorReviewConclusion = doctorReviewConclusion || "已结合患者初诊记录、体征和禁忌证人工复核，同意该建议。";
+  form.aiSuggestionDraftId = aiSuggestionDraftId || undefined;
+  const matched = items.value.find((item) => item.itemType === props.orderType && (
+    item.name === form.itemName
+    || item.name.includes(form.itemName)
+    || form.itemName.includes(item.name)
+  ));
+  if (matched) {
+    form.itemId = matched.id;
+    applyCatalogItem(matched.id);
+    form.itemName = matched.name;
+    if (suggestedInstructions) form.purpose = suggestedInstructions;
+  }
 }
 
 function applyCatalogItem(itemId?: number) {
@@ -109,8 +146,18 @@ async function submitOrder() {
       });
       instructions = result.value.trim();
     }
+    if (form.aiSuggestionDraftId && !form.doctorReviewConclusion.trim()) {
+      const review = await ElMessageBox.prompt("请填写医生对 AI 建议的复核结论", "AI 建议人工复核", {
+        inputValue: "已结合患者初诊记录、体征和禁忌证人工复核，同意该建议。",
+        inputPattern: /\S{4,}/,
+        inputErrorMessage: "请填写至少 4 个字符的复核结论",
+        confirmButtonText: "继续确认",
+        cancelButtonText: "取消"
+      });
+      form.doctorReviewConclusion = review.value.trim();
+    }
     await ElMessageBox.confirm(
-      `确认提交${title.value}医嘱？\n项目：${form.itemName}\n数量：${form.quantity}\n说明：${instructions}`,
+      `确认提交${title.value}医嘱？\n项目：${form.itemName}\n数量：${form.quantity}\n说明：${instructions}\n${form.aiSuggestionDraftId ? `AI草稿：#${form.aiSuggestionDraftId}\n复核结论：${form.doctorReviewConclusion}` : ""}`,
       "确认提交医嘱",
       { type: "warning", confirmButtonText: "确认提交", cancelButtonText: "取消" }
     );
@@ -119,7 +166,9 @@ async function submitOrder() {
       itemId: form.itemId,
       itemName: form.itemName,
       quantity: form.quantity,
-      instructions
+      instructions,
+      aiSuggestionDraftId: form.aiSuggestionDraftId,
+      doctorReviewConclusion: form.doctorReviewConclusion.trim()
     });
     if (order?.chargeBillId) {
       ElMessage.success(`已生成收费单 ${order.chargeBillId}`);
@@ -168,7 +217,7 @@ async function viewPendingBills() {
       <div class="toolbar">
         <h2 class="section-title">{{ title }}</h2>
         <el-tag type="success">目录项目 {{ items.length }}</el-tag>
-        <el-button :icon="Refresh" :loading="workflow.busy" @click="workflow.loadCatalogItems()">刷新目录</el-button>
+          <el-button :icon="Refresh" :loading="workflow.busy" @click="workflow.loadCatalogItems().then(applySuggestionFromRoute)">刷新目录</el-button>
         <el-button :icon="CirclePlus" type="primary" :loading="submittingOrder || workflow.busy" :disabled="submittingOrder || workflow.busy" @click="submitOrder">新增项目并提交</el-button>
         <el-button :icon="Money" type="success" :loading="workflow.busy" @click="viewPendingBills">查看待缴费</el-button>
       </div>
@@ -193,6 +242,13 @@ async function viewPendingBills() {
         ]"
       />
       <el-form label-width="110px" class="order-form">
+        <el-alert
+          v-if="form.aiSuggestionDraftId"
+          class="ai-review-alert"
+          type="warning"
+          :closable="false"
+          title="该申请由 AI 建议带入，必须由医生填写复核结论后才能确认提交。"
+        />
         <el-form-item :label="`${title}项目`" required>
           <el-select
             v-model="form.itemId"
@@ -226,6 +282,17 @@ async function viewPendingBills() {
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.note" placeholder="填写注意事项、标本要求或执行说明" />
+        </el-form-item>
+        <el-form-item v-if="form.aiSuggestionDraftId" label="AI 草稿">
+          <el-input :model-value="`#${form.aiSuggestionDraftId}`" disabled />
+        </el-form-item>
+        <el-form-item v-if="form.aiSuggestionDraftId" label="复核结论" required>
+          <el-input
+            v-model="form.doctorReviewConclusion"
+            type="textarea"
+            :rows="2"
+            placeholder="请填写医生人工审核结论，说明为何确认或如何修改 AI 建议"
+          />
         </el-form-item>
       </el-form>
     </section>
@@ -276,6 +343,10 @@ async function viewPendingBills() {
 <style scoped>
 .order-form {
   margin-top: 16px;
+}
+
+.ai-review-alert {
+  margin-bottom: 12px;
 }
 
 .billing-alert {

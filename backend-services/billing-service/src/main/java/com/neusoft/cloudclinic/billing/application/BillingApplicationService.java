@@ -581,6 +581,17 @@ public class BillingApplicationService {
         return listInvoices(chargeBillId);
     }
 
+    @Transactional(readOnly = true)
+    public List<InvoiceResponse> listInvoicesForCurrentPatient(CurrentUserInfo currentUser, Long chargeBillId) {
+        if (isBillingOperator(currentUser)) {
+            return listInvoices(chargeBillId);
+        }
+        Long patientId = requirePatientId(currentUser);
+        ChargeBill bill = requireBill(chargeBillId);
+        requirePatientOwnership(bill, patientId);
+        return listInvoices(chargeBillId);
+    }
+
     @Transactional
     public SettlementResponse createSettlement(CreateSettlementRequest request) {
         return settlementRecordRepository.findBySettlementDate(request.settlementDate())

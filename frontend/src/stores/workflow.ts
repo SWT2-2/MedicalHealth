@@ -18,6 +18,7 @@ import {
 import type {
   ChargeBill,
   DispenseOrder,
+  InvoiceRecord,
   MedicalItem,
   MedicalOrderDraft,
   MedicalRecordHome,
@@ -72,6 +73,7 @@ interface WorkflowState {
   medicalItems: MedicalItem[];
   medicines: MedicineItem[];
   bills: ChargeBill[];
+  invoices: InvoiceRecord[];
   orders: any[];
   examTasks: MedicalTask[];
   labTasks: MedicalTask[];
@@ -81,6 +83,8 @@ interface WorkflowState {
   prescriptions: PrescriptionRecord[];
   dispenseOrders: DispenseOrder[];
   medicalRecords: any[];
+  medicalRecordDraft?: any;
+  archiveCheck?: any;
   visitOverviews: VisitOverview[];
   patientProfile?: any;
   record?: any;
@@ -261,6 +265,7 @@ export const useWorkflowStore = defineStore("workflow", {
     medicalItems: [],
     medicines: [],
     bills: [],
+    invoices: [],
     orders: [],
     examTasks: [],
     labTasks: [],
@@ -270,6 +275,8 @@ export const useWorkflowStore = defineStore("workflow", {
     prescriptions: [],
     dispenseOrders: [],
     medicalRecords: [],
+    medicalRecordDraft: undefined,
+    archiveCheck: undefined,
     visitOverviews: [],
     patientProfile: undefined,
     record: undefined,
@@ -309,6 +316,7 @@ export const useWorkflowStore = defineStore("workflow", {
       this.medicalItems = [];
       this.medicines = [];
       this.bills = [];
+      this.invoices = [];
       this.orders = [];
       this.examTasks = [];
       this.labTasks = [];
@@ -318,6 +326,8 @@ export const useWorkflowStore = defineStore("workflow", {
       this.prescriptions = [];
       this.dispenseOrders = [];
       this.medicalRecords = [];
+      this.medicalRecordDraft = undefined;
+      this.archiveCheck = undefined;
       this.visitOverviews = [];
       this.patientProfile = undefined;
       this.record = undefined;
@@ -634,13 +644,17 @@ export const useWorkflowStore = defineStore("workflow", {
       this.applyPreConsultationSession(session);
     },
     async refreshPatientDashboard() {
-      await Promise.allSettled([
+      const primaryResults = await Promise.allSettled([
         this.patientToken ? this.loadPatientProfile(this.patientToken) : Promise.resolve(),
         this.patientToken ? this.refreshPatientPreConsultation() : Promise.resolve(),
         this.refreshPatientRegistrations(),
         this.patientToken ? this.refreshBills(true) : Promise.resolve(),
         this.refreshPatientArtifacts()
       ]);
+      if (this.patientToken) {
+        await this.refreshPatientInvoices();
+      }
+      return primaryResults;
     },
     async refreshBills(usePatient = false, params: Record<string, any> = {}) {
       if (usePatient && !this.patientToken) {
@@ -648,6 +662,20 @@ export const useWorkflowStore = defineStore("workflow", {
         return;
       }
       this.bills = await billingApi.bills(usePatient ? this.patientToken : undefined, params);
+    },
+    async refreshPatientInvoices() {
+      if (!this.patientToken || !this.bills.length) {
+        this.invoices = [];
+        return;
+      }
+      const invoiceResults = await Promise.allSettled(
+        this.bills
+          .filter((bill) => ["PAID", "REFUNDED", "SETTLED"].includes(String(bill.status)))
+          .map((bill) => billingApi.invoices(bill.id, this.patientToken))
+      );
+      this.invoices = invoiceResults
+        .flatMap((result) => result.status === "fulfilled" ? result.value : [])
+        .sort((left, right) => String(right.issuedAt || "").localeCompare(String(left.issuedAt || "")));
     },
     async refreshCurrentVisitBills(options: { usePatientToken?: boolean; allowStaffQuery?: boolean; status?: string } = {}) {
       const params: Record<string, any> = {};
@@ -672,6 +700,9 @@ export const useWorkflowStore = defineStore("workflow", {
         const payment = await this.run(() => billingApi.pay(target.id, usePatient ? this.patientToken : undefined));
         await this.refreshAfterPrimaryAction(async () => {
           await this.refreshBills(usePatient, usePatient ? {} : { patientId: target.patientId });
+          if (usePatient && this.patientToken) {
+            await this.refreshPatientInvoices();
+          }
           if (usePatient && this.patientToken) {
             await this.refreshPatientRegistrations();
           }
@@ -784,6 +815,26 @@ export const useWorkflowStore = defineStore("workflow", {
       this.record = records[0] || undefined;
       return this.visitCase;
     },
+    async refreshMedicalRecords(params: Record<string, any> = {}) {
+      const effectiveParams = Object.keys(params).length
+        ? params
+        : this.visitCase?.id
+          ? { visitCaseId: this.visitCase.id }
+          : this.patient.patientId
+            ? { patientId: this.patient.patientId }
+            : {};
+      this.medicalRecords = await medicalRecordApi.list(effectiveParams);
+      if (this.record?.id) {
+        this.record = this.medicalRecords.find((item) => item.id === this.record?.id) || this.record;
+      } else {
+        this.record = this.medicalRecords[0] || this.record;
+      }
+      return this.medicalRecords;
+    },
+    async loadMedicalRecordDetail(recordId: number) {
+      this.record = await medicalRecordApi.detail(recordId);
+      return this.record;
+    },
     async loadVisitCaseById(visitCaseId: number) {
       if (!visitCaseId) throw new Error("visitCaseId is required");
       this.visitCase = await this.run(() => outpatientApi.visitCase(visitCaseId));
@@ -875,7 +926,7 @@ export const useWorkflowStore = defineStore("workflow", {
       }), "诊断已保存");
       await this.loadMedicalRecordHome(id);
     },
-    async createAiSuggestionDraft(content: Record<string, any>, suggestionType: "DIAGNOSIS" | "ORDER" = "DIAGNOSIS") {
+    async createAiSuggestionDraft(content: Record<string, any>, suggestionType: "DIAGNOSIS" | "MEDICAL_ORDER" = "DIAGNOSIS") {
       if (!this.visitCase) await this.loadVisitCase();
       const id = this.visitCase!.id;
       await this.run(() => outpatientApi.aiSuggestion(id, {
@@ -893,7 +944,7 @@ export const useWorkflowStore = defineStore("workflow", {
       this.medicalItems = medicalItems.items || [];
       this.medicines = medicines.items || [];
     },
-    async createOrder(orderType: "EXAMINATION" | "LAB_TEST" | "TREATMENT", draft: MedicalOrderDraft) {
+    async createOrder(orderType: "EXAMINATION" | "LAB_TEST" | "TREATMENT", draft: MedicalOrderDraft & { aiSuggestionDraftId?: number; doctorReviewConclusion?: string }) {
       if (!this.visitCase) await this.loadVisitCase();
       let itemId = draft.itemId;
       let itemName = draft.itemName?.trim();
@@ -915,7 +966,9 @@ export const useWorkflowStore = defineStore("workflow", {
         itemId,
         itemName,
         quantity: draft.quantity,
-        instructions: draft.instructions?.trim()
+        instructions: draft.instructions?.trim(),
+        aiSuggestionDraftId: draft.aiSuggestionDraftId,
+        doctorReviewConclusion: draft.doctorReviewConclusion
       }), "申请提交成功");
       this.orders = [order, ...this.orders.filter((entry) => entry.id !== order.id)];
       await this.loadMedicalRecordHome(this.visitCase!.id);
@@ -940,10 +993,90 @@ export const useWorkflowStore = defineStore("workflow", {
         this.labTasks = tasks;
       }
     },
+    async refreshCurrentVisitMedicalTechResults(visitCaseId?: number) {
+      const id = visitCaseId || this.visitCase?.id;
+      if (!id) return [];
+      const results = await medicalTechApi.visitResults(id);
+      const examResults = results.filter((task) => task.taskType === "EXAMINATION");
+      const labResults = results.filter((task) => task.taskType === "LAB_TEST");
+      this.examTasks = [
+        ...this.examTasks.filter((task) => task.visitCaseId !== id),
+        ...examResults
+      ];
+      this.labTasks = [
+        ...this.labTasks.filter((task) => task.visitCaseId !== id),
+        ...labResults
+      ];
+      return results;
+    },
     async refreshTreatmentTasks() {
       this.treatmentTasks = await treatmentApi.tasks();
     },
-    async createPrescription(items: PrescriptionItemDraft[]) {
+    async refreshDoctorPrescriptionHistory(params: Record<string, any> = {}) {
+      const effectiveParams = Object.keys(params).length
+        ? params
+        : this.visitCase?.id
+          ? { visitCaseId: this.visitCase.id }
+          : {};
+      const history = await prescriptionApi.doctorHistory(effectiveParams);
+      this.prescriptions = history;
+      if (this.prescription?.id) {
+        this.prescription = history.find((item) => item.id === this.prescription?.id) || this.prescription;
+      } else {
+        this.prescription = history[0] || this.prescription;
+      }
+      this.prescriptionAiReview = this.prescription?.aiReview || this.prescriptionAiReview;
+      return history;
+    },
+    prescriptionReviewContext() {
+      const home = this.recordHome;
+      const diagnoses = home?.diagnoses || [];
+      const examResults = this.examTasks
+        .filter((task) => task.visitCaseId === this.visitCase?.id)
+        .map((task) => ({
+          taskId: task.id,
+          itemName: task.itemName,
+          status: task.status,
+          executionSummary: task.executionSummary || "",
+          resultContent: task.finalResult?.resultContent || "",
+          conclusion: task.finalResult?.conclusion || ""
+        }));
+      const labResults = this.labTasks
+        .filter((task) => task.visitCaseId === this.visitCase?.id)
+        .map((task) => ({
+          taskId: task.id,
+          itemName: task.itemName,
+          status: task.status,
+          executionSummary: task.executionSummary || "",
+          resultContent: task.finalResult?.resultContent || "",
+          conclusion: task.finalResult?.conclusion || ""
+        }));
+      return {
+        visitCaseId: this.visitCase?.id,
+        patient: {
+          patientId: this.patient.patientId,
+          patientName: this.patient.realName,
+          gender: this.patient.gender,
+          age: this.patient.age,
+          birthDate: this.patient.birthDate,
+          allergy: this.patientProfile?.allergy || ""
+        },
+        initialConsultation: home?.initialConsultation || null,
+        diagnoses,
+        diagnosisSummary: diagnoses.map((item) => item.diagnosisName).join("；"),
+        examResults,
+        labResults,
+        medicalOrders: home?.medicalOrders || [],
+        aiSuggestions: home?.aiSuggestions || [],
+        preConsultation: home?.patientSummary ? {
+          chiefComplaint: home.patientSummary.preConsultationChiefComplaint,
+          summary: home.patientSummary.preConsultationSummary,
+          triageSummary: home.patientSummary.preConsultationTriageSummary,
+          urgency: home.patientSummary.preConsultationUrgency
+        } : undefined
+      };
+    },
+    async createPrescription(items: PrescriptionItemDraft[], options: { templateId?: number } = {}) {
       if (!this.visitCase) await this.loadVisitCase();
       const validItems = items
         .map((item) => ({
@@ -969,6 +1102,7 @@ export const useWorkflowStore = defineStore("workflow", {
         patientId: this.patient.patientId,
         departmentId: this.visitCase!.departmentId,
         diagnosisSummary: primaryDiagnosis.diagnosisName,
+        templateId: options.templateId,
         items: validItems
       }), "处方草稿已开立");
       this.prescriptions = [this.prescription, ...this.prescriptions.filter((item) => item.id !== this.prescription?.id)];
@@ -980,9 +1114,14 @@ export const useWorkflowStore = defineStore("workflow", {
       const review = await this.run(() => prescriptionApi.aiReview(this.prescription!.id, {
         prescriptionId: this.prescription!.id,
         rawResult: JSON.stringify({
-          visitCaseId: this.visitCase?.id,
-          diagnosis: this.recordHome?.diagnoses.map((item) => item.diagnosisName).join("；") || "",
-          items: this.prescription?.items?.map((item) => item.drugName).join("；") || ""
+          ...this.prescriptionReviewContext(),
+          prescription: {
+            prescriptionId: this.prescription?.id,
+            prescriptionNo: this.prescription?.prescriptionNo,
+            templateId: this.prescription?.templateId,
+            diagnosisSummary: this.prescription?.diagnosisSummary,
+            items: this.prescription?.items || []
+          }
         })
       }), "AI 处方审核意见已生成，待医生确认");
       this.prescriptionAiReview = review;
@@ -1039,14 +1178,14 @@ export const useWorkflowStore = defineStore("workflow", {
       }, "药房发药完成");
       await this.refreshPharmacy();
     },
-    async generateRecordAndArchive() {
+    async prepareMedicalRecordArchiveContext(options: { requireArchiveReady?: boolean } = {}) {
       if (!this.visitCase) await this.loadVisitCase();
       await this.loadMedicalRecordHome(this.visitCase!.id);
       if (this.visitCase?.id) {
-        const history = await prescriptionApi.doctorHistory({ visitCaseId: this.visitCase.id });
-        this.prescriptions = history;
-        this.prescription = history[0] || this.prescription;
-        this.prescriptionAiReview = this.prescription?.aiReview || this.prescriptionAiReview;
+        await Promise.allSettled([
+          this.refreshDoctorPrescriptionHistory({ visitCaseId: this.visitCase.id }),
+          this.refreshCurrentVisitMedicalTechResults(this.visitCase.id)
+        ]);
       }
       const home = this.recordHome;
       const visitBills = this.bills.filter((bill) => {
@@ -1068,6 +1207,11 @@ export const useWorkflowStore = defineStore("workflow", {
       const hasMedicalTechFacts = currentExamTasks.length > 0 || currentLabTasks.length > 0;
       const hasTreatmentFacts = currentTreatmentTasks.length > 0;
       const hasDispenseFacts = !this.prescription || this.dispenseOrders.some((order) => order.prescriptionId === this.prescription?.id);
+      const currentPrescriptions = this.prescriptions.filter((item) => item.visitCaseId === this.visitCase?.id);
+      const currentDispenseOrders = this.dispenseOrders.filter((item) => {
+        return item.visitCaseId === this.visitCase?.id
+          || currentPrescriptions.some((prescription) => prescription.id === item.prescriptionId);
+      });
       const checklist = {
         paymentCompleted: hasBillingFacts ? (visitBills.length ? visitBills.every(isPaidBill) : prescriptionPaid) : true,
         refundInProgress: hasBillingFacts ? visitBills.some((bill) => String(bill.status).includes("REFUND")) : false,
@@ -1089,9 +1233,146 @@ export const useWorkflowStore = defineStore("workflow", {
       if (hasMedicalTechFacts && !checklist.medicalTechResultCompleted) blockers.push("检查/检验结果未全部回流");
       if (hasTreatmentFacts && !checklist.treatmentCompleted) blockers.push("处置结果未全部完成");
       if (hasDispenseFacts && this.prescription && !dispenseCompleted) blockers.push("处方未完成发药");
-      if (blockers.length > 0) {
+      if (options.requireArchiveReady && blockers.length > 0) {
         throw new Error(`病案归档未就绪：${blockers.join("；")}`);
       }
+      const sourceSnapshot = {
+        visitCase: this.visitCase,
+        patient: {
+          patientId: this.patient.patientId,
+          patientName: this.patient.realName,
+          gender: this.patient.gender,
+          age: this.patient.age,
+          birthDate: this.patient.birthDate
+        },
+        preConsultation: home?.patientSummary ? {
+          sessionId: home.patientSummary.preConsultationSessionId,
+          chiefComplaint: home.patientSummary.preConsultationChiefComplaint,
+          summary: home.patientSummary.preConsultationSummary,
+          triageSummary: home.patientSummary.preConsultationTriageSummary,
+          ragHitSummary: home.patientSummary.preConsultationRagHitSummary,
+          urgency: home.patientSummary.preConsultationUrgency
+        } : null,
+        initialConsultation: home?.initialConsultation || null,
+        diagnoses: home?.diagnoses || [],
+        medicalOrders: home?.medicalOrders || [],
+        prescriptions: currentPrescriptions,
+        medicalTechTasks: [...currentExamTasks, ...currentLabTasks],
+        treatmentTasks: currentTreatmentTasks,
+        dispenseOrders: currentDispenseOrders,
+        bills: visitBills.map((bill) => ({
+          id: bill.id,
+          billNo: bill.billNo,
+          businessType: bill.businessType,
+          businessId: bill.businessId,
+          status: bill.status,
+          amount: bill.totalAmount ?? bill.amount,
+          paidAmount: bill.paidAmount
+        }))
+      };
+      const content = {
+        chiefComplaint: home?.initialConsultation?.chiefComplaint || home?.patientSummary.preConsultationChiefComplaint || "",
+        presentIllness: home?.initialConsultation?.presentIllness || home?.patientSummary.preConsultationSummary || "",
+        pastHistory: this.patientPreConsultation?.medicalHistory || "",
+        physicalExam: home?.initialConsultation?.physicalExam || "",
+        auxiliaryExamSummary: [...currentExamTasks, ...currentLabTasks]
+          .map((task) => {
+            const result = task.finalResult;
+            return [
+              task.taskType || "医技",
+              task.itemName,
+              task.status,
+              result?.conclusion || result?.resultContent || task.executionSummary || ""
+            ].filter(Boolean).join(":");
+          }).join("；"),
+        treatmentSummary: currentTreatmentTasks
+          .map((task) => [task.itemName, task.status, task.executionSummary || ""].filter(Boolean).join(":"))
+          .join("；"),
+        diagnosis: home?.diagnoses.map((item) => item.diagnosisName).join("；") || "",
+        treatmentAdvice: [
+          currentPrescriptions.length
+            ? `处方 ${currentPrescriptions.map((item) => item.prescriptionNo || item.id).join("、")} 已经医生确认${dispenseCompleted ? "并完成发药" : ""}。`
+            : "",
+          currentDispenseOrders.length
+            ? `发药单 ${currentDispenseOrders.map((item) => item.dispenseNo || item.id).join("、")} 状态：${currentDispenseOrders.map((item) => item.status).join("、")}。`
+            : ""
+        ].filter(Boolean).join(" ")
+      };
+      return {
+        home,
+        visitBills,
+        currentExamTasks,
+        currentLabTasks,
+        currentTreatmentTasks,
+        currentPrescriptions,
+        currentDispenseOrders,
+        checklist,
+        blockers,
+        sourceSnapshot,
+        content
+      };
+    },
+    async generateMedicalRecordDraft() {
+      const context = await this.prepareMedicalRecordArchiveContext();
+      const draft = await this.run(() => medicalRecordApi.generate({
+        visitCaseId: this.visitCase!.id,
+        patientId: this.patient.patientId,
+        patientName: this.patient.realName,
+        doctorStaffId: this.visitCase!.doctorStaffId,
+        departmentId: this.visitCase!.departmentId,
+        sourceSnapshot: JSON.stringify(context.sourceSnapshot),
+        ragHit: !context.checklist.ragMissed,
+        aiDegraded: context.checklist.aiDegraded,
+        content: context.content
+      }), "AI 病历草稿已生成");
+      this.medicalRecordDraft = draft;
+      return draft;
+    },
+    async saveConfirmedMedicalRecord(content: Record<string, any>, draftId?: number) {
+      if (!this.visitCase) await this.loadVisitCase();
+      this.record = await this.run(() => medicalRecordApi.save({
+        draftId,
+        visitCaseId: this.visitCase!.id,
+        patientId: this.patient.patientId,
+        patientName: this.patient.realName,
+        doctorStaffId: this.visitCase!.doctorStaffId,
+        departmentId: this.visitCase!.departmentId,
+        content
+      }), "正式病历已保存");
+      const records = await medicalRecordApi.list({ visitCaseId: this.visitCase!.id });
+      this.medicalRecords = records;
+      this.record = records.find((item) => item.id === this.record?.id) || this.record;
+      await this.loadMedicalRecordHome(this.visitCase!.id);
+      return this.record;
+    },
+    async checkCaseArchive() {
+      const context = await this.prepareMedicalRecordArchiveContext();
+      this.archiveCheck = await this.run(
+        () => medicalRecordApi.check(this.visitCase!.id, context.checklist),
+        "归档材料检查完成"
+      );
+      this.archive = this.archiveCheck;
+      return this.archiveCheck;
+    },
+    async archiveConfirmedCase() {
+      const context = await this.prepareMedicalRecordArchiveContext({ requireArchiveReady: true });
+      this.archiveCheck = await medicalRecordApi.check(this.visitCase!.id, context.checklist);
+      if (this.archiveCheck?.blocking?.length) {
+        throw new Error(`病案归档未就绪：${this.archiveCheck.blocking.map((item: any) => item.message || item.code).join("；")}`);
+      }
+      this.archive = await this.run(
+        () => medicalRecordApi.archive(this.visitCase!.id, context.checklist),
+        "病案已归档"
+      );
+      if (this.archive?.status !== "ARCHIVED") throw new Error("归档未完成");
+      await Promise.allSettled([
+        this.loadMedicalRecordHome(this.visitCase!.id),
+        this.refreshPatientArtifacts()
+      ]);
+      return this.archive;
+    },
+    async generateRecordAndArchive() {
+      const context = await this.prepareMedicalRecordArchiveContext({ requireArchiveReady: true });
       await ElMessageBox.confirm(
         "归档将使用当前已缴费、已回流结果和已发药状态生成正式病案，确认后不可用静态数据替代缺失环节。",
         "确认归档",
@@ -1103,30 +1384,12 @@ export const useWorkflowStore = defineStore("workflow", {
         patientName: this.patient.realName,
         doctorStaffId: this.visitCase!.doctorStaffId,
         departmentId: this.visitCase!.departmentId,
-        sourceSnapshot: JSON.stringify({
-          initialConsultation: home?.initialConsultation || null,
-          diagnoses: home?.diagnoses || [],
-          medicalOrders: home?.medicalOrders || [],
-          prescriptions: this.prescriptions.filter((item) => item.visitCaseId === this.visitCase?.id),
-          medicalTechTasks: [...currentExamTasks, ...currentLabTasks],
-          treatmentTasks: currentTreatmentTasks,
-          dispenseOrders: this.dispenseOrders.filter((item) => item.visitCaseId === this.visitCase?.id),
-          bills: visitBills.map((bill) => ({ id: bill.id, businessType: bill.businessType, status: bill.status }))
-        }),
-        ragHit: !checklist.ragMissed,
-        aiDegraded: checklist.aiDegraded,
-        content: {
-          chiefComplaint: home?.initialConsultation?.chiefComplaint || "",
-          presentIllness: home?.initialConsultation?.presentIllness || "",
-          pastHistory: "",
-          physicalExam: home?.initialConsultation?.physicalExam || "",
-          auxiliaryExamSummary: [...currentExamTasks, ...currentLabTasks]
-            .map((task) => `${task.itemName}:${task.status}`).join("；"),
-          treatmentSummary: currentTreatmentTasks.map((task) => `${task.itemName}:${task.status}`).join("；"),
-          diagnosis: home?.diagnoses.map((item) => item.diagnosisName).join("；") || "",
-          treatmentAdvice: this.prescription ? `处方 ${this.prescription.prescriptionNo || this.prescription.id} 已完成确认与发药。` : ""
-        }
+        sourceSnapshot: JSON.stringify(context.sourceSnapshot),
+        ragHit: !context.checklist.ragMissed,
+        aiDegraded: context.checklist.aiDegraded,
+        content: context.content
       }), "AI 病历已生成");
+      this.medicalRecordDraft = draft;
       this.record = await medicalRecordApi.save({
         draftId: draft.id,
         visitCaseId: this.visitCase!.id,
@@ -1145,8 +1408,8 @@ export const useWorkflowStore = defineStore("workflow", {
           treatmentAdvice: draft.treatmentAdvice
         }
       });
-      await medicalRecordApi.check(this.visitCase!.id, checklist);
-      this.archive = await medicalRecordApi.archive(this.visitCase!.id, checklist);
+      this.archiveCheck = await medicalRecordApi.check(this.visitCase!.id, context.checklist);
+      this.archive = await medicalRecordApi.archive(this.visitCase!.id, context.checklist);
       if (this.archive?.status !== "ARCHIVED") throw new Error("归档未完成");
       await Promise.allSettled([
         this.loadMedicalRecordHome(this.visitCase!.id),

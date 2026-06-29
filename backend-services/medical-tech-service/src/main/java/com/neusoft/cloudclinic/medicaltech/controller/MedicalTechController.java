@@ -89,6 +89,12 @@ public class MedicalTechController {
         return Result.success(medicalTechApplicationService.createAiReport(currentUser, taskId, request));
     }
 
+    @GetMapping("/tasks/{taskId}/ai-preliminary-reports")
+    public Result<List<AiPreliminaryReportResponse>> listAiReports(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long taskId) {
+        return Result.success(medicalTechApplicationService.listAiReports(currentUser, taskId));
+    }
+
     @PostMapping("/tasks/{taskId}/ai-preliminary-reports/generate")
     public Result<AiPreliminaryReportResponse> requestAiReport(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long taskId, @RequestBody(required = false) RequestAiReportRequest request) {
@@ -99,6 +105,12 @@ public class MedicalTechController {
     public Result<ImageAiAnalysisResponse> requestImageAnalysis(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long taskId, @RequestBody(required = false) RequestAiReportRequest request) {
         return Result.success(medicalTechApplicationService.requestImageAnalysis(currentUser, taskId, request));
+    }
+
+    @GetMapping("/tasks/{taskId}/image-analysis")
+    public Result<List<ImageAiAnalysisResponse>> listImageAnalyses(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long taskId) {
+        return Result.success(medicalTechApplicationService.listImageAnalyses(currentUser, taskId));
     }
 
     @PostMapping("/ai-preliminary-reports/{reportId}/review")

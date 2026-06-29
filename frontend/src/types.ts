@@ -120,6 +120,9 @@ export interface LoginResponse {
   activeRole?: RoleCode
   roles?: RoleCode[]
   patientId?: number
+  staffId?: number
+  departmentId?: number
+  profileId?: number
 }
 
 export interface AuthUser {
@@ -355,6 +358,7 @@ export interface PrescriptionTemplateCatalogItem {
 }
 
 export interface PrescriptionTemplateDrugItem {
+  id?: number
   medicineId?: number
   medicineCode?: string
   medicineName: string
@@ -608,6 +612,13 @@ export interface VisitCase {
 export interface PatientSummaryResponse {
   patientId: number
   patientName?: string
+  preConsultationSessionId?: number
+  preConsultationChiefComplaint?: string
+  preConsultationSummary?: string
+  preConsultationTriageSummary?: string
+  preConsultationRagHitSummary?: string
+  preConsultationUrgency?: string
+  preConsultationUpdatedAt?: string
 }
 
 export interface InitialConsultationResponse {
@@ -632,7 +643,7 @@ export interface DiagnosisResponse {
 export interface AiSuggestionDraftResponse {
   id: number
   visitCaseId: number
-  suggestionType: 'DIAGNOSIS' | 'ORDER'
+  suggestionType: 'DIAGNOSIS' | 'MEDICAL_ORDER'
   contentJson: string
   source?: string
   status: string
@@ -862,6 +873,7 @@ export interface PrescriptionRecord {
   doctorStaffId?: number
   departmentId?: number
   diagnosisSummary?: string
+  templateId?: number
   status: string
   confirmedAiReviewId?: number
   manualOverrideReason?: string

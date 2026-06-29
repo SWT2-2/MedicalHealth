@@ -232,6 +232,15 @@ public class MedicalTechApplicationService {
         return toAiReportResponse(report);
     }
 
+    @Transactional(readOnly = true)
+    public List<AiPreliminaryReportResponse> listAiReports(CurrentUserInfo currentUser, Long taskId) {
+        MedicalTechTask task = requireTask(taskId);
+        requireEvidenceReadAccess(currentUser, task);
+        return aiReportRepository.findByTaskIdOrderByCreatedAtDesc(taskId).stream()
+                .map(this::toAiReportResponse)
+                .toList();
+    }
+
     @Transactional
     public AiPreliminaryReportResponse requestAiReport(CurrentUserInfo currentUser, Long taskId,
             RequestAiReportRequest request) {
@@ -251,6 +260,18 @@ public class MedicalTechApplicationService {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "image analysis is only available for examination tasks");
         }
         return saveImageAnalysis(task, currentUser, request);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ImageAiAnalysisResponse> listImageAnalyses(CurrentUserInfo currentUser, Long taskId) {
+        MedicalTechTask task = requireTask(taskId);
+        requireEvidenceReadAccess(currentUser, task);
+        if (task.getTaskType() != MedicalTechTaskType.EXAMINATION) {
+            return List.of();
+        }
+        return imageAnalysisRepository.findByTaskIdOrderByCreatedAtDesc(taskId).stream()
+                .map(this::toImageAnalysisResponse)
+                .toList();
     }
 
     @Transactional
@@ -428,6 +449,17 @@ public class MedicalTechApplicationService {
 
     private void requireTaskRole(CurrentUserInfo currentUser, MedicalTechTask task) {
         requireTaskTypeRole(currentUser, task.getTaskType());
+    }
+
+    private void requireEvidenceReadAccess(CurrentUserInfo currentUser, MedicalTechTask task) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        String activeRole = currentUser.getActiveRole();
+        if ("DOCTOR".equals(activeRole) || "ADMIN".equals(activeRole)) {
+            return;
+        }
+        requireTaskRole(currentUser, task);
     }
 
     private void requireTaskTypeRole(CurrentUserInfo currentUser, MedicalTechTaskType taskType) {

@@ -118,10 +118,20 @@ public class PrescriptionApplicationService {
 
     @Transactional(readOnly = true)
     public List<PrescriptionResponse> listMine(CurrentUserInfo currentUser) {
-        if (currentUser == null || currentUser.getPatientId() == null) {
+        if (currentUser == null) {
             throw new BusinessException(ErrorCode.AUTH_REQUIRED);
         }
-        return prescriptionRepository.findByPatientIdOrderByCreatedAtDesc(currentUser.getPatientId()).stream()
+        List<Prescription> prescriptions;
+        if ("PATIENT".equals(currentUser.getActiveRole()) && currentUser.getPatientId() != null) {
+            prescriptions = prescriptionRepository.findByPatientIdOrderByCreatedAtDesc(currentUser.getPatientId());
+        } else if ("DOCTOR".equals(currentUser.getActiveRole()) && currentUser.getStaffId() != null) {
+            prescriptions = prescriptionRepository.findByDoctorStaffIdOrderByCreatedAtDesc(currentUser.getStaffId());
+        } else if ("ADMIN".equals(currentUser.getActiveRole())) {
+            prescriptions = prescriptionRepository.findAllByOrderByCreatedAtDesc();
+        } else {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "current role cannot list prescriptions");
+        }
+        return prescriptions.stream()
                 .map(prescription -> toResponse(prescription, items(prescription.getId())))
                 .toList();
     }

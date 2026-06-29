@@ -480,8 +480,12 @@ export const billingApi = {
       data: { operatorId: "cashier_demo" }
     });
   },
-  invoices(id: number) {
-    return request<InvoiceRecord[]>({ method: "GET", url: `/api/billing/charge-bills/${id}/invoices` });
+  invoices(id: number, token?: string) {
+    return request<InvoiceRecord[]>({
+      method: "GET",
+      url: `/api/billing/charge-bills/${id}/invoices`,
+      headers: withBearer(token)
+    });
   },
   reprintInvoice(id: number) {
     return request<InvoiceRecord>({
@@ -626,12 +630,24 @@ export const medicalTechApi = {
       data: { extraInput }
     });
   },
+  aiReports(id: number) {
+    return request<any[]>({
+      method: "GET",
+      url: `/api/medical-tech/tasks/${id}/ai-preliminary-reports`
+    });
+  },
   imageAnalysis(id: number, extraInput: any) {
     return request<any>({
       method: "POST",
       url: `/api/medical-tech/tasks/${id}/image-analysis`,
       headers: { "Idempotency-Key": idempotency("medical-tech-image") },
       data: { extraInput }
+    });
+  },
+  imageAnalyses(id: number) {
+    return request<any[]>({
+      method: "GET",
+      url: `/api/medical-tech/tasks/${id}/image-analysis`
     });
   },
   reviewReport(id: number, data: Record<string, any> = {}) {
