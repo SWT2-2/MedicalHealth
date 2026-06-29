@@ -233,6 +233,11 @@ function delay(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+function absoluteStreamUrl(sseUrl?: string) {
+  if (!sseUrl) return "";
+  return new URL(sseUrl, window.location.origin).toString();
+}
+
 async function aiCaptchaForLogin() {
   const challenge = await authApi.captcha();
   const encoded = challenge.imageDataUri?.split(",")[1] || "";
@@ -441,7 +446,22 @@ export const useWorkflowStore = defineStore("workflow", {
       }, this.patientToken);
       this.triageStreamSessionNo = session.streamSessionNo;
       this.patientStreamText = "";
-      let cursor = 0;
+      const sseUrl = absoluteStreamUrl(session.sseUrl);
+      if (sseUrl && typeof EventSource !== "undefined") {
+        try {
+          return await this.consumeTriageStreamBySse(session, sseUrl);
+        } catch (error) {
+          const cursor = Number((error as any)?.lastSequence || 0);
+          if (cursor === 0) {
+            this.patientStreamText = "";
+          }
+          return this.consumeTriageStreamByPolling(session, cursor);
+        }
+      }
+      return this.consumeTriageStreamByPolling(session, 0);
+    },
+    async consumeTriageStreamByPolling(session: any, startSequence = 0) {
+      let cursor = startSequence;
       for (let attempt = 0; attempt < 20; attempt += 1) {
         const chunks = await aiApi.streamChunks(session.streamSessionNo, cursor, this.patientToken);
         if (Array.isArray(chunks) && chunks.length) {
@@ -465,6 +485,61 @@ export const useWorkflowStore = defineStore("workflow", {
         await delay(400);
       }
       throw new Error("流式响应超时");
+    },
+    async consumeTriageStreamBySse(session: any, sseUrl: string) {
+      this.patientStreamStatus = "SSE_CONNECTING";
+      let lastSequence = 0;
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const source = new EventSource(sseUrl);
+        let timeout = 0;
+        const cleanup = () => {
+          window.clearTimeout(timeout);
+          source.close();
+        };
+        const fail = (message: string) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          const error = new Error(message) as Error & { lastSequence?: number };
+          error.lastSequence = lastSequence;
+          reject(error);
+        };
+        timeout = window.setTimeout(() => {
+          fail("SSE 流式响应超时");
+        }, 120000);
+        const acceptChunk = (event: MessageEvent) => {
+          lastSequence = Math.max(lastSequence, Number(event.lastEventId || lastSequence));
+          if (event.data) {
+            this.patientStreamText += event.data;
+          }
+          this.patientStreamStatus = "STREAMING";
+        };
+        source.onopen = () => {
+          this.patientStreamStatus = "STREAMING";
+        };
+        source.addEventListener("chunk", acceptChunk as EventListener);
+        source.addEventListener("final", acceptChunk as EventListener);
+        source.addEventListener("complete", async (event) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if ((event as MessageEvent).data) {
+            this.patientStreamText = (event as MessageEvent).data;
+          }
+          this.patientStreamStatus = "COMPLETED";
+          try {
+            resolve(await aiApi.streamStatus(session.streamSessionNo, this.patientToken));
+          } catch {
+            resolve({ status: "COMPLETED", finalResult: this.patientStreamText });
+          }
+        });
+        source.addEventListener("error", (event) => {
+          const message = (event as MessageEvent).data || "SSE 流式连接中断";
+          fail(String(message));
+        });
+        source.onerror = () => fail("SSE 流式连接中断");
+      });
     },
     patientFriendlyAiMessage(message: string) {
       if (!message) return "AI 流式说明暂不可用";

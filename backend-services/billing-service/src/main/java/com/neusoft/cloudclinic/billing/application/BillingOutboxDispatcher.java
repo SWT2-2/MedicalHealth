@@ -195,6 +195,7 @@ public class BillingOutboxDispatcher {
                 null,
                 "billing-service",
                 "PAYMENT_STATUS_CHANGED",
+                null,
                 patientId,
                 "PATIENT",
                 nullableLong(payload, "departmentId"),

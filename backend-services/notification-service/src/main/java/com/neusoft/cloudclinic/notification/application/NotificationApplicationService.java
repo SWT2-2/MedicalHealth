@@ -70,7 +70,8 @@ public class NotificationApplicationService {
 
     @Transactional(readOnly = true)
     public CursorPullResponse pullForCurrentAccount(CurrentUserInfo currentUser, Long afterCursor, int size) {
-        return pull(requireAccountId(currentUser), afterCursor, size);
+        requireAccountId(currentUser);
+        return pull(currentUser, afterCursor, size);
     }
 
     @Transactional(readOnly = true)
@@ -85,8 +86,23 @@ public class NotificationApplicationService {
     }
 
     @Transactional(readOnly = true)
+    public CursorPullResponse pull(CurrentUserInfo currentUser, Long afterCursor, int size) {
+        int boundedSize = Math.max(1, Math.min(size, MAX_PULL_SIZE));
+        List<NotificationRecord> records = recordRepository.findVisibleAfterCursor(
+                currentUser.getAccountId(), userTopics(currentUser), accountReadTopic(currentUser.getAccountId()),
+                afterCursor == null ? 0L : afterCursor,
+                PageRequest.of(0, boundedSize + 1));
+        boolean hasMore = records.size() > boundedSize;
+        List<NotificationRecord> page = hasMore ? records.subList(0, boundedSize) : records;
+        Long nextCursor = page.isEmpty() ? (afterCursor == null ? 0L : afterCursor) : page.get(page.size() - 1).getId();
+        return new CursorPullResponse(nextCursor, hasMore,
+                page.stream().map(record -> toResponse(record, currentUser)).toList());
+    }
+
+    @Transactional(readOnly = true)
     public List<NotificationResponse> latestForCurrentAccount(CurrentUserInfo currentUser, int size) {
-        return latest(requireAccountId(currentUser), size);
+        requireAccountId(currentUser);
+        return latest(currentUser, size);
     }
 
     @Transactional(readOnly = true)
@@ -96,13 +112,22 @@ public class NotificationApplicationService {
                 .stream().map(this::toResponse).toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<NotificationResponse> latest(CurrentUserInfo currentUser, int size) {
+        int boundedSize = Math.max(1, Math.min(size, MAX_PULL_SIZE));
+        return recordRepository.findVisibleLatest(currentUser.getAccountId(), userTopics(currentUser),
+                        PageRequest.of(0, boundedSize))
+                .stream().map(record -> toResponse(record, currentUser)).toList();
+    }
+
     @Transactional
     public List<NotificationResponse> markReadForCurrentAccount(CurrentUserInfo currentUser,
             List<Long> notificationIds, String idempotencyKey) {
         Long accountId = requireAccountId(currentUser);
         NotificationResponse[] responses = idempotencyService.execute(idempotencyKey, "NOTIFICATION_MARK_READ",
                 "account:" + accountId, new MarkReadIdempotencyRequest(accountId, notificationIds),
-                NotificationResponse[].class, () -> markRead(accountId, notificationIds).toArray(NotificationResponse[]::new));
+                NotificationResponse[].class,
+                () -> markRead(currentUser, notificationIds).toArray(NotificationResponse[]::new));
         return Arrays.asList(responses);
     }
 
@@ -129,11 +154,83 @@ public class NotificationApplicationService {
         return responses;
     }
 
+    @Transactional
+    public List<NotificationResponse> markRead(CurrentUserInfo currentUser, List<Long> notificationIds) {
+        List<NotificationResponse> responses = new ArrayList<>();
+        Long maxSeen = 0L;
+        List<String> topics = userTopics(currentUser);
+        for (Long notificationId : notificationIds) {
+            NotificationRecord record = recordRepository.findById(notificationId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+            if (!currentUser.getAccountId().equals(record.getRecipientAccountId())
+                    && !deliveryRepository.existsByNotificationIdAndTopicIn(notificationId, topics)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN);
+            }
+            boolean directAccountNotification = currentUser.getAccountId().equals(record.getRecipientAccountId());
+            if (directAccountNotification && record.getStatus() != NotificationStatus.READ) {
+                record.setStatus(NotificationStatus.READ);
+                record.setReadAt(LocalDateTime.now());
+            }
+            markDeliveryRead(record.getId(), accountReadTopic(currentUser.getAccountId()));
+            maxSeen = Math.max(maxSeen, record.getId());
+            responses.add(toResponse(record, currentUser));
+        }
+        if (maxSeen > 0) {
+            upsertCursor(currentUser.getAccountId(), maxSeen);
+        }
+        return responses;
+    }
+
     private Long requireAccountId(CurrentUserInfo currentUser) {
         if (currentUser == null || currentUser.getAccountId() == null) {
             throw new BusinessException(ErrorCode.AUTH_REQUIRED);
         }
         return currentUser.getAccountId();
+    }
+
+    private String accountReadTopic(Long accountId) {
+        return "read:account:" + accountId;
+    }
+
+    private List<String> userTopics(CurrentUserInfo currentUser) {
+        Set<String> topics = new LinkedHashSet<>();
+        topics.add("user:" + currentUser.getAccountId());
+        if ("PATIENT".equals(currentUser.getActiveRole()) && currentUser.getPatientId() != null) {
+            topics.add("patient:" + currentUser.getPatientId());
+        }
+        if (currentUser.getRoles() != null) {
+            currentUser.getRoles().forEach(role -> {
+                if (role != null && !role.isBlank()) {
+                    String normalizedRole = role.trim();
+                    if (!("PATIENT".equals(normalizedRole) && currentUser.getPatientId() != null)) {
+                        topics.add("role:" + normalizedRole);
+                    }
+                }
+            });
+        }
+        if (currentUser.getActiveRole() != null && !currentUser.getActiveRole().isBlank()) {
+            String normalizedRole = currentUser.getActiveRole().trim();
+            if (!("PATIENT".equals(normalizedRole) && currentUser.getPatientId() != null)) {
+                topics.add("role:" + normalizedRole);
+            }
+        }
+        if (currentUser.getDepartmentId() != null) {
+            topics.add("department:" + currentUser.getDepartmentId());
+        }
+        return List.copyOf(topics);
+    }
+
+    private void markDeliveryRead(Long notificationId, String readTopic) {
+        NotificationDelivery delivery = deliveryRepository.findByNotificationIdAndTopic(notificationId, readTopic)
+                .orElseGet(() -> {
+                    NotificationDelivery newDelivery = new NotificationDelivery();
+                    newDelivery.setNotificationId(notificationId);
+                    newDelivery.setTopic(readTopic);
+                    return newDelivery;
+                });
+        delivery.setStatus(NotificationDeliveryStatus.READ);
+        delivery.setReadAt(LocalDateTime.now());
+        deliveryRepository.save(delivery);
     }
 
     private NotificationPublishResult createAndPush(NotificationRequestedEventRequest request,
@@ -146,7 +243,7 @@ public class NotificationApplicationService {
         record.setSourceActionId(blankToNull(request.sourceActionId()));
         record.setSourceService(request.sourceService());
         record.setNotificationType(resolveNotificationType(request));
-        record.setRecipientAccountId(request.recipientAccountId());
+        record.setRecipientAccountId(resolveRecipientAccountId(request));
         record.setRecipientRole(blankToNull(request.recipientRole()));
         record.setRecipientDepartmentId(request.recipientDepartmentId());
         record.setVisitCaseId(request.visitCaseId());
@@ -176,11 +273,18 @@ public class NotificationApplicationService {
 
     private List<String> resolveTopics(NotificationRequestedEventRequest request) {
         Set<String> topics = new LinkedHashSet<>();
+        String recipientRole = request.recipientRole() == null ? null : request.recipientRole().trim();
+        Long patientId = resolveRecipientPatientId(request, recipientRole);
         if (request.recipientAccountId() != null) {
-            topics.add("user:" + request.recipientAccountId());
+            if (!"PATIENT".equals(recipientRole)) {
+                topics.add("user:" + request.recipientAccountId());
+            }
         }
-        if (request.recipientRole() != null && !request.recipientRole().isBlank()) {
-            topics.add("role:" + request.recipientRole().trim());
+        if (patientId != null) {
+            topics.add("patient:" + patientId);
+        }
+        if (recipientRole != null && !recipientRole.isBlank() && !"PATIENT".equals(recipientRole)) {
+            topics.add("role:" + recipientRole);
         }
         if (request.recipientDepartmentId() != null) {
             topics.add("department:" + request.recipientDepartmentId());
@@ -192,6 +296,23 @@ public class NotificationApplicationService {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "notification target is required");
         }
         return List.copyOf(topics);
+    }
+
+    private Long resolveRecipientPatientId(NotificationRequestedEventRequest request, String recipientRole) {
+        if (request.recipientPatientId() != null) {
+            return request.recipientPatientId();
+        }
+        if ("PATIENT".equals(recipientRole)) {
+            return request.recipientAccountId();
+        }
+        return null;
+    }
+
+    private Long resolveRecipientAccountId(NotificationRequestedEventRequest request) {
+        String recipientRole = request.recipientRole() == null ? null : request.recipientRole().trim();
+        return "PATIENT".equals(recipientRole) && request.recipientPatientId() == null
+                ? null
+                : request.recipientAccountId();
     }
 
     private void validateSourceContract(NotificationRequestedEventRequest request) {
@@ -293,10 +414,35 @@ public class NotificationApplicationService {
         return toResponse(record, List.of(record.getPrimaryTopic()));
     }
 
+    private NotificationResponse toResponse(NotificationRecord record, CurrentUserInfo currentUser) {
+        String readTopic = accountReadTopic(currentUser.getAccountId());
+        List<String> topics = topicsFor(record);
+        boolean readForAccount = deliveryRepository.findByNotificationIdAndTopic(record.getId(), readTopic)
+                .map(delivery -> delivery.getStatus() == NotificationDeliveryStatus.READ)
+                .orElse(false);
+        NotificationStatus status = readForAccount ? NotificationStatus.READ : record.getStatus();
+        LocalDateTime readAt = readForAccount
+                ? deliveryRepository.findByNotificationIdAndTopic(record.getId(), readTopic)
+                        .map(NotificationDelivery::getReadAt)
+                        .orElse(record.getReadAt())
+                : record.getReadAt();
+        return new NotificationResponse(record.getId(), record.getId(), record.getTitle(), record.getContent(),
+                record.getSeverity(), status, record.getBusinessType(), record.getBusinessId(),
+                record.getPrimaryTopic(), topics, readAt, record.getCreatedAt(), record.getVersion());
+    }
+
     private NotificationResponse toResponse(NotificationRecord record, List<String> topics) {
         return new NotificationResponse(record.getId(), record.getId(), record.getTitle(), record.getContent(),
                 record.getSeverity(), record.getStatus(), record.getBusinessType(), record.getBusinessId(),
                 record.getPrimaryTopic(), topics, record.getReadAt(), record.getCreatedAt(), record.getVersion());
+    }
+
+    private List<String> topicsFor(NotificationRecord record) {
+        return deliveryRepository.findByNotificationId(record.getId()).stream()
+                .map(NotificationDelivery::getTopic)
+                .filter(topic -> topic != null && !topic.startsWith("read:account:"))
+                .distinct()
+                .toList();
     }
 
     private String blankToNull(String value) {

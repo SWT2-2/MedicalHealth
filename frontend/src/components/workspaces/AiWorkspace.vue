@@ -49,6 +49,46 @@ const scenarioOptions = [
   "SCHEDULE_SUGGESTION"
 ];
 
+function prettyJson(value: unknown) {
+  if (!value || (typeof value === "object" && Object.keys(value as Record<string, unknown>).length === 0)) {
+    return "{}";
+  }
+  return JSON.stringify(value, null, 2);
+}
+
+function listText(value?: string[]) {
+  return value && value.length ? value.join("、") : "-";
+}
+
+function splitLines(value: unknown) {
+  return String(value || "")
+    .split(/\n/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function splitWords(value: unknown) {
+  return String(value || "")
+    .split(/[,\s，]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function parseOutputSchema(value: unknown) {
+  const raw = String(value || "").trim();
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("输出 Schema 必须是 JSON 对象");
+    }
+    return parsed as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("输出 Schema")) throw error;
+    throw new Error("输出 Schema 需要填写有效 JSON 对象");
+  }
+}
+
 function resetForm(data: Record<string, any>) {
   Object.keys(form).forEach((key) => delete form[key]);
   Object.assign(form, data);
@@ -227,6 +267,7 @@ function openPromptCreate() {
     scene: "TRIAGE",
     name: "",
     variablesText: "chiefComplaint,patientAge",
+    outputSchemaText: "{\n  \"type\": \"object\",\n  \"required\": []\n}",
     safetyRulesText: "不得替代医生诊断",
     content: "",
     versionNote: ""
@@ -234,16 +275,24 @@ function openPromptCreate() {
   promptDialog.value = true;
 }
 
-function openPromptEdit(row: PromptTemplateItem) {
+async function openPromptEdit(row: PromptTemplateItem) {
   selectedPrompt.value = row;
-  promptActionDialog.value = "edit";
-  resetForm({
-    name: row.title,
-    baseVersion: row.latestVersion || row.templateVersion,
-    content: "",
-    editNote: ""
+  await runAction(`prompt-edit-${row.id}`, async () => {
+    versions.value = await aiApi.promptTemplateVersions(Number(row.id));
+    const base = versions.value.find((item) => item.version === (row.latestVersion || row.templateVersion))
+      || versions.value[0];
+    promptActionDialog.value = "edit";
+    resetForm({
+      name: row.title,
+      variablesText: (base?.variables || []).join(","),
+      outputSchemaText: prettyJson(base?.outputSchema || {}),
+      safetyRulesText: (base?.safetyRules || []).join("\n"),
+      baseVersion: base?.version || row.latestVersion || row.templateVersion,
+      content: base?.content || "",
+      editNote: ""
+    });
+    promptDialog.value = true;
   });
-  promptDialog.value = true;
 }
 
 function openPromptAction(action: "publish" | "rollback" | "disable", row: PromptTemplateItem) {
@@ -285,14 +334,18 @@ async function submitPromptAction() {
       await aiApi.createPromptTemplate({
         scene: form.scene,
         name: form.name,
-        variables: String(form.variablesText || "").split(/[,\s，]+/).filter(Boolean),
-        safetyRules: String(form.safetyRulesText || "").split(/\n/).filter(Boolean),
+        variables: splitWords(form.variablesText),
+        outputSchema: parseOutputSchema(form.outputSchemaText),
+        safetyRules: splitLines(form.safetyRulesText),
         content: form.content,
         versionNote: form.versionNote
       });
     } else if (promptActionDialog.value === "edit") {
       await aiApi.patchPromptTemplate(Number(selectedPrompt.value!.id), {
         name: form.name,
+        variables: splitWords(form.variablesText),
+        outputSchema: parseOutputSchema(form.outputSchemaText),
+        safetyRules: splitLines(form.safetyRulesText),
         content: form.content,
         editNote: form.editNote,
         baseVersion: form.baseVersion
@@ -448,7 +501,25 @@ onMounted(load);
         <el-table-column prop="publishedAt" label="发布时间" width="180" />
         <el-table-column type="expand">
           <template #default="{ row }">
-            <el-input :model-value="row.content" type="textarea" :rows="8" readonly />
+            <div class="prompt-version-detail">
+              <el-descriptions :column="1" border>
+                <el-descriptions-item label="输入变量">{{ listText(row.variables) }}</el-descriptions-item>
+                <el-descriptions-item label="安全规则">{{ listText(row.safetyRules) }}</el-descriptions-item>
+                <el-descriptions-item label="版本说明">{{ row.versionNote || '-' }}</el-descriptions-item>
+              </el-descriptions>
+              <div class="detail-grid">
+                <div>
+                  <div class="detail-title">输出 Schema</div>
+                  <pre>{{ prettyJson(row.outputSchema) }}</pre>
+                </div>
+                <div>
+                  <div class="detail-title">校验报告</div>
+                  <pre>{{ prettyJson(row.validationReport) }}</pre>
+                </div>
+              </div>
+              <div class="detail-title">Prompt 正文</div>
+              <el-input :model-value="row.content" type="textarea" :rows="8" readonly />
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -468,12 +539,16 @@ onMounted(load);
           <el-form-item label="场景"><el-select v-model="form.scene"><el-option v-for="item in scenarioOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item>
           <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
           <el-form-item label="变量"><el-input v-model="form.variablesText" /></el-form-item>
+          <el-form-item label="输出 Schema"><el-input v-model="form.outputSchemaText" type="textarea" :rows="5" /></el-form-item>
           <el-form-item label="安全规则"><el-input v-model="form.safetyRulesText" type="textarea" :rows="3" /></el-form-item>
           <el-form-item label="内容"><el-input v-model="form.content" type="textarea" :rows="8" /></el-form-item>
           <el-form-item label="版本说明"><el-input v-model="form.versionNote" /></el-form-item>
         </template>
         <template v-else-if="promptActionDialog === 'edit'">
           <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
+          <el-form-item label="变量"><el-input v-model="form.variablesText" /></el-form-item>
+          <el-form-item label="输出 Schema"><el-input v-model="form.outputSchemaText" type="textarea" :rows="5" /></el-form-item>
+          <el-form-item label="安全规则"><el-input v-model="form.safetyRulesText" type="textarea" :rows="3" /></el-form-item>
           <el-form-item label="基线版本"><el-input v-model="form.baseVersion" /></el-form-item>
           <el-form-item label="内容"><el-input v-model="form.content" type="textarea" :rows="8" placeholder="后端会创建新版本，不能为空" /></el-form-item>
           <el-form-item label="编辑说明"><el-input v-model="form.editNote" /></el-form-item>
@@ -504,4 +579,36 @@ onMounted(load);
 .mb-12 { margin-bottom: 12px; }
 .mt-12 { margin-top: 12px; }
 .ml-8 { margin-left: 8px; }
+.prompt-version-detail {
+  display: grid;
+  gap: 12px;
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.detail-title {
+  margin-bottom: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+pre {
+  min-height: 120px;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-primary);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+@media (max-width: 900px) {
+  .detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
 </style>

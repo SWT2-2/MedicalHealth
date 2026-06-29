@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -187,19 +188,32 @@ public class AiController {
     }
 
     @GetMapping(path = "/stream-sessions/{sessionNo}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter events(@PathVariable String sessionNo) {
+    public ResponseEntity<?> events(@PathVariable String sessionNo,
+            @RequestParam(required = false) String streamAccessToken,
+            @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId) {
+        try {
+            aiApplicationService.streamStatusWithReadToken(sessionNo, streamAccessToken);
+        } catch (BusinessException ex) {
+            return ResponseEntity.status(ex.getErrorCode().httpStatus())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Result.failure(ex.getErrorCode(), ex.getDetailMessage()));
+        }
         SseEmitter emitter = new SseEmitter(120_000L);
-        sseExecutor.execute(() -> streamEvents(sessionNo, emitter));
-        return emitter;
+        sseExecutor.execute(() -> streamEvents(sessionNo, streamAccessToken, parseLastEventId(lastEventId), emitter));
+        return ResponseEntity.ok()
+                .contentType(MediaType.TEXT_EVENT_STREAM)
+                .body(emitter);
     }
 
-    private void streamEvents(String sessionNo, SseEmitter emitter) {
-        int cursor = 0;
+    private void streamEvents(String sessionNo, String streamAccessToken, int lastSequence, SseEmitter emitter) {
+        int cursor = Math.max(0, lastSequence);
         long deadline = System.currentTimeMillis() + 120_000L;
         try {
             while (System.currentTimeMillis() < deadline) {
-                AiStreamSessionResponse status = aiApplicationService.streamStatus(sessionNo);
-                for (var chunk : aiApplicationService.streamChunks(sessionNo, cursor)) {
+                AiStreamSessionResponse status = aiApplicationService.streamStatusWithReadToken(sessionNo,
+                        streamAccessToken);
+                for (var chunk : aiApplicationService.streamChunksWithReadToken(sessionNo, streamAccessToken,
+                        cursor)) {
                     emitter.send(SseEmitter.event().id(String.valueOf(chunk.sequenceNo()))
                             .name(chunk.finalChunk() ? "final" : chunk.eventType()).data(chunk.content()));
                     cursor = Math.max(cursor, chunk.sequenceNo());
@@ -219,6 +233,17 @@ public class AiController {
             emitter.complete();
         } catch (Exception ex) {
             emitter.completeWithError(ex);
+        }
+    }
+
+    private int parseLastEventId(String lastEventId) {
+        if (lastEventId == null || lastEventId.isBlank()) {
+            return 0;
+        }
+        try {
+            return Math.max(0, Integer.parseInt(lastEventId.trim()));
+        } catch (NumberFormatException ex) {
+            return 0;
         }
     }
 

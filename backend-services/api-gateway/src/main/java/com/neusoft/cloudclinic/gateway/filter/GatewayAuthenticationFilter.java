@@ -83,8 +83,21 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
     }
 
     private boolean isSseBypass(ServerHttpRequest request, String path) {
-        return HttpMethod.GET.equals(request.getMethod())
-                && matches(properties.getStreamEventsPattern(), path);
+        if (!HttpMethod.GET.equals(request.getMethod())) {
+            return false;
+        }
+        if (!request.getQueryParams().containsKey(properties.getStreamAccessTokenParam())) {
+            return false;
+        }
+        return matches(properties.getStreamEventsPattern(), path) || isAiStreamEventsPath(path);
+    }
+
+    private boolean isAiStreamEventsPath(String path) {
+        String prefix = "/api/ai/stream-sessions/";
+        String suffix = "/events";
+        return path.startsWith(prefix)
+                && path.endsWith(suffix)
+                && path.length() > prefix.length() + suffix.length();
     }
 
     private boolean isPublicPath(String path) {

@@ -425,7 +425,7 @@ function dbAssertions(summary) {
 async function patientReadModelAssertions(summary) {
   const login = await patientLogin(summary.patientPhone);
   const token = login.accessToken;
-  const [info, preConsultation, registrations, bills, prescriptions, dispenseOrders, records, visits, techTasks, treatmentTasks] = await Promise.all([
+  const [info, preConsultation, registrations, bills, prescriptions, dispenseOrders, records, visits, techTasks, treatmentTasks, notifications] = await Promise.all([
     fetchJson("GET", "/api/patient/info", { token }),
     fetchJson("GET", `/api/patient/pre-consultations/${summary.triageSessionId}`, { token }),
     fetchJson("GET", "/api/registrations", { token }),
@@ -435,7 +435,8 @@ async function patientReadModelAssertions(summary) {
     fetchJson("GET", `/api/medical-record/list?patientId=${summary.patientId}`, { token }),
     fetchJson("GET", "/api/outpatient/visit-overviews/mine", { token }),
     fetchJson("GET", "/api/medical-tech/tasks/mine", { token }),
-    fetchJson("GET", "/api/treatment/tasks/mine", { token })
+    fetchJson("GET", "/api/treatment/tasks/mine", { token }),
+    fetchJson("GET", "/api/notifications?size=50", { token })
   ]);
   assert(info.patientId === summary.patientId, "patient info endpoint returned a different patient");
   assert(info.recentPreConsultation?.sessionId === summary.triageSessionId,
@@ -455,6 +456,16 @@ async function patientReadModelAssertions(summary) {
   assert(visits.some((item) => item.visitCaseId === summary.visitCaseId && item.status === "COMPLETED"), "patient portal visit overview is missing completed visit");
   assert(techTasks.some((item) => item.visitCaseId === summary.visitCaseId && item.status === "FINAL_RESULT_CONFIRMED"), "patient portal medical-tech result is missing");
   assert(treatmentTasks.some((item) => item.visitCaseId === summary.visitCaseId && item.status === "COMPLETED"), "patient portal treatment result is missing");
+  assert(notifications.length >= 3, "patient portal notifications are missing payment/dispense/archive updates");
+  notifications.forEach((item) => {
+    const topics = Array.isArray(item.topics) ? item.topics : [];
+    const visibleByPatient = topics.includes(`patient:${summary.patientId}`);
+    const visibleByAccount = login.accountId && topics.includes(`user:${login.accountId}`);
+    assert(visibleByPatient || visibleByAccount,
+      `patient notification ${item.notificationId} is not scoped to the current patient/account`);
+    assert(!topics.includes("role:PATIENT"),
+      `patient notification ${item.notificationId} is still visible through role:PATIENT broadcast`);
+  });
   return {
     info: { patientId: info.patientId, realName: info.realName, phone: info.phone },
     preConsultation: {
@@ -470,7 +481,14 @@ async function patientReadModelAssertions(summary) {
     records: records.filter((item) => item.id === summary.medicalRecordId),
     visits: visits.filter((item) => item.visitCaseId === summary.visitCaseId),
     techTasks: techTasks.filter((item) => item.visitCaseId === summary.visitCaseId),
-    treatmentTasks: treatmentTasks.filter((item) => item.visitCaseId === summary.visitCaseId)
+    treatmentTasks: treatmentTasks.filter((item) => item.visitCaseId === summary.visitCaseId),
+    notifications: notifications.map((item) => ({
+      notificationId: item.notificationId,
+      title: item.title,
+      businessType: item.businessType,
+      businessId: item.businessId,
+      topics: item.topics
+    }))
   };
 }
 

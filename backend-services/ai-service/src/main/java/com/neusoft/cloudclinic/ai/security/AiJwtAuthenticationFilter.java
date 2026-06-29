@@ -34,6 +34,7 @@ public class AiJwtAuthenticationFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
         return path.startsWith("/api/internal/ai/")
+                || isAiStreamEventsPath(path)
                 || path.equals("/swagger-ui.html")
                 || path.startsWith("/swagger-ui/")
                 || path.startsWith("/v3/api-docs/")
@@ -41,6 +42,14 @@ public class AiJwtAuthenticationFilter extends OncePerRequestFilter {
                 || path.startsWith("/webjars/")
                 || path.startsWith("/knife4j/")
                 || path.equals("/actuator/health");
+    }
+
+    private boolean isAiStreamEventsPath(String path) {
+        String prefix = "/api/ai/stream-sessions/";
+        String suffix = "/events";
+        return path.startsWith(prefix)
+                && path.endsWith(suffix)
+                && path.length() > prefix.length() + suffix.length();
     }
 
     @Override

@@ -167,6 +167,8 @@ public class AiApplicationService {
             return;
         }
         String eventId = "ai-high-risk:" + record.getId();
+        Long departmentId = nestedLong(request.input(), "prescription", "departmentId");
+        Long visitCaseId = nestedLong(request.input(), "prescription", "visitCaseId");
         try {
             notificationPublishClient.publish(new NotificationRequestedEventRequest(
                     eventId,
@@ -176,9 +178,10 @@ public class AiApplicationService {
                     "ai-service",
                     "AI_HIGH_RISK",
                     null,
+                    null,
                     "DOCTOR",
-                    null,
-                    null,
+                    departmentId,
+                    visitCaseId,
                     "AI 发现高风险用药",
                     "处方 " + request.businessId() + " 的 AI 审核风险等级为 " + result.get("riskLevel"),
                     "CRITICAL",
@@ -196,6 +199,28 @@ public class AiApplicationService {
         }
         String normalized = value.toString().trim().toUpperCase();
         return normalized.contains("HIGH") || normalized.contains("CRITICAL") || normalized.contains("高风险");
+    }
+
+    private Long nestedLong(Map<String, Object> source, String objectKey, String valueKey) {
+        if (source == null || !source.containsKey(objectKey)) {
+            return null;
+        }
+        Object nested = source.get(objectKey);
+        if (!(nested instanceof Map<?, ?> map)) {
+            return null;
+        }
+        Object value = map.get(valueKey);
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null || value.toString().isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(value.toString().trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     @Transactional(readOnly = true)
@@ -587,8 +612,26 @@ public class AiApplicationService {
     }
 
     @Transactional(readOnly = true)
+    public AiStreamSessionResponse streamStatusWithReadToken(String sessionNo, String streamAccessToken) {
+        AiStreamSession session = requireStreamAccess(sessionNo, streamAccessToken);
+        return toStreamResponse(session);
+    }
+
+    @Transactional(readOnly = true)
     public List<AiStreamChunkResponse> streamChunks(String sessionNo, Integer afterSequence) {
         AiStreamSession session = requireSession(sessionNo);
+        int cursor = afterSequence == null ? 0 : Math.max(afterSequence, 0);
+        return streamFragmentRepository
+                .findByStreamSessionIdAndSequenceNoGreaterThanOrderBySequenceNoAsc(session.getId(), cursor)
+                .stream()
+                .map(this::toStreamChunkResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AiStreamChunkResponse> streamChunksWithReadToken(String sessionNo, String streamAccessToken,
+            Integer afterSequence) {
+        AiStreamSession session = requireStreamAccess(sessionNo, streamAccessToken);
         int cursor = afterSequence == null ? 0 : Math.max(afterSequence, 0);
         return streamFragmentRepository
                 .findByStreamSessionIdAndSequenceNoGreaterThanOrderBySequenceNoAsc(session.getId(), cursor)
@@ -857,6 +900,17 @@ public class AiApplicationService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
     }
 
+    private AiStreamSession requireStreamAccess(String sessionNo, String streamAccessToken) {
+        AiStreamSession session = requireSession(sessionNo);
+        if (streamAccessToken == null || streamAccessToken.isBlank()) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED, "streamAccessToken is required");
+        }
+        if (!streamAccessToken.equals(session.getStreamAccessToken())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "streamAccessToken mismatch");
+        }
+        return session;
+    }
+
     private String nextNo(String prefix) {
         return prefix + UUID.randomUUID().toString().replace("-", "").substring(0, 29);
     }
@@ -883,14 +937,68 @@ public class AiApplicationService {
         if (request.input() == null || request.input().isEmpty()) {
             return request.scenario().name();
         }
+        List<String> parts = new ArrayList<>();
         Object explicit = request.input().get("keyword");
-        if (explicit == null) {
-            explicit = request.input().get("chiefComplaint");
+        addKeywordPart(parts, explicit);
+        List<String> priorityKeys = List.of(
+                "chiefComplaint",
+                "symptomDescription",
+                "symptoms",
+                "summary",
+                "medicalHistory",
+                "visitPurpose",
+                "initialDiagnosis",
+                "diagnosis",
+                "initialRecord",
+                "doctorConfirmedScope",
+                "request",
+                "examItem",
+                "labItem",
+                "treatmentItems",
+                "prescriptionItems",
+                "templateSource",
+                "imageFindings",
+                "clinicalQuestion",
+                "constraints",
+                "historicalVisitVolume");
+        priorityKeys.forEach(key -> addKeywordPart(parts, request.input().get(key)));
+        if (parts.isEmpty()) {
+            addKeywordPart(parts, request.input());
         }
-        if (explicit == null) {
-            explicit = request.input().get("summary");
+        String keyword = String.join(" ", parts).trim();
+        if (keyword.isBlank()) {
+            return request.scenario().name();
         }
-        return explicit == null ? request.input().toString() : explicit.toString();
+        return keyword.length() > 1000 ? keyword.substring(0, 1000) : keyword;
+    }
+
+    private void addKeywordPart(List<String> parts, Object value) {
+        if (value == null) {
+            return;
+        }
+        if (value instanceof String text) {
+            String trimmed = text.trim();
+            if (!trimmed.isBlank()) {
+                parts.add(trimmed);
+            }
+            return;
+        }
+        if (value instanceof Iterable<?> iterable) {
+            for (Object item : iterable) {
+                addKeywordPart(parts, item);
+            }
+            return;
+        }
+        if (value instanceof Map<?, ?> map) {
+            for (Object item : map.values()) {
+                addKeywordPart(parts, item);
+            }
+            return;
+        }
+        String text = value.toString().trim();
+        if (!text.isBlank()) {
+            parts.add(text);
+        }
     }
 
     private Map<String, Object> ragContext(RagQueryResponse rag) {

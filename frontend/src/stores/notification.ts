@@ -69,8 +69,8 @@ export const useNotificationStore = defineStore("notification", {
       this.error = undefined;
       try {
         const items = await notificationApi.list({ size }, token);
-        this.items = sortByCursorDesc(items);
-        this.cursor = items.reduce((max, item) => Math.max(max, Number(item.cursor || item.notificationId || 0)), this.cursor);
+        this.items = mergeItems(this.items, items);
+        this.cursor = this.items.reduce((max, item) => Math.max(max, Number(item.cursor || item.notificationId || 0)), this.cursor);
         this.unreadCount = countUnread(this.items);
         this.hasMore = items.length >= size;
         return this.items;
@@ -127,6 +127,7 @@ export const useNotificationStore = defineStore("notification", {
         this.connected = true;
         this.error = undefined;
         this.reconnectAttempts = 0;
+        this.pullAfterCursor(50, this.token).catch(() => undefined);
         this.heartbeatTimer = window.setInterval(() => {
           if (this.ws?.readyState === WebSocket.OPEN) this.ws.send("PING");
         }, 30000);

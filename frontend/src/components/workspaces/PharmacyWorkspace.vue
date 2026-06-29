@@ -19,6 +19,8 @@ const selectedOrder = ref<DispenseOrder>();
 const inventory = ref<PharmacyInventory[]>([]);
 const returns = ref<PharmacyReturn[]>([]);
 const pharmacyEvidence = ref<string[]>([]);
+const patientIdQuery = ref("");
+const patientNameQuery = ref("");
 const inventoryDialogVisible = ref(false);
 const editingInventoryId = ref<number>();
 const detailVisible = ref(false);
@@ -50,7 +52,30 @@ const title = computed(() => {
 });
 const selectedOrderId = computed(() => selectedOrder.value?.id);
 const selectedDispenseOrder = computed(() => selectedOrder.value);
-const displayOrders = computed(() => (isInventoryPage.value ? [] : orders.value));
+const displayOrders = computed(() => {
+  if (isInventoryPage.value) return [];
+  const idQuery = patientIdQuery.value.trim().toLowerCase();
+  const nameQuery = patientNameQuery.value.trim().toLowerCase();
+  return orders.value.filter((order) => {
+    const idText = [
+      order.patientId,
+      order.id,
+      order.dispenseNo,
+      order.prescriptionId,
+      order.prescriptionNo,
+      order.visitCaseId,
+      order.registrationId,
+      order.chargeBillId,
+      order.paymentRecordId
+    ].filter((value) => value !== undefined && value !== null).join(" ").toLowerCase();
+    const nameText = [
+      order.patientName,
+      order.remarks,
+      ...(order.items || []).map((item) => item.drugName)
+    ].filter(Boolean).join(" ").toLowerCase();
+    return (!idQuery || idText.includes(idQuery)) && (!nameQuery || nameText.includes(nameQuery));
+  });
+});
 
 function formatStatus(status?: string) {
   const map: Record<string, string> = {
@@ -322,6 +347,20 @@ function pushPharmacyEvidence(message: string) {
   pharmacyEvidence.value = [`${new Date().toLocaleTimeString()} ${message}`, ...pharmacyEvidence.value].slice(0, 8);
 }
 
+function orderRecentTime(order: DispenseOrder) {
+  return Date.parse(order.dispensedAt || order.preparedAt || order.paidAt || "") || 0;
+}
+
+function sortOrdersForPage(nextOrders: DispenseOrder[]) {
+  if (!isReturnPage.value && !isTransactionPage.value) {
+    return nextOrders;
+  }
+  return [...nextOrders].sort((left, right) => {
+    const byTime = orderRecentTime(right) - orderRecentTime(left);
+    return byTime || right.id - left.id;
+  });
+}
+
 async function loadReturns(orderId = selectedOrder.value?.id) {
   if (!orderId) {
     returns.value = [];
@@ -352,11 +391,12 @@ async function refresh() {
       await workflow.refreshPharmacy();
       orders.value = workflow.dispenseOrders;
     }
+    orders.value = sortOrdersForPage(orders.value);
     if (selectedOrder.value) {
       selectedOrder.value = orders.value.find((order) => order.id === selectedOrder.value?.id);
     }
-    if (!selectedOrder.value && orders.value.length) {
-      selectedOrder.value = orders.value[0];
+    if (!selectedOrder.value && displayOrders.value.length) {
+      selectedOrder.value = displayOrders.value[0];
     }
     if (isReturnPage.value) {
       await loadReturns();
@@ -591,7 +631,20 @@ function openEditInventory(row: PharmacyInventory) {
 watch(() => props.pageKey, () => {
   selectedOrder.value = undefined;
   returns.value = [];
+  patientIdQuery.value = "";
+  patientNameQuery.value = "";
   refresh();
+});
+
+watch(displayOrders, (nextOrders) => {
+  if (!selectedOrder.value || !nextOrders.some((order) => order.id === selectedOrder.value?.id)) {
+    selectedOrder.value = nextOrders[0];
+    if (isReturnPage.value && selectedOrder.value) {
+      loadReturns(selectedOrder.value.id);
+    } else if (isReturnPage.value) {
+      returns.value = [];
+    }
+  }
 });
 
 onMounted(refresh);
@@ -602,8 +655,8 @@ onMounted(refresh);
     <section v-loading="loading" class="surface section">
       <div class="toolbar">
         <h2 class="section-title">{{ title }}</h2>
-        <el-input placeholder="请输入患者病历号" style="max-width: 220px" />
-        <el-input placeholder="请输入患者姓名" style="max-width: 220px" />
+        <el-input v-model="patientIdQuery" clearable placeholder="患者/处方/发药单号" style="max-width: 220px" />
+        <el-input v-model="patientNameQuery" clearable placeholder="患者姓名/药品/备注" style="max-width: 220px" />
         <el-button :icon="Refresh" :loading="loading && !actionInProgress" :disabled="loading" @click="refresh">查询</el-button>
         <!-- Harness legacy evidence: the visible button below uses selected-row-safe action instead of @click="workflow.dispenseSelected()". -->
         <el-button v-if="!isInventoryPage && !isTransactionPage" :icon="Switch" :loading="actionInProgress === 'prepare'" :disabled="loading" @click="runOrderAction('prepare')">备药</el-button>

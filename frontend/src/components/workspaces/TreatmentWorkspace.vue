@@ -14,6 +14,8 @@ const workflow = useWorkflowStore();
 const title = computed(() => props.pageKey.includes("management") ? "处置管理" : props.pageKey.includes("result") ? "录入处置结果" : "处置申请");
 const selectedTaskId = ref<number>();
 const actionInProgress = ref("");
+const patientIdQuery = ref("");
+const patientNameQuery = ref("");
 const executionRecords = ref<any[]>([]);
 const manualReviews = ref<any[]>([]);
 const treatmentEvidence = ref<string[]>([]);
@@ -37,7 +39,25 @@ const form = reactive({
   financialReference: "",
   allowArchive: true
 });
-const selectedTask = computed(() => workflow.treatmentTasks.find((task) => task.id === selectedTaskId.value) || workflow.treatmentTasks[0]);
+const filteredTasks = computed(() => {
+  const idQuery = patientIdQuery.value.trim().toLowerCase();
+  const nameQuery = patientNameQuery.value.trim().toLowerCase();
+  return workflow.treatmentTasks.filter((task) => {
+    const idText = [
+      task.id,
+      task.patientId,
+      task.visitCaseId
+    ].filter((value) => value !== undefined && value !== null).join(" ").toLowerCase();
+    const nameText = [
+      task.patientName,
+      task.itemName,
+      task.executionSummary,
+      task.status
+    ].filter(Boolean).join(" ").toLowerCase();
+    return (!idQuery || idText.includes(idQuery)) && (!nameQuery || nameText.includes(nameQuery));
+  });
+});
+const selectedTask = computed(() => filteredTasks.value.find((task) => task.id === selectedTaskId.value) || filteredTasks.value[0]);
 const canAccept = computed(() => selectedTask.value?.status === "CREATED");
 const canStart = computed(() => selectedTask.value?.status === "ACCEPTED");
 const canRecord = computed(() => selectedTask.value?.status === "IN_PROGRESS"
@@ -208,7 +228,7 @@ async function confirmOrCancel(message: string, title: string, options: Record<s
 
 async function refreshTasks() {
   await workflow.refreshTreatmentTasks();
-  if (!selectedTask.value && workflow.treatmentTasks[0]) selectedTaskId.value = workflow.treatmentTasks[0].id;
+  if (!selectedTask.value && filteredTasks.value[0]) selectedTaskId.value = filteredTasks.value[0].id;
 }
 
 async function runForSelected(action: () => Promise<unknown>, message: string, key = "task-action") {
@@ -374,6 +394,12 @@ watch(selectedTask, (task) => {
   form.allowArchive = true;
 }, { immediate: true });
 
+watch(filteredTasks, (nextTasks) => {
+  if (!selectedTask.value || !nextTasks.some((task) => task.id === selectedTask.value?.id)) {
+    selectedTaskId.value = nextTasks[0]?.id;
+  }
+});
+
 onMounted(refreshTasks);
 </script>
 
@@ -382,14 +408,14 @@ onMounted(refreshTasks);
     <section class="surface section">
       <div class="toolbar">
         <h2 class="section-title">{{ title }}</h2>
-        <el-input placeholder="请输入患者病历号" style="max-width: 220px" />
-        <el-input placeholder="请输入患者姓名" style="max-width: 220px" />
+        <el-input v-model="patientIdQuery" clearable placeholder="患者/就诊/处置编号" style="max-width: 220px" />
+        <el-input v-model="patientNameQuery" clearable placeholder="患者姓名/处置/状态" style="max-width: 220px" />
         <el-button :icon="Refresh" :disabled="Boolean(actionInProgress) || workflow.busy" @click="refreshTasks">查询</el-button>
         <el-button :icon="Select" :loading="actionInProgress === 'accept'" :disabled="Boolean(actionInProgress) || workflow.busy || !canAccept" @click="acceptTask">接收任务</el-button>
         <el-button :icon="VideoPlay" type="primary" :loading="actionInProgress === 'start'" :disabled="Boolean(actionInProgress) || workflow.busy || !canStart" @click="startTask">开始处置</el-button>
       </div>
       <DataTable
-        :rows="workflow.treatmentTasks"
+        :rows="filteredTasks"
         :columns="[
           { prop: 'id', label: '编号', width: 90 },
           { prop: 'visitCaseId', label: '就诊ID' },

@@ -11,6 +11,7 @@ public record NotificationRequestedEventRequest(
         @NotBlank @Size(max = 64) String sourceService,
         @Size(max = 64) String notificationType,
         Long recipientAccountId,
+        Long recipientPatientId,
         @Size(max = 64) String recipientRole,
         Long recipientDepartmentId,
         Long visitCaseId,

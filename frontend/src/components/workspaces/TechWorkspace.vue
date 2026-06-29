@@ -12,7 +12,28 @@ import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "
 const props = defineProps<{ mode: string; pageKey: string }>();
 const workflow = useWorkflowStore();
 const isLab = computed(() => props.mode === "LAB_TEST");
-const rows = computed(() => isLab.value ? workflow.labTasks : workflow.examTasks);
+const patientIdQuery = ref("");
+const patientNameQuery = ref("");
+const rawRows = computed(() => isLab.value ? workflow.labTasks : workflow.examTasks);
+const rows = computed(() => {
+  const idQuery = patientIdQuery.value.trim().toLowerCase();
+  const nameQuery = patientNameQuery.value.trim().toLowerCase();
+  return rawRows.value.filter((task) => {
+    const idText = [
+      task.id,
+      task.patientId,
+      task.visitCaseId
+    ].filter((value) => value !== undefined && value !== null).join(" ").toLowerCase();
+    const nameText = [
+      task.patientName,
+      task.itemName,
+      task.executionSummary,
+      task.finalResult?.conclusion,
+      task.finalResult?.resultContent
+    ].filter(Boolean).join(" ").toLowerCase();
+    return (!idQuery || idText.includes(idQuery)) && (!nameQuery || nameText.includes(nameQuery));
+  });
+});
 const pageTitle = computed(() => isLab.value ? "检验工作台" : "检查工作台");
 const selectedTaskId = ref<number>();
 const aiReport = ref<any>();
@@ -486,6 +507,12 @@ watch(selectedTask, (task) => {
 }, { immediate: true });
 
 onMounted(refreshCurrentTasks);
+
+watch(rows, (nextRows) => {
+  if (!selectedTask.value || !nextRows.some((task) => task.id === selectedTask.value?.id)) {
+    selectedTaskId.value = nextRows[0]?.id;
+  }
+});
 </script>
 
 <template>
@@ -512,8 +539,8 @@ onMounted(refreshCurrentTasks);
     <section class="surface section">
       <div class="toolbar">
         <h2 class="section-title">{{ pageTitle }}</h2>
-        <el-input placeholder="请输入患者病历号" style="max-width: 220px" />
-        <el-input placeholder="请输入患者姓名" style="max-width: 220px" />
+        <el-input v-model="patientIdQuery" clearable placeholder="患者/就诊/任务编号" style="max-width: 220px" />
+        <el-input v-model="patientNameQuery" clearable placeholder="患者姓名/项目/结论" style="max-width: 220px" />
         <el-button :icon="Refresh" :disabled="Boolean(actionInProgress) || workflow.busy" @click="refreshCurrentTasks">查询</el-button>
         <el-button v-if="isLab" :icon="Select" :loading="actionInProgress === 'sample'" :disabled="Boolean(actionInProgress) || workflow.busy || !canCollectSample" @click="collectSample">标本采集</el-button>
         <el-button :icon="Select" :loading="actionInProgress === 'accept'" :disabled="Boolean(actionInProgress) || workflow.busy || !canAccept" @click="acceptTask">接收任务</el-button>

@@ -31,6 +31,8 @@ public class NotificationDelivery extends BaseEntity {
 
     @Column(name = "delivered_at")
     private LocalDateTime deliveredAt;
+    @Column(name = "read_at")
+    private LocalDateTime readAt;
 
     public Long getNotificationId() {
         return notificationId;
@@ -70,5 +72,13 @@ public class NotificationDelivery extends BaseEntity {
 
     public void setDeliveredAt(LocalDateTime deliveredAt) {
         this.deliveredAt = deliveredAt;
+    }
+
+    public LocalDateTime getReadAt() {
+        return readAt;
+    }
+
+    public void setReadAt(LocalDateTime readAt) {
+        this.readAt = readAt;
     }
 }

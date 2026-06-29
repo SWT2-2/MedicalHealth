@@ -8,6 +8,7 @@ public record NotificationRequestedEventRequest(
         String sourceService,
         String notificationType,
         Long recipientAccountId,
+        Long recipientPatientId,
         String recipientRole,
         Long recipientDepartmentId,
         Long visitCaseId,

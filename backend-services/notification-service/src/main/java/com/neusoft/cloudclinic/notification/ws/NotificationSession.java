@@ -13,7 +13,25 @@ public record NotificationSession(
     static NotificationSession from(WebSocketSession session, CurrentUserInfo user) {
         Set<String> topics = new LinkedHashSet<>();
         topics.add("user:" + user.getAccountId());
-        user.getRoles().forEach(role -> topics.add("role:" + role));
+        if ("PATIENT".equals(user.getActiveRole()) && user.getPatientId() != null) {
+            topics.add("patient:" + user.getPatientId());
+        }
+        if (user.getRoles() != null) {
+            user.getRoles().forEach(role -> {
+                if (role != null && !role.isBlank()) {
+                    String normalizedRole = role.trim();
+                    if (!("PATIENT".equals(normalizedRole) && user.getPatientId() != null)) {
+                        topics.add("role:" + normalizedRole);
+                    }
+                }
+            });
+        }
+        if (user.getActiveRole() != null && !user.getActiveRole().isBlank()) {
+            String normalizedRole = user.getActiveRole().trim();
+            if (!("PATIENT".equals(normalizedRole) && user.getPatientId() != null)) {
+                topics.add("role:" + normalizedRole);
+            }
+        }
         if (user.getDepartmentId() != null) {
             topics.add("department:" + user.getDepartmentId());
         }

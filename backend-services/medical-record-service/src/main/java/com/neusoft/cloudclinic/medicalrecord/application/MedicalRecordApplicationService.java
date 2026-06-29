@@ -678,6 +678,7 @@ public class MedicalRecordApplicationService {
                     null,
                     "medical-record-service",
                     "CASE_ARCHIVED",
+                    null,
                     record.getPatientId(),
                     "PATIENT",
                     record.getDepartmentId(),

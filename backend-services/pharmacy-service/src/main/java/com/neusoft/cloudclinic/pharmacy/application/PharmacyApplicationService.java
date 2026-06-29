@@ -528,6 +528,7 @@ public class PharmacyApplicationService {
                     null,
                     "pharmacy-service",
                     "DISPENSE_COMPLETED",
+                    null,
                     order.getPatientId(),
                     "PATIENT",
                     order.getDepartmentId(),

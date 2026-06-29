@@ -77,6 +77,9 @@ function itemKey(item: NotificationItem) {
           <span>{{ notifications.unreadCount }} 条未读</span>
         </div>
         <div class="notification-actions">
+          <el-tag size="small" :type="notifications.connected ? 'success' : 'warning'" effect="plain">
+            {{ notifications.connected ? '实时已连接' : '重连/补拉中' }}
+          </el-tag>
           <el-button :icon="Refresh" circle :loading="notifications.loading" @click="notifications.loadLatest(20, activeToken)" />
           <el-button :icon="CircleCheck" :disabled="!unreadOnly.length" @click="notifications.markAllRead(activeToken)">全部已读</el-button>
         </div>
