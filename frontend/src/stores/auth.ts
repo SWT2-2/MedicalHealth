@@ -8,6 +8,8 @@ interface AuthState {
   token: string;
   role: RoleCode;
   roles: RoleCode[];
+  permissions: string[];
+  permissionsVersion: number;
   username: string;
   displayName: string;
   apiBaseUrl: string;
@@ -20,6 +22,8 @@ function defaultState(): AuthState {
     token: "",
     role: "PATIENT",
     roles: [],
+    permissions: [],
+    permissionsVersion: 0,
     username: "",
     displayName: "未登录",
     apiBaseUrl
@@ -58,6 +62,8 @@ function loadState(): AuthState {
         token,
         role,
         roles: normalizeRoles(parsed.roles, role),
+        permissions: Array.isArray(parsed.permissions) ? parsed.permissions.filter((item) => typeof item === "string") : [],
+        permissionsVersion: typeof parsed.permissionsVersion === "number" ? parsed.permissionsVersion : 0,
         username: typeof parsed.username === "string" ? parsed.username : "",
         displayName: typeof parsed.displayName === "string" ? parsed.displayName : defaultState().displayName,
         apiBaseUrl,
@@ -101,6 +107,7 @@ export const useAuthStore = defineStore("auth", {
         this.username = data.username || username || option.username;
         this.displayName = option.label;
         this.expiresAt = expiresAt(data);
+        await this.syncPermissions(data.accessToken);
         this.persist();
         return data;
       }
@@ -112,8 +119,25 @@ export const useAuthStore = defineStore("auth", {
       this.username = data.username || username || option.username;
       this.displayName = roleOptions.find((item) => item.code === this.role)?.label || option.label;
       this.expiresAt = expiresAt(data);
+      await this.syncPermissions(data.accessToken);
       this.persist();
       return data;
+    },
+    async syncPermissions(token?: string) {
+      const effectiveToken = token || this.token;
+      if (!effectiveToken) {
+        this.permissions = [];
+        this.permissionsVersion = 0;
+        return;
+      }
+      try {
+        const data = await authApi.permissions(effectiveToken);
+        this.permissions = Array.isArray(data?.permissions) ? data.permissions : [];
+        this.permissionsVersion = Number(data?.permissionsVersion || 0);
+      } catch {
+        this.permissions = [];
+        this.permissionsVersion = 0;
+      }
     },
     async adminRoles(): Promise<AuthRoleDefinition[]> {
       return authApi.adminRoles();
@@ -131,6 +155,8 @@ export const useAuthStore = defineStore("auth", {
       this.token = token;
       this.role = role;
       this.roles = [role];
+      this.permissions = [];
+      this.permissionsVersion = 0;
       this.username = username;
       this.displayName = displayName || roleOptions.find((item) => item.code === role)?.label || role;
       this.expiresAt = undefined;
@@ -141,13 +167,30 @@ export const useAuthStore = defineStore("auth", {
       if (!this.loggedIn) return;
       if (!force && this.lastSyncedAt && Date.now() - this.lastSyncedAt < 30000) return;
       if (sessionSync) return sessionSync;
+      if (this.role === "PATIENT") {
+        sessionSync = patientApi.info(this.token)
+          .then(async (data) => {
+            this.role = "PATIENT";
+            this.roles = ["PATIENT"];
+            this.username = typeof data?.phone === "string" ? data.phone : this.username;
+            this.displayName = typeof data?.realName === "string" ? data.realName : "患者端";
+            await this.syncPermissions();
+            this.lastSyncedAt = Date.now();
+            this.persist();
+          })
+          .finally(() => {
+            sessionSync = undefined;
+          });
+        return sessionSync;
+      }
       sessionSync = authApi.me()
-        .then((data) => {
+        .then(async (data) => {
           const activeRole = normalizeRole(data?.activeRole, this.role === "ROOT" ? "ADMIN" : this.role);
           this.role = activeRole;
           this.roles = normalizeRoles(data?.roles, activeRole);
           this.username = typeof data?.username === "string" ? data.username : this.username;
           this.displayName = roleOptions.find((item) => item.code === activeRole)?.label || activeRole;
+          await this.syncPermissions();
           this.lastSyncedAt = Date.now();
           this.persist();
         })
@@ -158,16 +201,18 @@ export const useAuthStore = defineStore("auth", {
     },
     nextLanding() {
       const role = this.role === "ROOT" ? "ADMIN" : this.role;
-      return visibleMenus(role).find((item) => item.role === role || (role === "ADMIN" && item.role === "ADMIN"))?.path || "/app/patient-portal";
+      return visibleMenus(role, this.permissions).find((item) => item.role === role || (role === "ADMIN" && item.role === "ADMIN"))?.path || "/app/patient-portal";
     },
     canAccessPath(path: string) {
       if (this.role === "ROOT") return path.startsWith("/app/");
       if (path === "/app") return true;
-      return visibleMenus(this.role).some((item) => item.path === path);
+      return visibleMenus(this.role, this.permissions).some((item) => item.path === path);
     },
     logout() {
       this.token = "";
       this.roles = [];
+      this.permissions = [];
+      this.permissionsVersion = 0;
       this.username = "";
       this.displayName = "未登录";
       this.expiresAt = undefined;

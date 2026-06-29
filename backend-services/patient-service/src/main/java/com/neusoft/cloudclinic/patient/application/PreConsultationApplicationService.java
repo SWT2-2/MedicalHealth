@@ -140,7 +140,7 @@ public class PreConsultationApplicationService {
         var aiResponse = triageWithDegradedFallback(new PreConsultationAiClient.AiTriageRequest(session.getId(), profile.getId(),
                 session.getChiefComplaint(), session.getSymptomDescription(), session.getMedicalHistory(),
                 session.getVisitPurpose(), messages, catalogClient.listDepartments(null),
-                catalogClient.listDoctors(1L, null)));
+                catalogClient.listDoctors(null, null)));
         TriageResult result = new TriageResult();
         result.setSessionId(session.getId());
         result.setPatientId(profile.getId());
@@ -191,7 +191,7 @@ public class PreConsultationApplicationService {
         var aiResponse = triageWithDegradedFallback(new PreConsultationAiClient.AiTriageRequest(session.getId(), null,
                 session.getChiefComplaint(), session.getSymptomDescription(), session.getMedicalHistory(),
                 session.getVisitPurpose(), loadMessages(session.getId()), catalogClient.listDepartments(null),
-                catalogClient.listDoctors(1L, null)));
+                catalogClient.listDoctors(null, null)));
         TriageResult result = new TriageResult();
         result.setSessionId(session.getId());
         result.setDepartmentId(aiResponse.departmentId());
@@ -231,9 +231,7 @@ public class PreConsultationApplicationService {
                 ? List.of() : request.departments();
         List<CatalogClient.CatalogDoctorSnapshot> catalogDoctors = request.doctors() == null
                 ? List.of() : request.doctors();
-        CatalogClient.CatalogDepartmentSnapshot department = departments.isEmpty()
-                ? new CatalogClient.CatalogDepartmentSnapshot(1L, "全科门诊", "全科门诊", "")
-                : departments.get(0);
+        CatalogClient.CatalogDepartmentSnapshot department = bestFallbackDepartment(request, departments);
         List<RecommendedDoctorSnapshot> doctors = catalogDoctors.stream()
                 .filter(doctor -> doctor.departmentId() == null || doctor.departmentId().equals(department.departmentId())
                         || department.name().equals(doctor.departmentName()))
@@ -250,6 +248,66 @@ public class PreConsultationApplicationService {
                 "AI 分诊服务暂时不可用，系统根据当前科室和可挂号医生生成保守建议。",
                 TriageUrgency.MEDIUM, "普通门诊", summary, null, "RAG_UNAVAILABLE",
                 "patient-preconsultation-degraded-v1", AiCallStatus.DEGRADED, degradedReason);
+    }
+
+    private CatalogClient.CatalogDepartmentSnapshot bestFallbackDepartment(
+            PreConsultationAiClient.AiTriageRequest request,
+            List<CatalogClient.CatalogDepartmentSnapshot> departments) {
+        if (departments.isEmpty()) {
+            return new CatalogClient.CatalogDepartmentSnapshot(1L, "全科门诊", "全科门诊", "");
+        }
+        String symptomText = String.join(" ",
+                textOrEmpty(request.chiefComplaint()),
+                textOrEmpty(request.symptomDescription()),
+                textOrEmpty(request.medicalHistory()),
+                textOrEmpty(request.visitPurpose()));
+        String normalized = symptomText.toLowerCase(java.util.Locale.ROOT);
+        return departments.stream()
+                .max(Comparator.comparingInt(department -> triageKeywordScore(department, normalized)))
+                .orElse(departments.get(0));
+    }
+
+    private int triageKeywordScore(CatalogClient.CatalogDepartmentSnapshot department, String normalizedSymptomText) {
+        int score = 0;
+        String keywords = textOrEmpty(department.triageKeywords());
+        for (String keyword : keywords.split("[,，、;；\\s]+")) {
+            String normalizedKeyword = keyword.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!normalizedKeyword.isBlank() && normalizedSymptomText.contains(normalizedKeyword)) {
+                score += 10;
+            }
+        }
+        String name = textOrEmpty(department.name());
+        if (normalizedSymptomText.contains("咳") || normalizedSymptomText.contains("痰")
+                || normalizedSymptomText.contains("气短") || normalizedSymptomText.contains("胸闷")
+                || normalizedSymptomText.contains("喘")) {
+            if (name.contains("呼吸")) {
+                score += 30;
+            } else if ("内科".equals(name)) {
+                score += 3;
+            }
+        }
+        if (normalizedSymptomText.contains("胸痛") || normalizedSymptomText.contains("心悸")
+                || normalizedSymptomText.contains("高血压")) {
+            if (name.contains("心血管")) {
+                score += 30;
+            }
+        }
+        if (normalizedSymptomText.contains("腹痛") || normalizedSymptomText.contains("腹泻")
+                || normalizedSymptomText.contains("反酸") || normalizedSymptomText.contains("呕吐")) {
+            if (name.contains("消化")) {
+                score += 30;
+            }
+        }
+        if (normalizedSymptomText.contains("儿童") || normalizedSymptomText.contains("小儿")) {
+            if (name.contains("儿科")) {
+                score += 30;
+            }
+        }
+        return score;
+    }
+
+    private String textOrEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     @Transactional
@@ -463,7 +521,10 @@ public class PreConsultationApplicationService {
     }
 
     private InternalDoctorInitialSummaryResponse toInternalSummary(PreConsultationSession session) {
-        return new InternalDoctorInitialSummaryResponse(session.getId(), session.getPatientId(), null,
+        String patientName = patientProfileRepository.findById(session.getPatientId())
+                .map(PatientProfile::getRealName)
+                .orElse(null);
+        return new InternalDoctorInitialSummaryResponse(session.getId(), session.getPatientId(), patientName,
                 session.getChiefComplaint(), session.getConversationSummary(), session.getConversationSummary(),
                 session.getRagHitSummary(), session.getUrgency(), session.getUpdatedAt());
     }

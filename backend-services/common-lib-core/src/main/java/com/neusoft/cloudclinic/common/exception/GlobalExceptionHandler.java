@@ -6,7 +6,10 @@ import com.neusoft.cloudclinic.common.api.Result;
 import jakarta.validation.ConstraintViolationException;
 import java.util.stream.Collectors;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -69,6 +72,27 @@ public class GlobalExceptionHandler {
         return ResponseEntity
                 .badRequest()
                 .body(Result.failure(ErrorCode.VALIDATION_FAILED, ex.getParameterName() + " is required"));
+    }
+
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    public ResponseEntity<Result<Void>> handleMissingRequestHeader(MissingRequestHeaderException ex) {
+        return ResponseEntity
+                .badRequest()
+                .body(Result.failure(ErrorCode.VALIDATION_FAILED, ex.getHeaderName() + " is required"));
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<Result<Void>> handleAuthenticationException(AuthenticationException ex) {
+        return ResponseEntity
+                .status(ErrorCode.AUTH_REQUIRED.httpStatus())
+                .body(Result.failure(ErrorCode.AUTH_REQUIRED));
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<Result<Void>> handleAccessDeniedException(AccessDeniedException ex) {
+        return ResponseEntity
+                .status(ErrorCode.FORBIDDEN.httpStatus())
+                .body(Result.failure(ErrorCode.FORBIDDEN));
     }
 
     @ExceptionHandler(Exception.class)

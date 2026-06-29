@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { Bell, Check, Close, Document, Phone, Refresh, Search, User } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useWorkflowStore } from "../../stores/workflow";
@@ -170,6 +170,25 @@ async function acceptTicket(ticket: any) {
   );
 }
 
+async function resumeTicket(ticket: any) {
+  if (!ticket.registrationId) {
+    ElMessage.warning("该队列票缺少挂号单，无法接续诊疗");
+    return;
+  }
+  queueAction.value = `resume-${ticket.id}`;
+  try {
+    await workflow.loadVisitCase(Number(ticket.registrationId));
+    pushQueueEvidence(`已接续诊疗：ticketId=${ticket.id}，registrationId=${ticket.registrationId}`);
+    ElMessage.success("已切换到该患者，可继续填写病历首页");
+  } catch (error) {
+    const message = error instanceof Error && error.message ? error.message : "接续诊疗失败";
+    pushQueueEvidence(`接续诊疗失败：ticketId=${ticket.id}，${message}`);
+    ElMessage.error(message);
+  } finally {
+    queueAction.value = "";
+  }
+}
+
 async function completeTicket(ticket: any) {
   await runQueueAction(
     ticket,
@@ -192,6 +211,7 @@ async function createRecordFromVisit(overview: any) {
 }
 
 onMounted(refreshAll);
+watch(() => props.mode, refreshAll);
 </script>
 
 <template>
@@ -241,8 +261,11 @@ onMounted(refreshAll);
         <DataTable
           :rows="workflow.queue"
           :columns="[
-            { prop: 'ticketNo', label: '排队号' },
-            { prop: 'patientName', label: '患者' },
+            { prop: 'ticketNo', label: '排队号', width: 150 },
+            { prop: 'patientName', label: '患者', width: 130 },
+            { prop: 'patientId', label: '患者ID', width: 100 },
+            { prop: 'departmentName', label: '科室', width: 120 },
+            { prop: 'doctorName', label: '医生', width: 120 },
             { prop: 'appointmentDate', label: '日期' },
             { prop: 'registrationId', label: '挂号单' }
           ]"
@@ -260,6 +283,7 @@ onMounted(refreshAll);
               <el-button size="small" :icon="Close" type="warning" :loading="queueAction === `skip-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || row.status !== 'CALLED'" @click="skipTicket(row)">跳过</el-button>
               <el-button size="small" :icon="Bell" :loading="queueAction === `recall-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || row.status !== 'SKIPPED'" @click="recallTicket(row)">重叫</el-button>
               <el-button size="small" :icon="User" type="primary" :loading="queueAction === `accept-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || row.status !== 'CALLED'" @click="acceptTicket(row)">接诊</el-button>
+              <el-button size="small" :icon="Document" :loading="queueAction === `resume-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || row.status !== 'IN_CONSULTATION'" @click="resumeTicket(row)">接续</el-button>
               <el-button size="small" :icon="Check" type="success" :loading="queueAction === `complete-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || row.status !== 'IN_CONSULTATION'" @click="completeTicket(row)">完成</el-button>
             </template>
           </el-table-column>

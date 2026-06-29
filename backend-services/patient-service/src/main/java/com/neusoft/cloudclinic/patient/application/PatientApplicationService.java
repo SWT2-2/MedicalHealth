@@ -9,6 +9,7 @@ import com.neusoft.cloudclinic.patient.domain.PatientProfile;
 import com.neusoft.cloudclinic.patient.domain.PatientStatus;
 import com.neusoft.cloudclinic.patient.domain.PreConsultationSession;
 import com.neusoft.cloudclinic.patient.domain.ProfileStatus;
+import com.neusoft.cloudclinic.patient.dto.InternalPatientSummaryResponse;
 import com.neusoft.cloudclinic.patient.dto.PatientInfoResponse;
 import com.neusoft.cloudclinic.patient.dto.PatientProfileResponse;
 import com.neusoft.cloudclinic.patient.dto.PatientProfileUpdateRequest;
@@ -133,6 +134,14 @@ public class PatientApplicationService {
         return new PatientInfoResponse(profile.getId(), profile.getPatientNo(), profile.getRealName(),
                 profile.getPhone(), profile.getStatus(), profile.getProfileStatus(), profile.getAccountBindingStatus(),
                 profile.getVersion(), hint, hint == null ? null : "HAS_PRE_CONSULTATION");
+    }
+
+    @Transactional(readOnly = true)
+    public InternalPatientSummaryResponse getInternalSummary(Long patientId) {
+        PatientProfile profile = patientProfileRepository.findById(patientId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        return new InternalPatientSummaryResponse(profile.getId(), profile.getPatientNo(), profile.getRealName(),
+                profile.getPhone());
     }
 
     PatientProfile loadCurrentProfile(CurrentUserInfo currentUser) {

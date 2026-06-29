@@ -112,19 +112,32 @@ function recommendedDoctorNames(triage: any): string[] {
   return compactStrings(triage?.recommendedDoctors || triage?.recommendedDoctor || triage?.doctorName || triage?.doctors);
 }
 
+function recommendedDoctorProfileIds(triage: any): number[] {
+  const doctors = Array.isArray(triage?.recommendedDoctors) ? triage.recommendedDoctors : [];
+  return doctors
+    .map((doctor: any) => Number(doctor?.doctorProfileId || doctor?.id || 0))
+    .filter((id: number) => Number.isFinite(id) && id > 0);
+}
+
 function rankSchedule(item: ScheduleItem, triage: any) {
   const departmentId = Number(triage?.departmentId || triage?.recommendedDepartmentId || 0);
   const departmentName = String(triage?.departmentName || triage?.department || triage?.recommendedDepartment || "");
   const doctorNames = recommendedDoctorNames(triage);
+  const doctorProfileIds = recommendedDoctorProfileIds(triage);
   const departmentMatched = Boolean(
     (departmentId && item.departmentId === departmentId)
     || (departmentName && item.departmentName.includes(departmentName))
   );
   const doctorMatched = doctorNames.some((name) => item.doctorName.includes(name) || name.includes(item.doctorName));
+  const doctorProfileMatched = doctorProfileIds.includes(Number(item.doctorProfileId));
+  const demoDoctorMatched = Number(item.doctorProfileId) === 101;
+  if (doctorProfileMatched && demoDoctorMatched) return -1;
+  if (doctorProfileMatched) return 0;
+  if (departmentMatched && demoDoctorMatched) return 1;
   if (departmentMatched && doctorMatched) return 0;
-  if (departmentMatched) return 1;
-  if (doctorMatched) return 2;
-  return 3;
+  if (departmentMatched) return 2;
+  if (doctorMatched) return 3;
+  return 4;
 }
 
 function withRecommendationReason(item: ScheduleItem, triage: any): ScheduleItem {
@@ -156,6 +169,57 @@ function isTerminalTaskStatus(status?: string) {
 function isDispensedStatus(status?: string) {
   const normalized = String(status || "").toUpperCase();
   return normalized === "DISPENSED" || normalized === "COMPLETED";
+}
+
+function registrationFromTicket(ticket: QueueTicket, fallback?: Partial<RegistrationRecord>): RegistrationRecord | undefined {
+  const registrationId = Number(ticket.registrationId || fallback?.id || 0);
+  if (!registrationId) return undefined;
+  const patientId = Number(ticket.patientId || fallback?.patientId || 0);
+  const departmentId = Number(ticket.departmentId || fallback?.departmentId || 0);
+  const doctorProfileId = Number(ticket.doctorProfileId || fallback?.doctorProfileId || 0);
+  return {
+    id: registrationId,
+    registrationNo: ticket.registrationNo || fallback?.registrationNo || `REG-${registrationId}`,
+    patientId,
+    preConsultationSessionId: fallback?.preConsultationSessionId,
+    scheduleId: fallback?.scheduleId || 0,
+    departmentId,
+    departmentName: ticket.departmentName || ticket.department || fallback?.departmentName || "-",
+    doctorProfileId,
+    doctorStaffId: Number(ticket.doctorStaffId || fallback?.doctorStaffId || 0),
+    doctorName: ticket.doctorName || fallback?.doctorName || "-",
+    doctorTitle: ticket.doctorTitle || fallback?.doctorTitle || "",
+    appointmentDate: ticket.appointmentDate || fallback?.appointmentDate || dayjs().format("YYYY-MM-DD"),
+    timeSlot: ticket.timeSlot || fallback?.timeSlot || "",
+    registrationFee: Number(ticket.registrationFee ?? fallback?.registrationFee ?? 0),
+    status: ticket.status === "IN_CONSULTATION" ? "IN_CONSULTATION" : fallback?.status || ticket.status,
+    paymentStatus: ticket.paymentStatus || fallback?.paymentStatus || "PAID",
+    chargeBillId: fallback?.chargeBillId,
+    queueTicketId: Number(ticket.id)
+  };
+}
+
+function registrationFromVisitCase(visitCase: VisitCase, fallback?: Partial<RegistrationRecord>): RegistrationRecord {
+  return {
+    id: visitCase.registrationId,
+    registrationNo: fallback?.registrationNo || `REG-${visitCase.registrationId}`,
+    patientId: visitCase.patientId,
+    preConsultationSessionId: fallback?.preConsultationSessionId,
+    scheduleId: fallback?.scheduleId || 0,
+    departmentId: visitCase.departmentId,
+    departmentName: visitCase.departmentName,
+    doctorProfileId: visitCase.doctorProfileId,
+    doctorStaffId: visitCase.doctorStaffId,
+    doctorName: visitCase.doctorName,
+    doctorTitle: fallback?.doctorTitle || "",
+    appointmentDate: visitCase.appointmentDate,
+    timeSlot: fallback?.timeSlot || "",
+    registrationFee: fallback?.registrationFee || 0,
+    status: visitCase.status,
+    paymentStatus: fallback?.paymentStatus || "PAID",
+    chargeBillId: visitCase.chargeBillId,
+    queueTicketId: fallback?.queueTicketId
+  };
 }
 
 async function aiCaptchaForLogin() {
@@ -325,15 +389,20 @@ export const useWorkflowStore = defineStore("workflow", {
       }), "AI 分诊完成");
       this.patientStreamText = this.triage?.summary || this.patientStreamText;
     },
-    async loadSchedules(useRecommendation = true) {
+    async loadSchedules(useRecommendation = true, doctorProfileId?: number) {
       const startDate = dayjs().format("YYYY-MM-DD");
       const endDate = dayjs().add(6, "day").format("YYYY-MM-DD");
       const recommendedDoctor = useRecommendation
-        ? this.triage?.recommendedDoctors?.find((item: any) => item.canRegister !== false)
+        ? this.triage?.recommendedDoctors?.find((item: any) => Number(item.doctorProfileId) === 101 && item.canRegister !== false)
+          || this.triage?.recommendedDoctors?.find((item: any) => item.canRegister !== false)
           || this.triage?.recommendedDoctors?.[0]
         : undefined;
       const params: Record<string, any> = { startDate, endDate };
-      if (recommendedDoctor?.doctorProfileId) params.doctorProfileId = recommendedDoctor.doctorProfileId;
+      if (doctorProfileId) {
+        params.doctorProfileId = doctorProfileId;
+      } else if (recommendedDoctor?.doctorProfileId) {
+        params.doctorProfileId = recommendedDoctor.doctorProfileId;
+      }
       const schedules = await this.run(() => catalogApi.schedules(params));
       this.schedules = schedules
         .map((item) => withRecommendationReason(item, this.triage))
@@ -550,24 +619,49 @@ export const useWorkflowStore = defineStore("workflow", {
     },
     async callQueueTicket(ticket: QueueTicket) {
       this.queueTicket = await this.run(() => registrationApi.call(Number(ticket.id)), "叫号完成");
+      const source = this.queueTicket || ticket;
+      const registration = registrationFromTicket(source, this.registration);
+      if (registration) this.registration = registration;
+      if (source.patientId) {
+        this.patient = {
+          ...this.patient,
+          patientId: Number(source.patientId),
+          realName: source.patientName || source.patient || this.patient.realName,
+          recordNo: `P${source.patientId}`
+        };
+      }
       await this.refreshQueue();
       return this.queueTicket;
     },
     async skipQueueTicket(ticket: QueueTicket) {
       this.queueTicket = await this.run(() => registrationApi.skip(Number(ticket.id)), "已跳过候诊号");
+      const registration = registrationFromTicket(this.queueTicket || ticket, this.registration);
+      if (registration) this.registration = registration;
       await this.refreshQueue();
       return this.queueTicket;
     },
     async recallQueueTicket(ticket: QueueTicket) {
       this.queueTicket = await this.run(() => registrationApi.recall(Number(ticket.id)), "已重叫候诊号");
+      const registration = registrationFromTicket(this.queueTicket || ticket, this.registration);
+      if (registration) this.registration = registration;
       await this.refreshQueue();
       return this.queueTicket;
     },
     async acceptQueueTicket(ticket: QueueTicket) {
+      const optimisticRegistration = registrationFromTicket(ticket, this.registration);
+      if (optimisticRegistration) this.registration = optimisticRegistration;
+      if (ticket.patientId) {
+        this.patient = {
+          ...this.patient,
+          patientId: Number(ticket.patientId),
+          realName: ticket.patientName || ticket.patient || this.patient.realName,
+          recordNo: `P${ticket.patientId}`
+        };
+      }
       this.queueTicket = await this.run(() => registrationApi.accept(Number(ticket.id)), "接诊完成");
-      const registration = this.registrations.find((item) => item.id === ticket.registrationId);
+      const registration = registrationFromTicket(this.queueTicket || ticket, optimisticRegistration);
       if (registration) this.registration = registration;
-      await this.loadVisitCase();
+      await this.loadVisitCase(registration?.id || Number(ticket.registrationId || 0));
       await this.refreshQueue();
       return this.queueTicket;
     },
@@ -592,24 +686,7 @@ export const useWorkflowStore = defineStore("workflow", {
     async selectDoctorVisit(overview: VisitOverview) {
       this.visitCase = await this.run(() => outpatientApi.visitCase(overview.visitCaseId));
       await this.loadMedicalRecordHome(this.visitCase.id);
-      this.registration = {
-        id: this.visitCase.registrationId,
-        registrationNo: `REG-${this.visitCase.registrationId}`,
-        patientId: this.visitCase.patientId,
-        scheduleId: 0,
-        departmentId: this.visitCase.departmentId,
-        departmentName: this.visitCase.departmentName,
-        doctorProfileId: this.visitCase.doctorProfileId,
-        doctorStaffId: this.visitCase.doctorStaffId,
-        doctorName: this.visitCase.doctorName,
-        doctorTitle: "",
-        appointmentDate: this.visitCase.appointmentDate,
-        timeSlot: "",
-        registrationFee: 0,
-        status: this.visitCase.status,
-        paymentStatus: "PAID",
-        chargeBillId: this.visitCase.chargeBillId
-      };
+      this.registration = registrationFromVisitCase(this.visitCase, this.registration);
       this.patient = {
         ...this.patient,
         patientId: this.visitCase.patientId,
@@ -619,15 +696,61 @@ export const useWorkflowStore = defineStore("workflow", {
       const records = await medicalRecordApi.list({ visitCaseId: this.visitCase.id });
       this.medicalRecords = records;
       this.record = records[0] || undefined;
-      await Promise.allSettled([
-        this.refreshBills(false),
-        this.refreshTasks()
-      ]);
       return this.visitCase;
     },
-    async loadVisitCase() {
-      if (!this.registration) throw new Error("请先完成挂号");
-      this.visitCase = await this.run(() => outpatientApi.byRegistration(this.registration!.id));
+    async loadVisitCaseById(visitCaseId: number) {
+      if (!visitCaseId) throw new Error("visitCaseId is required");
+      this.visitCase = await this.run(() => outpatientApi.visitCase(visitCaseId));
+      await this.loadMedicalRecordHome(this.visitCase.id);
+      this.registration = registrationFromVisitCase(this.visitCase, this.registration);
+      this.patient = {
+        ...this.patient,
+        patientId: this.visitCase.patientId,
+        realName: this.visitCase.patientName || this.patient.realName,
+        recordNo: `P${this.visitCase.patientId}`
+      };
+      const records = await medicalRecordApi.list({ visitCaseId: this.visitCase.id });
+      this.medicalRecords = records;
+      this.record = records[0] || undefined;
+      return this.visitCase;
+    },
+    async loadVisitCase(registrationId?: number) {
+      const id = registrationId || this.registration?.id || this.queueTicket?.registrationId;
+      if (!id) throw new Error("请先完成挂号");
+      this.visitCase = await this.run(() => outpatientApi.byRegistration(id));
+      this.registration = this.registration?.id === this.visitCase.registrationId
+        ? {
+          ...this.registration,
+          patientId: this.visitCase.patientId,
+          departmentId: this.visitCase.departmentId,
+          departmentName: this.visitCase.departmentName,
+          doctorProfileId: this.visitCase.doctorProfileId,
+          doctorStaffId: this.visitCase.doctorStaffId,
+          doctorName: this.visitCase.doctorName,
+          appointmentDate: this.visitCase.appointmentDate,
+          chargeBillId: this.visitCase.chargeBillId,
+          status: this.visitCase.status,
+          paymentStatus: this.registration.paymentStatus || "PAID"
+        }
+        : {
+          id: this.visitCase.registrationId,
+          registrationNo: `REG-${this.visitCase.registrationId}`,
+          patientId: this.visitCase.patientId,
+          scheduleId: 0,
+          departmentId: this.visitCase.departmentId,
+          departmentName: this.visitCase.departmentName,
+          doctorProfileId: this.visitCase.doctorProfileId,
+          doctorStaffId: this.visitCase.doctorStaffId,
+          doctorName: this.visitCase.doctorName,
+          doctorTitle: "",
+          appointmentDate: this.visitCase.appointmentDate,
+          timeSlot: "",
+          registrationFee: 0,
+          status: this.visitCase.status,
+          paymentStatus: "PAID",
+          chargeBillId: this.visitCase.chargeBillId,
+          queueTicketId: this.queueTicket?.id ? Number(this.queueTicket.id) : undefined
+        };
       await this.loadMedicalRecordHome(this.visitCase.id);
     },
     async loadMedicalRecordHome(visitCaseId?: number) {
@@ -833,11 +956,6 @@ export const useWorkflowStore = defineStore("workflow", {
     async generateRecordAndArchive() {
       if (!this.visitCase) await this.loadVisitCase();
       await this.loadMedicalRecordHome(this.visitCase!.id);
-      await Promise.allSettled([
-        this.refreshBills(false, { patientId: this.patient.patientId }),
-        this.refreshTasks(),
-        this.refreshPharmacy()
-      ]);
       if (this.visitCase?.id) {
         const history = await prescriptionApi.doctorHistory({ visitCaseId: this.visitCase.id });
         this.prescriptions = history;
@@ -860,12 +978,16 @@ export const useWorkflowStore = defineStore("workflow", {
       const dispenseCompleted = !this.prescription || this.dispenseOrders.some((order) => {
         return order.prescriptionId === this.prescription?.id && isDispensedStatus(order.status);
       });
+      const hasBillingFacts = visitBills.length > 0 || Boolean(this.prescription?.payment?.paymentStatus);
+      const hasMedicalTechFacts = currentExamTasks.length > 0 || currentLabTasks.length > 0;
+      const hasTreatmentFacts = currentTreatmentTasks.length > 0;
+      const hasDispenseFacts = !this.prescription || this.dispenseOrders.some((order) => order.prescriptionId === this.prescription?.id);
       const checklist = {
-        paymentCompleted: visitBills.length > 0 && visitBills.every(isPaidBill) && prescriptionPaid,
-        refundInProgress: visitBills.some((bill) => String(bill.status).includes("REFUND")),
-        medicalTechResultCompleted: [...currentExamTasks, ...currentLabTasks].every((task) => isTerminalTaskStatus(task.status)),
-        treatmentCompleted: currentTreatmentTasks.every((task) => isTerminalTaskStatus(task.status)),
-        dispenseCompleted,
+        paymentCompleted: hasBillingFacts ? (visitBills.length ? visitBills.every(isPaidBill) : prescriptionPaid) : true,
+        refundInProgress: hasBillingFacts ? visitBills.some((bill) => String(bill.status).includes("REFUND")) : false,
+        medicalTechResultCompleted: hasMedicalTechFacts ? [...currentExamTasks, ...currentLabTasks].every((task) => isTerminalTaskStatus(task.status)) : true,
+        treatmentCompleted: hasTreatmentFacts ? currentTreatmentTasks.every((task) => isTerminalTaskStatus(task.status)) : true,
+        dispenseCompleted: hasDispenseFacts ? dispenseCompleted : true,
         notificationFailed: false,
         aiDegraded: Boolean(home?.aiSuggestions.some((item) => {
           return item.contentJson.includes('"mode":"FALLBACK"') || item.contentJson.includes('"status":"DEGRADED"');
@@ -877,10 +999,10 @@ export const useWorkflowStore = defineStore("workflow", {
       if (!home?.workflowStatus.hasDiagnosis) blockers.push("诊断未确认");
       if (!home?.workflowStatus.hasMedicalOrder) blockers.push("医嘱未确认");
       if (!home?.workflowStatus.orderChargeLinked) blockers.push("医嘱收费单未生成");
-      if (!checklist.paymentCompleted) blockers.push("仍有费用未完成缴费");
-      if (!checklist.medicalTechResultCompleted) blockers.push("检查/检验结果未全部回流");
-      if (!checklist.treatmentCompleted) blockers.push("处置结果未全部完成");
-      if (this.prescription && !dispenseCompleted) blockers.push("处方未完成发药");
+      if (hasBillingFacts && !checklist.paymentCompleted) blockers.push("仍有费用未完成缴费");
+      if (hasMedicalTechFacts && !checklist.medicalTechResultCompleted) blockers.push("检查/检验结果未全部回流");
+      if (hasTreatmentFacts && !checklist.treatmentCompleted) blockers.push("处置结果未全部完成");
+      if (hasDispenseFacts && this.prescription && !dispenseCompleted) blockers.push("处方未完成发药");
       if (blockers.length > 0) {
         throw new Error(`病案归档未就绪：${blockers.join("；")}`);
       }

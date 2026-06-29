@@ -8,10 +8,14 @@ public record QueueTicketResponse(
         Long id,
         Long registrationId,
         Long patientId,
+        String patientName,
         Long departmentId,
+        String departmentName,
         Long doctorProfileId,
+        String doctorName,
         LocalDate appointmentDate,
         Integer queueNo,
+        String ticketNo,
         QueueTicketStatus status,
         Long version) {
 }

@@ -49,3 +49,7 @@ Thumbs.db
 backend-services/**/application-local*.yml
 backend-services/**/application-local*.yaml
 deliverables/acceptance/staged_record_ai_state.env
+难改.txt
+output/
+docs/foundation-readiness.md
+docs/runtime-validation.md

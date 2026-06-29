@@ -30,6 +30,7 @@ import com.neusoft.cloudclinic.medicaltech.dto.ReviewAiReportRequest;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneInvokeResponse;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
+import com.neusoft.cloudclinic.medicaltech.infrastructure.patient.PatientServiceClient;
 import com.neusoft.cloudclinic.medicaltech.repository.AiPreliminaryReportRepository;
 import com.neusoft.cloudclinic.medicaltech.repository.FinalResultRepository;
 import com.neusoft.cloudclinic.medicaltech.repository.ImageAiAnalysisRecordRepository;
@@ -59,6 +60,7 @@ public class MedicalTechApplicationService {
     private final MedicalTechOutboxEventPublisher outboxEventPublisher;
     private final AiSceneClient aiSceneClient;
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
+    private final PatientServiceClient patientServiceClient;
     private final ObjectMapper objectMapper;
     private final NotificationPublishClient notificationPublishClient;
 
@@ -67,7 +69,8 @@ public class MedicalTechApplicationService {
             ImageAiAnalysisRecordRepository imageAnalysisRepository, InboxEventRepository inboxEventRepository,
             MedicalTechOutboxEventPublisher outboxEventPublisher, AiSceneClient aiSceneClient,
             MedicalRecordArchiveReadinessClient archiveReadinessClient,
-            ObjectMapper objectMapper, NotificationPublishClient notificationPublishClient) {
+            PatientServiceClient patientServiceClient, ObjectMapper objectMapper,
+            NotificationPublishClient notificationPublishClient) {
         this.taskRepository = taskRepository;
         this.aiReportRepository = aiReportRepository;
         this.finalResultRepository = finalResultRepository;
@@ -76,6 +79,7 @@ public class MedicalTechApplicationService {
         this.outboxEventPublisher = outboxEventPublisher;
         this.aiSceneClient = aiSceneClient;
         this.archiveReadinessClient = archiveReadinessClient;
+        this.patientServiceClient = patientServiceClient;
         this.objectMapper = objectMapper;
         this.notificationPublishClient = notificationPublishClient;
     }
@@ -664,6 +668,7 @@ public class MedicalTechApplicationService {
     private MedicalTechTaskResponse toTaskResponse(MedicalTechTask task) {
         return new MedicalTechTaskResponse(task.getId(), task.getTaskNo(), task.getTaskType(), task.getStatus(),
                 task.getMedicalOrderId(), task.getVisitCaseId(), task.getRegistrationId(), task.getPatientId(),
+                patientServiceClient.patientName(task.getPatientId(), "medical-tech-task-" + task.getId()),
                 task.getChargeBillId(), task.getPaymentRecordId(), task.getItemId(), task.getItemName(),
                 task.getSampleCollectedAt(), task.getAcceptedAt(), task.getStartedAt(), task.getCompletedAt(),
                 task.getExecutionSummary(), task.getVersion(), finalResultRepository.findByTaskId(task.getId())

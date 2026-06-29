@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
+import { useRoute } from "vue-router";
 import { DocumentChecked, MagicStick, Refresh } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useWorkflowStore } from "../../stores/workflow";
@@ -7,6 +8,7 @@ import PatientSummary from "../common/PatientSummary.vue";
 
 const props = defineProps<{ mode: string }>();
 const workflow = useWorkflowStore();
+const route = useRoute();
 const loading = ref(false);
 const loadError = ref("");
 const recordAction = ref("");
@@ -24,6 +26,9 @@ const isDiagnosis = computed(() => props.mode.includes("diagnosis"));
 const home = computed(() => workflow.recordHome);
 const primaryDiagnosis = computed(() => home.value?.diagnoses.find((item) => item.primaryDiagnosis) || home.value?.diagnoses[0]);
 const latestAiSuggestion = computed(() => home.value?.aiSuggestions[0]);
+const archived = computed(() => Boolean(home.value?.workflowStatus.archived || workflow.archive?.status === "ARCHIVED"));
+const terminalLocked = computed(() => archived.value || String(home.value?.visitCase.status || "").toUpperCase() === "COMPLETED");
+const operationDisabled = computed(() => Boolean(recordAction.value) || workflow.busy || terminalLocked.value);
 
 function fillFormFromHome() {
   const initial = home.value?.initialConsultation;
@@ -38,7 +43,10 @@ async function load() {
   loading.value = true;
   loadError.value = "";
   try {
-    if (workflow.visitCase?.id) {
+    const routeVisitCaseId = Number(route.query.visitCaseId || 0);
+    if (routeVisitCaseId && workflow.visitCase?.id !== routeVisitCaseId) {
+      await workflow.loadVisitCaseById(routeVisitCaseId);
+    } else if (workflow.visitCase?.id) {
       await workflow.loadMedicalRecordHome(workflow.visitCase.id);
     } else {
       await workflow.loadVisitCase();
@@ -52,6 +60,10 @@ async function load() {
 }
 
 async function withRecordAction<T>(key: string, action: () => Promise<T>): Promise<T | undefined> {
+  if (terminalLocked.value) {
+    ElMessage.warning("病案已归档，诊疗记录进入终态，不能继续编辑或重复归档");
+    return undefined;
+  }
   if (recordAction.value || workflow.busy) {
     ElMessage.warning("病历操作正在处理中，请勿重复提交");
     return undefined;
@@ -139,6 +151,10 @@ async function archive() {
 }
 
 function clear() {
+  if (terminalLocked.value) {
+    ElMessage.warning("病案已归档，不能清空已归档资料");
+    return;
+  }
   form.chiefComplaint = "";
   form.presentIllness = "";
   form.physicalExam = "";
@@ -167,9 +183,17 @@ onMounted(load);
     <section v-else v-loading="loading" class="surface section">
       <div class="section-head">
         <h2 class="section-title">{{ isDiagnosis ? "确诊信息录入" : "病例首页" }}</h2>
-        <el-tag v-if="home?.workflowStatus.archived" type="success">已归档</el-tag>
+        <el-tag v-if="archived" type="success">已归档</el-tag>
         <el-tag v-else type="warning">未归档</el-tag>
       </div>
+
+      <el-alert
+        v-if="terminalLocked"
+        class="terminal-alert"
+        type="success"
+        :closable="false"
+        title="该就诊已完成归档，诊断、AI 建议和归档操作已锁定。"
+      />
 
       <el-descriptions v-if="home" :column="4" border class="summary-grid">
         <el-descriptions-item label="就诊号">{{ home.visitCase.visitNo }}</el-descriptions-item>
@@ -188,37 +212,37 @@ onMounted(load);
         <el-form label-width="110px" class="record-form">
           <template v-if="!isDiagnosis">
             <el-form-item label="主诉">
-              <el-input v-model="form.chiefComplaint" type="textarea" :rows="2" />
+              <el-input v-model="form.chiefComplaint" type="textarea" :rows="2" :disabled="terminalLocked" />
             </el-form-item>
             <el-form-item label="现病史">
-              <el-input v-model="form.presentIllness" type="textarea" :rows="3" />
+              <el-input v-model="form.presentIllness" type="textarea" :rows="3" :disabled="terminalLocked" />
             </el-form-item>
             <el-form-item label="体格检查">
-              <el-input v-model="form.physicalExam" type="textarea" :rows="2" />
+              <el-input v-model="form.physicalExam" type="textarea" :rows="2" :disabled="terminalLocked" />
             </el-form-item>
           </template>
           <el-form-item label="诊断编码">
-            <el-input v-model="form.diagnosisCode" />
+            <el-input v-model="form.diagnosisCode" :disabled="terminalLocked" />
           </el-form-item>
           <el-form-item label="诊断结果">
-            <el-input v-model="form.diagnosisName" />
+            <el-input v-model="form.diagnosisName" :disabled="terminalLocked" />
           </el-form-item>
           <el-form-item label="处理意见">
-            <el-input v-model="form.treatmentAdvice" type="textarea" :rows="3" />
+            <el-input v-model="form.treatmentAdvice" type="textarea" :rows="3" :disabled="terminalLocked" />
           </el-form-item>
         </el-form>
 
         <div class="toolbar">
-          <el-button :icon="DocumentChecked" type="primary" :loading="recordAction === 'save' || workflow.busy" :disabled="Boolean(recordAction) || workflow.busy" @click="save">
+          <el-button :icon="DocumentChecked" type="primary" :loading="recordAction === 'save' || workflow.busy" :disabled="operationDisabled" @click="save">
             {{ isDiagnosis ? "确诊提交" : "保存" }}
           </el-button>
-          <el-button :icon="MagicStick" type="success" :loading="recordAction === 'ai-suggestion' || workflow.busy" :disabled="Boolean(recordAction) || workflow.busy" @click="generateAiSuggestion">
+          <el-button :icon="MagicStick" type="success" :loading="recordAction === 'ai-suggestion' || workflow.busy" :disabled="operationDisabled" @click="generateAiSuggestion">
             生成 AI 建议
           </el-button>
-          <el-button :icon="DocumentChecked" :loading="recordAction === 'archive' || workflow.busy" :disabled="Boolean(recordAction) || workflow.busy" @click="archive">
+          <el-button :icon="DocumentChecked" :loading="recordAction === 'archive' || workflow.busy" :disabled="operationDisabled" @click="archive">
             归档检查并生成病历
           </el-button>
-          <el-button :icon="Refresh" :disabled="Boolean(recordAction) || workflow.busy" @click="clear">清空</el-button>
+          <el-button :icon="Refresh" :disabled="operationDisabled" @click="clear">清空</el-button>
         </div>
 
         <el-divider />
@@ -272,7 +296,8 @@ onMounted(load);
 .summary-grid,
 .record-form,
 .data-table,
-.ai-suggestion {
+.ai-suggestion,
+.terminal-alert {
   margin-top: 16px;
 }
 

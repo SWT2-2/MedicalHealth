@@ -539,9 +539,19 @@ public class RegistrationApplicationService {
     }
 
     private QueueTicketResponse toQueueTicketResponse(QueueTicket ticket) {
+        Registration registration = registrationRepository.findById(ticket.getRegistrationId()).orElse(null);
+        PatientServiceClient.PatientSummary patientSummary = patientServiceClient.readPatientSummary(ticket.getPatientId(), null);
+        String patientName = patientSummary == null || patientSummary.realName() == null || patientSummary.realName().isBlank()
+                ? "患者#" + ticket.getPatientId()
+                : patientSummary.realName();
+        String departmentName = registration == null ? null : registration.getDepartmentName();
+        String doctorName = registration == null ? null : registration.getDoctorName();
+        String ticketNo = ticket.getQueueNo() == null ? String.valueOf(ticket.getId())
+                : "Q" + ticket.getAppointmentDate().toString().replace("-", "") + "-"
+                        + String.format("%03d", ticket.getQueueNo());
         return new QueueTicketResponse(ticket.getId(), ticket.getRegistrationId(), ticket.getPatientId(),
-                ticket.getDepartmentId(), ticket.getDoctorProfileId(), ticket.getAppointmentDate(),
-                ticket.getQueueNo(), ticket.getStatus(), ticket.getVersion());
+                patientName, ticket.getDepartmentId(), departmentName, ticket.getDoctorProfileId(), doctorName,
+                ticket.getAppointmentDate(), ticket.getQueueNo(), ticketNo, ticket.getStatus(), ticket.getVersion());
     }
 
     private void publishRegistrationCreated(Registration registration) {

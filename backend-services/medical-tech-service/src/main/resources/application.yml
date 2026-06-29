@@ -31,6 +31,8 @@ cloudclinic:
     ttl-seconds: 300
 
 services:
+  patient:
+    base-url: ${PATIENT_SERVICE_URL:http://127.0.0.1:8103}
   ai:
     base-url: ${AI_SERVICE_URL:http://127.0.0.1:8112}
 

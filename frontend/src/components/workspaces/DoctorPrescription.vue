@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
+import { useRoute } from "vue-router";
 import { CirclePlus, Delete, DocumentChecked, MagicStick, Money, Refresh, Remove } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useAuthStore } from "../../stores/auth";
@@ -10,6 +11,7 @@ import type { MedicineItem, PrescriptionItemDraft } from "../../types";
 
 const auth = useAuthStore();
 const workflow = useWorkflowStore();
+const route = useRoute();
 const billsVisible = ref(false);
 const selectedMedicineId = ref<number>();
 const prescriptionAction = ref("");
@@ -39,7 +41,18 @@ const canWithdrawPrescription = computed(() => {
     && paymentStatus !== "PAID";
 });
 
-onMounted(() => {
+async function restoreRouteVisitContext() {
+  const visitCaseId = Number(route.query.visitCaseId || 0);
+  if (visitCaseId && workflow.visitCase?.id !== visitCaseId) {
+    await workflow.loadVisitCaseById(visitCaseId);
+  }
+}
+
+onMounted(async () => {
+  await restoreRouteVisitContext().catch((error) => {
+    const message = error instanceof Error && error.message ? error.message : "就诊上下文加载失败";
+    ElMessage.warning(message);
+  });
   if (!workflow.medicines.length) workflow.loadCatalogItems();
 });
 

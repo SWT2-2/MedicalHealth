@@ -33,20 +33,20 @@ const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-regis
       <el-button v-if="menu.prototypeImage" :icon="Picture" @click="drawer = true">原型参考</el-button>
     </section>
 
-    <PatientPortal v-if="menu.kind === 'patient-portal'" />
-    <CashierRegistration v-else-if="menu.kind === 'cashier-registration'" />
-    <BillingWorkspace v-else-if="menu.kind === 'cashier-billing'" :mode="menu.key" />
-    <DoctorQueue v-else-if="menu.kind === 'doctor-queue'" :mode="menu.key" />
-    <DoctorRecord v-else-if="menu.kind === 'doctor-record'" :mode="menu.key" />
-    <DoctorOrder v-else-if="menu.kind === 'doctor-order'" :order-type="menu.orderType || 'EXAMINATION'" />
-    <DoctorResults v-else-if="menu.kind === 'doctor-results'" :mode="menu.serviceMode || 'EXAMINATION'" />
-    <DoctorPrescription v-else-if="menu.kind === 'doctor-prescription'" />
-    <TechWorkspace v-else-if="menu.kind === 'tech-workspace'" :mode="menu.serviceMode || 'EXAMINATION'" :page-key="menu.key" />
-    <PharmacyWorkspace v-else-if="menu.kind === 'pharmacy-workspace'" :page-key="menu.key" />
-    <TreatmentWorkspace v-else-if="menu.kind === 'treatment-workspace'" :page-key="menu.key" />
-    <CatalogWorkspace v-else-if="menu.kind === 'catalog-workspace'" :mode="menu.serviceMode" />
-    <AiWorkspace v-else-if="menu.kind === 'ai-workspace'" :mode="menu.serviceMode" />
-    <OpsWorkspace v-else-if="menu.kind === 'ops-workspace'" />
+    <PatientPortal v-if="menu.kind === 'patient-portal'" :key="menu.key" />
+    <CashierRegistration v-else-if="menu.kind === 'cashier-registration'" :key="menu.key" />
+    <BillingWorkspace v-else-if="menu.kind === 'cashier-billing'" :key="menu.key" :mode="menu.key" />
+    <DoctorQueue v-else-if="menu.kind === 'doctor-queue'" :key="menu.key" :mode="menu.key" />
+    <DoctorRecord v-else-if="menu.kind === 'doctor-record'" :key="menu.key" :mode="menu.key" />
+    <DoctorOrder v-else-if="menu.kind === 'doctor-order'" :key="menu.key" :order-type="menu.orderType || 'EXAMINATION'" />
+    <DoctorResults v-else-if="menu.kind === 'doctor-results'" :key="menu.key" :mode="menu.serviceMode || 'EXAMINATION'" />
+    <DoctorPrescription v-else-if="menu.kind === 'doctor-prescription'" :key="menu.key" />
+    <TechWorkspace v-else-if="menu.kind === 'tech-workspace'" :key="menu.key" :mode="menu.serviceMode || 'EXAMINATION'" :page-key="menu.key" />
+    <PharmacyWorkspace v-else-if="menu.kind === 'pharmacy-workspace'" :key="menu.key" :page-key="menu.key" />
+    <TreatmentWorkspace v-else-if="menu.kind === 'treatment-workspace'" :key="menu.key" :page-key="menu.key" />
+    <CatalogWorkspace v-else-if="menu.kind === 'catalog-workspace'" :key="menu.key" :mode="menu.serviceMode" />
+    <AiWorkspace v-else-if="menu.kind === 'ai-workspace'" :key="menu.key" :mode="menu.serviceMode" />
+    <OpsWorkspace v-else-if="menu.kind === 'ops-workspace'" :key="menu.key" />
 
     <el-drawer v-model="drawer" size="72%" title="原型截图参考">
       <img v-if="menu.prototypeImage" class="prototype-image" :src="menu.prototypeImage" :alt="menu.title" />

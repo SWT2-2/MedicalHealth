@@ -41,8 +41,10 @@ public class CatalogClient {
     }
 
     public List<CatalogDoctorSnapshot> listDoctors(Long departmentId, String traceId) {
-        return fetchList("/api/internal/catalog/doctors?departmentId=" + departmentId + "&canRegister=true",
-                traceId, CatalogDoctorSnapshot.class);
+        String path = departmentId == null
+                ? "/api/internal/catalog/doctors?canRegister=true"
+                : "/api/internal/catalog/doctors?departmentId=" + departmentId + "&canRegister=true";
+        return fetchList(path, traceId, CatalogDoctorSnapshot.class);
     }
 
     private <T> List<T> fetchList(String path, String traceId, Class<T> type) {

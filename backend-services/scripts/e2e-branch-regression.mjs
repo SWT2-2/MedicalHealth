@@ -570,10 +570,12 @@ async function testBillingRefundBranches() {
   await payBill(ctx.role, bill.id, "prescription-reject");
   const rejectRefund = await post(`/api/billing/charge-bills/${bill.id}/refunds`, {
     role: "cashier",
+    headers: { "Idempotency-Key": idem("refund-reject-apply") },
     body: { amount: bill.totalAmount, reason: "收费员测试退费拒绝", operatorId: "cashier_demo" }
   });
   const rejected = await post(`/api/billing/refunds/${rejectRefund.id}/reject`, {
     role: "cashier",
+    headers: { "Idempotency-Key": idem("refund-reject") },
     body: { operatorId: "cashier_demo", rejectReason: "资料不完整，退费复核拒绝。" }
   });
   assert(rejected.status === "REJECTED", `退费拒绝状态异常: ${rejected.status}`);
@@ -583,15 +585,18 @@ async function testBillingRefundBranches() {
   await payBill(ctx.role, bill.id, "prescription-fail");
   const failedRefund = await post(`/api/billing/charge-bills/${bill.id}/refunds`, {
     role: "cashier",
+    headers: { "Idempotency-Key": idem("refund-fail-apply") },
     body: { amount: bill.totalAmount, reason: "收费员测试退费失败", operatorId: "cashier_demo" }
   });
   const failed = await post(`/api/billing/refunds/${failedRefund.id}/approve`, {
     role: "cashier",
+    headers: { "Idempotency-Key": idem("refund-fail-approve") },
     body: { operatorId: "cashier_demo", simulateFailure: true, note: "模拟支付通道失败。" }
   });
   assert(failed.status === "FAILED", `退费失败状态异常: ${failed.status}`);
   const closed = await post(`/api/billing/refunds/${failedRefund.id}/manual-close`, {
     role: "cashier",
+    headers: { "Idempotency-Key": idem("refund-manual-close") },
     body: { operatorId: "cashier_demo", reason: "线下已处理，人工关闭失败退费。", allowArchive: true }
   });
   assert(closed.status === "MANUAL_CLOSED", `退费人工关闭状态异常: ${closed.status}`);
@@ -616,6 +621,7 @@ async function testPharmacyReturnBranches() {
   const beforeLocked = beforeItem?.lockedQuantity ?? 0;
   await post(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/prepare`, {
     role: "pharmacy",
+    headers: { "Idempotency-Key": idem("pharmacy-prepare") },
     body: { remarks: "退药分支测试备药。" }
   });
   const afterPrepareInventory = await get("/api/pharmacy/inventory", { role: "pharmacy" });
@@ -624,6 +630,7 @@ async function testPharmacyReturnBranches() {
     `备药后库存锁定数量未增加: before=${beforeLocked}, after=${afterPrepareItem?.lockedQuantity}`);
   await post(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/dispense`, {
     role: "pharmacy",
+    headers: { "Idempotency-Key": idem("pharmacy-dispense") },
     body: { remarks: "退药分支测试发药。" }
   });
   const afterDispenseInventory = await get("/api/pharmacy/inventory", { role: "pharmacy" });
@@ -634,16 +641,19 @@ async function testPharmacyReturnBranches() {
     `发药后库存未扣减: before=${beforeStock}, after=${afterDispenseItem?.stockQuantity}`);
   const returnRecord = await post(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/returns`, {
     role: "pharmacy",
+    headers: { "Idempotency-Key": idem("pharmacy-return") },
     body: { reason: "患者用药计划调整，申请退药退费。" }
   });
   assert(returnRecord.status === "RETURN_REQUESTED", `退药申请状态异常: ${returnRecord.status}`);
   await raw("POST", `/api/pharmacy/returns/${returnRecord.id}/complete`, {
     role: "pharmacy",
+    headers: { "Idempotency-Key": idem("pharmacy-return-early-complete") },
     body: { remarks: "药房不得绕过收费退费直接完成退药。" },
     expectSuccess: false
   });
   const approved = await post(`/api/billing/refunds/${returnRecord.refundRecordId}/approve`, {
     role: "cashier",
+    headers: { "Idempotency-Key": idem("refund-return-approve") },
     body: { operatorId: "cashier_demo", note: "收费复核通过退药退款。" }
   });
   assert(approved.status === "SUCCEEDED", `退药退费通过状态异常: ${approved.status}`);

@@ -33,6 +33,10 @@ cloudclinic:
     billing:
       base-url: ${BILLING_SERVICE_URL:http://127.0.0.1:8109}
 
+services:
+  patient:
+    base-url: ${PATIENT_SERVICE_URL:http://127.0.0.1:8103}
+
 management:
   endpoints:
     web:

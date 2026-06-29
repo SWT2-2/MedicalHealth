@@ -13,7 +13,10 @@ export const router = createRouter({
     {
       path: "/app",
       component: ShellLayout,
-      redirect: () => visibleMenus(useAuthStore().role)[0]?.path || menuItems[0].path,
+      redirect: () => {
+        const auth = useAuthStore();
+        return visibleMenus(auth.role, auth.permissions)[0]?.path || menuItems[0].path;
+      },
       children: menuItems.map((item) => ({
         path: item.path.replace("/app/", ""),
         name: item.key,

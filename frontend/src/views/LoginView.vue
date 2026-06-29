@@ -76,6 +76,21 @@ async function refreshCaptcha() {
   }
 }
 
+async function loadCaptchaForAutoLogin() {
+  const result = await authApi.captcha();
+  const encoded = result.imageDataUri?.split(",")[1] || "";
+  const svg = encoded ? window.atob(encoded) : "";
+  const code = svg.match(/>([A-Z0-9]{4,6})<\/text>/i)?.[1];
+  if (!result.captchaId || !code) {
+    throw new Error("自动登录验证码解析失败，请切换到已有账号登录");
+  }
+  captcha.captchaId = result.captchaId;
+  captcha.imageDataUri = result.imageDataUri;
+  captcha.expiresInSeconds = result.expiresInSeconds;
+  loginForm.captcha = code;
+  return { captchaId: result.captchaId, captcha: code };
+}
+
 function syncRegisterDraft() {
   workflow.patient = {
     ...workflow.patient,
@@ -131,7 +146,9 @@ async function submitPatientRegister() {
   await patientApi.register(workflow.patient, registerPassword.value);
   loginForm.account = registerForm.phone.trim();
   loginForm.password = registerPassword.value;
-  await auth.login("PATIENT", registerForm.phone.trim(), registerPassword.value, captcha.captchaId, loginForm.captcha);
+  const autoLoginCaptcha = await loadCaptchaForAutoLogin();
+  await auth.login("PATIENT", registerForm.phone.trim(), registerPassword.value,
+    autoLoginCaptcha.captchaId, autoLoginCaptcha.captcha);
 }
 
 async function submitStaffLogin() {
@@ -244,7 +261,7 @@ onMounted(() => {
         </el-form-item>
 
         <div class="login-options">
-          <el-checkbox v-model="loginForm.remember">记住登录</el-checkbox>
+          <el-checkbox v-model="loginForm.remember" label="记住登录" :value="true">记住登录</el-checkbox>
           <span><el-icon><Refresh /></el-icon> {{ loginScope === 'PATIENT' ? '患者端' : currentStaffRole?.label }}</span>
         </div>
 

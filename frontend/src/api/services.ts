@@ -61,6 +61,13 @@ export const authApi = {
   me() {
     return request<any>({ method: "GET", url: "/api/auth/me" });
   },
+  permissions(token?: string) {
+    return request<{ activeRole: string; permissions: string[]; permissionsVersion: number }>({
+      method: "GET",
+      url: "/api/auth/permissions",
+      headers: withBearer(token)
+    });
+  },
   adminRoles() {
     return request<AuthRoleDefinition[]>({ method: "GET", url: "/api/auth/admin/roles" });
   },

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { CirclePlus, Money, Refresh } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useAuthStore } from "../../stores/auth";
@@ -10,6 +11,7 @@ import PatientSummary from "../common/PatientSummary.vue";
 const props = defineProps<{ orderType: "EXAMINATION" | "LAB_TEST" | "TREATMENT" }>();
 const auth = useAuthStore();
 const workflow = useWorkflowStore();
+const route = useRoute();
 const billsVisible = ref(false);
 const submittingOrder = ref(false);
 const title = computed(() => props.orderType === "EXAMINATION" ? "检查申请" : props.orderType === "LAB_TEST" ? "检验申请" : "处置申请");
@@ -37,7 +39,18 @@ const unresolvedOrders = computed(() => currentOrders.value.filter((order) => {
 }));
 const canQueryBills = computed(() => Boolean(workflow.patientToken) || ["CASHIER", "ADMIN", "ROOT"].includes(auth.role));
 
-onMounted(() => {
+async function restoreRouteVisitContext() {
+  const visitCaseId = Number(route.query.visitCaseId || 0);
+  if (visitCaseId && workflow.visitCase?.id !== visitCaseId) {
+    await workflow.loadVisitCaseById(visitCaseId);
+  }
+}
+
+onMounted(async () => {
+  await restoreRouteVisitContext().catch((error) => {
+    const message = error instanceof Error && error.message ? error.message : "就诊上下文加载失败";
+    ElMessage.warning(message);
+  });
   if (!workflow.medicalItems.length) workflow.loadCatalogItems();
 });
 

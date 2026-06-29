@@ -705,7 +705,7 @@ onMounted(load);
     <el-dialog v-model="rolePermissionDialogVisible" :title="`配置权限 - ${rolePermissionForm.roleName}`" width="760px">
       <el-alert title="权限变更会写入 auth-service，并在刷新角色字典后才提示成功。" type="warning" show-icon class="mb-12" />
       <el-checkbox-group v-model="rolePermissionForm.permissionCodes" class="permission-grid">
-        <el-checkbox v-for="item in permissions" :key="item.permissionCode" :label="item.permissionCode">
+        <el-checkbox v-for="item in permissions" :key="item.permissionCode" :label="item.permissionName || item.permissionCode" :value="item.permissionCode">
           <span>{{ item.permissionName || item.permissionCode }}</span>
           <span class="muted">{{ item.permissionCode }}</span>
         </el-checkbox>

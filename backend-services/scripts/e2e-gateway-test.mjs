@@ -71,9 +71,40 @@ const post = (path, options) => raw("POST", path, options);
 const put = (path, options) => raw("PUT", path, options);
 const patch = (path, options) => raw("PATCH", path, options);
 
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function idCardFor(tag) {
+  const day = String((Number(tag) % 28) + 1).padStart(2, "0");
+  const sequence = String((Number(RUN_ID.slice(-3)) + Number(tag)) % 1000).padStart(3, "0");
+  const base = `110101199001${day}${sequence}`;
+  const weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+  const checks = ["1", "0", "X", "9", "8", "7", "6", "5", "4", "3", "2"];
+  const sum = base.split("").reduce((acc, digit, index) => acc + Number(digit) * weights[index], 0);
+  return `${base}${checks[sum % 11]}`;
+}
+
+function runScopedSettlementDate() {
+  const offset = Number(RUN_ID.slice(-6)) % 2000;
+  const date = new Date(Date.UTC(2030, 0, 1 + offset));
+  return date.toISOString().slice(0, 10);
+}
+
+async function captchaChallenge() {
+  const data = await get("/api/auth/captcha");
+  const imageData = data.imageDataUri || "";
+  const encoded = imageData.includes(",") ? imageData.split(",")[1] : "";
+  const svg = Buffer.from(encoded, "base64").toString("utf8");
+  const code = svg.match(/>([A-Z0-9]{4,6})<\/text>/i)?.[1];
+  assert(data.captchaId && code, "验证码解析失败");
+  return { captchaId: data.captchaId, code };
+}
+
 async function login(role, username, activeRole) {
+  const captcha = await captchaChallenge();
   const data = await post("/api/auth/login", {
-    body: { username, password, activeRole }
+    body: { username, password, activeRole, captchaId: captcha.captchaId, captcha: captcha.code }
   });
   state.tokens[role] = data.accessToken;
   log("登录成功", `${username}/${activeRole}`);
@@ -81,8 +112,9 @@ async function login(role, username, activeRole) {
 }
 
 async function patientLogin() {
+  const captcha = await captchaChallenge();
   const data = await post("/api/patient/login", {
-    body: { username: patientPhone, password }
+    body: { username: patientPhone, password, captchaId: captcha.captchaId, captcha: captcha.code }
   });
   state.tokens.patient = data.accessToken;
   state.ids.patientId = data.patientId;
@@ -124,7 +156,7 @@ async function main() {
       password,
       birthDate: "1990-01-01",
       idDocumentType: "ID_CARD",
-      idDocumentNo: `ID${RUN_ID}`,
+      idDocumentNo: idCardFor(Number(RUN_ID.slice(-4))),
       address: "自动化测试地址",
       emergencyContactName: "自动化联系人",
       emergencyContactPhone: "13924000002"
@@ -432,10 +464,12 @@ async function main() {
   });
   await post(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/prepare`, {
     role: "pharmacy",
+    headers: { "Idempotency-Key": idem("pharmacy-prepare") },
     body: { remarks: "自动化测试备药完成。" }
   });
   await post(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/dispense`, {
     role: "pharmacy",
+    headers: { "Idempotency-Key": idem("pharmacy-dispense") },
     body: { remarks: "自动化测试发药完成。" }
   });
   log("药房备药发药完成", `dispenseOrderId=${dispenseOrder.id}`);
@@ -576,21 +610,30 @@ async function main() {
   const paidBills = bills.filter((bill) => bill.status === "PAID");
   const invoice = await post(`/api/billing/charge-bills/${paidBills[0].id}/invoices`, {
     role: "cashier",
+    headers: { "Idempotency-Key": idem("invoice") },
     body: { operatorId: "cashier_demo" }
   });
-  await post(`/api/billing/invoices/${invoice.id}/reprint`, { role: "cashier" });
+  await post(`/api/billing/invoices/${invoice.id}/reprint`, {
+    role: "cashier",
+    headers: { "Idempotency-Key": idem("invoice-reprint") }
+  });
   const settlement = await post("/api/billing/settlements", {
     role: "cashier",
-    body: { settlementDate: "2026-06-24" }
+    headers: { "Idempotency-Key": idem("settlement") },
+    body: { settlementDate: runScopedSettlementDate() }
   });
-  await post(`/api/billing/settlements/${settlement.id}/confirm`, {
-    role: "cashier",
-    body: { operatorId: "cashier_demo" }
-  });
+  if (settlement.status !== "CONFIRMED") {
+    await post(`/api/billing/settlements/${settlement.id}/confirm`, {
+      role: "cashier",
+      headers: { "Idempotency-Key": idem("settlement-confirm") },
+      body: { operatorId: "cashier_demo" }
+    });
+  }
   log("发票和收费日结完成", `invoiceId=${invoice.id}, settlementId=${settlement.id}`);
 
   const scheduleSuggestion = await post("/api/catalog/schedule-suggestions", {
     role: "admin",
+    headers: { "Idempotency-Key": idem("schedule-draft") },
     body: {
       departmentId: visitCase.departmentId,
       startDate: "2026-06-25",
@@ -600,7 +643,10 @@ async function main() {
       stream: false
     }
   });
-  await post(`/api/catalog/schedule-suggestions/${scheduleSuggestion.id}/conflicts/check`, { role: "admin" });
+  await post(`/api/catalog/schedule-suggestions/${scheduleSuggestion.id}/conflicts/check`, {
+    role: "admin",
+    headers: { "Idempotency-Key": idem("schedule-conflict") }
+  });
   log("AI 排班建议完成", `draftId=${scheduleSuggestion.id}`);
 
   const finalSummary = {

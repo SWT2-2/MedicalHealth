@@ -6,6 +6,7 @@ import com.neusoft.cloudclinic.common.security.ServiceTokenProvider;
 import com.neusoft.cloudclinic.patient.domain.AiCallStatus;
 import com.neusoft.cloudclinic.patient.domain.TriageUrgency;
 import com.neusoft.cloudclinic.patient.dto.RecommendedDoctorSnapshot;
+import com.neusoft.cloudclinic.patient.infrastructure.catalog.CatalogClient.CatalogDepartmentSnapshot;
 import com.neusoft.cloudclinic.patient.infrastructure.catalog.CatalogClient.CatalogDoctorSnapshot;
 import java.math.BigDecimal;
 import java.util.Comparator;
@@ -52,9 +53,11 @@ public class RestPreConsultationAiClient implements PreConsultationAiClient {
         AiSceneResponse response = invoke("TRIAGE", "PRE_CONSULTATION", String.valueOf(request.sessionId()),
                 request.patientId(), null, triageInput(request));
         Map<String, Object> result = response.result();
-        String departmentName = text(result, "recommendedDepartmentName",
+        String modelDepartmentName = text(result, "recommendedDepartmentName",
                 text(result, "departmentName", firstDepartmentName(request)));
-        Long departmentId = departmentId(request, departmentName);
+        CatalogDepartmentSnapshot department = chooseDepartment(request, modelDepartmentName);
+        String departmentName = department.name();
+        Long departmentId = department.departmentId();
         List<RecommendedDoctorSnapshot> doctors = doctors(request, departmentId, departmentName);
         return new AiTriageResponse(departmentId, departmentName, doctors,
                 text(result, "reason", text(result, "recommendationReason", "AI 根据症状和科室知识给出分诊建议。")),
@@ -103,12 +106,60 @@ public class RestPreConsultationAiClient implements PreConsultationAiClient {
         return request.departments().isEmpty() ? "全科门诊" : request.departments().get(0).name();
     }
 
-    private Long departmentId(AiTriageRequest request, String departmentName) {
-        return request.departments().stream()
-                .filter(department -> department.name() != null && department.name().equals(departmentName))
-                .map(department -> department.departmentId())
+    private CatalogDepartmentSnapshot chooseDepartment(AiTriageRequest request, String modelDepartmentName) {
+        CatalogDepartmentSnapshot modelDepartment = request.departments().stream()
+                .filter(department -> department.name() != null && department.name().equals(modelDepartmentName))
                 .findFirst()
-                .orElse(request.departments().isEmpty() ? 1L : request.departments().get(0).departmentId());
+                .orElse(request.departments().isEmpty()
+                        ? new CatalogDepartmentSnapshot(1L, "全科门诊", "全科门诊", "")
+                        : request.departments().get(0));
+        CatalogDepartmentSnapshot symptomDepartment = request.departments().stream()
+                .max(Comparator.comparingInt(department -> triageKeywordScore(department, request)))
+                .orElse(modelDepartment);
+        int symptomScore = triageKeywordScore(symptomDepartment, request);
+        int modelScore = triageKeywordScore(modelDepartment, request);
+        boolean modelIsBroadInternalMedicine = "内科".equals(modelDepartment.name());
+        if (symptomScore >= 20 && (modelIsBroadInternalMedicine || symptomScore > modelScore)) {
+            return symptomDepartment;
+        }
+        return modelDepartment;
+    }
+
+    private int triageKeywordScore(CatalogDepartmentSnapshot department, AiTriageRequest request) {
+        String symptomText = String.join(" ",
+                textOrEmpty(request.chiefComplaint()),
+                textOrEmpty(request.symptomDescription()),
+                textOrEmpty(request.medicalHistory()),
+                textOrEmpty(request.visitPurpose())).toLowerCase(java.util.Locale.ROOT);
+        int score = 0;
+        for (String keyword : textOrEmpty(department.triageKeywords()).split("[,，、;；\\s]+")) {
+            String normalizedKeyword = keyword.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!normalizedKeyword.isBlank() && symptomText.contains(normalizedKeyword)) {
+                score += 10;
+            }
+        }
+        String departmentName = textOrEmpty(department.name());
+        if (symptomText.contains("咳") || symptomText.contains("痰")
+                || symptomText.contains("气短") || symptomText.contains("胸闷") || symptomText.contains("喘")) {
+            if (departmentName.contains("呼吸")) {
+                score += 30;
+            } else if ("内科".equals(departmentName)) {
+                score += 3;
+            }
+        }
+        if ((symptomText.contains("胸痛") || symptomText.contains("心悸") || symptomText.contains("高血压"))
+                && departmentName.contains("心血管")) {
+            score += 30;
+        }
+        if ((symptomText.contains("腹痛") || symptomText.contains("腹泻")
+                || symptomText.contains("反酸") || symptomText.contains("呕吐"))
+                && departmentName.contains("消化")) {
+            score += 30;
+        }
+        if ((symptomText.contains("儿童") || symptomText.contains("小儿")) && departmentName.contains("儿科")) {
+            score += 30;
+        }
+        return score;
     }
 
     private List<RecommendedDoctorSnapshot> doctors(AiTriageRequest request, Long departmentId, String departmentName) {
@@ -156,6 +207,10 @@ public class RestPreConsultationAiClient implements PreConsultationAiClient {
     private String text(Map<String, Object> values, String key, String fallback) {
         Object value = values.get(key);
         return value == null || value.toString().isBlank() ? fallback : value.toString();
+    }
+
+    private String textOrEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     private record AiSceneInvokeRequest(String scenario, String businessType, String businessId, Long patientId,

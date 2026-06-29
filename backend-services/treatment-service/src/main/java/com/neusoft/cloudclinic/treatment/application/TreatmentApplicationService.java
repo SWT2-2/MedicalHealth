@@ -24,6 +24,7 @@ import com.neusoft.cloudclinic.treatment.dto.TreatmentExecutionRecordResponse;
 import com.neusoft.cloudclinic.treatment.dto.TreatmentManualReviewResponse;
 import com.neusoft.cloudclinic.treatment.dto.TreatmentTaskResponse;
 import com.neusoft.cloudclinic.treatment.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
+import com.neusoft.cloudclinic.treatment.infrastructure.patient.PatientServiceClient;
 import com.neusoft.cloudclinic.treatment.repository.TreatmentExecutionRecordRepository;
 import com.neusoft.cloudclinic.treatment.repository.TreatmentManualReviewRecordRepository;
 import com.neusoft.cloudclinic.treatment.repository.TreatmentTaskRepository;
@@ -48,6 +49,7 @@ public class TreatmentApplicationService {
     private final InboxEventRepository inboxEventRepository;
     private final TreatmentOutboxEventPublisher outboxEventPublisher;
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
+    private final PatientServiceClient patientServiceClient;
     private final NotificationPublishClient notificationPublishClient;
 
     public TreatmentApplicationService(TreatmentTaskRepository taskRepository,
@@ -56,6 +58,7 @@ public class TreatmentApplicationService {
             InboxEventRepository inboxEventRepository,
             TreatmentOutboxEventPublisher outboxEventPublisher,
             MedicalRecordArchiveReadinessClient archiveReadinessClient,
+            PatientServiceClient patientServiceClient,
             NotificationPublishClient notificationPublishClient) {
         this.taskRepository = taskRepository;
         this.recordRepository = recordRepository;
@@ -63,6 +66,7 @@ public class TreatmentApplicationService {
         this.inboxEventRepository = inboxEventRepository;
         this.outboxEventPublisher = outboxEventPublisher;
         this.archiveReadinessClient = archiveReadinessClient;
+        this.patientServiceClient = patientServiceClient;
         this.notificationPublishClient = notificationPublishClient;
     }
 
@@ -492,6 +496,7 @@ public class TreatmentApplicationService {
     private TreatmentTaskResponse toTaskResponse(TreatmentTask task) {
         return new TreatmentTaskResponse(task.getId(), task.getTaskNo(), task.getTaskType(), task.getStatus(),
                 task.getMedicalOrderId(), task.getVisitCaseId(), task.getRegistrationId(), task.getPatientId(),
+                patientServiceClient.patientName(task.getPatientId(), "treatment-task-" + task.getId()),
                 task.getChargeBillId(), task.getPaymentRecordId(), task.getItemId(), task.getItemName(),
                 task.getAcceptedAt(), task.getStartedAt(), task.getCompletedAt(), task.getExecutionSummary(),
                 task.getVersion());

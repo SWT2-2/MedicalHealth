@@ -10,6 +10,7 @@ public record DispenseOrderResponse(Long id, String dispenseNo, DispenseStatus s
         PharmacyReturnStatus returnStatus,
         Long prescriptionId, String prescriptionNo, Long medicalOrderId, Long visitCaseId,
         Long registrationId, Long patientId, Long doctorStaffId, Long departmentId,
+        String patientName,
         Long chargeBillId, Long paymentRecordId, BigDecimal paidAmount, LocalDateTime paidAt,
         Long preparedByStaffId, LocalDateTime preparedAt, Long dispensedByStaffId,
         LocalDateTime dispensedAt, String remarks, Long version, List<DispenseItemResponse> items) {

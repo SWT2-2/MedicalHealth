@@ -13,6 +13,7 @@ public record TreatmentTaskResponse(
         Long visitCaseId,
         Long registrationId,
         Long patientId,
+        String patientName,
         Long chargeBillId,
         Long paymentRecordId,
         Long itemId,

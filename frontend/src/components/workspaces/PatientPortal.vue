@@ -510,6 +510,29 @@ function openDispenseDetail(item: DispenseOrder) {
 }
 
 function openRecordDetail(item: any) {
+  const sections: EvidenceSection[] = [
+    {
+      title: "病历正文",
+      items: [
+        { label: "现病史", value: item.presentIllness || item.medicalRecordContent || item.content, span: 2 },
+        { label: "体格检查", value: item.physicalExam, span: 2 }
+      ]
+    },
+    {
+      title: "检查检验与处置摘要",
+      items: [
+        { label: "辅助检查摘要", value: item.auxiliaryExamSummary, span: 2 },
+        { label: "处置/用药摘要", value: item.treatmentSummary, span: 2 },
+        { label: "治疗意见", value: item.treatmentAdvice, span: 2 }
+      ],
+      records: [
+        workflow.examTasks.length ? `检查任务 ${workflow.examTasks.map((task) => `#${task.id} ${formatOrderStatus(task.status) || task.status}`).join("，")}` : "",
+        workflow.labTasks.length ? `检验任务 ${workflow.labTasks.map((task) => `#${task.id} ${formatOrderStatus(task.status) || task.status}`).join("，")}` : "",
+        workflow.treatmentTasks.length ? `处置任务 ${workflow.treatmentTasks.map((task) => `#${task.id} ${formatOrderStatus(task.status) || task.status}`).join("，")}` : "",
+        workflow.dispenseOrders.length ? `发药单 ${workflow.dispenseOrders.map((order) => `#${order.id} ${formatOrderStatus(order.status) || order.status}`).join("，")}` : ""
+      ].filter(Boolean)
+    }
+  ];
   openEvidenceDetail({
     title: item.recordNo || `病历 #${item.id}`,
     subtitle: "电子病历详情、诊断记录和归档证据",
@@ -527,10 +550,7 @@ function openRecordDetail(item: any) {
       { title: "病历生成", status: "SAVED", time: item.createdAt, description: item.chiefComplaint || "病历首页已保存。", type: "info" },
       { title: "病历归档", status: formatOrderStatus(item.status) || item.status, time: item.archivedAt || item.updatedAt, description: "归档后患者端可查看病案资料。", type: timelineType(item.status) }
     ],
-    sections: [{
-      title: "病历正文",
-      text: item.content || item.medicalRecordContent || item.presentIllness || item.physicalExam || item.summary
-    }],
+    sections,
     raw: item
   });
 }
@@ -673,8 +693,8 @@ async function runTriage() {
   });
 }
 
-async function loadSchedules() {
-  await workflow.loadSchedules();
+async function loadSchedules(doctorProfileId?: number) {
+  await workflow.loadSchedules(true, doctorProfileId);
   activeTab.value = "register";
 }
 
@@ -811,7 +831,7 @@ onMounted(refreshAll);
               <p v-if="workflow.triage.ragHitSummary" class="muted">知识库：{{ formatRagStatus(workflow.triage.ragHitSummary) }}</p>
               <p class="muted">推荐医生：{{ recommendedDoctorsText }}</p>
               <div class="doctor-list">
-                <button v-for="doctor in recommendedDoctors" :key="doctor.doctorProfileId" type="button" @click="loadSchedules">
+                <button v-for="doctor in recommendedDoctors" :key="doctor.doctorProfileId" type="button" @click="loadSchedules(Number(doctor.doctorProfileId))">
                   {{ doctor.doctorName }} · {{ doctor.title || "医生" }}
                 </button>
               </div>
@@ -828,7 +848,7 @@ onMounted(refreshAll);
               <span>{{ selectedScheduleText }}</span>
             </div>
             <div class="action-row">
-              <el-button :loading="workflow.busy" :disabled="Boolean(patientAction)" @click="loadSchedules">刷新排班</el-button>
+              <el-button :loading="workflow.busy" :disabled="Boolean(patientAction)" @click="loadSchedules()">刷新排班</el-button>
               <el-button type="primary" :disabled="!workflow.selectedSchedule || Boolean(patientAction) || workflow.busy" :loading="patientAction === 'registration' || workflow.busy" @click="createRegistration">
                 确认线上挂号
               </el-button>

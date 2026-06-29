@@ -41,6 +41,7 @@ export interface MenuItemConfig {
   title: string
   path: string
   role: RoleCode
+  permission?: string
   group: string
   icon: Component
   kind: PageKind
@@ -191,13 +192,23 @@ export interface QueueTicket {
   id: string | number
   no?: string
   ticketNo?: string
+  queueNo?: number
   registrationId?: number
+  registrationNo?: string
   patientId?: number
   patient?: string
   patientName?: string
+  departmentId?: number
   department?: string
+  departmentName?: string
   doctorProfileId?: number
+  doctorStaffId?: number
+  doctorName?: string
+  doctorTitle?: string
   appointmentDate?: string
+  timeSlot?: string
+  registrationFee?: number
+  paymentStatus?: string
   status: string
   eta?: string
 }

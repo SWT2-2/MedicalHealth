@@ -18,7 +18,8 @@ const collapsed = ref(false);
 const notificationVisible = ref(false);
 const lastRouteNotice = ref("");
 
-const menus = computed(() => visibleMenus(auth.role));
+const menus = computed(() => visibleMenus(auth.role, auth.permissions));
+const activeNotificationToken = computed(() => workflow.patientToken || auth.token);
 const grouped = computed(() => {
   const map = new Map<string, typeof menus.value>();
   menus.value.forEach((item) => {
@@ -52,10 +53,15 @@ function showRouteNotice() {
 }
 
 onMounted(() => {
-  notifications.loadLatest(20, workflow.patientToken || auth.token).catch(() => undefined);
+  notifications.loadLatest(20, activeNotificationToken.value).catch(() => undefined);
+  notifications.connectWebSocket(activeNotificationToken.value);
 });
 
 watch(() => [route.query.reason, route.query.denied], showRouteNotice, { immediate: true });
+watch(activeNotificationToken, (token) => {
+  notifications.disconnect();
+  notifications.connectWebSocket(token);
+});
 </script>
 
 <template>

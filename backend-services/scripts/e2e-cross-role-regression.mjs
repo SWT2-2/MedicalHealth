@@ -421,10 +421,12 @@ async function payPrescriptionAndDispense(prescription) {
   assert(patientOrder.status === dispenseOrder.status, "患者端取药记录状态与药房端不一致");
   await post(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/prepare`, {
     role: "pharmacy",
+    headers: { "Idempotency-Key": idem("pharmacy-prepare") },
     body: { remarks: "跨角色测试备药完成。" }
   });
   await post(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/dispense`, {
     role: "pharmacy",
+    headers: { "Idempotency-Key": idem("pharmacy-dispense") },
     body: { remarks: "跨角色测试发药完成。" }
   });
   await waitFor("药房发药后患者端显示已发药", async () => {
@@ -445,6 +447,7 @@ async function requestReturnAndRefund(dispenseOrder) {
   const beforeReturnLocked = beforeReturnItem?.lockedQuantity ?? 0;
   const returnRecord = await post(`/api/pharmacy/dispense-orders/${dispenseOrder.id}/returns`, {
     role: "pharmacy",
+    headers: { "Idempotency-Key": idem("pharmacy-return") },
     body: { reason: "跨角色联动测试退药退款。" }
   });
   assert(returnRecord.refundRecordId, "药房退药未创建收费退款单");

@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { Refresh } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
-import { medicalTechApi, outpatientApi } from "../../api/services";
+import { medicalTechApi } from "../../api/services";
 import { useWorkflowStore } from "../../stores/workflow";
 import PatientSummary from "../common/PatientSummary.vue";
 import EvidenceDrawer from "../common/EvidenceDrawer.vue";
@@ -109,8 +109,7 @@ function openResultDetail(row: any) {
 }
 
 async function applyVisit(visitCaseId: number) {
-  workflow.visitCase = await outpatientApi.visitCase(visitCaseId);
-  await workflow.loadMedicalRecordHome(visitCaseId);
+  await workflow.loadVisitCaseById(visitCaseId);
   selectedVisitCaseId.value = visitCaseId;
   results.value = await medicalTechApi.visitResults(visitCaseId);
 }
@@ -131,8 +130,7 @@ async function chooseVisitWithResult() {
   for (const overview of visitOptions.value.slice(0, 30)) {
     const candidateResults = await medicalTechApi.visitResults(overview.visitCaseId);
     if (candidateResults.some((item) => item.taskType === props.mode)) {
-      workflow.visitCase = await outpatientApi.visitCase(overview.visitCaseId);
-      await workflow.loadMedicalRecordHome(overview.visitCaseId);
+      await workflow.loadVisitCaseById(overview.visitCaseId);
       selectedVisitCaseId.value = overview.visitCaseId;
       results.value = candidateResults;
       return;

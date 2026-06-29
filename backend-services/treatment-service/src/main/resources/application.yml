@@ -30,6 +30,10 @@ cloudclinic:
     secret: ${SERVICE_TOKEN_SECRET:change-me-service-token-secret-32-bytes}
     ttl-seconds: 300
 
+services:
+  patient:
+    base-url: ${PATIENT_SERVICE_URL:http://127.0.0.1:8103}
+
 management:
   endpoints:
     web:

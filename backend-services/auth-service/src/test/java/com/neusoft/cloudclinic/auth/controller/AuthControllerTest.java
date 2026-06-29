@@ -227,9 +227,9 @@ class AuthControllerTest {
         when(authApplicationService.listPermissionDefinitions())
                 .thenReturn(List.of(new PermissionDefinitionResponse("menu.doctor", "医生菜单",
                         "医生菜单入口", "MENU", null, 20, true)));
-        when(authApplicationService.bindAccountRoles(eq(42L), any(), eq("admin bind account roles")))
+        when(authApplicationService.bindAccountRoles(eq(42L), any(), eq("admin bind account roles"), any()))
                 .thenReturn(mutation);
-        when(authApplicationService.replaceRolePermissions(eq("DOCTOR"), any())).thenReturn(mutation);
+        when(authApplicationService.replaceRolePermissions(eq("DOCTOR"), any(), any())).thenReturn(mutation);
 
         mockMvc.perform(get("/api/auth/admin/roles").header("Authorization", ADMIN_TOKEN))
                 .andExpect(status().isOk())
@@ -272,8 +272,8 @@ class AuthControllerTest {
 
         verify(authApplicationService).listRoleDefinitions();
         verify(authApplicationService).listPermissionDefinitions();
-        verify(authApplicationService).bindAccountRoles(eq(42L), any(), eq("admin bind account roles"));
-        verify(authApplicationService).replaceRolePermissions(eq("DOCTOR"), any());
+        verify(authApplicationService).bindAccountRoles(eq(42L), any(), eq("admin bind account roles"), any());
+        verify(authApplicationService).replaceRolePermissions(eq("DOCTOR"), any(), any());
     }
 
     private String json(String value) {

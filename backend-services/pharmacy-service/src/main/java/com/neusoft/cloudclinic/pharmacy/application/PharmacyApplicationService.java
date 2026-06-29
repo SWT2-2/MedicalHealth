@@ -29,6 +29,7 @@ import com.neusoft.cloudclinic.pharmacy.dto.PrepareDispenseRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.RequestPharmacyReturnRequest;
 import com.neusoft.cloudclinic.pharmacy.infrastructure.billing.BillingServiceClient;
 import com.neusoft.cloudclinic.pharmacy.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
+import com.neusoft.cloudclinic.pharmacy.infrastructure.patient.PatientServiceClient;
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseItemRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseOrderRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.PharmacyReturnRecordRepository;
@@ -61,6 +62,7 @@ public class PharmacyApplicationService {
     private final PharmacyOutboxEventPublisher outboxEventPublisher;
     private final BillingServiceClient billingServiceClient;
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
+    private final PatientServiceClient patientServiceClient;
     private final NotificationPublishClient notificationPublishClient;
     private final IdempotencyService idempotencyService;
 
@@ -69,6 +71,7 @@ public class PharmacyApplicationService {
             PharmacyInventoryItemRepository inventoryRepository, InboxEventRepository inboxEventRepository,
             PharmacyOutboxEventPublisher outboxEventPublisher,
             BillingServiceClient billingServiceClient, MedicalRecordArchiveReadinessClient archiveReadinessClient,
+            PatientServiceClient patientServiceClient,
             NotificationPublishClient notificationPublishClient, IdempotencyService idempotencyService) {
         this.dispenseOrderRepository = dispenseOrderRepository;
         this.dispenseItemRepository = dispenseItemRepository;
@@ -78,6 +81,7 @@ public class PharmacyApplicationService {
         this.outboxEventPublisher = outboxEventPublisher;
         this.billingServiceClient = billingServiceClient;
         this.archiveReadinessClient = archiveReadinessClient;
+        this.patientServiceClient = patientServiceClient;
         this.notificationPublishClient = notificationPublishClient;
         this.idempotencyService = idempotencyService;
     }
@@ -612,12 +616,13 @@ public class PharmacyApplicationService {
     }
 
     private DispenseOrderResponse toResponse(DispenseOrder order, List<DispenseItem> orderItems) {
+        String patientName = patientServiceClient.patientName(order.getPatientId(), null);
         return new DispenseOrderResponse(order.getId(), order.getDispenseNo(), order.getStatus(),
                 order.getReturnStatus(),
                 order.getPrescriptionId(), order.getPrescriptionNo(), order.getMedicalOrderId(),
                 order.getVisitCaseId(), order.getRegistrationId(), order.getPatientId(), order.getDoctorStaffId(),
-                order.getDepartmentId(), order.getChargeBillId(), order.getPaymentRecordId(), order.getPaidAmount(),
-                order.getPaidAt(), order.getPreparedByStaffId(), order.getPreparedAt(),
+                order.getDepartmentId(), patientName, order.getChargeBillId(), order.getPaymentRecordId(),
+                order.getPaidAmount(), order.getPaidAt(), order.getPreparedByStaffId(), order.getPreparedAt(),
                 order.getDispensedByStaffId(), order.getDispensedAt(), order.getRemarks(), order.getVersion(),
                 orderItems.stream().map(this::toItemResponse).toList());
     }

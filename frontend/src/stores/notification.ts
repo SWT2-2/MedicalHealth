@@ -11,6 +11,10 @@ interface NotificationState {
   hasMore: boolean;
   connected: boolean;
   ws?: WebSocket;
+  reconnectTimer?: number;
+  heartbeatTimer?: number;
+  reconnectAttempts: number;
+  token?: string;
 }
 
 function sortByCursorDesc(items: NotificationItem[]) {
@@ -42,7 +46,11 @@ export const useNotificationStore = defineStore("notification", {
     cursor: 0,
     hasMore: false,
     connected: false,
-    ws: undefined
+    ws: undefined,
+    reconnectTimer: undefined,
+    heartbeatTimer: undefined,
+    reconnectAttempts: 0,
+    token: undefined
   }),
   actions: {
     reset() {
@@ -53,6 +61,8 @@ export const useNotificationStore = defineStore("notification", {
       this.error = undefined;
       this.cursor = 0;
       this.hasMore = false;
+      this.reconnectAttempts = 0;
+      this.token = undefined;
     },
     async loadLatest(size = 20, token?: string) {
       this.loading = true;
@@ -104,10 +114,64 @@ export const useNotificationStore = defineStore("notification", {
       this.unreadCount = countUnread(this.items);
       return updated;
     },
-    connectWebSocket() {
+    connectWebSocket(token?: string) {
+      if (!token) return;
+      this.token = token;
+      if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) return;
       this.connected = false;
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const url = `${protocol}//${window.location.host}/ws/notifications?access_token=${encodeURIComponent(token)}`;
+      const socket = new WebSocket(url);
+      this.ws = socket;
+      socket.onopen = () => {
+        this.connected = true;
+        this.error = undefined;
+        this.reconnectAttempts = 0;
+        this.heartbeatTimer = window.setInterval(() => {
+          if (this.ws?.readyState === WebSocket.OPEN) this.ws.send("PING");
+        }, 30000);
+      };
+      socket.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data);
+          if (payload.type === "PONG") return;
+          const item = payload.notification as NotificationItem | undefined;
+          if (!item?.notificationId) return;
+          this.items = mergeItems(this.items, [item]);
+          this.cursor = Math.max(this.cursor, Number(item.cursor || item.notificationId || 0));
+          this.unreadCount = countUnread(this.items);
+        } catch {
+          this.error = "通知消息解析失败";
+        }
+      };
+      socket.onerror = () => {
+        this.error = "通知 WebSocket 连接异常，已保留 REST 补拉";
+      };
+      socket.onclose = () => {
+        if (this.ws === socket) {
+          this.ws = undefined;
+          this.connected = false;
+        }
+        if (this.heartbeatTimer) {
+          window.clearInterval(this.heartbeatTimer);
+          this.heartbeatTimer = undefined;
+        }
+        if (!this.token) return;
+        const delay = Math.min(30000, 1000 * 2 ** this.reconnectAttempts);
+        this.reconnectAttempts += 1;
+        this.reconnectTimer = window.setTimeout(() => this.connectWebSocket(this.token), delay);
+      };
     },
     disconnect() {
+      this.token = undefined;
+      if (this.reconnectTimer) {
+        window.clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = undefined;
+      }
+      if (this.heartbeatTimer) {
+        window.clearInterval(this.heartbeatTimer);
+        this.heartbeatTimer = undefined;
+      }
       if (this.ws) {
         this.ws.close();
         this.ws = undefined;
