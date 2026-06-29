@@ -25,6 +25,10 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function truthyDb(value) {
+  return value === true || value === 1 || value === "1" || value === "true";
+}
+
 function sqlString(value) {
   if (value === undefined || value === null || value === "") return "NULL";
   return `'${String(value).replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
@@ -138,6 +142,7 @@ function parseRoleBoundaryPatient(output) {
 
 function dbAssertions(summary) {
   const patientId = Number(summary.patientId);
+  const triageSessionId = Number(summary.triageSessionId);
   const registrationId = Number(summary.registrationId);
   const visitCaseId = Number(summary.visitCaseId);
   const prescriptionId = Number(summary.prescriptionId);
@@ -148,6 +153,47 @@ function dbAssertions(summary) {
   const rows = {
     patient: queryOne(`SELECT JSON_OBJECT('id', id, 'phone', phone, 'realName', real_name, 'status', status) FROM his_patient.patient_profile WHERE id = ${patientId}`),
     authAccount: queryOne(`SELECT JSON_OBJECT('id', id, 'accountId', account_id, 'username', username, 'patientId', patient_id, 'status', account_status) FROM his_auth.user_account WHERE patient_id = ${patientId}`),
+    preConsultation: queryOne(`
+      SELECT JSON_OBJECT(
+        'id', id,
+        'patientId', patient_id,
+        'status', status,
+        'chiefComplaint', chief_complaint,
+        'recommendedDepartmentName', recommended_department_name,
+        'recommendedDoctorProfileId', recommended_doctor_profile_id,
+        'registrationId', registration_id,
+        'visitCaseId', visit_case_id,
+        'promptVersion', prompt_version,
+        'aiCallStatus', ai_call_status,
+        'aiRecordId', ai_record_id,
+        'ragHitSummary', rag_hit_summary
+      )
+      FROM his_patient.pre_consultation_session
+      WHERE id = ${triageSessionId}
+    `),
+    preConsultationMessages: mysql(`
+      SELECT JSON_OBJECT('role', role, 'turnNo', turn_no, 'hasContent', content IS NOT NULL AND content <> '', 'promptVersion', prompt_version, 'aiRecordId', ai_record_id)
+      FROM his_patient.pre_consultation_message
+      WHERE session_id = ${triageSessionId}
+      ORDER BY turn_no
+    `, { json: true }),
+    triageResult: queryOne(`
+      SELECT JSON_OBJECT(
+        'sessionId', session_id,
+        'patientId', patient_id,
+        'departmentName', department_name,
+        'doctorSnapshotsJson', doctor_snapshots_json,
+        'urgency', urgency,
+        'aiRecordId', ai_record_id,
+        'aiCallStatus', ai_call_status,
+        'promptVersion', prompt_version,
+        'ragHitSummary', rag_hit_summary
+      )
+      FROM his_patient.triage_result
+      WHERE session_id = ${triageSessionId}
+      ORDER BY id DESC
+      LIMIT 1
+    `),
     registration: queryOne(`SELECT JSON_OBJECT('id', id, 'status', status, 'paymentStatus', payment_status, 'queueTicketId', queue_ticket_id, 'chargeBillId', charge_bill_id) FROM his_registration.registration WHERE id = ${registrationId}`),
     queueTicket: queryOne(`SELECT JSON_OBJECT('id', id, 'registrationId', registration_id, 'status', status) FROM his_registration.queue_ticket WHERE registration_id = ${registrationId} ORDER BY id DESC LIMIT 1`),
     visitCase: queryOne(`SELECT JSON_OBJECT('id', id, 'registrationId', registration_id, 'patientId', patient_id, 'status', status, 'visitNo', visit_no) FROM his_outpatient.visit_case WHERE id = ${visitCaseId}`),
@@ -159,11 +205,79 @@ function dbAssertions(summary) {
     medicalRecord: queryOne(`SELECT JSON_OBJECT('id', id, 'status', status, 'patientId', patient_id, 'visitCaseId', visit_case_id, 'diagnosis', diagnosis) FROM his_medical_record.medical_record WHERE id = ${medicalRecordId}`),
     archive: queryOne(`SELECT JSON_OBJECT('id', id, 'status', status, 'visitCaseId', visit_case_id, 'medicalRecordId', medical_record_id) FROM his_medical_record.case_archive WHERE id = ${archiveId}`),
     readiness: queryOne(`SELECT JSON_OBJECT('paymentCompleted', payment_completed, 'refundInProgress', refund_in_progress, 'medicalTechResultCompleted', medical_tech_result_completed, 'treatmentCompleted', treatment_completed, 'dispenseCompleted', dispense_completed) FROM his_medical_record.case_archive_readiness WHERE visit_case_id = ${visitCaseId}`),
-    ai: mysql(`SELECT JSON_OBJECT('scenario', scenario, 'status', status, 'count', COUNT(*)) FROM his_ai.ai_interaction_record WHERE patient_id = ${patientId} GROUP BY scenario, status ORDER BY scenario, status`, { json: true })
+    ai: mysql(`SELECT JSON_OBJECT('scenario', scenario, 'status', status, 'count', COUNT(*)) FROM his_ai.ai_interaction_record WHERE patient_id = ${patientId} GROUP BY scenario, status ORDER BY scenario, status`, { json: true }),
+    triageAi: queryOne(`
+      SELECT JSON_OBJECT(
+        'id', id,
+        'scenario', scenario,
+        'businessType', business_type,
+        'businessId', business_id,
+        'patientId', patient_id,
+        'promptVersion', prompt_version,
+        'status', status,
+        'ragHit', rag_hit,
+        'ragSummary', rag_summary,
+        'hasRagMetadata', JSON_EXTRACT(metadata_json, '$.ragHits') IS NOT NULL,
+        'hasInput', JSON_EXTRACT(input_snapshot, '$.chiefComplaint') IS NOT NULL
+      )
+      FROM his_ai.ai_interaction_record
+      WHERE id = ${Number(summary.triageAiRecordId || 0)}
+    `),
+    triageStream: queryOne(`
+      SELECT JSON_OBJECT(
+        'sessionNo', s.session_no,
+        'status', s.status,
+        'scenario', s.scenario,
+        'patientId', s.patient_id,
+        'aiRecordId', s.ai_record_id,
+        'finalResultLength', CHAR_LENGTH(COALESCE(s.final_result, '')),
+        'fragmentCount', COUNT(f.id),
+        'finalChunkCount', SUM(f.final_chunk = TRUE),
+        'recordScenario', r.scenario,
+        'recordStatus', r.status,
+        'recordRagSummary', r.rag_summary
+      )
+      FROM his_ai.ai_stream_session s
+      LEFT JOIN his_ai.ai_stream_fragment f ON f.stream_session_id = s.id
+      LEFT JOIN his_ai.ai_interaction_record r ON r.id = s.ai_record_id
+      WHERE s.session_no = ${sqlString(summary.triageStreamSessionNo)}
+      GROUP BY s.id, r.id
+    `)
   };
 
   assert(rows.patient.id === patientId, "patient profile was not persisted");
   assert(rows.authAccount.patientId === patientId && rows.authAccount.status === "ACTIVE", "patient auth account is not active");
+  assert(rows.preConsultation.id === triageSessionId && rows.preConsultation.patientId === patientId,
+    "pre-consultation session was not persisted for the patient");
+  assert(rows.preConsultation.status === "BOUND_VISIT" || rows.preConsultation.status === "BOUND_REGISTRATION"
+    || rows.preConsultation.status === "TRIAGE_COMPLETED" || rows.preConsultation.status === "DEGRADED_COMPLETED",
+    `pre-consultation session status is not valid: ${rows.preConsultation.status}`);
+  assert(rows.preConsultation.registrationId === registrationId, "pre-consultation session was not bound to registration");
+  assert(rows.preConsultation.promptVersion && rows.preConsultation.aiCallStatus && rows.preConsultation.ragHitSummary,
+    "pre-consultation session lacks prompt/status/RAG evidence");
+  assert(rows.preConsultationMessages.some((item) => item.role === "PATIENT" && truthyDb(item.hasContent)),
+    "pre-consultation patient input message was not persisted");
+  assert(rows.preConsultationMessages.some((item) => item.role === "AI" && truthyDb(item.hasContent) && item.aiRecordId),
+    "pre-consultation AI summary message was not persisted");
+  assert(rows.triageResult.sessionId === triageSessionId && rows.triageResult.patientId === patientId,
+    "triage result was not persisted");
+  assert(rows.triageResult.departmentName && rows.triageResult.doctorSnapshotsJson,
+    "triage result lacks recommended department or doctor snapshots");
+  assert(rows.triageResult.promptVersion && rows.triageResult.aiCallStatus && rows.triageResult.ragHitSummary,
+    "triage result lacks prompt/status/RAG evidence");
+  assert(rows.triageAi.scenario === "TRIAGE" && rows.triageAi.patientId === patientId,
+    "TRIAGE AI interaction record was not persisted for the patient");
+  assert(rows.triageAi.promptVersion && truthyDb(rows.triageAi.hasRagMetadata) && truthyDb(rows.triageAi.hasInput),
+    "TRIAGE AI interaction record lacks prompt/input/RAG metadata");
+  assert(rows.triageStream.sessionNo === summary.triageStreamSessionNo
+    && rows.triageStream.status === "COMPLETED"
+    && rows.triageStream.scenario === "TRIAGE"
+    && rows.triageStream.patientId === patientId,
+    "triage stream session did not persist as completed TRIAGE session");
+  assert(Number(rows.triageStream.fragmentCount || 0) >= 2
+    && Number(rows.triageStream.finalChunkCount || 0) >= 1
+    && Number(rows.triageStream.finalResultLength || 0) > 0,
+    "triage stream fragments/final result were not persisted");
   assert(rows.registration.paymentStatus === "PAID" && rows.registration.queueTicketId, "registration payment or queue ticket is missing");
   assert(rows.registration.status === "COMPLETED", `registration did not reach COMPLETED after archive: ${rows.registration.status}`);
   assert(rows.queueTicket.status === "DONE", `queue ticket did not reach DONE after archive: ${rows.queueTicket.status}`);
@@ -190,8 +304,9 @@ function dbAssertions(summary) {
 async function patientReadModelAssertions(summary) {
   const login = await patientLogin(summary.patientPhone);
   const token = login.accessToken;
-  const [info, registrations, bills, prescriptions, dispenseOrders, records, visits, techTasks, treatmentTasks] = await Promise.all([
+  const [info, preConsultation, registrations, bills, prescriptions, dispenseOrders, records, visits, techTasks, treatmentTasks] = await Promise.all([
     fetchJson("GET", "/api/patient/info", { token }),
+    fetchJson("GET", `/api/patient/pre-consultations/${summary.triageSessionId}`, { token }),
     fetchJson("GET", "/api/registrations", { token }),
     fetchJson("GET", "/api/billing/charge-bills", { token }),
     fetchJson("GET", "/api/prescriptions/mine", { token }),
@@ -202,6 +317,13 @@ async function patientReadModelAssertions(summary) {
     fetchJson("GET", "/api/treatment/tasks/mine", { token })
   ]);
   assert(info.patientId === summary.patientId, "patient info endpoint returned a different patient");
+  assert(info.recentPreConsultation?.sessionId === summary.triageSessionId,
+    "patient info endpoint is missing the recent pre-consultation hint");
+  assert(preConsultation.sessionId === summary.triageSessionId
+    && preConsultation.triageResult?.departmentName
+    && preConsultation.messages?.some((item) => item.role === "PATIENT")
+    && preConsultation.messages?.some((item) => item.role === "AI"),
+    "patient portal pre-consultation detail is missing triage result or conversation evidence");
   assert(registrations.some((item) => item.id === summary.registrationId
     && item.paymentStatus === "PAID"
     && item.status === "COMPLETED"), "patient portal registration read model is missing completed paid registration");
@@ -214,6 +336,12 @@ async function patientReadModelAssertions(summary) {
   assert(treatmentTasks.some((item) => item.visitCaseId === summary.visitCaseId && item.status === "COMPLETED"), "patient portal treatment result is missing");
   return {
     info: { patientId: info.patientId, realName: info.realName, phone: info.phone },
+    preConsultation: {
+      sessionId: preConsultation.sessionId,
+      status: preConsultation.status,
+      messageCount: preConsultation.messages?.length || 0,
+      departmentName: preConsultation.triageResult?.departmentName
+    },
     registrations: registrations.filter((item) => item.id === summary.registrationId),
     bills: bills.filter((item) => item.patientId === summary.patientId || item.visitCaseId === summary.visitCaseId),
     prescriptions: prescriptions.filter((item) => item.id === summary.prescriptionId),
@@ -386,11 +514,11 @@ function writeArtifacts(report) {
     "",
     "## Database Assertions",
     "",
-    "All core database assertions passed for paid bills, downstream task terminal states, prescription AI review binding, pharmacy dispensing, archive readiness, and archived medical record.",
+    "All core database assertions passed for AI triage/pre-consultation persistence, prompt/RAG metadata, triage stream fragments, paid bills, downstream task terminal states, prescription AI review binding, pharmacy dispensing, archive readiness, and archived medical record.",
     "",
     "## Patient Read Model Assertions",
     "",
-    "Patient-facing API read models returned paid registration, paid bills, prescription, dispensed order, confirmed medical-tech/treatment results, completed visit overview, and archived medical record.",
+    "Patient-facing API read models returned pre-consultation conversation evidence, paid registration, paid bills, prescription, dispensed order, confirmed medical-tech/treatment results, completed visit overview, and archived medical record.",
     "",
     "## Cleanup",
     "",

@@ -122,7 +122,8 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
         if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
             return "";
         }
-        return response.getResult().getOutput().getText();
+        String text = response.getResult().getOutput().getText();
+        return text == null ? "" : text;
     }
 
     private String safeJson(Map<String, Object> input) {

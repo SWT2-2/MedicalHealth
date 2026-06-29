@@ -136,6 +136,7 @@ public class PreConsultationApplicationService {
         PatientProfile profile = requirePatient(currentUser);
         PreConsultationSession session = requireOwnedSession(profile.getId(), sessionId);
         session.setStatus(PreConsultationStatus.TRIAGE_RUNNING);
+        ensureInitialPatientMessage(session);
         List<PreConsultationMessageResponse> messages = loadMessages(session.getId());
         var aiResponse = triageWithDegradedFallback(new PreConsultationAiClient.AiTriageRequest(session.getId(), profile.getId(),
                 session.getChiefComplaint(), session.getSymptomDescription(), session.getMedicalHistory(),
@@ -170,6 +171,7 @@ public class PreConsultationApplicationService {
         session.setAiCallStatus(aiResponse.aiCallStatus());
         session.setStatus(aiResponse.aiCallStatus() == AiCallStatus.DEGRADED
                 ? PreConsultationStatus.DEGRADED_COMPLETED : PreConsultationStatus.TRIAGE_COMPLETED);
+        saveTriageAiMessage(session, aiResponse);
         publishTriageCompleted(session, result);
         return toTriageResponse(result, aiResponse.recommendedDoctors());
     }
@@ -188,6 +190,7 @@ public class PreConsultationApplicationService {
 
     private TriageResultResponse triageAnonymous(PreConsultationSession session) {
         session.setStatus(PreConsultationStatus.TRIAGE_RUNNING);
+        ensureInitialPatientMessage(session);
         var aiResponse = triageWithDegradedFallback(new PreConsultationAiClient.AiTriageRequest(session.getId(), null,
                 session.getChiefComplaint(), session.getSymptomDescription(), session.getMedicalHistory(),
                 session.getVisitPurpose(), loadMessages(session.getId()), catalogClient.listDepartments(null),
@@ -212,6 +215,7 @@ public class PreConsultationApplicationService {
         session.setAiRecordId(aiResponse.aiRecordId());
         session.setRagHitSummary(aiResponse.ragHitSummary());
         session.setAiCallStatus(aiResponse.aiCallStatus());
+        saveTriageAiMessage(session, aiResponse);
         publishTriageCompleted(session, result);
         return toTriageResponse(result, aiResponse.recommendedDoctors());
     }
@@ -396,6 +400,38 @@ public class PreConsultationApplicationService {
         message.setAiRecordId(aiRecordId);
         message.setRagHitSummary(ragHitSummary);
         messageRepository.save(message);
+    }
+
+    private void ensureInitialPatientMessage(PreConsultationSession session) {
+        if (messageRepository.countBySessionId(session.getId()) > 0) {
+            return;
+        }
+        saveMessage(session.getId(), MessageRole.PATIENT, preConsultationInputSummary(session), 1,
+                session.getPromptVersion(), null, null);
+    }
+
+    private void saveTriageAiMessage(PreConsultationSession session,
+            PreConsultationAiClient.AiTriageResponse aiResponse) {
+        String content = String.join("\n",
+                "推荐科室：" + textOrDefault(aiResponse.departmentName(), "待医生确认"),
+                "推荐理由：" + textOrDefault(aiResponse.reason(), "AI 已生成分诊建议，请医生复核。"),
+                "摘要：" + textOrDefault(aiResponse.summary(), "AI 分诊摘要暂缺。"),
+                "建议就诊方式：" + textOrDefault(aiResponse.suggestedVisitType(), "普通门诊"));
+        int turnNo = messageRepository.countBySessionId(session.getId()) + 1;
+        saveMessage(session.getId(), MessageRole.AI, content, turnNo, aiResponse.promptVersion(),
+                aiResponse.aiRecordId(), aiResponse.ragHitSummary());
+    }
+
+    private String preConsultationInputSummary(PreConsultationSession session) {
+        return String.join("\n",
+                "主诉：" + textOrDefault(session.getChiefComplaint(), "未填写"),
+                "症状描述：" + textOrDefault(session.getSymptomDescription(), "未填写"),
+                "既往史：" + textOrDefault(session.getMedicalHistory(), "未填写"),
+                "就诊诉求：" + textOrDefault(session.getVisitPurpose(), "未填写"));
+    }
+
+    private String textOrDefault(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
     }
 
     private List<PreConsultationMessageResponse> loadMessages(Long sessionId) {

@@ -61,7 +61,19 @@ const recommendedDoctorsText = computed(() => recommendedDoctors.value
   .map((doctor: any) => doctor.doctorName || doctor.name || doctor.title || "")
   .filter(Boolean)
   .join("、") || "暂无指定医生");
-const triageStatusText = computed(() => formatAiStatus(workflow.triage?.aiStatus || workflow.triage?.status, hasTriage.value));
+const triageStatusText = computed(() => formatAiStatus(
+  workflow.triage?.aiCallStatus || workflow.triage?.aiStatus || workflow.triage?.status,
+  hasTriage.value
+));
+const streamStatusText = computed(() => formatAiStatus(workflow.patientStreamStatus, Boolean(streamText.value)));
+const triageEvidenceText = computed(() => {
+  const parts = [
+    workflow.triage?.promptVersion ? `Prompt ${workflow.triage.promptVersion}` : "",
+    workflow.triage?.aiRecordId ? `AI记录 #${workflow.triage.aiRecordId}` : "",
+    workflow.triageStreamSessionNo ? `流式会话 ${workflow.triageStreamSessionNo}` : ""
+  ].filter(Boolean);
+  return parts.join(" · ");
+});
 const registrationPaymentText = computed(() => {
   if (!workflow.registration && !workflow.registrations.length) return "未挂号";
   return formatPaymentStatus((workflow.registration || workflow.registrations[0])?.paymentStatus);
@@ -853,15 +865,29 @@ onMounted(refreshAll);
                 <el-tag effect="plain">{{ triageStatusText }}</el-tag>
               </div>
               <p>{{ workflow.triage.reason || workflow.triage.summary || "AI 已完成分诊建议。" }}</p>
+              <p v-if="triageEvidenceText" class="muted">{{ triageEvidenceText }}</p>
               <p v-if="workflow.triage.ragHitSummary" class="muted">知识库：{{ formatRagStatus(workflow.triage.ragHitSummary) }}</p>
               <p class="muted">推荐医生：{{ recommendedDoctorsText }}</p>
               <div class="doctor-list">
                 <button v-for="doctor in recommendedDoctors" :key="doctor.doctorProfileId" type="button" @click="loadSchedules(Number(doctor.doctorProfileId))">
-                  {{ doctor.doctorName }} · {{ doctor.title || "医生" }}
+                  {{ doctor.doctorName }} · {{ doctor.title || "医生" }} · 选择挂号
                 </button>
               </div>
             </div>
-            <pre v-if="streamText" class="stream-box">{{ streamText }}</pre>
+            <el-alert
+              v-if="workflow.triageFallbackNotice"
+              class="triage-alert"
+              type="warning"
+              :closable="false"
+              :title="workflow.triageFallbackNotice"
+            />
+            <div v-if="streamText" class="stream-card">
+              <div class="result-head">
+                <strong>流式生成内容</strong>
+                <el-tag effect="plain">{{ streamStatusText }}</el-tag>
+              </div>
+              <pre class="stream-box">{{ streamText }}</pre>
+            </div>
           </div>
         </el-tab-pane>
 
@@ -1249,7 +1275,7 @@ onMounted(refreshAll);
 }
 
 .result-card,
-.stream-box {
+.stream-card {
   padding: 12px;
   border: 1px solid #dbe4ee;
   border-radius: 8px;
@@ -1259,6 +1285,10 @@ onMounted(refreshAll);
 .result-card p {
   margin: 8px 0 0;
   line-height: 1.7;
+}
+
+.triage-alert {
+  --el-alert-border-radius-base: 8px;
 }
 
 .doctor-list,
@@ -1303,6 +1333,10 @@ onMounted(refreshAll);
 .stream-box {
   overflow: auto;
   max-height: 180px;
+  padding: 10px;
+  border: 1px solid #e3edf3;
+  border-radius: 8px;
+  background: #f8fbfd;
   margin: 0;
   white-space: pre-wrap;
   color: #264557;

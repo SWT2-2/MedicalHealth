@@ -57,6 +57,9 @@ interface WorkflowState {
   patientToken: string;
   triage: any;
   patientStreamText: string;
+  patientStreamStatus: string;
+  triageFallbackNotice: string;
+  triageStreamSessionNo: string;
   patientPreConsultation?: any;
   schedules: ScheduleItem[];
   selectedSchedule?: ScheduleItem;
@@ -222,6 +225,10 @@ function registrationFromVisitCase(visitCase: VisitCase, fallback?: Partial<Regi
   };
 }
 
+function delay(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
 async function aiCaptchaForLogin() {
   const challenge = await authApi.captcha();
   const encoded = challenge.imageDataUri?.split(",")[1] || "";
@@ -239,6 +246,9 @@ export const useWorkflowStore = defineStore("workflow", {
     patientToken: "",
     triage: undefined,
     patientStreamText: "",
+    patientStreamStatus: "",
+    triageFallbackNotice: "",
+    triageStreamSessionNo: "",
     patientPreConsultation: undefined,
     schedules: [],
     selectedSchedule: undefined,
@@ -284,6 +294,9 @@ export const useWorkflowStore = defineStore("workflow", {
       this.patientToken = "";
       this.triage = undefined;
       this.patientStreamText = "";
+      this.patientStreamStatus = "";
+      this.triageFallbackNotice = "";
+      this.triageStreamSessionNo = "";
       this.patientPreConsultation = undefined;
       this.schedules = [];
       this.selectedSchedule = undefined;
@@ -381,13 +394,75 @@ export const useWorkflowStore = defineStore("workflow", {
       visitPurpose: string;
     }) {
       await this.ensurePatient();
-      this.triage = await this.run(() => patientApi.triage(this.patientToken, input || {
+      const triageInput = input || {
         chiefComplaint: "咳嗽、咽痛两天，低热",
         symptomDescription: "受凉后出现咽痛、鼻塞、干咳，体温37.8℃，无胸闷气促。",
         medicalHistory: "既往体健，无药物过敏史。",
         visitPurpose: "希望获得门诊诊疗建议并挂号。"
-      }), "AI 分诊完成");
+      };
+      this.patientStreamText = "";
+      this.patientStreamStatus = "STREAMING";
+      this.triageFallbackNotice = "";
+      await this.run(async () => {
+        try {
+          await this.startTriageStream(triageInput);
+        } catch (error: any) {
+          const message = error?.response?.data?.message || error?.message || "流式响应暂不可用";
+          this.patientStreamStatus = "FALLBACK";
+          this.triageFallbackNotice = `${this.patientFriendlyAiMessage(message)}，你仍可继续手动选择科室或医生挂号。`;
+          this.patientStreamText = this.patientStreamText || "AI 流式说明暂不可用，系统将继续生成标准分诊结果。";
+        }
+        this.triage = await patientApi.triage(this.patientToken, triageInput);
+      }, "AI 分诊完成");
+      this.patientStreamStatus = this.triage?.aiCallStatus === "DEGRADED" ? "DEGRADED" : "COMPLETED";
+      if (this.triage?.aiCallStatus === "DEGRADED") {
+        this.triageFallbackNotice = "AI 分诊已降级为保守推荐，你可以继续手动选择科室或医生挂号。";
+      }
       this.patientStreamText = this.triage?.summary || this.patientStreamText;
+    },
+    async startTriageStream(input: Record<string, any>) {
+      const session = await aiApi.createTriageStream({
+        businessType: "PRE_CONSULTATION",
+        businessId: String(this.patient.patientId || "patient"),
+        patientId: this.patient.patientId,
+        input,
+        streamMode: "SPRING_AI",
+        ragEnabled: true
+      }, this.patientToken);
+      this.triageStreamSessionNo = session.streamSessionNo;
+      this.patientStreamText = "";
+      let cursor = 0;
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const chunks = await aiApi.streamChunks(session.streamSessionNo, cursor, this.patientToken);
+        if (Array.isArray(chunks) && chunks.length) {
+          chunks.forEach((chunk: any) => {
+            cursor = Math.max(cursor, Number(chunk.sequenceNo || cursor));
+            if (chunk.content) this.patientStreamText += chunk.content;
+          });
+        }
+        const status = await aiApi.streamStatus(session.streamSessionNo, this.patientToken);
+        this.patientStreamStatus = status?.status || this.patientStreamStatus;
+        if (status?.finalResult) {
+          this.patientStreamText = status.finalResult;
+          return status;
+        }
+        if (["COMPLETED", "FAILED", "CANCELLED"].includes(String(status?.status || "").toUpperCase())) {
+          if (String(status?.status || "").toUpperCase() !== "COMPLETED") {
+            throw new Error(status?.failureReason || `流式响应状态为 ${status?.status}`);
+          }
+          return status;
+        }
+        await delay(400);
+      }
+      throw new Error("流式响应超时");
+    },
+    patientFriendlyAiMessage(message: string) {
+      if (!message) return "AI 流式说明暂不可用";
+      if (message.includes("mapper") || message.includes("Lambda") || message.includes("null value")
+        || message.includes("Exception") || message.includes("java.")) {
+        return "AI 流式说明暂不可用";
+      }
+      return message;
     },
     async loadSchedules(useRecommendation = true, doctorProfileId?: number) {
       const startDate = dayjs().format("YYYY-MM-DD");
@@ -407,6 +482,16 @@ export const useWorkflowStore = defineStore("workflow", {
       this.schedules = schedules
         .map((item) => withRecommendationReason(item, this.triage))
         .sort((left, right) => rankSchedule(left, this.triage) - rankSchedule(right, this.triage));
+      if (doctorProfileId && !this.schedules.some((item) => item.remainingQuota > 0 && item.status === "OPEN")) {
+        const fallbackParams: Record<string, any> = { startDate, endDate };
+        const departmentId = Number(this.triage?.departmentId || this.triage?.recommendedDepartmentId || 0);
+        if (departmentId) fallbackParams.departmentId = departmentId;
+        const fallbackSchedules = await this.run(() => catalogApi.schedules(fallbackParams));
+        this.schedules = fallbackSchedules
+          .map((item) => withRecommendationReason(item, this.triage))
+          .sort((left, right) => rankSchedule(left, this.triage) - rankSchedule(right, this.triage));
+        this.triageFallbackNotice = "该推荐医生当前没有可挂号号源，已展示推荐科室的其他可用排班。";
+      }
       if (this.selectedSchedule && !this.schedules.some((item) => item.scheduleId === this.selectedSchedule?.scheduleId)) {
         this.selectedSchedule = undefined;
       }
@@ -535,6 +620,7 @@ export const useWorkflowStore = defineStore("workflow", {
         || triageResult.summary
         || triageResult.reason
         || this.patientStreamText;
+      this.patientStreamStatus = this.triage.aiStatus || this.patientStreamStatus;
     },
     async refreshPatientPreConsultation() {
       if (!this.patientToken) return;

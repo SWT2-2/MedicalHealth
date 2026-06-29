@@ -168,6 +168,47 @@ async function main() {
   log("患者注册成功", `phone=${patientPhone}, patientId=${registerResponse.patientId}`);
   await patientLogin();
 
+  const triageStreamSession = await post("/api/triage/consult/stream", {
+    role: "patient",
+    headers: { "Idempotency-Key": idem("triage-stream") },
+    body: {
+      scenario: "TRIAGE",
+      businessType: "PRE_CONSULTATION",
+      businessId: `triage-stream-${RUN_ID}`,
+      patientId: state.ids.patientId,
+      input: {
+        chiefComplaint: "咳嗽、咽痛两天，低热",
+        symptomDescription: "受凉后出现咽痛、鼻塞、干咳，体温37.8℃。",
+        medicalHistory: "既往体健，无药物过敏史。",
+        visitPurpose: "希望先获得 AI 分诊建议再挂号。"
+      },
+      streamMode: "MANUAL",
+      ragEnabled: true,
+      clientRequestId: idem("triage-stream-client")
+    }
+  });
+  const triageStreamSessionNo = triageStreamSession.streamSessionNo;
+  if (!triageStreamSessionNo) throw new Error("Triage stream session response missing streamSessionNo");
+  await post(`/api/ai/stream-sessions/${triageStreamSessionNo}/chunks`, {
+    role: "patient",
+    headers: { "Idempotency-Key": idem("triage-stream-chunk-1") },
+    body: { content: "正在根据主诉和知识库整理分诊依据。", finalChunk: false }
+  });
+  await post(`/api/ai/stream-sessions/${triageStreamSessionNo}/chunks`, {
+    role: "patient",
+    headers: { "Idempotency-Key": idem("triage-stream-chunk-2") },
+    body: { content: "建议优先选择呼吸内科或同科室可挂号医生。", finalChunk: true }
+  });
+  const triageStreamFinal = await get(`/api/ai/stream-sessions/${triageStreamSessionNo}/final-result`, {
+    role: "patient"
+  });
+  if (!triageStreamFinal.finalText) throw new Error("Triage stream final result is empty");
+  Object.assign(state.ids, {
+    triageStreamSessionNo,
+    triageStreamAiRecordId: triageStreamSession.aiRecordId
+  });
+  log("患者分诊流式接口完成", `sessionNo=${triageStreamSessionNo}, finalLength=${triageStreamFinal.finalText.length}`);
+
   const triage = await post("/api/triage/consult", {
     role: "patient",
     body: {
@@ -178,6 +219,7 @@ async function main() {
     }
   });
   state.ids.triageSessionId = triage.sessionId;
+  state.ids.triageAiRecordId = Number(triage.aiRecordId || 0);
   log("AI 分诊完成", `sessionId=${triage.sessionId}, aiRecordId=${triage.aiRecordId || "n/a"}`);
 
   const schedules = await get("/api/catalog/schedules/available", {
@@ -654,6 +696,10 @@ async function main() {
   const finalSummary = {
     patientPhone,
     patientId: state.ids.patientId,
+    triageSessionId: state.ids.triageSessionId,
+    triageAiRecordId: state.ids.triageAiRecordId,
+    triageStreamSessionNo: state.ids.triageStreamSessionNo,
+    triageStreamAiRecordId: state.ids.triageStreamAiRecordId,
     registrationId: registration.id,
     visitCaseId: visitCase.id,
     examTaskId: examTask.id,

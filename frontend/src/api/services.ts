@@ -1013,6 +1013,14 @@ export const aiApi = {
   rag(data: any) {
     return request<RagQueryResult>({ method: "POST", url: "/api/ai/knowledge/rag/query", data });
   },
+  createTriageStream(data: any, token?: string) {
+    return request<any>({
+      method: "POST",
+      url: "/api/triage/consult/stream",
+      headers: withBearer(token, { "Idempotency-Key": idempotency("triage-stream") }),
+      data: { scenario: "TRIAGE", ...data }
+    });
+  },
   createStream(data: any) {
     return request<any>({
       method: "POST",
@@ -1029,13 +1037,18 @@ export const aiApi = {
       data: { content, finalChunk }
     });
   },
-  streamStatus(sessionNo: string) {
-    return request<any>({ method: "GET", url: `/api/ai/stream-sessions/${sessionNo}` });
+  streamStatus(sessionNo: string, token?: string) {
+    return request<any>({
+      method: "GET",
+      url: `/api/ai/stream-sessions/${sessionNo}`,
+      headers: withBearer(token)
+    });
   },
-  streamChunks(sessionNo: string, afterSequence?: number) {
+  streamChunks(sessionNo: string, afterSequence?: number, token?: string) {
     return request<any[]>({
       method: "GET",
       url: `/api/ai/stream-sessions/${sessionNo}/chunks`,
+      headers: withBearer(token),
       params: afterSequence == null ? undefined : { afterSequence }
     });
   },
