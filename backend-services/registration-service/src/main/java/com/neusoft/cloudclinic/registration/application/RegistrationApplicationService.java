@@ -15,6 +15,7 @@ import com.neusoft.cloudclinic.registration.dto.ApplyPaymentSucceededRequest;
 import com.neusoft.cloudclinic.registration.dto.CatalogScheduleSnapshot;
 import com.neusoft.cloudclinic.registration.dto.CancelRegistrationRequest;
 import com.neusoft.cloudclinic.registration.dto.CancelChargeBillResult;
+import com.neusoft.cloudclinic.registration.dto.CompleteRegistrationVisitRequest;
 import com.neusoft.cloudclinic.registration.dto.CreateChargeBillCommand;
 import com.neusoft.cloudclinic.registration.dto.CreateRegistrationRequest;
 import com.neusoft.cloudclinic.registration.dto.QueueTicketResponse;
@@ -215,6 +216,29 @@ public class RegistrationApplicationService {
         registration.setStatus(RegistrationStatus.WAITING);
         publishRegistrationPaid(registration, request);
         outboxDispatcher.dispatchNewEvents();
+        return toRegistrationResponse(registration);
+    }
+
+    @Transactional
+    public RegistrationResponse completeRegistrationVisit(CompleteRegistrationVisitRequest request) {
+        Registration registration = registrationRepository.findById(request.registrationId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (registration.getStatus() == RegistrationStatus.CANCELLED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "已取消挂号不能完成就诊");
+        }
+        if (registration.getStatus() == RegistrationStatus.COMPLETED) {
+            return toRegistrationResponse(registration);
+        }
+        registration.setStatus(RegistrationStatus.COMPLETED);
+        registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
+        queueTicketRepository.findByRegistrationId(registration.getId()).ifPresent(ticket -> {
+            if (ticket.getStatus() != QueueTicketStatus.CANCELLED && ticket.getStatus() != QueueTicketStatus.DONE) {
+                ticket.setStatus(QueueTicketStatus.DONE);
+                ticket.setFinishedAt(LocalDateTime.now());
+                publishQueueChanged(ticket, "VISIT_COMPLETED");
+            }
+        });
+        publishRegistrationCompleted(registration, request);
         return toRegistrationResponse(registration);
     }
 
@@ -573,6 +597,19 @@ public class RegistrationApplicationService {
     private void publishRegistrationCancelled(Registration registration) {
         outboxEventPublisher.publish("RegistrationCancelledEvent", "Registration", registration.getId(),
                 registration.getVersion(), "registration.cancelled.v1", basePayload(registration));
+    }
+
+    private void publishRegistrationCompleted(Registration registration, CompleteRegistrationVisitRequest request) {
+        Map<String, Object> payload = basePayload(registration);
+        payload.put("visitCaseId", request.visitCaseId());
+        payload.put("medicalRecordId", request.medicalRecordId());
+        payload.put("archiveId", request.archiveId());
+        payload.put("archiveNo", request.archiveNo());
+        payload.put("archivedAt", request.archivedAt() == null ? null : request.archivedAt().toString());
+        payload.put("sourceEventId", request.eventId());
+        payload.put("traceId", request.traceId());
+        outboxEventPublisher.publish("RegistrationCompletedEvent", "Registration", registration.getId(),
+                registration.getVersion(), "registration.completed.v1", payload);
     }
 
     private void publishQueueChanged(QueueTicket ticket, String reason) {

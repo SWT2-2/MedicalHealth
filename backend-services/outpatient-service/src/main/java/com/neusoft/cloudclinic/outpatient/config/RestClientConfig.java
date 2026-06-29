@@ -45,4 +45,16 @@ public class RestClientConfig {
                 })
                 .build();
     }
+
+    @Bean
+    @Qualifier("registrationRestClient")
+    public RestClient registrationRestClient(RegistrationClientProperties properties, ObjectMapper objectMapper) {
+        return RestClient.builder()
+                .baseUrl(properties.getBaseUrl())
+                .messageConverters(converters -> {
+                    converters.removeIf(MappingJackson2HttpMessageConverter.class::isInstance);
+                    converters.add(new MappingJackson2HttpMessageConverter(objectMapper));
+                })
+                .build();
+    }
 }

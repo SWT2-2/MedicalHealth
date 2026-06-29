@@ -16,6 +16,7 @@ import com.neusoft.cloudclinic.outpatient.dto.AiSuggestionDraftResponse;
 import com.neusoft.cloudclinic.outpatient.dto.ApplyCaseArchivedEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ApplyRegistrationPaidEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ConfirmMedicalOrderRequest;
+import com.neusoft.cloudclinic.outpatient.dto.CompleteRegistrationVisitCommand;
 import com.neusoft.cloudclinic.outpatient.dto.CreateAiSuggestionDraftRequest;
 import com.neusoft.cloudclinic.outpatient.dto.CreateChargeBillCommand;
 import com.neusoft.cloudclinic.outpatient.dto.DiagnosisResponse;
@@ -30,6 +31,7 @@ import com.neusoft.cloudclinic.outpatient.dto.VisitCaseResponse;
 import com.neusoft.cloudclinic.outpatient.dto.VisitOverviewResponse;
 import com.neusoft.cloudclinic.outpatient.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.patient.PatientServiceClient;
+import com.neusoft.cloudclinic.outpatient.infrastructure.registration.RegistrationServiceClient;
 import com.neusoft.cloudclinic.outpatient.repository.AiSuggestionDraftRepository;
 import com.neusoft.cloudclinic.outpatient.repository.DiagnosisRecordRepository;
 import com.neusoft.cloudclinic.outpatient.repository.InitialConsultationRecordRepository;
@@ -56,6 +58,7 @@ public class OutpatientApplicationService {
     private final OutpatientOutboxEventPublisher outboxEventPublisher;
     private final BillingServiceClient billingServiceClient;
     private final PatientServiceClient patientServiceClient;
+    private final RegistrationServiceClient registrationServiceClient;
     private final IdempotencyService idempotencyService;
     private final AiSceneClient aiSceneClient;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
@@ -68,6 +71,7 @@ public class OutpatientApplicationService {
             OutpatientOutboxEventPublisher outboxEventPublisher,
             BillingServiceClient billingServiceClient,
             PatientServiceClient patientServiceClient,
+            RegistrationServiceClient registrationServiceClient,
             IdempotencyService idempotencyService,
             AiSceneClient aiSceneClient,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
@@ -79,6 +83,7 @@ public class OutpatientApplicationService {
         this.outboxEventPublisher = outboxEventPublisher;
         this.billingServiceClient = billingServiceClient;
         this.patientServiceClient = patientServiceClient;
+        this.registrationServiceClient = registrationServiceClient;
         this.idempotencyService = idempotencyService;
         this.aiSceneClient = aiSceneClient;
         this.objectMapper = objectMapper;
@@ -97,6 +102,13 @@ public class OutpatientApplicationService {
         if (visitCase.getStatus() != VisitCaseStatus.COMPLETED) {
             visitCase.setStatus(VisitCaseStatus.COMPLETED);
             publishVisitCaseCompleted(visitCase, request);
+        }
+        boolean registrationCompleted = registrationServiceClient.completeVisit(new CompleteRegistrationVisitCommand(
+                request.eventId(), visitCase.getRegistrationId(), visitCase.getId(),
+                request.medicalRecordId(), request.archiveId(), request.archiveNo(),
+                request.archivedAt(), request.traceId()));
+        if (!registrationCompleted) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "registration visit completion sync failed");
         }
         return toVisitCaseResponse(visitCase);
     }

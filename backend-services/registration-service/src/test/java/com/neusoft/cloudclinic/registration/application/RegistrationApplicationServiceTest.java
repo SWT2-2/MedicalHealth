@@ -11,6 +11,7 @@ import com.neusoft.cloudclinic.registration.domain.RegistrationPaymentStatus;
 import com.neusoft.cloudclinic.registration.domain.RegistrationStatus;
 import com.neusoft.cloudclinic.registration.dto.ApplyPaymentSucceededRequest;
 import com.neusoft.cloudclinic.registration.dto.CatalogScheduleSnapshot;
+import com.neusoft.cloudclinic.registration.dto.CompleteRegistrationVisitRequest;
 import com.neusoft.cloudclinic.registration.dto.CreateChargeBillResult;
 import com.neusoft.cloudclinic.registration.dto.CreateRegistrationRequest;
 import com.neusoft.cloudclinic.registration.dto.ReserveCatalogScheduleResult;
@@ -255,6 +256,30 @@ class RegistrationApplicationServiceTest {
 
         verify(outboxEventPublisher, never()).publish(eq("QueueChangedEvent"), eq("QueueTicket"), any(),
                 any(), eq("registration.queue.changed.v1"), any());
+    }
+
+    @Test
+    void completeRegistrationVisitClosesRegistrationAndQueueTicket() {
+        Registration registration = paidTargetRegistration();
+        registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
+        registration.setStatus(RegistrationStatus.IN_CONSULTATION);
+        registration.setQueueTicketId(21L);
+        QueueTicket ticket = queueTicket(QueueTicketStatus.IN_CONSULTATION);
+        when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
+        when(queueTicketRepository.findByRegistrationId(10L)).thenReturn(Optional.of(ticket));
+
+        var response = service.completeRegistrationVisit(new CompleteRegistrationVisitRequest(
+                "case-archived:800", 10L, 1L, 700L, 800L, "CA1",
+                java.time.LocalDateTime.of(2026, 6, 29, 10, 30), "trace-800"));
+
+        assertThat(response.status()).isEqualTo(RegistrationStatus.COMPLETED);
+        assertThat(registration.getStatus()).isEqualTo(RegistrationStatus.COMPLETED);
+        assertThat(ticket.getStatus()).isEqualTo(QueueTicketStatus.DONE);
+        assertThat(ticket.getFinishedAt()).isNotNull();
+        verify(outboxEventPublisher).publish(eq("QueueChangedEvent"), eq("QueueTicket"), eq(21L),
+                any(), eq("registration.queue.changed.v1"), any());
+        verify(outboxEventPublisher).publish(eq("RegistrationCompletedEvent"), eq("Registration"), eq(10L),
+                any(), eq("registration.completed.v1"), any());
     }
 
     @Test

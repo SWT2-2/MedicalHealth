@@ -4,6 +4,7 @@ import com.neusoft.cloudclinic.common.api.Result;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import com.neusoft.cloudclinic.registration.application.RegistrationApplicationService;
 import com.neusoft.cloudclinic.registration.dto.ApplyPaymentSucceededRequest;
+import com.neusoft.cloudclinic.registration.dto.CompleteRegistrationVisitRequest;
 import com.neusoft.cloudclinic.registration.dto.RegistrationResponse;
 import com.neusoft.cloudclinic.registration.security.ServiceTokenGuard;
 import jakarta.validation.Valid;
@@ -32,5 +33,14 @@ public class InternalRegistrationController {
             @Valid @RequestBody ApplyPaymentSucceededRequest request) {
         serviceTokenGuard.requireScope(authorization, "registration.payment.apply", traceId);
         return Result.success(registrationApplicationService.applyPaymentSucceeded(request));
+    }
+
+    @PostMapping("/visits/completed")
+    public Result<RegistrationResponse> completeRegistrationVisit(
+            @RequestHeader("Authorization") String authorization,
+            @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
+            @Valid @RequestBody CompleteRegistrationVisitRequest request) {
+        serviceTokenGuard.requireScope(authorization, "registration.visit.complete", traceId);
+        return Result.success(registrationApplicationService.completeRegistrationVisit(request));
     }
 }

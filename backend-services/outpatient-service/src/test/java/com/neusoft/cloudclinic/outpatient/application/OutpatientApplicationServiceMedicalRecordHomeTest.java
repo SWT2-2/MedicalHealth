@@ -15,7 +15,9 @@ import com.neusoft.cloudclinic.outpatient.domain.MedicalOrder;
 import com.neusoft.cloudclinic.outpatient.domain.MedicalOrderType;
 import com.neusoft.cloudclinic.outpatient.domain.VisitCase;
 import com.neusoft.cloudclinic.outpatient.domain.VisitCaseStatus;
+import com.neusoft.cloudclinic.outpatient.dto.ApplyCaseArchivedEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ConfirmMedicalOrderRequest;
+import com.neusoft.cloudclinic.outpatient.dto.CompleteRegistrationVisitCommand;
 import com.neusoft.cloudclinic.outpatient.dto.CreateChargeBillResult;
 import com.neusoft.cloudclinic.outpatient.dto.MedicalRecordHomeResponse;
 import com.neusoft.cloudclinic.outpatient.dto.PatientSummaryResponse;
@@ -24,22 +26,26 @@ import com.neusoft.cloudclinic.outpatient.dto.SaveInitialConsultationRequest;
 import com.neusoft.cloudclinic.outpatient.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.billing.BillingServiceClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.patient.PatientServiceClient;
+import com.neusoft.cloudclinic.outpatient.infrastructure.registration.RegistrationServiceClient;
 import com.neusoft.cloudclinic.outpatient.repository.AiSuggestionDraftRepository;
 import com.neusoft.cloudclinic.outpatient.repository.DiagnosisRecordRepository;
 import com.neusoft.cloudclinic.outpatient.repository.InitialConsultationRecordRepository;
 import com.neusoft.cloudclinic.outpatient.repository.MedicalOrderRepository;
 import com.neusoft.cloudclinic.outpatient.repository.VisitCaseRepository;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
+import static org.mockito.Mockito.verify;
 
 class OutpatientApplicationServiceMedicalRecordHomeTest {
 
@@ -51,6 +57,7 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
     private final OutpatientOutboxEventPublisher outboxEventPublisher = mock(OutpatientOutboxEventPublisher.class);
     private final BillingServiceClient billingServiceClient = mock(BillingServiceClient.class);
     private final PatientServiceClient patientServiceClient = mock(PatientServiceClient.class);
+    private final RegistrationServiceClient registrationServiceClient = mock(RegistrationServiceClient.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final AiSceneClient aiSceneClient = mock(AiSceneClient.class);
     private final List<DiagnosisRecord> diagnoses = new ArrayList<>();
@@ -65,7 +72,7 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
     void setUp() {
         service = new OutpatientApplicationService(visitCaseRepository, initialRepository, diagnosisRepository,
                 aiSuggestionRepository, medicalOrderRepository, outboxEventPublisher, billingServiceClient,
-                patientServiceClient, idempotencyService, aiSceneClient, new ObjectMapper());
+                patientServiceClient, registrationServiceClient, idempotencyService, aiSceneClient, new ObjectMapper());
         visitCase = visitCase();
         when(visitCaseRepository.findById(1L)).thenReturn(Optional.of(visitCase));
         when(patientServiceClient.getSummary(1L, 100L, null)).thenReturn(new PatientSummaryResponse(100L, "Alice"));
@@ -93,6 +100,7 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
             return order;
         });
         when(billingServiceClient.createOrderBill(any(), any())).thenReturn(new CreateChargeBillResult(900L, "UNPAID", true));
+        when(registrationServiceClient.completeVisit(any())).thenReturn(true);
         when(idempotencyService.execute(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
             Supplier<?> supplier = invocation.getArgument(5);
             return supplier.get();
@@ -138,6 +146,26 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
         assertThat(home.workflowStatus().hasMedicalOrder()).isTrue();
         assertThat(home.workflowStatus().orderChargeLinked()).isTrue();
         assertThat(home.visitCase().status()).isEqualTo(VisitCaseStatus.ORDER_CONFIRMED);
+    }
+
+    @Test
+    void archivedCaseCompletesRegistrationAndQueueReadModel() {
+        LocalDateTime archivedAt = LocalDateTime.of(2026, 6, 29, 10, 30);
+
+        service.applyCaseArchived(new ApplyCaseArchivedEventRequest(1L, 700L, 800L, "CA1",
+                archivedAt, "case-archived:800", "trace-800"));
+
+        assertThat(visitCase.getStatus()).isEqualTo(VisitCaseStatus.COMPLETED);
+        ArgumentCaptor<CompleteRegistrationVisitCommand> commandCaptor =
+                ArgumentCaptor.forClass(CompleteRegistrationVisitCommand.class);
+        verify(registrationServiceClient).completeVisit(commandCaptor.capture());
+        CompleteRegistrationVisitCommand command = commandCaptor.getValue();
+        assertThat(command.registrationId()).isEqualTo(200L);
+        assertThat(command.visitCaseId()).isEqualTo(1L);
+        assertThat(command.medicalRecordId()).isEqualTo(700L);
+        assertThat(command.archiveId()).isEqualTo(800L);
+        assertThat(command.archiveNo()).isEqualTo("CA1");
+        assertThat(command.archivedAt()).isEqualTo(archivedAt);
     }
 
     private VisitCase visitCase() {

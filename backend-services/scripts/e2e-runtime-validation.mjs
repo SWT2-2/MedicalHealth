@@ -165,7 +165,8 @@ function dbAssertions(summary) {
   assert(rows.patient.id === patientId, "patient profile was not persisted");
   assert(rows.authAccount.patientId === patientId && rows.authAccount.status === "ACTIVE", "patient auth account is not active");
   assert(rows.registration.paymentStatus === "PAID" && rows.registration.queueTicketId, "registration payment or queue ticket is missing");
-  assert(["WAITING", "CALLED", "IN_CONSULTATION", "FINISHED", "COMPLETED"].includes(rows.queueTicket.status), `queue ticket status is unexpected: ${rows.queueTicket.status}`);
+  assert(rows.registration.status === "COMPLETED", `registration did not reach COMPLETED after archive: ${rows.registration.status}`);
+  assert(rows.queueTicket.status === "DONE", `queue ticket did not reach DONE after archive: ${rows.queueTicket.status}`);
   assert(rows.visitCase.status === "COMPLETED", `visit case did not reach COMPLETED: ${rows.visitCase.status}`);
   ["REGISTRATION", "EXAMINATION", "LAB_TEST", "TREATMENT", "PRESCRIPTION"].forEach((type) => {
     assert(rows.bills.some((bill) => bill.businessType === type && bill.status === "PAID"), `${type} bill was not PAID`);
@@ -201,7 +202,9 @@ async function patientReadModelAssertions(summary) {
     fetchJson("GET", "/api/treatment/tasks/mine", { token })
   ]);
   assert(info.patientId === summary.patientId, "patient info endpoint returned a different patient");
-  assert(registrations.some((item) => item.id === summary.registrationId && item.paymentStatus === "PAID"), "patient portal registration read model is missing paid registration");
+  assert(registrations.some((item) => item.id === summary.registrationId
+    && item.paymentStatus === "PAID"
+    && item.status === "COMPLETED"), "patient portal registration read model is missing completed paid registration");
   assert(bills.some((item) => item.businessType === "PRESCRIPTION" && item.status === "PAID"), "patient portal billing read model is missing paid prescription bill");
   assert(prescriptions.some((item) => item.id === summary.prescriptionId), "patient portal prescription read model is missing prescription");
   assert(dispenseOrders.some((item) => item.id === summary.dispenseOrderId && item.status === "DISPENSED"), "patient portal dispense read model is missing dispensed order");

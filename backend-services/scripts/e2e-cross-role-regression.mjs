@@ -71,9 +71,11 @@ function assert(condition, message) {
 }
 
 function idCardFor(tag) {
-  const day = String((Number(tag) % 28) + 1).padStart(2, "0");
-  const sequence = String((Number(RUN_ID.slice(-3)) + Number(tag)) % 1000).padStart(3, "0");
-  const base = `110101199001${day}${sequence}`;
+  const seed = Number(`${RUN_ID.slice(-8)}${String(tag).padStart(2, "0").slice(-2)}`) % 100000;
+  const day = String((seed % 28) + 1).padStart(2, "0");
+  const month = String((Math.floor(seed / 28) % 12) + 1).padStart(2, "0");
+  const sequence = String((Math.floor(seed / 336) % 1000) || 1).padStart(3, "0");
+  const base = `1101011990${month}${day}${sequence}`;
   const weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
   const checks = ["1", "0", "X", "9", "8", "7", "6", "5", "4", "3", "2"];
   const sum = base.split("").reduce((acc, digit, index) => acc + Number(digit) * weights[index], 0);
@@ -564,6 +566,17 @@ async function archiveAndVerify(patient, visitCase, prescription, dispenseOrder)
   await waitFor("病历归档后患者端就诊概览完成", async () => {
     const overviews = await get("/api/outpatient/visit-overviews/mine", { role: "patient" });
     return overviews.find((item) => item.visitCaseId === visitCase.visitCaseId && item.status === "COMPLETED");
+  });
+  await waitFor("病历归档后患者端挂号和候诊进入终态", async () => {
+    const registrations = await get("/api/registrations", { role: "patient" });
+    const registration = registrations.find((item) => item.id === visitCase.registrationId);
+    if (!registration) return false;
+    const queue = await get("/api/registrations/queue", {
+      role: "doctor",
+      query: { doctorProfileId: registration.doctorProfileId, appointmentDate: registration.appointmentDate }
+    });
+    const ticket = queue.find((item) => item.registrationId === visitCase.registrationId);
+    return registration?.status === "COMPLETED" && ticket?.status === "DONE";
   });
   log("病历归档跨角色联动通过", `recordId=${record.id}, archiveId=${archive.id}, prescriptionId=${prescription.id}, dispenseOrderId=${dispenseOrder.id}`);
 }

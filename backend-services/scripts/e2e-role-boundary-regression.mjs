@@ -73,9 +73,11 @@ async function expectFailure(label, method, path, expectedStatus, expectedCode, 
 }
 
 function idCardFor(tag) {
-  const day = String((Number(tag) % 28) + 1).padStart(2, "0");
-  const sequence = String((Number(RUN_ID.slice(-3)) + Number(tag)) % 1000).padStart(3, "0");
-  const base = `110101199001${day}${sequence}`;
+  const seed = Number(`${RUN_ID.slice(-8)}${String(tag).padStart(2, "0").slice(-2)}`) % 100000;
+  const day = String((seed % 28) + 1).padStart(2, "0");
+  const month = String((Math.floor(seed / 28) % 12) + 1).padStart(2, "0");
+  const sequence = String((Math.floor(seed / 336) % 1000) || 1).padStart(3, "0");
+  const base = `1101011990${month}${day}${sequence}`;
   const weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
   const checks = ["1", "0", "X", "9", "8", "7", "6", "5", "4", "3", "2"];
   const sum = base.split("").reduce((acc, digit, index) => acc + Number(digit) * weights[index], 0);

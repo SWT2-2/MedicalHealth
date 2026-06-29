@@ -83,16 +83,27 @@ const selectedScheduleText = computed(() => {
 const currentRegistration = computed(() => workflow.registration || workflow.registrations[0]);
 const currentQueueTicketId = computed(() => currentRegistration.value?.queueTicketId);
 const currentQueueTicket = computed(() => workflow.queue.find((item) => Number(item.id) === currentQueueTicketId.value));
+const TERMINAL_REGISTRATION_STATUSES = new Set(["COMPLETED", "CANCELLED", "DONE", "ARCHIVED"]);
+const CANCELLABLE_REGISTRATION_STATUSES = new Set(["WAIT_PAY_BILL_PENDING", "WAITING_PAYMENT"]);
+const completedRegistrationStatuses = new Set(["COMPLETED", "DONE", "ARCHIVED"]);
 
 const nextStepTitle = computed(() => {
   if (!workflow.registration && !workflow.registrations.length) return "选择推荐排班";
+  const status = String(currentRegistration.value?.status || "").toUpperCase();
+  if (completedRegistrationStatuses.has(status) || hasArchivedRecord.value) return "就诊已完成";
+  if (status === "CANCELLED") return "挂号已取消";
   if (unpaidBills.value.length) return "完成缴费";
   return currentQueueTicketId.value ? "查看候诊状态" : "等待系统生成候诊号";
 });
 
 const nextStepDescription = computed(() => {
   const ticket = currentQueueTicket.value?.ticketNo || currentQueueTicket.value?.no || currentQueueTicketId.value;
+  const status = String(currentRegistration.value?.status || "").toUpperCase();
   if (!workflow.registration && !workflow.registrations.length) return "提交分诊后查询推荐科室排班并挂号。";
+  if (completedRegistrationStatuses.has(status) || hasArchivedRecord.value) {
+    return "挂号、候诊、诊疗、发药和病历归档已闭环，可在诊疗/病历标签查看详情。";
+  }
+  if (status === "CANCELLED") return "该挂号已取消，可重新选择排班并挂号。";
   if (unpaidBills.value.length) return "缴费后系统会尝试生成候诊队列。";
   if (ticket) return `当前候诊票 ${ticket}，请留意叫号。`;
   return "缴费已完成，请等待候诊队列刷新。";
@@ -603,6 +614,20 @@ function registrationStatusText(item: any) {
   return formatOrderStatus(item.status) || item.status;
 }
 
+function canCancelRegistration(item: any) {
+  const status = String(item.status || "").toUpperCase();
+  return item.paymentStatus !== "PAID"
+    && item.compensationStatus !== "PENDING"
+    && CANCELLABLE_REGISTRATION_STATUSES.has(status);
+}
+
+function canRequestPaidRegistrationRefund(item: any) {
+  const status = String(item.status || "").toUpperCase();
+  return item.paymentStatus === "PAID"
+    && !TERMINAL_REGISTRATION_STATUSES.has(status)
+    && !["IN_CONSULTATION", "CALLED", "WAITING", "SKIPPED"].includes(status);
+}
+
 function formatUrgency(status?: string) {
   const map: Record<string, string> = {
     LOW: "低",
@@ -883,7 +908,7 @@ onMounted(refreshAll);
                     <el-tag v-if="item.compensationStatus === 'PENDING'" type="warning">需刷新确认</el-tag>
                     <el-tag v-if="item.queueTicketId" type="success">候诊票 #{{ item.queueTicketId }}</el-tag>
                     <el-button
-                      v-if="item.paymentStatus !== 'PAID' && item.status !== 'CANCELLED' && item.compensationStatus !== 'PENDING'"
+                      v-if="canCancelRegistration(item)"
                       size="small"
                       type="danger"
                       plain
@@ -894,7 +919,7 @@ onMounted(refreshAll);
                       取消挂号
                     </el-button>
                     <el-button
-                      v-else-if="item.paymentStatus === 'PAID' && item.status !== 'CANCELLED'"
+                      v-else-if="canRequestPaidRegistrationRefund(item)"
                       size="small"
                       type="warning"
                       plain
