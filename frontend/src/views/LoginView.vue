@@ -76,21 +76,6 @@ async function refreshCaptcha() {
   }
 }
 
-async function loadCaptchaForAutoLogin() {
-  const result = await authApi.captcha();
-  const encoded = result.imageDataUri?.split(",")[1] || "";
-  const svg = encoded ? window.atob(encoded) : "";
-  const code = svg.match(/>([A-Z0-9]{4,6})<\/text>/i)?.[1];
-  if (!result.captchaId || !code) {
-    throw new Error("自动登录验证码解析失败，请切换到已有账号登录");
-  }
-  captcha.captchaId = result.captchaId;
-  captcha.imageDataUri = result.imageDataUri;
-  captcha.expiresInSeconds = result.expiresInSeconds;
-  loginForm.captcha = code;
-  return { captchaId: result.captchaId, captcha: code };
-}
-
 function syncRegisterDraft() {
   workflow.patient = {
     ...workflow.patient,
@@ -140,15 +125,15 @@ async function submitPatientRegister() {
   if (!registerForm.phone.trim()) throw new Error("请输入患者手机号");
   if (!registerPassword.value.trim()) throw new Error("请输入密码");
   if (!registerForm.birthDate) throw new Error("请选择出生日期");
-  if (!captcha.captchaId || !loginForm.captcha.trim()) throw new Error("请填写验证码，注册后将自动登录");
+  if (!captcha.captchaId || !loginForm.captcha.trim()) throw new Error("请填写验证码");
   validateResidentIdCard();
   syncRegisterDraft();
-  await patientApi.register(workflow.patient, registerPassword.value);
+  await patientApi.register(workflow.patient, registerPassword.value, captcha.captchaId, loginForm.captcha.trim());
   loginForm.account = registerForm.phone.trim();
   loginForm.password = registerPassword.value;
-  const autoLoginCaptcha = await loadCaptchaForAutoLogin();
-  await auth.login("PATIENT", registerForm.phone.trim(), registerPassword.value,
-    autoLoginCaptcha.captchaId, autoLoginCaptcha.captcha);
+  patientMode.value = "login";
+  ElMessage.success("注册成功，请输入新验证码后登录");
+  await refreshCaptcha();
 }
 
 async function submitStaffLogin() {
@@ -164,6 +149,7 @@ async function submitLogin() {
     if (loginScope.value === "PATIENT") {
       if (patientMode.value === "register") {
         await submitPatientRegister();
+        return;
       } else {
         await submitPatientLogin();
       }

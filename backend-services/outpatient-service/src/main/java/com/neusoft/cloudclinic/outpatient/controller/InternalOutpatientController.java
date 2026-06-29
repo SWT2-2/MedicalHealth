@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 
 @RestController
 @RequestMapping("/api/internal/outpatient")
@@ -41,5 +43,13 @@ public class InternalOutpatientController {
             @Valid @RequestBody ApplyCaseArchivedEventRequest request) {
         serviceTokenGuard.requireScope(authorization, "outpatient.visit.apply-case-archived", traceId);
         return Result.success(outpatientApplicationService.applyCaseArchived(request));
+    }
+
+    @GetMapping("/visit-cases/{visitCaseId}")
+    public Result<VisitCaseResponse> getVisitCase(@RequestHeader("Authorization") String authorization,
+            @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
+            @PathVariable Long visitCaseId) {
+        serviceTokenGuard.requireScope(authorization, "outpatient.visit.read", traceId);
+        return Result.success(outpatientApplicationService.getVisitCaseForService(visitCaseId));
     }
 }

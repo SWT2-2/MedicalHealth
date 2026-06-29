@@ -107,6 +107,10 @@ public class TreatmentApplicationService {
             publishRefundManualClosed(task, request);
             return toTaskResponse(task);
         }
+        if ("RefundRejectedEvent".equals(request.eventType()) || "RefundFailedEvent".equals(request.eventType())) {
+            publishRefundNotCompleted(task, request);
+            return toTaskResponse(task);
+        }
         throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported refund terminal event");
     }
 
@@ -443,6 +447,16 @@ public class TreatmentApplicationService {
         payload.put("sourceEventId", request.eventId());
         outboxEventPublisher.publish("TreatmentRefundManualClosedEvent", "TreatmentTask", task.getId(),
                 task.getVersion(), "treatment.refund.manual-closed.v1", payload);
+    }
+
+    private void publishRefundNotCompleted(TreatmentTask task, ApplyRefundTerminalEventRequest request) {
+        Map<String, Object> payload = taskPayload(task);
+        payload.put("refundId", request.refundId());
+        payload.put("refundStatus", request.status());
+        payload.put("refundAmount", request.amount());
+        payload.put("sourceEventId", request.eventId());
+        outboxEventPublisher.publish("TreatmentRefundNotCompletedEvent", "TreatmentTask", task.getId(),
+                task.getVersion(), "treatment.refund.not-completed.v1", payload);
     }
 
     private Map<String, Object> taskPayload(TreatmentTask task) {

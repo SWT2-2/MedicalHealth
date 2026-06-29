@@ -1,8 +1,11 @@
 package com.neusoft.cloudclinic.medicalrecord.infrastructure.outpatient;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import com.neusoft.cloudclinic.common.security.ServiceTokenProvider;
 import com.neusoft.cloudclinic.medicalrecord.dto.ApplyCaseArchivedEventRequest;
+import com.neusoft.cloudclinic.medicalrecord.dto.VisitCaseSnapshot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -22,12 +25,32 @@ public class OutpatientServiceClient {
 
     private final RestClient restClient;
     private final ServiceTokenProvider serviceTokenProvider;
+    private final ObjectMapper objectMapper;
 
     public OutpatientServiceClient(RestClient.Builder restClientBuilder,
             ServiceTokenProvider serviceTokenProvider,
+            ObjectMapper objectMapper,
             @Value("${services.outpatient.base-url:http://127.0.0.1:8105}") String outpatientBaseUrl) {
         this.restClient = restClientBuilder.baseUrl(outpatientBaseUrl).build();
         this.serviceTokenProvider = serviceTokenProvider;
+        this.objectMapper = objectMapper;
+    }
+
+    public VisitCaseSnapshot getVisitCase(Long visitCaseId, String traceId) {
+        String requestTraceId = traceId == null || traceId.isBlank()
+                ? "medical-record-visit-case-" + visitCaseId : traceId;
+        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE,
+                "outpatient.visit.read", requestTraceId, null);
+        JsonNode response = restClient.get()
+                .uri("/api/internal/outpatient/visit-cases/{visitCaseId}", visitCaseId)
+                .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
+                .header(SecurityConstants.X_TRACE_ID, requestTraceId)
+                .retrieve()
+                .body(JsonNode.class);
+        if (response == null || response.get("data") == null || response.get("data").isNull()) {
+            return null;
+        }
+        return objectMapper.convertValue(response.get("data"), VisitCaseSnapshot.class);
     }
 
     public boolean applyCaseArchived(ApplyCaseArchivedEventRequest request) {

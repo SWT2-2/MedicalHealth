@@ -122,6 +122,11 @@ public class OutpatientApplicationService {
     }
 
     @Transactional(readOnly = true)
+    public VisitCaseResponse getVisitCaseForService(Long visitCaseId) {
+        return toVisitCaseResponse(requireVisitCase(visitCaseId));
+    }
+
+    @Transactional(readOnly = true)
     public MedicalRecordHomeResponse getMedicalRecordHome(CurrentUserInfo currentUser, Long visitCaseId) {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseReadAccess(currentUser, visitCase);

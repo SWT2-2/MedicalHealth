@@ -8,5 +8,6 @@ import java.time.LocalDate;
 
 public record PatientRegisterRequest(@NotBlank String realName, @NotBlank String phone, Gender gender,
         @NotBlank String password, LocalDate birthDate, IdDocumentType idDocumentType, String idDocumentNo, String address,
-        String emergencyContactName, String emergencyContactPhone) {
+        String emergencyContactName, String emergencyContactPhone, @NotBlank String captchaId,
+        @NotBlank String captcha) {
 }

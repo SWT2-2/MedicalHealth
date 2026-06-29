@@ -372,6 +372,10 @@ public class BillingApplicationService {
             refund.setStatus(RefundStatus.FAILED);
             refund.setProcessedAt(LocalDateTime.now());
             refund.setOperatorId(operatorId);
+            bill.setStatus(ChargeBillStatus.PAID);
+            archiveReadinessClient.markRefundTerminal(bill, null);
+            publishRefund("RefundFailedEvent", "billing.refund.failed.v1", refund, bill);
+            outboxDispatcher.dispatchNewEvents();
             return toRefundResponse(refund);
         }
         refund.setStatus(RefundStatus.SUCCEEDED);
@@ -430,6 +434,7 @@ public class BillingApplicationService {
         bill.setStatus(ChargeBillStatus.PAID);
         archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundRejectedEvent", "billing.refund.rejected.v1", refund, bill);
+        outboxDispatcher.dispatchNewEvents();
         return toRefundResponse(refund);
     }
 

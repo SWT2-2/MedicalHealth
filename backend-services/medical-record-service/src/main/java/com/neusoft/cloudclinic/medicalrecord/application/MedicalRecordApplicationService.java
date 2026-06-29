@@ -34,6 +34,7 @@ import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordDraftResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.SaveMedicalRecordRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.UpdateArchiveReadinessRequest;
+import com.neusoft.cloudclinic.medicalrecord.dto.VisitCaseSnapshot;
 import com.neusoft.cloudclinic.medicalrecord.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.medicalrecord.infrastructure.outpatient.OutpatientServiceClient;
 import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveRepository;
@@ -95,6 +96,8 @@ public class MedicalRecordApplicationService {
     @Transactional
     public MedicalRecordDraftResponse generateDraft(CurrentUserInfo currentUser, GenerateMedicalRecordRequest request) {
         Long doctorStaffId = requireMedicalRecordWriteAccess(currentUser, request.doctorStaffId());
+        VisitCaseSnapshot visitCase = requireMatchingVisitCase(request.visitCaseId(), request.patientId(), doctorStaffId,
+                request.departmentId());
         MedicalRecordDraft draft = draftRepository.findTopByVisitCaseIdOrderByIdDesc(request.visitCaseId())
                 .orElseGet(MedicalRecordDraft::new);
         if (draft.getId() == null) {
@@ -103,7 +106,7 @@ public class MedicalRecordApplicationService {
         draft.setVisitCaseId(request.visitCaseId());
         draft.setPatientId(request.patientId());
         draft.setDoctorStaffId(doctorStaffId);
-        draft.setDepartmentId(request.departmentId());
+        draft.setDepartmentId(visitCase.departmentId());
         var aiResponse = aiSceneClient.invoke(MEDICAL_RECORD_DRAFT_SCENE, "VISIT", String.valueOf(request.visitCaseId()),
                 request.patientId(), doctorStaffId, medicalRecordInput(request));
         draft.setAiRecordId(aiResponse.aiRecordNo() == null ? String.valueOf(aiResponse.aiRecordId()) : aiResponse.aiRecordNo());
@@ -230,6 +233,8 @@ public class MedicalRecordApplicationService {
 
     private MedicalRecordResponse doSaveConfirmed(CurrentUserInfo currentUser, SaveMedicalRecordRequest request) {
         Long doctorStaffId = requireMedicalRecordWriteAccess(currentUser, request.doctorStaffId());
+        VisitCaseSnapshot visitCase = requireMatchingVisitCase(request.visitCaseId(), request.patientId(), doctorStaffId,
+                request.departmentId());
         recordRepository.findByVisitCaseId(request.visitCaseId()).ifPresent(existing -> {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "medical record already confirmed");
         });
@@ -241,7 +246,7 @@ public class MedicalRecordApplicationService {
         record.setPatientId(request.patientId());
         record.setPatientName(trim(request.patientName()));
         record.setDoctorStaffId(doctorStaffId);
-        record.setDepartmentId(request.departmentId());
+        record.setDepartmentId(visitCase.departmentId());
         record.setStatus(MedicalRecordStatus.CONFIRMED);
         record.setConfirmedByStaffId(doctorStaffId);
         record.setConfirmedAt(LocalDateTime.now());
@@ -271,19 +276,18 @@ public class MedicalRecordApplicationService {
         if (effectivePatientId == null) {
             String keyword = trim(patientKeyword);
             if (keyword != null) {
-                return recordRepository.findByPatientNameContainingIgnoreCaseOrderByCreatedAtDesc(keyword).stream()
-                        .map(this::toRecordResponse).toList();
+                return accessibleRecordResponses(currentUser,
+                        recordRepository.findByPatientNameContainingIgnoreCaseOrderByCreatedAtDesc(keyword));
             }
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "patientId or patientKeyword is required");
         }
         String keyword = trim(patientKeyword);
         if (keyword != null && !keyword.equals(String.valueOf(effectivePatientId))) {
-            return recordRepository
-                    .findByPatientIdAndRecordNoContainingIgnoreCaseOrderByCreatedAtDesc(effectivePatientId, keyword)
-                    .stream().map(this::toRecordResponse).toList();
+            return accessibleRecordResponses(currentUser, recordRepository
+                    .findByPatientIdAndRecordNoContainingIgnoreCaseOrderByCreatedAtDesc(effectivePatientId, keyword));
         }
-        return recordRepository.findByPatientIdOrderByCreatedAtDesc(effectivePatientId).stream()
-                .map(this::toRecordResponse).toList();
+        return accessibleRecordResponses(currentUser,
+                recordRepository.findByPatientIdOrderByCreatedAtDesc(effectivePatientId));
     }
 
     @Transactional(readOnly = true)
@@ -300,18 +304,36 @@ public class MedicalRecordApplicationService {
     }
 
     private void requireRecordAccess(CurrentUserInfo currentUser, MedicalRecord record) {
+        if (canReadRecord(currentUser, record)) {
+            return;
+        }
         if (currentUser == null || currentUser.getActiveRole() == null) {
             throw new BusinessException(ErrorCode.AUTH_REQUIRED);
         }
-        if ("ADMIN".equals(currentUser.getActiveRole()) || "DOCTOR".equals(currentUser.getActiveRole())) {
-            return;
+        throw new BusinessException(ErrorCode.FORBIDDEN, "medical record is not accessible for current user");
+    }
+
+    private List<MedicalRecordResponse> accessibleRecordResponses(CurrentUserInfo currentUser,
+            List<MedicalRecord> records) {
+        return records.stream()
+                .filter(record -> canReadRecord(currentUser, record))
+                .map(this::toRecordResponse)
+                .toList();
+    }
+
+    private boolean canReadRecord(CurrentUserInfo currentUser, MedicalRecord record) {
+        if (currentUser == null || currentUser.getActiveRole() == null || record == null) {
+            return false;
         }
-        if ("PATIENT".equals(currentUser.getActiveRole())
+        if ("ADMIN".equals(currentUser.getActiveRole())) {
+            return true;
+        }
+        if ("DOCTOR".equals(currentUser.getActiveRole())) {
+            return currentUser.getStaffId() != null && currentUser.getStaffId().equals(record.getDoctorStaffId());
+        }
+        return "PATIENT".equals(currentUser.getActiveRole())
                 && currentUser.getPatientId() != null
-                && currentUser.getPatientId().equals(record.getPatientId())) {
-            return;
-        }
-        throw new BusinessException(ErrorCode.FORBIDDEN, "patient can only query own medical records");
+                && currentUser.getPatientId().equals(record.getPatientId());
     }
 
     @Transactional
@@ -324,7 +346,7 @@ public class MedicalRecordApplicationService {
     private CaseArchiveResponse doCheckArchive(Long visitCaseId, ArchiveChecklistRequest checklist) {
         MedicalRecord record = recordRepository.findByVisitCaseId(visitCaseId).orElse(null);
         CaseArchiveReadiness readiness = readinessRepository.findByVisitCaseId(visitCaseId).orElse(null);
-        List<ArchiveIssueResponse> blocking = blockingIssues(record, readiness);
+        List<ArchiveIssueResponse> blocking = blockingIssues(record, readiness, checklist);
         List<ArchiveIssueResponse> warnings = warningIssues(checklist, record, visitCaseId);
         CaseArchive archive = archiveRepository.findByVisitCaseId(visitCaseId).orElseGet(CaseArchive::new);
         if (archive.getId() == null) {
@@ -360,7 +382,7 @@ public class MedicalRecordApplicationService {
         MedicalRecord record = requireRecordByVisit(request.visitCaseId());
         requireMedicalRecordWriteAccess(currentUser, record.getDoctorStaffId());
         archive.setStatus(CaseArchiveStatus.ARCHIVED);
-        archive.setArchivedByStaffId(record.getDoctorStaffId());
+        archive.setArchivedByStaffId(currentUser == null ? record.getDoctorStaffId() : currentUser.getStaffId());
         archive.setArchivedAt(LocalDateTime.now());
         record.setStatus(MedicalRecordStatus.ARCHIVED);
         publishCaseArchived(archive, record);
@@ -375,13 +397,18 @@ public class MedicalRecordApplicationService {
         return toArchiveResponse(archive);
     }
 
-    private List<ArchiveIssueResponse> blockingIssues(MedicalRecord record, CaseArchiveReadiness readiness) {
-        boolean paid = readiness != null && Boolean.TRUE.equals(readiness.getPaymentCompleted());
-        boolean refunding = readiness == null || !Boolean.FALSE.equals(readiness.getRefundInProgress());
-        boolean resultDone = readiness != null
-                && Boolean.TRUE.equals(readiness.getMedicalTechResultCompleted())
-                && Boolean.TRUE.equals(readiness.getTreatmentCompleted());
-        boolean dispensed = readiness != null && Boolean.TRUE.equals(readiness.getDispenseCompleted());
+    private List<ArchiveIssueResponse> blockingIssues(MedicalRecord record, CaseArchiveReadiness readiness,
+            ArchiveChecklistRequest checklist) {
+        boolean paid = factOrChecklist(readiness == null ? null : readiness.getPaymentCompleted(),
+                checklist == null || checklist.paymentCompleted());
+        boolean refunding = factOrChecklist(readiness == null ? null : readiness.getRefundInProgress(),
+                checklist != null && checklist.refundInProgress());
+        boolean resultDone = factOrChecklist(readiness == null ? null : readiness.getMedicalTechResultCompleted(),
+                checklist == null || checklist.medicalTechResultCompleted())
+                && factOrChecklist(readiness == null ? null : readiness.getTreatmentCompleted(),
+                checklist == null || checklist.treatmentCompleted());
+        boolean dispensed = factOrChecklist(readiness == null ? null : readiness.getDispenseCompleted(),
+                checklist == null || checklist.dispenseCompleted());
         return java.util.stream.Stream.of(
                 !paid ? issue(ArchiveIssueSeverity.BLOCKING, "UNPAID", "未支付费用") : null,
                 refunding ? issue(ArchiveIssueSeverity.BLOCKING, "REFUND_IN_PROGRESS", "存在退款中费用") : null,
@@ -389,6 +416,10 @@ public class MedicalRecordApplicationService {
                 !dispensed ? issue(ArchiveIssueSeverity.BLOCKING, "DISPENSE_NOT_COMPLETED", "处方未发药") : null,
                 record == null ? issue(ArchiveIssueSeverity.BLOCKING, "MEDICAL_RECORD_NOT_CONFIRMED", "病历未确认") : null)
                 .filter(java.util.Objects::nonNull).toList();
+    }
+
+    private boolean factOrChecklist(Boolean readinessFact, boolean checklistValue) {
+        return readinessFact == null ? checklistValue : readinessFact;
     }
 
     private List<ArchiveIssueResponse> warningIssues(ArchiveChecklistRequest checklist, MedicalRecord record,
@@ -514,6 +545,25 @@ public class MedicalRecordApplicationService {
             return currentUser.getStaffId();
         }
         throw new BusinessException(ErrorCode.FORBIDDEN, "only doctors can maintain medical records");
+    }
+
+    private VisitCaseSnapshot requireMatchingVisitCase(Long visitCaseId, Long patientId, Long doctorStaffId,
+            Long departmentId) {
+        VisitCaseSnapshot visitCase = outpatientServiceClient.getVisitCase(visitCaseId,
+                "medical-record-validate-visit-" + visitCaseId);
+        if (visitCase == null || visitCase.id() == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "visit case not found");
+        }
+        if (!java.util.Objects.equals(visitCase.patientId(), patientId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "medical record patient does not match visit case");
+        }
+        if (doctorStaffId != null && !java.util.Objects.equals(visitCase.doctorStaffId(), doctorStaffId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "medical record doctor does not match visit case");
+        }
+        if (departmentId != null && !java.util.Objects.equals(visitCase.departmentId(), departmentId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "medical record department does not match visit case");
+        }
+        return visitCase;
     }
 
     private void requireDoctorOrAdmin(CurrentUserInfo currentUser) {

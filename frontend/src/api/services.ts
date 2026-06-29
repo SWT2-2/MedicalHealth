@@ -93,7 +93,7 @@ export const authApi = {
 };
 
 export const patientApi = {
-  register(patient: PatientDraft, password = "password") {
+  register(patient: PatientDraft, password: string, captchaId: string, captcha: string) {
     return request<{ patientId: number }>({
       method: "POST",
       url: "/api/patient/register",
@@ -109,7 +109,9 @@ export const patientApi = {
         idDocumentNo: patient.idDocumentNo,
         address: patient.address,
         emergencyContactName: "家属",
-        emergencyContactPhone: "13924000002"
+        emergencyContactPhone: "13924000002",
+        captchaId,
+        captcha
       }
     });
   },

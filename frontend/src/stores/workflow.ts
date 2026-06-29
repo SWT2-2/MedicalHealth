@@ -3,7 +3,6 @@ import dayjs from "dayjs";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   aiApi,
-  authApi,
   billingApi,
   catalogApi,
   medicalRecordApi,
@@ -238,17 +237,6 @@ function absoluteStreamUrl(sseUrl?: string) {
   return new URL(sseUrl, window.location.origin).toString();
 }
 
-async function aiCaptchaForLogin() {
-  const challenge = await authApi.captcha();
-  const encoded = challenge.imageDataUri?.split(",")[1] || "";
-  const svg = encoded ? window.atob(encoded) : "";
-  const captcha = svg.match(/>([A-Z0-9]{4,6})<\/text>/i)?.[1];
-  if (!challenge.captchaId || !captcha) {
-    throw new Error("验证码解析失败，请回到登录页完成患者登录");
-  }
-  return { captchaId: challenge.captchaId, captcha };
-}
-
 export const useWorkflowStore = defineStore("workflow", {
   state: (): WorkflowState => ({
     patient: defaultPatient(),
@@ -393,14 +381,7 @@ export const useWorkflowStore = defineStore("workflow", {
     },
     async ensurePatient() {
       if (this.patient.patientId && this.patientToken) return;
-      await this.run(async () => {
-        const registered = await patientApi.register(this.patient);
-        this.patient.patientId = registered.patientId;
-        const captcha = await aiCaptchaForLogin();
-        const login = await patientApi.login(this.patient.phone, "password", captcha.captchaId, captcha.captcha);
-        this.patientToken = login.accessToken;
-        await this.loadPatientProfile(this.patientToken);
-      }, "患者档案已建立");
+      throw new Error("请先完成患者注册/登录后再继续操作");
     },
     async triageConsult(input?: {
       chiefComplaint: string;
@@ -596,8 +577,14 @@ export const useWorkflowStore = defineStore("workflow", {
       }
     },
     async createRegistration(asCashier = false) {
-      await this.ensurePatient();
-      if (!this.triage) await this.triageConsult();
+      if (asCashier) {
+        if (!this.patient.patientId) {
+          throw new Error("窗口挂号需要先选择已建档患者");
+        }
+      } else {
+        await this.ensurePatient();
+        if (!this.triage) await this.triageConsult();
+      }
       if (!this.selectedSchedule) await this.loadSchedules();
       if (!this.selectedSchedule) throw new Error("没有可用排班");
       const request = {

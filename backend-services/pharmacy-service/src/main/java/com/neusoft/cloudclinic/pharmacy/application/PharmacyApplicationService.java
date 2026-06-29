@@ -170,6 +170,9 @@ public class PharmacyApplicationService {
     @Transactional
     public PharmacyInventoryResponse createInventory(CurrentUserInfo currentUser, PharmacyInventoryRequest request) {
         requirePharmacyOperator(currentUser);
+        inventoryRepository.findByDrugId(request.drugId()).ifPresent(existing -> {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "inventory already exists for drug " + request.drugId());
+        });
         PharmacyInventoryItem item = new PharmacyInventoryItem();
         applyInventory(item, request);
         return toInventoryResponse(inventoryRepository.save(item));
@@ -206,6 +209,9 @@ public class PharmacyApplicationService {
         requirePharmacyOperator(currentUser);
         PharmacyInventoryItem item = inventoryRepository.findById(inventoryId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (safeQuantity(item.getLockedQuantity()) > 0) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "inventory has locked quantity and cannot be disabled");
+        }
         item.setStatus("DISABLED");
         return toInventoryResponse(item);
     }
@@ -389,6 +395,10 @@ public class PharmacyApplicationService {
             publishPharmacyReturnManualClosed(order, record, request);
             return toReturnResponse(record);
         }
+        if ("RefundRejectedEvent".equals(request.eventType()) || "RefundFailedEvent".equals(request.eventType())) {
+            publishPharmacyReturnNotCompleted(order, record, request);
+            return toReturnResponse(record);
+        }
         throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported refund terminal event");
     }
 
@@ -429,9 +439,8 @@ public class PharmacyApplicationService {
 
     private void lockInventory(List<DispenseItem> orderItems) {
         for (DispenseItem orderItem : orderItems) {
-            PharmacyInventoryItem inventory = inventoryRepository.findByDrugId(orderItem.getDrugId())
-                    .orElseGet(() -> createInventoryFromDispenseItem(orderItem));
-            int available = inventory.getStockQuantity() - inventory.getLockedQuantity();
+            PharmacyInventoryItem inventory = requireActiveInventory(orderItem);
+            int available = safeQuantity(inventory.getStockQuantity()) - safeQuantity(inventory.getLockedQuantity());
             if (available < orderItem.getQuantity()) {
                 throw new BusinessException(ErrorCode.STATE_CONFLICT,
                         "insufficient pharmacy inventory for " + orderItem.getDrugName());
@@ -442,33 +451,34 @@ public class PharmacyApplicationService {
 
     private void consumeLockedInventory(List<DispenseItem> orderItems) {
         for (DispenseItem orderItem : orderItems) {
-            PharmacyInventoryItem inventory = inventoryRepository.findByDrugId(orderItem.getDrugId())
-                    .orElseThrow(() -> new BusinessException(ErrorCode.STATE_CONFLICT,
-                            "pharmacy inventory missing for " + orderItem.getDrugName()));
-            inventory.setLockedQuantity(Math.max(0, inventory.getLockedQuantity() - orderItem.getQuantity()));
-            inventory.setStockQuantity(Math.max(0, inventory.getStockQuantity() - orderItem.getQuantity()));
+            PharmacyInventoryItem inventory = requireActiveInventory(orderItem);
+            inventory.setLockedQuantity(Math.max(0, safeQuantity(inventory.getLockedQuantity()) - orderItem.getQuantity()));
+            inventory.setStockQuantity(Math.max(0, safeQuantity(inventory.getStockQuantity()) - orderItem.getQuantity()));
         }
     }
 
     private void restoreReturnedInventory(List<DispenseItem> orderItems) {
         for (DispenseItem orderItem : orderItems) {
             PharmacyInventoryItem inventory = inventoryRepository.findByDrugId(orderItem.getDrugId())
-                    .orElseGet(() -> createInventoryFromDispenseItem(orderItem));
-            inventory.setStockQuantity((inventory.getStockQuantity() == null ? 0 : inventory.getStockQuantity())
-                    + orderItem.getQuantity());
+                    .orElseThrow(() -> new BusinessException(ErrorCode.STATE_CONFLICT,
+                            "pharmacy inventory missing for " + orderItem.getDrugName()));
+            inventory.setStockQuantity(safeQuantity(inventory.getStockQuantity()) + orderItem.getQuantity());
         }
     }
 
-    private PharmacyInventoryItem createInventoryFromDispenseItem(DispenseItem orderItem) {
-        PharmacyInventoryItem inventory = new PharmacyInventoryItem();
-        inventory.setDrugId(orderItem.getDrugId());
-        inventory.setDrugName(orderItem.getDrugName());
-        inventory.setStockQuantity(Math.max(orderItem.getQuantity(), 50));
-        inventory.setLockedQuantity(0);
-        inventory.setUnit("盒");
-        inventory.setAutoDispenseEnabled(true);
-        inventory.setStatus("ACTIVE");
-        return inventoryRepository.save(inventory);
+    private PharmacyInventoryItem requireActiveInventory(DispenseItem orderItem) {
+        PharmacyInventoryItem inventory = inventoryRepository.findByDrugId(orderItem.getDrugId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.STATE_CONFLICT,
+                        "pharmacy inventory missing for " + orderItem.getDrugName()));
+        if (!"ACTIVE".equalsIgnoreCase(inventory.getStatus())) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "pharmacy inventory is disabled for " + orderItem.getDrugName());
+        }
+        return inventory;
+    }
+
+    private int safeQuantity(Integer quantity) {
+        return quantity == null ? 0 : quantity;
     }
 
     private void applyInventory(PharmacyInventoryItem item, PharmacyInventoryRequest request) {
@@ -567,6 +577,15 @@ public class PharmacyApplicationService {
         payload.put("sourceEventId", request.eventId());
         outboxEventPublisher.publish("PharmacyReturnManualClosedEvent", "PharmacyReturnRecord", record.getId(),
                 record.getVersion(), "pharmacy.return.manual-closed.v1", payload);
+    }
+
+    private void publishPharmacyReturnNotCompleted(DispenseOrder order, PharmacyReturnRecord record,
+            ApplyRefundTerminalEventRequest request) {
+        Map<String, Object> payload = returnPayload(order, record);
+        payload.put("refundStatus", request.status());
+        payload.put("sourceEventId", request.eventId());
+        outboxEventPublisher.publish("PharmacyReturnNotCompletedEvent", "PharmacyReturnRecord", record.getId(),
+                record.getVersion(), "pharmacy.return.not-completed.v1", payload);
     }
 
     private void requireBillingRefundMatches(DispenseOrder order, PharmacyReturnRecord record,

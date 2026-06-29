@@ -227,6 +227,8 @@ function formatOrderStatus(status?: string) {
     DISPENSED: "已发药",
     RETURN_REQUESTED: "退药复核中",
     RETURNED: "已退药",
+    REJECTED: "已拒绝",
+    FAILED: "失败",
     MANUAL_CLOSED: "人工关闭",
     ARCHIVED: "已归档",
     SAVED: "已保存"

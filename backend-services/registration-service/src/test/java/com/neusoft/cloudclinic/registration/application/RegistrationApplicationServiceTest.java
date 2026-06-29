@@ -10,10 +10,14 @@ import com.neusoft.cloudclinic.registration.domain.Registration;
 import com.neusoft.cloudclinic.registration.domain.RegistrationPaymentStatus;
 import com.neusoft.cloudclinic.registration.domain.RegistrationStatus;
 import com.neusoft.cloudclinic.registration.dto.ApplyPaymentSucceededRequest;
+import com.neusoft.cloudclinic.registration.dto.ApplyRefundCommand;
+import com.neusoft.cloudclinic.registration.dto.ApplyRefundTerminalEventRequest;
 import com.neusoft.cloudclinic.registration.dto.CatalogScheduleSnapshot;
+import com.neusoft.cloudclinic.registration.dto.CancelRegistrationRequest;
 import com.neusoft.cloudclinic.registration.dto.CompleteRegistrationVisitRequest;
 import com.neusoft.cloudclinic.registration.dto.CreateChargeBillResult;
 import com.neusoft.cloudclinic.registration.dto.CreateRegistrationRequest;
+import com.neusoft.cloudclinic.registration.dto.RefundResponse;
 import com.neusoft.cloudclinic.registration.dto.ReserveCatalogScheduleResult;
 import com.neusoft.cloudclinic.registration.infrastructure.billing.BillingServiceClient;
 import com.neusoft.cloudclinic.registration.infrastructure.catalog.CatalogServiceClient;
@@ -167,6 +171,57 @@ class RegistrationApplicationServiceTest {
     }
 
     @Test
+    void paidRegistrationCancelCreatesRefundInsteadOfOnlyMarkingRefunding() {
+        Registration registration = paidTargetRegistration();
+        registration.setStatus(RegistrationStatus.WAITING);
+        registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
+        registration.setChargeBillId(99L);
+        when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
+        when(billingServiceClient.applyRefund(eq(99L), any(ApplyRefundCommand.class), any(), any()))
+                .thenReturn(new RefundResponse(200L, "RF200", 99L, 300L, "REGISTRATION", 10L, 7L,
+                        BigDecimal.valueOf(20), "APPLIED", "患者退号", null, null, null,
+                        null, null, null, 0L));
+
+        var response = service.cancel(patientUser(), 10L, new CancelRegistrationRequest("患者退号"), "idem-refund-1");
+
+        assertThat(response.status()).isEqualTo(RegistrationStatus.CANCELLED);
+        assertThat(response.paymentStatus()).isEqualTo(RegistrationPaymentStatus.REFUNDING);
+        ArgumentCaptor<ApplyRefundCommand> refundCaptor = ArgumentCaptor.forClass(ApplyRefundCommand.class);
+        verify(billingServiceClient).applyRefund(eq(99L), refundCaptor.capture(), any(), any());
+        assertThat(refundCaptor.getValue().businessType()).isEqualTo("REGISTRATION");
+        assertThat(refundCaptor.getValue().businessId()).isEqualTo(10L);
+        assertThat(refundCaptor.getValue().amount()).isEqualByComparingTo("20");
+        verify(queueTicketRepository, never()).findByRegistrationId(10L);
+    }
+
+    @Test
+    void failedPaidRegistrationRefundRestoresPaidWaitingState() {
+        Registration registration = paidTargetRegistration();
+        registration.setStatus(RegistrationStatus.CANCELLED);
+        registration.setPaymentStatus(RegistrationPaymentStatus.REFUNDING);
+        registration.setChargeBillId(99L);
+        QueueTicket ticket = new QueueTicket();
+        ReflectionTestUtils.setField(ticket, "id", 88L);
+        ticket.setRegistrationId(10L);
+        ticket.setPatientId(7L);
+        ticket.setDepartmentId(1L);
+        ticket.setDoctorProfileId(3L);
+        ticket.setAppointmentDate(LocalDate.now());
+        ticket.setQueueNo(1);
+        ticket.setStatus(QueueTicketStatus.WAITING);
+        when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
+        when(queueTicketRepository.findByRegistrationId(10L)).thenReturn(Optional.of(ticket));
+
+        var response = service.applyRefundTerminal(new ApplyRefundTerminalEventRequest("refund-failed-event",
+                "RefundFailedEvent", 200L, 99L, 300L, "REGISTRATION", 10L, 7L,
+                BigDecimal.valueOf(20), "FAILED", "billing-service", "source-event", "trace"));
+
+        assertThat(response.status()).isEqualTo(RegistrationStatus.WAITING);
+        assertThat(response.paymentStatus()).isEqualTo(RegistrationPaymentStatus.PAID);
+        assertThat(ticket.getStatus()).isEqualTo(QueueTicketStatus.WAITING);
+    }
+
+    @Test
     void applyPaymentSucceededCreatesWaitingQueueTicket() {
         Registration registration = paidTargetRegistration();
         when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
@@ -280,6 +335,21 @@ class RegistrationApplicationServiceTest {
                 any(), eq("registration.queue.changed.v1"), any());
         verify(outboxEventPublisher).publish(eq("RegistrationCompletedEvent"), eq("Registration"), eq(10L),
                 any(), eq("registration.completed.v1"), any());
+    }
+
+    @Test
+    void queueCompleteDoesNotCompleteRegistrationBeforeArchiveEvent() {
+        Registration registration = paidTargetRegistration();
+        registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
+        registration.setStatus(RegistrationStatus.IN_CONSULTATION);
+        QueueTicket ticket = queueTicket(QueueTicketStatus.IN_CONSULTATION);
+        when(queueTicketRepository.findById(21L)).thenReturn(Optional.of(ticket));
+        when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
+
+        var response = service.complete(doctorUser(), 21L, "idem-queue-complete-1");
+
+        assertThat(response.status()).isEqualTo(QueueTicketStatus.DONE);
+        assertThat(registration.getStatus()).isEqualTo(RegistrationStatus.IN_CONSULTATION);
     }
 
     @Test

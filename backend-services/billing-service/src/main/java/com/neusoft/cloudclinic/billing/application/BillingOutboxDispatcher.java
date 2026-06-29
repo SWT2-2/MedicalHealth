@@ -8,6 +8,7 @@ import com.neusoft.cloudclinic.billing.dto.ApplyPharmacyRefundTerminalCommand;
 import com.neusoft.cloudclinic.billing.dto.ApplyPrescriptionPaymentSucceededCommand;
 import com.neusoft.cloudclinic.billing.dto.ApplyPrescriptionRefundTerminalCommand;
 import com.neusoft.cloudclinic.billing.dto.ApplyRegistrationPaymentSucceededCommand;
+import com.neusoft.cloudclinic.billing.dto.ApplyRegistrationRefundTerminalCommand;
 import com.neusoft.cloudclinic.billing.dto.ApplyTreatmentPaymentSucceededCommand;
 import com.neusoft.cloudclinic.billing.dto.ApplyTreatmentRefundTerminalCommand;
 import com.neusoft.cloudclinic.billing.infrastructure.medicaltech.MedicalTechServiceClient;
@@ -97,7 +98,7 @@ public class BillingOutboxDispatcher {
         }
         if (isRefundTerminal(event.getEventType())) {
             return switch (businessType) {
-                case "EXAMINATION", "LAB_TEST", "TREATMENT", "PRESCRIPTION", "PHARMACY_RETURN" -> true;
+                case "REGISTRATION", "EXAMINATION", "LAB_TEST", "TREATMENT", "PRESCRIPTION", "PHARMACY_RETURN" -> true;
                 default -> false;
             };
         }
@@ -216,6 +217,14 @@ public class BillingOutboxDispatcher {
         String traceId = coalesce(coalesce(text(envelope, "traceId"), text(payload, "traceId")), eventId);
         String sourceService = coalesce(text(payload, "sourceService"), text(envelope, "producer"));
         String sourceEventId = coalesce(text(payload, "sourceEventId"), eventId);
+        if ("REGISTRATION".equals(businessType)) {
+            registrationServiceClient.applyRefundTerminal(new ApplyRegistrationRefundTerminalCommand(
+                    eventId, event.getEventType(), refundId(payload), longValue(payload, "chargeBillId"),
+                    nullableLong(payload, "paymentRecordId"), businessType, longValue(payload, "businessId"),
+                    longValue(payload, "patientId"), decimalValue(payload, "amount"), text(payload, "status"),
+                    sourceService, sourceEventId, traceId));
+            return;
+        }
         if ("EXAMINATION".equals(businessType) || "LAB_TEST".equals(businessType)) {
             medicalTechServiceClient.applyRefundTerminal(new ApplyMedicalTechRefundTerminalCommand(
                     eventId, event.getEventType(), refundId(payload), longValue(payload, "chargeBillId"),
@@ -295,7 +304,10 @@ public class BillingOutboxDispatcher {
     }
 
     private boolean isRefundTerminal(String eventType) {
-        return "RefundSucceededEvent".equals(eventType) || "RefundManuallyClosedEvent".equals(eventType);
+        return "RefundSucceededEvent".equals(eventType)
+                || "RefundRejectedEvent".equals(eventType)
+                || "RefundFailedEvent".equals(eventType)
+                || "RefundManuallyClosedEvent".equals(eventType);
     }
 
     private Long nullableLong(JsonNode node, String field) {

@@ -23,6 +23,12 @@ public class RestClientConfig {
     }
 
     @Bean
+    @Qualifier("outpatientRestClient")
+    public RestClient outpatientRestClient(OutpatientClientProperties properties, ObjectMapper objectMapper) {
+        return restClient(properties.getBaseUrl(), objectMapper);
+    }
+
+    @Bean
     @Qualifier("aiRestClient")
     public RestClient aiRestClient(AiClientProperties properties, ObjectMapper objectMapper) {
         return restClient(properties.getBaseUrl(), objectMapper);

@@ -30,7 +30,12 @@ const filteredSchedules = computed(() => workflow.schedules.filter((schedule) =>
 async function loadRecommendedSchedules() {
   scheduleScope.value = "recommended";
   departmentFilter.value = undefined;
-  if (!workflow.triage) await workflow.triageConsult();
+  if (!workflow.triage) {
+    ElMessage.warning("当前未关联患者端 AI 分诊结果，已改为显示全部号源");
+    scheduleScope.value = "all";
+    await workflow.loadSchedules(false);
+    return;
+  }
   await workflow.loadSchedules(true);
 }
 
@@ -88,11 +93,9 @@ async function payRegistrationBill() {
 }
 
 onMounted(async () => {
-  if (!workflow.triage) {
-    await workflow.triageConsult();
-  }
   if (!workflow.schedules.length) {
-    await workflow.loadSchedules(true);
+    scheduleScope.value = "all";
+    await workflow.loadSchedules(false);
   }
 });
 </script>

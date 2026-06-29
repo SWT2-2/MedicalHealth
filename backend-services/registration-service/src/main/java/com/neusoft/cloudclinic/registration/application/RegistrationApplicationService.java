@@ -12,6 +12,8 @@ import com.neusoft.cloudclinic.registration.domain.Registration;
 import com.neusoft.cloudclinic.registration.domain.RegistrationPaymentStatus;
 import com.neusoft.cloudclinic.registration.domain.RegistrationStatus;
 import com.neusoft.cloudclinic.registration.dto.ApplyPaymentSucceededRequest;
+import com.neusoft.cloudclinic.registration.dto.ApplyRefundCommand;
+import com.neusoft.cloudclinic.registration.dto.ApplyRefundTerminalEventRequest;
 import com.neusoft.cloudclinic.registration.dto.CatalogScheduleSnapshot;
 import com.neusoft.cloudclinic.registration.dto.CancelRegistrationRequest;
 import com.neusoft.cloudclinic.registration.dto.CancelChargeBillResult;
@@ -21,6 +23,7 @@ import com.neusoft.cloudclinic.registration.dto.CreateRegistrationRequest;
 import com.neusoft.cloudclinic.registration.dto.QueueTicketResponse;
 import com.neusoft.cloudclinic.registration.dto.ReserveCatalogScheduleCommand;
 import com.neusoft.cloudclinic.registration.dto.RegistrationResponse;
+import com.neusoft.cloudclinic.registration.dto.RefundResponse;
 import com.neusoft.cloudclinic.registration.infrastructure.billing.BillingServiceClient;
 import com.neusoft.cloudclinic.registration.infrastructure.catalog.CatalogServiceClient;
 import com.neusoft.cloudclinic.registration.infrastructure.patient.PatientServiceClient;
@@ -169,18 +172,55 @@ public class RegistrationApplicationService {
                 return toRegistrationResponse(registration);
             }
         }
+        if (registration.getPaymentStatus() == RegistrationPaymentStatus.PAID) {
+            RefundResponse refund = applyRegistrationRefund(registration, request);
+            if (refund == null || refund.id() == null) {
+                markCompensation(registration, "APPLY_PAID_REGISTRATION_REFUND", Map.of(
+                        "registrationId", registration.getId(),
+                        "chargeBillId", registration.getChargeBillId(),
+                        "patientId", registration.getPatientId(),
+                        "amount", registration.getRegistrationFee(),
+                        "cancelReason", request == null || request.reason() == null ? "" : request.reason()));
+                return toRegistrationResponse(registration);
+            }
+            registration.setPaymentStatus(RegistrationPaymentStatus.REFUNDING);
+        } else {
+            registration.setPaymentStatus(RegistrationPaymentStatus.CANCELLED);
+        }
         registration.setStatus(RegistrationStatus.CANCELLED);
-        registration.setPaymentStatus(registration.getPaymentStatus() == RegistrationPaymentStatus.PAID
-                ? RegistrationPaymentStatus.REFUNDING : RegistrationPaymentStatus.CANCELLED);
         registration.setCancelReason(request == null ? null : request.reason());
         registration.setCancelledAt(LocalDateTime.now());
-        queueTicketRepository.findByRegistrationId(registrationId).ifPresent(ticket -> {
-            ticket.setStatus(QueueTicketStatus.CANCELLED);
-            publishQueueChanged(ticket, "QUEUE_CANCELLED");
-        });
+        if (registration.getPaymentStatus() != RegistrationPaymentStatus.REFUNDING) {
+            queueTicketRepository.findByRegistrationId(registrationId).ifPresent(ticket -> {
+                ticket.setStatus(QueueTicketStatus.CANCELLED);
+                publishQueueChanged(ticket, "QUEUE_CANCELLED");
+            });
+        }
         publishRegistrationCancelled(registration);
         clearCompensation(registration);
         return toRegistrationResponse(registration);
+    }
+
+    private RefundResponse applyRegistrationRefund(Registration registration, CancelRegistrationRequest request) {
+        String reason = request == null || request.reason() == null || request.reason().isBlank()
+                ? "患者取消已支付挂号，申请退号退费"
+                : request.reason().trim();
+        try {
+            return billingServiceClient.applyRefund(registration.getChargeBillId(),
+                    new ApplyRefundCommand(registration.getRegistrationFee(), reason,
+                            "registration-service", "REGISTRATION", registration.getId()),
+                    "registration-refund-" + registration.getId(),
+                    "registration-refund-" + registration.getId());
+        } catch (RuntimeException e) {
+            markCompensation(registration, "APPLY_PAID_REGISTRATION_REFUND", Map.of(
+                    "registrationId", registration.getId(),
+                    "chargeBillId", registration.getChargeBillId(),
+                    "patientId", registration.getPatientId(),
+                    "amount", registration.getRegistrationFee(),
+                    "cancelReason", reason,
+                    "error", e.getClass().getSimpleName()));
+            return null;
+        }
     }
 
     @Transactional
@@ -240,6 +280,51 @@ public class RegistrationApplicationService {
         });
         publishRegistrationCompleted(registration, request);
         return toRegistrationResponse(registration);
+    }
+
+    @Transactional
+    public RegistrationResponse applyRefundTerminal(ApplyRefundTerminalEventRequest request) {
+        if (!"REGISTRATION".equals(request.businessType())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported registration refund type");
+        }
+        Registration registration = registrationRepository.findById(request.businessId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (!registration.getPatientId().equals(request.patientId())
+                || !registration.getChargeBillId().equals(request.chargeBillId())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "refund event does not belong to registration");
+        }
+        if ("RefundSucceededEvent".equals(request.eventType())) {
+            registration.setPaymentStatus(RegistrationPaymentStatus.CANCELLED);
+            registration.setStatus(RegistrationStatus.CANCELLED);
+            queueTicketRepository.findByRegistrationId(registration.getId()).ifPresent(ticket -> {
+                ticket.setStatus(QueueTicketStatus.CANCELLED);
+                publishQueueChanged(ticket, "QUEUE_CANCELLED");
+            });
+            clearCompensation(registration);
+            return toRegistrationResponse(registration);
+        }
+        if ("RefundManuallyClosedEvent".equals(request.eventType())
+                || "RefundRejectedEvent".equals(request.eventType())
+                || "RefundFailedEvent".equals(request.eventType())) {
+            registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
+            registration.setStatus(restoredStatusAfterUnsuccessfulRefund(registration));
+            clearCompensation(registration);
+            return toRegistrationResponse(registration);
+        }
+        throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported refund terminal event");
+    }
+
+    private RegistrationStatus restoredStatusAfterUnsuccessfulRefund(Registration registration) {
+        return queueTicketRepository.findByRegistrationId(registration.getId())
+                .map(ticket -> switch (ticket.getStatus()) {
+                    case WAITING -> RegistrationStatus.WAITING;
+                    case CALLED -> RegistrationStatus.CALLED;
+                    case SKIPPED -> RegistrationStatus.SKIPPED;
+                    case IN_CONSULTATION -> RegistrationStatus.IN_CONSULTATION;
+                    case DONE -> RegistrationStatus.IN_CONSULTATION;
+                    case CANCELLED -> RegistrationStatus.WAITING;
+                })
+                .orElse(RegistrationStatus.WAITING);
     }
 
     @Transactional
@@ -397,7 +482,7 @@ public class RegistrationApplicationService {
         ticket.setStatus(QueueTicketStatus.DONE);
         ticket.setFinishedAt(LocalDateTime.now());
         registrationRepository.findById(ticket.getRegistrationId())
-                .ifPresent(reg -> reg.setStatus(RegistrationStatus.COMPLETED));
+                .ifPresent(reg -> reg.setStatus(RegistrationStatus.IN_CONSULTATION));
         publishQueueChanged(ticket, "QUEUE_DONE");
         return toQueueTicketResponse(ticket);
     }

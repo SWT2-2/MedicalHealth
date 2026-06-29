@@ -124,6 +124,10 @@ public class MedicalTechApplicationService {
             publishRefundManualClosed(task, request);
             return toTaskResponse(task);
         }
+        if ("RefundRejectedEvent".equals(request.eventType()) || "RefundFailedEvent".equals(request.eventType())) {
+            publishRefundNotCompleted(task, request);
+            return toTaskResponse(task);
+        }
         throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported refund terminal event");
     }
 
@@ -223,6 +227,7 @@ public class MedicalTechApplicationService {
             CreateAiPreliminaryReportRequest request) {
         MedicalTechTask task = requireTask(taskId);
         requireTaskRole(currentUser, task);
+        requireStatus(task, MedicalTechTaskStatus.COMPLETED);
         AiPreliminaryReport report = new AiPreliminaryReport();
         report.setTaskId(taskId);
         report.setReportContent(request.reportContent());
@@ -246,6 +251,7 @@ public class MedicalTechApplicationService {
             RequestAiReportRequest request) {
         MedicalTechTask task = requireTask(taskId);
         requireTaskRole(currentUser, task);
+        requireStatus(task, MedicalTechTaskStatus.COMPLETED);
         String scenario = task.getTaskType() == MedicalTechTaskType.EXAMINATION
                 ? "EXAMINATION_REPORT_ASSIST" : "LAB_REPORT_ASSIST";
         return saveAiGeneratedReport(task, scenario, currentUser, request);
@@ -256,6 +262,7 @@ public class MedicalTechApplicationService {
             RequestAiReportRequest request) {
         MedicalTechTask task = requireTask(taskId);
         requireTaskRole(currentUser, task);
+        requireStatus(task, MedicalTechTaskStatus.COMPLETED);
         if (task.getTaskType() != MedicalTechTaskType.EXAMINATION) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "image analysis is only available for examination tasks");
         }
@@ -521,7 +528,11 @@ public class MedicalTechApplicationService {
         if (request != null && request.extraInput() != null) {
             input.putAll(request.extraInput());
         }
-        String imageId = String.valueOf(input.getOrDefault("imageId", "task-" + task.getId() + "-image"));
+        Object imageIdValue = input.get("imageId");
+        if (imageIdValue == null || imageIdValue.toString().isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "imageId is required for image analysis");
+        }
+        String imageId = imageIdValue.toString().trim();
         AiSceneInvokeResponse ai = aiSceneClient.invoke("IMAGE_ANALYSIS", "IMAGE_ATTACHMENT",
                 imageId, task.getPatientId(), staffId(currentUser), input);
 
@@ -678,6 +689,16 @@ public class MedicalTechApplicationService {
         payload.put("sourceEventId", request.eventId());
         outboxEventPublisher.publish("MedicalTechRefundManualClosedEvent", "MedicalTechTask", task.getId(),
                 task.getVersion(), "medical-tech.refund.manual-closed.v1", payload);
+    }
+
+    private void publishRefundNotCompleted(MedicalTechTask task, ApplyRefundTerminalEventRequest request) {
+        Map<String, Object> payload = taskPayload(task);
+        payload.put("refundId", request.refundId());
+        payload.put("refundStatus", request.status());
+        payload.put("refundAmount", request.amount());
+        payload.put("sourceEventId", request.eventId());
+        outboxEventPublisher.publish("MedicalTechRefundNotCompletedEvent", "MedicalTechTask", task.getId(),
+                task.getVersion(), "medical-tech.refund.not-completed.v1", payload);
     }
 
     private Map<String, Object> taskPayload(MedicalTechTask task) {

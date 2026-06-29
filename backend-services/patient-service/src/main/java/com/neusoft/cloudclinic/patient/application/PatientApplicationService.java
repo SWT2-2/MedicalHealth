@@ -50,6 +50,8 @@ public class PatientApplicationService {
     public PatientRegisterResponse register(PatientRegisterRequest request) {
         String normalizedIdDocumentNo = requireCurrentSupportedIdDocument(request.idDocumentType(),
                 request.idDocumentNo(), true);
+        authServiceClient.verifyCaptcha(new AuthServiceClient.VerifyCaptchaRequest(request.captchaId(), request.captcha()),
+                java.util.UUID.randomUUID().toString());
         if (patientProfileRepository.existsByPhone(request.phone())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "患者手机号已存在");
         }

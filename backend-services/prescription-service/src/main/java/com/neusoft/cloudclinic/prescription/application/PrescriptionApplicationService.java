@@ -29,9 +29,11 @@ import com.neusoft.cloudclinic.prescription.dto.PrescriptionItemRequest;
 import com.neusoft.cloudclinic.prescription.dto.PrescriptionItemResponse;
 import com.neusoft.cloudclinic.prescription.dto.PrescriptionPaymentResponse;
 import com.neusoft.cloudclinic.prescription.dto.PrescriptionResponse;
+import com.neusoft.cloudclinic.prescription.dto.VisitCaseSnapshot;
 import com.neusoft.cloudclinic.prescription.dto.WithdrawPrescriptionRequest;
 import com.neusoft.cloudclinic.prescription.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.prescription.infrastructure.billing.BillingServiceClient;
+import com.neusoft.cloudclinic.prescription.infrastructure.outpatient.OutpatientServiceClient;
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionAiReviewRecordRepository;
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionItemRepository;
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionPaymentReadModelRepository;
@@ -59,6 +61,7 @@ public class PrescriptionApplicationService {
     private final PrescriptionOutboxEventPublisher outboxEventPublisher;
     private final PrescriptionOutboxDispatcher outboxDispatcher;
     private final BillingServiceClient billingServiceClient;
+    private final OutpatientServiceClient outpatientServiceClient;
     private final AiSceneClient aiSceneClient;
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
@@ -70,7 +73,8 @@ public class PrescriptionApplicationService {
             InboxEventRepository inboxEventRepository,
             PrescriptionOutboxEventPublisher outboxEventPublisher,
             PrescriptionOutboxDispatcher outboxDispatcher,
-            BillingServiceClient billingServiceClient, AiSceneClient aiSceneClient, IdempotencyService idempotencyService,
+            BillingServiceClient billingServiceClient, OutpatientServiceClient outpatientServiceClient,
+            AiSceneClient aiSceneClient, IdempotencyService idempotencyService,
             ObjectMapper objectMapper) {
         this.prescriptionRepository = prescriptionRepository;
         this.itemRepository = itemRepository;
@@ -80,6 +84,7 @@ public class PrescriptionApplicationService {
         this.outboxEventPublisher = outboxEventPublisher;
         this.outboxDispatcher = outboxDispatcher;
         this.billingServiceClient = billingServiceClient;
+        this.outpatientServiceClient = outpatientServiceClient;
         this.aiSceneClient = aiSceneClient;
         this.idempotencyService = idempotencyService;
         this.objectMapper = objectMapper;
@@ -88,15 +93,16 @@ public class PrescriptionApplicationService {
     @Transactional
     public PrescriptionResponse createDraft(CurrentUserInfo currentUser, CreatePrescriptionDraftRequest request) {
         requirePrescriptionCreationAccess(currentUser);
+        VisitCaseSnapshot visitCase = requireMatchingVisitCase(currentUser, request);
         Prescription prescription = new Prescription();
         prescription.setPrescriptionNo("RX" + UUID.randomUUID().toString().replace("-", "").substring(0, 22));
         prescription.setStatus(PrescriptionStatus.DRAFT);
         prescription.setMedicalOrderId(request.medicalOrderId());
         prescription.setVisitCaseId(request.visitCaseId());
-        prescription.setRegistrationId(request.registrationId());
+        prescription.setRegistrationId(visitCase.registrationId());
         prescription.setPatientId(request.patientId());
         prescription.setDoctorStaffId(staffId(currentUser));
-        prescription.setDepartmentId(request.departmentId() == null ? departmentId(currentUser) : request.departmentId());
+        prescription.setDepartmentId(visitCase.departmentId());
         prescription.setDiagnosisSummary(request.diagnosisSummary());
         prescription.setTemplateId(request.templateId());
         prescription.setTotalAmount(totalAmount(request.items()));
@@ -138,21 +144,31 @@ public class PrescriptionApplicationService {
 
     @Transactional(readOnly = true)
     public List<PrescriptionResponse> listDoctorHistory(CurrentUserInfo currentUser, Long patientId, Long visitCaseId) {
-        if (currentUser == null || currentUser.getStaffId() == null) {
+        if (currentUser == null) {
             throw new BusinessException(ErrorCode.AUTH_REQUIRED);
         }
         if (!"DOCTOR".equals(currentUser.getActiveRole()) && !"ADMIN".equals(currentUser.getActiveRole())) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
-        Long doctorStaffId = currentUser.getStaffId();
         List<Prescription> prescriptions;
-        if (visitCaseId != null) {
+        if ("ADMIN".equals(currentUser.getActiveRole())) {
+            if (visitCaseId != null) {
+                prescriptions = prescriptionRepository.findByVisitCaseIdOrderByCreatedAtDesc(visitCaseId);
+            } else if (patientId != null) {
+                prescriptions = prescriptionRepository.findByPatientIdOrderByCreatedAtDesc(patientId);
+            } else {
+                prescriptions = prescriptionRepository.findAllByOrderByCreatedAtDesc();
+            }
+        } else if (visitCaseId != null) {
+            Long doctorStaffId = requireDoctorStaffId(currentUser);
             prescriptions = prescriptionRepository.findByDoctorStaffIdAndVisitCaseIdOrderByCreatedAtDesc(
                     doctorStaffId, visitCaseId);
         } else if (patientId != null) {
+            Long doctorStaffId = requireDoctorStaffId(currentUser);
             prescriptions = prescriptionRepository.findByDoctorStaffIdAndPatientIdOrderByCreatedAtDesc(
                     doctorStaffId, patientId);
         } else {
+            Long doctorStaffId = requireDoctorStaffId(currentUser);
             prescriptions = prescriptionRepository.findByDoctorStaffIdOrderByCreatedAtDesc(doctorStaffId);
         }
         return prescriptions.stream()
@@ -440,6 +456,16 @@ public class PrescriptionApplicationService {
             publishPrescriptionRefundManualClosed(prescription, payment, request);
             return toResponse(prescription, items(prescription.getId()));
         }
+        if ("RefundRejectedEvent".equals(request.eventType())) {
+            payment.setRefundStatus(PrescriptionRefundStatus.REJECTED);
+            publishPrescriptionRefundNotCompleted(prescription, payment, request);
+            return toResponse(prescription, items(prescription.getId()));
+        }
+        if ("RefundFailedEvent".equals(request.eventType())) {
+            payment.setRefundStatus(PrescriptionRefundStatus.FAILED);
+            publishPrescriptionRefundNotCompleted(prescription, payment, request);
+            return toResponse(prescription, items(prescription.getId()));
+        }
         throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported refund terminal event");
     }
 
@@ -538,6 +564,34 @@ public class PrescriptionApplicationService {
             return;
         }
         throw new BusinessException(ErrorCode.FORBIDDEN, "only doctors can create prescriptions");
+    }
+
+    private VisitCaseSnapshot requireMatchingVisitCase(CurrentUserInfo currentUser, CreatePrescriptionDraftRequest request) {
+        VisitCaseSnapshot visitCase = outpatientServiceClient.getVisitCase(request.visitCaseId());
+        if (visitCase == null || visitCase.id() == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "visit case not found");
+        }
+        if (!java.util.Objects.equals(visitCase.patientId(), request.patientId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "prescription patient does not match visit case");
+        }
+        if (request.registrationId() != null && !java.util.Objects.equals(visitCase.registrationId(), request.registrationId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "prescription registration does not match visit case");
+        }
+        if (request.departmentId() != null && !java.util.Objects.equals(visitCase.departmentId(), request.departmentId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "prescription department does not match visit case");
+        }
+        if (!"ADMIN".equals(currentUser.getActiveRole())
+                && !java.util.Objects.equals(visitCase.doctorStaffId(), currentUser.getStaffId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "doctor can only prescribe for own visit cases");
+        }
+        return visitCase;
+    }
+
+    private Long requireDoctorStaffId(CurrentUserInfo currentUser) {
+        if (currentUser.getStaffId() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        return currentUser.getStaffId();
     }
 
     private void requirePrescriptionDecisionAccess(CurrentUserInfo currentUser, Prescription prescription) {
@@ -746,6 +800,19 @@ public class PrescriptionApplicationService {
         payload.put("sourceEventId", request.eventId());
         outboxEventPublisher.publish("PrescriptionRefundManualClosedEvent", "Prescription", prescription.getId(),
                 prescription.getVersion(), "prescription.refund.manual-closed.v1", payload);
+    }
+
+    private void publishPrescriptionRefundNotCompleted(Prescription prescription, PrescriptionPaymentReadModel payment,
+            ApplyRefundTerminalEventRequest request) {
+        Map<String, Object> payload = prescriptionPayload(prescription, items(prescription.getId()));
+        payload.put("chargeBillId", payment.getChargeBillId());
+        payload.put("paymentRecordId", payment.getPaymentRecordId());
+        payload.put("refundRecordId", payment.getRefundRecordId());
+        payload.put("refundStatus", payment.getRefundStatus().name());
+        payload.put("refundedAmount", payment.getRefundedAmount());
+        payload.put("sourceEventId", request.eventId());
+        outboxEventPublisher.publish("PrescriptionRefundNotCompletedEvent", "Prescription", prescription.getId(),
+                prescription.getVersion(), "prescription.refund.not-completed.v1", payload);
     }
 
     private Map<String, Object> prescriptionPayload(Prescription prescription, List<PrescriptionItem> items) {

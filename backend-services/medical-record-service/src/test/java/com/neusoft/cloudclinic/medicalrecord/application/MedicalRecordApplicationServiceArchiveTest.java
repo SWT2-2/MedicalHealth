@@ -122,6 +122,22 @@ class MedicalRecordApplicationServiceArchiveTest {
                 });
     }
 
+    @Test
+    void archiveAllowsSimpleVisitWhenNonApplicableChecklistItemsAreComplete() {
+        CaseArchiveReadiness simpleReadiness = new CaseArchiveReadiness();
+        simpleReadiness.setVisitCaseId(10L);
+        simpleReadiness.setPaymentCompleted(true);
+        simpleReadiness.setRefundInProgress(false);
+        when(readinessRepository.findByVisitCaseId(10L)).thenReturn(Optional.of(simpleReadiness));
+
+        CaseArchiveResponse response = service.archive(doctor(),
+                new ArchiveCaseRequest(10L, new ArchiveChecklistRequest(true, false, true, true, true, false, false, false)),
+                "archive-simple");
+
+        assertThat(response.status()).isEqualTo(CaseArchiveStatus.ARCHIVED);
+        assertThat(response.blocking()).isEmpty();
+    }
+
     private MedicalRecord record() {
         MedicalRecord value = new MedicalRecord();
         ReflectionTestUtils.setField(value, "id", 30L);

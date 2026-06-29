@@ -1,6 +1,7 @@
 package com.neusoft.cloudclinic.billing.infrastructure.registration;
 
 import com.neusoft.cloudclinic.billing.dto.ApplyRegistrationPaymentSucceededCommand;
+import com.neusoft.cloudclinic.billing.dto.ApplyRegistrationRefundTerminalCommand;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import com.neusoft.cloudclinic.common.security.ServiceTokenProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -32,6 +33,19 @@ public class RegistrationServiceClient {
                 .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
                 .header(SecurityConstants.X_TRACE_ID, command.traceId() == null ? "" : command.traceId())
                 .header("Idempotency-Key", command.eventId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(command)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
+    public void applyRefundTerminal(ApplyRegistrationRefundTerminalCommand command) {
+        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE,
+                "registration.refund.apply-terminal", command.traceId(), null);
+        registrationRestClient.post()
+                .uri("/api/internal/registration/refund-terminal-events")
+                .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
+                .header(SecurityConstants.X_TRACE_ID, command.traceId() == null ? "" : command.traceId())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(command)
                 .retrieve()
