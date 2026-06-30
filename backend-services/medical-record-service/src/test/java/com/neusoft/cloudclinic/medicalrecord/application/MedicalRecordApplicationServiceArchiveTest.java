@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -23,7 +24,9 @@ import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordDraftStatus;
 import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordStatus;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveCaseRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveChecklistRequest;
+import com.neusoft.cloudclinic.medicalrecord.dto.AiStreamCompletedEventRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.CaseArchiveResponse;
+import com.neusoft.cloudclinic.medicalrecord.dto.VisitCaseSnapshot;
 import com.neusoft.cloudclinic.medicalrecord.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.medicalrecord.infrastructure.outpatient.OutpatientServiceClient;
 import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveReadinessRepository;
@@ -32,10 +35,12 @@ import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordDraftReposi
 import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordRepository;
 import java.util.Optional;
 import java.util.Set;
+import java.util.Map;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import com.neusoft.cloudclinic.common.exception.BusinessException;
 
 class MedicalRecordApplicationServiceArchiveTest {
 
@@ -69,6 +74,9 @@ class MedicalRecordApplicationServiceArchiveTest {
         when(readinessRepository.findByVisitCaseId(10L)).thenReturn(Optional.of(readiness()));
         when(archiveRepository.save(any(CaseArchive.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(outpatientServiceClient.applyCaseArchived(any())).thenReturn(true);
+        when(outpatientServiceClient.getVisitCase(any(), anyString()))
+                .thenReturn(new VisitCaseSnapshot(10L, "VIS10", 1L, 100L, "Alice", 60L,
+                        "Resp", 70L, 50L, "Doctor", null, 1L, "WAITING", 1L));
         when(idempotencyService.execute(anyString(), anyString(), anyString(), any(), any(), any()))
                 .thenAnswer(invocation -> {
                     Supplier<?> supplier = invocation.getArgument(5);
@@ -136,6 +144,65 @@ class MedicalRecordApplicationServiceArchiveTest {
 
         assertThat(response.status()).isEqualTo(CaseArchiveStatus.ARCHIVED);
         assertThat(response.blocking()).isEmpty();
+    }
+
+    @Test
+    void archiveRejectsMissingPaymentReadinessEvenWhenChecklistClaimsPaid() {
+        when(readinessRepository.findByVisitCaseId(10L)).thenReturn(Optional.empty());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.archive(doctor(),
+                new ArchiveCaseRequest(10L, new ArchiveChecklistRequest(true, false, true, true, true, false, false, false)),
+                "archive-missing-payment"))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void archiveChecksVisitAccessBeforeWritingArchiveCheck() {
+        when(outpatientServiceClient.getVisitCase(any(), anyString()))
+                .thenReturn(new VisitCaseSnapshot(10L, "VIS10", 1L, 100L, "Alice", 60L,
+                        "Resp", 70L, 999L, "Other Doctor", null, 1L, "WAITING", 1L));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.archive(doctor(),
+                new ArchiveCaseRequest(10L, new ArchiveChecklistRequest(true, false, true, true, true, false, false, false)),
+                "archive-forbidden"))
+                .isInstanceOf(BusinessException.class);
+
+        verify(archiveRepository, never()).save(any(CaseArchive.class));
+    }
+
+    @Test
+    void lateAiStreamCompletionDoesNotOverwriteConfirmedDraft() {
+        draft.setStatus(MedicalRecordDraftStatus.CONFIRMED);
+        draft.setChiefComplaint("医生已确认主诉");
+        when(draftRepository.findTopByVisitCaseIdOrderByIdDesc(10L)).thenReturn(Optional.of(draft));
+        when(inboxEventRepository.existsByEventIdAndHandlerName("ai-event-late", "medical-record.ai-stream-completed"))
+                .thenReturn(false);
+
+        var response = service.applyAiStreamCompleted(new AiStreamCompletedEventRequest(
+                "ai-event-late",
+                "AiStreamCompletedEvent",
+                "ai-service",
+                "trace-late",
+                "VISIT",
+                "10",
+                1,
+                "ai-event-late",
+                "MEDICAL_RECORD_DRAFT",
+                900L,
+                "AIR900",
+                901L,
+                "STREAM901",
+                100L,
+                50L,
+                "AI 迟到文本",
+                Map.of("chiefComplaint", "AI 覆盖主诉"),
+                true,
+                false,
+                Map.of()));
+
+        assertThat(response.status()).isEqualTo(MedicalRecordDraftStatus.CONFIRMED);
+        assertThat(response.chiefComplaint()).isEqualTo("医生已确认主诉");
+        verify(draftRepository, never()).save(any(MedicalRecordDraft.class));
     }
 
     private MedicalRecord record() {

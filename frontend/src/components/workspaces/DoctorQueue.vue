@@ -50,6 +50,12 @@ const currentTreatmentTasks = computed(() => workflow.treatmentTasks.filter((tas
 const currentBills = computed(() => workflow.bills.filter((bill) => {
   return bill.patientId === currentVisit.value?.patientId || bill.businessId === currentVisit.value?.id;
 }));
+const currentQueueStatus = computed(() => {
+  const currentRegistrationId = workflow.registration?.id || workflow.visitCase?.registrationId;
+  const ticket = workflow.queueTicket
+    || workflow.queue.find((item: any) => Number(item.registrationId) === Number(currentRegistrationId));
+  return ticket?.status || workflow.registration?.status || workflow.visitCase?.status;
+});
 
 async function refreshAll() {
   if (isVisitRecords.value) {
@@ -258,7 +264,7 @@ watch(() => props.mode, refreshAll);
           <el-descriptions-item label="当前科室">{{ workflow.visitCase?.departmentName || workflow.registration?.departmentName || '-' }}</el-descriptions-item>
           <el-descriptions-item label="接诊医生">{{ workflow.visitCase?.doctorName || workflow.registration?.doctorName || '-' }}</el-descriptions-item>
           <el-descriptions-item label="预约日期">{{ workflow.visitCase?.appointmentDate || workflow.registration?.appointmentDate || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="就诊状态">{{ workflow.visitCase?.status || workflow.registration?.status || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="就诊状态">{{ queueStatusText(currentQueueStatus) }}</el-descriptions-item>
         </el-descriptions>
       </section>
 

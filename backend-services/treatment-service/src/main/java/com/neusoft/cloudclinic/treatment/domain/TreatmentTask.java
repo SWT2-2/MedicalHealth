@@ -27,6 +27,8 @@ public class TreatmentTask extends BaseEntity {
     private Long registrationId;
     @Column(name = "patient_id", nullable = false)
     private Long patientId;
+    @Column(name = "doctor_staff_id")
+    private Long doctorStaffId;
     @Column(name = "charge_bill_id", nullable = false)
     private Long chargeBillId;
     @Column(name = "payment_record_id", nullable = false)
@@ -64,6 +66,8 @@ public class TreatmentTask extends BaseEntity {
     public void setRegistrationId(Long registrationId) { this.registrationId = registrationId; }
     public Long getPatientId() { return patientId; }
     public void setPatientId(Long patientId) { this.patientId = patientId; }
+    public Long getDoctorStaffId() { return doctorStaffId; }
+    public void setDoctorStaffId(Long doctorStaffId) { this.doctorStaffId = doctorStaffId; }
     public Long getChargeBillId() { return chargeBillId; }
     public void setChargeBillId(Long chargeBillId) { this.chargeBillId = chargeBillId; }
     public Long getPaymentRecordId() { return paymentRecordId; }

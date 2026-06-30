@@ -101,10 +101,20 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Result<Void>> handleException(Exception ex) {
+        if (isNoResourceFoundException(ex)) {
+            return ResponseEntity
+                    .status(ErrorCode.NOT_FOUND.httpStatus())
+                    .body(Result.failure(ErrorCode.NOT_FOUND, "接口不存在"));
+        }
         log.error("Unhandled request exception", ex);
         return ResponseEntity
                 .internalServerError()
                 .body(Result.failure(ErrorCode.INTERNAL_ERROR));
+    }
+
+    boolean isNoResourceFoundException(Exception ex) {
+        return ex != null && "org.springframework.web.servlet.resource.NoResourceFoundException"
+                .equals(ex.getClass().getName());
     }
 
     private String formatFieldError(FieldError error) {

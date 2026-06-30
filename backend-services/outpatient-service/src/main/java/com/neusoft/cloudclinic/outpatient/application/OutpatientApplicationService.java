@@ -14,6 +14,7 @@ import com.neusoft.cloudclinic.outpatient.domain.VisitCase;
 import com.neusoft.cloudclinic.outpatient.domain.VisitCaseStatus;
 import com.neusoft.cloudclinic.outpatient.dto.AiSuggestionDraftResponse;
 import com.neusoft.cloudclinic.outpatient.dto.ApplyCaseArchivedEventRequest;
+import com.neusoft.cloudclinic.outpatient.dto.ApplyQueueChangedEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ApplyRegistrationPaidEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ConfirmMedicalOrderRequest;
 import com.neusoft.cloudclinic.outpatient.dto.CompleteRegistrationVisitCommand;
@@ -30,6 +31,7 @@ import com.neusoft.cloudclinic.outpatient.dto.SaveInitialConsultationRequest;
 import com.neusoft.cloudclinic.outpatient.dto.VisitCaseResponse;
 import com.neusoft.cloudclinic.outpatient.dto.VisitOverviewResponse;
 import com.neusoft.cloudclinic.outpatient.infrastructure.ai.AiSceneClient;
+import com.neusoft.cloudclinic.outpatient.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.patient.PatientServiceClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.registration.RegistrationServiceClient;
 import com.neusoft.cloudclinic.outpatient.repository.AiSuggestionDraftRepository;
@@ -60,6 +62,7 @@ public class OutpatientApplicationService {
     private final BillingServiceClient billingServiceClient;
     private final PatientServiceClient patientServiceClient;
     private final RegistrationServiceClient registrationServiceClient;
+    private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
     private final IdempotencyService idempotencyService;
     private final AiSceneClient aiSceneClient;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
@@ -73,6 +76,7 @@ public class OutpatientApplicationService {
             BillingServiceClient billingServiceClient,
             PatientServiceClient patientServiceClient,
             RegistrationServiceClient registrationServiceClient,
+            MedicalRecordArchiveReadinessClient archiveReadinessClient,
             IdempotencyService idempotencyService,
             AiSceneClient aiSceneClient,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
@@ -85,6 +89,7 @@ public class OutpatientApplicationService {
         this.billingServiceClient = billingServiceClient;
         this.patientServiceClient = patientServiceClient;
         this.registrationServiceClient = registrationServiceClient;
+        this.archiveReadinessClient = archiveReadinessClient;
         this.idempotencyService = idempotencyService;
         this.aiSceneClient = aiSceneClient;
         this.objectMapper = objectMapper;
@@ -93,8 +98,21 @@ public class OutpatientApplicationService {
     @Transactional
     public VisitCaseResponse applyRegistrationPaid(ApplyRegistrationPaidEventRequest request) {
         return visitCaseRepository.findByRegistrationId(request.registrationId())
-                .map(this::toVisitCaseResponse)
+                .map(visitCase -> {
+                    archiveReadinessClient.markRegistrationPaymentCompleted(visitCase, request);
+                    return toVisitCaseResponse(visitCase);
+                })
                 .orElseGet(() -> createVisitCase(request));
+    }
+
+    @Transactional
+    public VisitCaseResponse applyQueueChanged(ApplyQueueChangedEventRequest request) {
+        VisitCase visitCase = visitCaseRepository.findByRegistrationId(request.registrationId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if ("IN_CONSULTATION".equals(request.status()) && visitCase.getStatus() == VisitCaseStatus.WAITING) {
+            visitCase.setStatus(VisitCaseStatus.IN_CONSULTATION);
+        }
+        return toVisitCaseResponse(visitCase);
     }
 
     @Transactional
@@ -290,6 +308,10 @@ public class OutpatientApplicationService {
                 visitCase.getRegistrationId(), order.getItemId(), visitCase.getDoctorStaffId(),
                 visitCase.getDoctorProfileId(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
                 "medical-order:" + visitCase.getId() + ":" + order.getId()), UUID.randomUUID().toString());
+        if (bill == null || bill.chargeBillId() == null) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
+                    "charge bill creation failed, medical order was not confirmed");
+        }
         order.setChargeBillId(bill.chargeBillId());
         visitCase.setStatus(VisitCaseStatus.ORDER_CONFIRMED);
         publishMedicalOrderConfirmed(visitCase, order);
@@ -412,6 +434,7 @@ public class OutpatientApplicationService {
         visitCase.setChargeBillId(request.chargeBillId());
         visitCase.setStatus(VisitCaseStatus.WAITING);
         visitCaseRepository.save(visitCase);
+        archiveReadinessClient.markRegistrationPaymentCompleted(visitCase, request);
         publishVisitCaseCreated(visitCase, request);
         return toVisitCaseResponse(visitCase);
     }

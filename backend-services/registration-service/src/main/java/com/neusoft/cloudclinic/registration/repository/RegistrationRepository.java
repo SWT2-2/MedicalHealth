@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
 import java.util.Optional;
+import java.time.LocalDateTime;
 
 public interface RegistrationRepository extends JpaRepository<Registration, Long> {
 
@@ -20,4 +21,7 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
 
     boolean existsByPatientIdAndScheduleIdAndStatusNotIn(Long patientId, Long scheduleId,
             List<RegistrationStatus> statuses);
+
+    List<Registration> findByCompensationStatusAndNextCompensationRetryAtBefore(String compensationStatus,
+            LocalDateTime before);
 }

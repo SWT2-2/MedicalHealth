@@ -29,6 +29,8 @@ import com.neusoft.cloudclinic.registration.infrastructure.catalog.CatalogServic
 import com.neusoft.cloudclinic.registration.infrastructure.patient.PatientServiceClient;
 import com.neusoft.cloudclinic.registration.repository.QueueTicketRepository;
 import com.neusoft.cloudclinic.registration.repository.RegistrationRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,6 +42,8 @@ import java.util.UUID;
 
 @Service
 public class RegistrationApplicationService {
+
+    private static final Logger log = LoggerFactory.getLogger(RegistrationApplicationService.class);
 
     private final RegistrationRepository registrationRepository;
     private final QueueTicketRepository queueTicketRepository;
@@ -374,6 +378,23 @@ public class RegistrationApplicationService {
         throw new BusinessException(ErrorCode.STATE_CONFLICT, "unsupported compensation action");
     }
 
+    @Transactional
+    public int retryDueCompensations() {
+        List<Registration> dueRegistrations = registrationRepository
+                .findByCompensationStatusAndNextCompensationRetryAtBefore("PENDING",
+                        LocalDateTime.now().plusNanos(1));
+        int retried = 0;
+        for (Registration registration : dueRegistrations) {
+            try {
+                retryCompensation(registration.getId());
+                retried++;
+            } catch (RuntimeException ex) {
+                log.warn("Failed to retry registration compensation registrationId={}", registration.getId(), ex);
+            }
+        }
+        return retried;
+    }
+
     @Transactional(readOnly = true)
     public List<QueueTicketResponse> listQueue(CurrentUserInfo currentUser, Long doctorProfileId,
             LocalDate appointmentDate) {
@@ -486,13 +507,7 @@ public class RegistrationApplicationService {
         ticket.setStatus(QueueTicketStatus.DONE);
         ticket.setFinishedAt(LocalDateTime.now());
         registrationRepository.findById(ticket.getRegistrationId())
-                .ifPresent(registration -> {
-                    registration.setStatus(RegistrationStatus.COMPLETED);
-                    registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
-                    publishRegistrationCompleted(registration, new CompleteRegistrationVisitRequest(
-                            "queue-complete:" + ticket.getId(), registration.getId(), null, null, null,
-                            null, LocalDateTime.now(), null));
-                });
+                .ifPresent(registration -> registration.setStatus(RegistrationStatus.IN_CONSULTATION));
         publishQueueChanged(ticket, "QUEUE_DONE");
         return toQueueTicketResponse(ticket);
     }
@@ -502,7 +517,11 @@ public class RegistrationApplicationService {
         return idempotencyService.execute(idempotencyKey, action,
                 "ticket:" + ticketId + ":operator:" + idempotencyPrincipal(currentUser),
                 Map.of("ticketId", ticketId, "operator", idempotencyPrincipal(currentUser)), QueueTicketResponse.class,
-                () -> actionHandler.apply(currentUser, ticketId));
+                () -> {
+                    QueueTicketResponse response = actionHandler.apply(currentUser, ticketId);
+                    outboxDispatcher.dispatchNewEvents();
+                    return response;
+                });
     }
 
     private interface QueueAction {

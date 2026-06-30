@@ -51,6 +51,10 @@ const archiveCheck = computed(() => workflow.archiveCheck || workflow.archive);
 const archiveBlocking = computed(() => archiveCheck.value?.blocking || []);
 const archiveWarnings = computed(() => archiveCheck.value?.warnings || []);
 const currentRecord = computed(() => workflow.record || workflow.medicalRecords[0]);
+const currentTreatmentResults = computed(() => {
+  const visitCaseId = workflow.visitCase?.id || home.value?.visitCase?.id;
+  return workflow.treatmentTasks.filter((task) => task.visitCaseId === visitCaseId);
+});
 const archiveReady = computed(() => {
   return Boolean(currentRecord.value?.id && archiveCheck.value && archiveBlocking.value.length === 0);
 });
@@ -132,6 +136,12 @@ async function load() {
       await workflow.loadMedicalRecordHome(workflow.visitCase.id);
     } else {
       await workflow.loadVisitCase();
+    }
+    if (workflow.visitCase?.id) {
+      await Promise.allSettled([
+        workflow.refreshCurrentVisitMedicalTechResults(workflow.visitCase.id),
+        workflow.refreshCurrentVisitTreatmentResults(workflow.visitCase.id)
+      ]);
     }
     fillFormFromHome();
   } catch (error: any) {
@@ -462,6 +472,20 @@ onMounted(load);
             </el-descriptions>
           </template>
         </el-alert>
+
+        <section v-if="currentTreatmentResults.length" class="evidence-panel">
+          <div class="panel-title">
+            <h3>处置结果回流</h3>
+            <el-tag effect="plain">{{ currentTreatmentResults.length }} 条</el-tag>
+          </div>
+          <el-table :data="currentTreatmentResults" border stripe size="small">
+            <el-table-column prop="id" label="任务ID" width="90" />
+            <el-table-column prop="itemName" label="处置项目" min-width="160" />
+            <el-table-column prop="status" label="状态" width="130" />
+            <el-table-column prop="executionSummary" label="执行摘要" min-width="220" show-overflow-tooltip />
+            <el-table-column prop="completedAt" label="完成时间" min-width="170" />
+          </el-table>
+        </section>
 
       <el-empty v-if="!home" description="请先从医生队列接诊或选择一个就诊病例" />
 

@@ -10,11 +10,13 @@ import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
 @ConfigurationPropertiesScan(basePackages = "com.neusoft.cloudclinic")
 @EnableConfigurationProperties({BillingClientProperties.class, PatientClientProperties.class,
         OutpatientClientProperties.class, CatalogClientProperties.class})
+@EnableScheduling
 @EntityScan({"com.neusoft.cloudclinic.registration.domain", "com.neusoft.cloudclinic.common.domain"})
 @EnableJpaRepositories({"com.neusoft.cloudclinic.registration.repository", "com.neusoft.cloudclinic.common.repository"})
 public class RegistrationServiceApplication {

@@ -548,7 +548,9 @@ export const useWorkflowStore = defineStore("workflow", {
       this.schedules = schedules
         .map((item) => withRecommendationReason(item, this.triage))
         .sort((left, right) => rankSchedule(left, this.triage) - rankSchedule(right, this.triage));
-      if (doctorProfileId && !this.schedules.some((item) => item.remainingQuota > 0 && item.status === "OPEN")) {
+      const shouldFallback = (doctorProfileId || recommendedDoctor?.doctorProfileId)
+        && !this.schedules.some((item) => item.remainingQuota > 0 && item.status === "OPEN");
+      if (shouldFallback) {
         const fallbackParams: Record<string, any> = { startDate, endDate };
         const departmentId = Number(this.triage?.departmentId || this.triage?.recommendedDepartmentId || 0);
         if (departmentId) fallbackParams.departmentId = departmentId;
@@ -556,7 +558,15 @@ export const useWorkflowStore = defineStore("workflow", {
         this.schedules = fallbackSchedules
           .map((item) => withRecommendationReason(item, this.triage))
           .sort((left, right) => rankSchedule(left, this.triage) - rankSchedule(right, this.triage));
-        this.triageFallbackNotice = "该推荐医生当前没有可挂号号源，已展示推荐科室的其他可用排班。";
+        if (!this.schedules.some((item) => item.remainingQuota > 0 && item.status === "OPEN")) {
+          const allSchedules = await this.run(() => catalogApi.schedules({ startDate, endDate }));
+          this.schedules = allSchedules
+            .map((item) => withRecommendationReason(item, this.triage))
+            .sort((left, right) => rankSchedule(left, this.triage) - rankSchedule(right, this.triage));
+          this.triageFallbackNotice = "推荐医生和科室当前没有可挂号号源，已展示全院近七日可用排班。";
+        } else {
+          this.triageFallbackNotice = "该推荐医生当前没有可挂号号源，已展示推荐科室的其他可用排班。";
+        }
       }
       if (this.selectedSchedule && !this.schedules.some((item) => item.scheduleId === this.selectedSchedule?.scheduleId)) {
         this.selectedSchedule = undefined;
@@ -1077,6 +1087,16 @@ export const useWorkflowStore = defineStore("workflow", {
     async refreshTreatmentTasks() {
       this.treatmentTasks = await treatmentApi.tasks();
     },
+    async refreshCurrentVisitTreatmentResults(visitCaseId?: number) {
+      const id = visitCaseId || this.visitCase?.id;
+      if (!id) return [];
+      const results = await treatmentApi.visitResults(id);
+      this.treatmentTasks = [
+        ...this.treatmentTasks.filter((task) => task.visitCaseId !== id),
+        ...results
+      ];
+      return results;
+    },
     async refreshDoctorPrescriptionHistory(params: Record<string, any> = {}) {
       const effectiveParams = Object.keys(params).length
         ? params
@@ -1249,7 +1269,8 @@ export const useWorkflowStore = defineStore("workflow", {
       if (this.visitCase?.id) {
         await Promise.allSettled([
           this.refreshDoctorPrescriptionHistory({ visitCaseId: this.visitCase.id }),
-          this.refreshCurrentVisitMedicalTechResults(this.visitCase.id)
+          this.refreshCurrentVisitMedicalTechResults(this.visitCase.id),
+          this.refreshCurrentVisitTreatmentResults(this.visitCase.id)
         ]);
       }
       const home = this.recordHome;

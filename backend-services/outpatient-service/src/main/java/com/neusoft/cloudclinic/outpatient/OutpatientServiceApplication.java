@@ -2,6 +2,7 @@ package com.neusoft.cloudclinic.outpatient;
 
 import com.neusoft.cloudclinic.outpatient.config.BillingClientProperties;
 import com.neusoft.cloudclinic.outpatient.config.AiClientProperties;
+import com.neusoft.cloudclinic.outpatient.config.MedicalRecordClientProperties;
 import com.neusoft.cloudclinic.outpatient.config.PatientClientProperties;
 import com.neusoft.cloudclinic.outpatient.config.RegistrationClientProperties;
 import org.springframework.boot.SpringApplication;
@@ -12,7 +13,7 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 
 @SpringBootApplication(scanBasePackages = "com.neusoft.cloudclinic")
 @EnableConfigurationProperties({BillingClientProperties.class, AiClientProperties.class,
-        PatientClientProperties.class, RegistrationClientProperties.class})
+        PatientClientProperties.class, RegistrationClientProperties.class, MedicalRecordClientProperties.class})
 @EntityScan({
         "com.neusoft.cloudclinic.outpatient.domain",
         "com.neusoft.cloudclinic.common.domain"

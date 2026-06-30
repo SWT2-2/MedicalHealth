@@ -689,6 +689,9 @@ export const treatmentApi = {
       headers: withBearer(token)
     });
   },
+  visitResults(visitCaseId: number) {
+    return request<TreatmentTask[]>({ method: "GET", url: "/api/treatment/visit-results", params: { visitCaseId } });
+  },
   accept(id: number) {
     return request<any>({
       method: "POST",

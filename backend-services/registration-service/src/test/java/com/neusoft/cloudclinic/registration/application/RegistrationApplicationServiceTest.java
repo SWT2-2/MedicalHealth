@@ -134,6 +134,29 @@ class RegistrationApplicationServiceTest {
     }
 
     @Test
+    void retryDueCompensationsCreatesPendingRegistrationBills() {
+        Registration registration = paidTargetRegistration();
+        registration.setStatus(RegistrationStatus.WAIT_PAY_BILL_PENDING);
+        registration.setPaymentStatus(RegistrationPaymentStatus.UNPAID);
+        registration.setChargeBillId(null);
+        registration.setCompensationStatus("PENDING");
+        registration.setCompensationAction("CREATE_CHARGE_BILL");
+        registration.setNextCompensationRetryAt(java.time.LocalDateTime.now().minusSeconds(1));
+        when(registrationRepository.findByCompensationStatusAndNextCompensationRetryAtBefore(eq("PENDING"), any()))
+                .thenReturn(List.of(registration));
+        when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
+        when(billingServiceClient.createRegistrationBill(any(), any()))
+                .thenReturn(new CreateChargeBillResult(199L, "UNPAID", true));
+
+        int retried = service.retryDueCompensations();
+
+        assertThat(retried).isEqualTo(1);
+        assertThat(registration.getChargeBillId()).isEqualTo(199L);
+        assertThat(registration.getStatus()).isEqualTo(RegistrationStatus.WAITING_PAYMENT);
+        assertThat(registration.getCompensationStatus()).isNull();
+    }
+
+    @Test
     void cashierCanCreateOfflineRegistrationForRequestedPatient() {
         when(catalogServiceClient.reserveSchedule(eq(2L), any(), notNull()))
                 .thenReturn(new ReserveCatalogScheduleResult(true, null, catalogSchedule()));
@@ -334,6 +357,23 @@ class RegistrationApplicationServiceTest {
     }
 
     @Test
+    void queueAcceptDispatchesOutboxImmediately() {
+        Registration registration = paidTargetRegistration();
+        registration.setStatus(RegistrationStatus.CALLED);
+        QueueTicket ticket = queueTicket(QueueTicketStatus.CALLED);
+        when(queueTicketRepository.findById(21L)).thenReturn(Optional.of(ticket));
+        when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
+
+        var response = service.accept(doctorUser(), 21L, "idem-accept-dispatch");
+
+        assertThat(response.status()).isEqualTo(QueueTicketStatus.IN_CONSULTATION);
+        assertThat(registration.getStatus()).isEqualTo(RegistrationStatus.IN_CONSULTATION);
+        verify(outboxEventPublisher).publish(eq("QueueChangedEvent"), eq("QueueTicket"), eq(21L),
+                any(), eq("registration.queue.changed.v1"), any());
+        verify(outboxDispatcher).dispatchNewEvents();
+    }
+
+    @Test
     void completeRegistrationVisitClosesRegistrationAndQueueTicket() {
         Registration registration = paidTargetRegistration();
         registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
@@ -370,6 +410,8 @@ class RegistrationApplicationServiceTest {
 
         assertThat(response.status()).isEqualTo(QueueTicketStatus.DONE);
         assertThat(registration.getStatus()).isEqualTo(RegistrationStatus.IN_CONSULTATION);
+        verify(outboxEventPublisher, never()).publish(eq("RegistrationCompletedEvent"), eq("Registration"), any(),
+                any(), eq("registration.completed.v1"), any());
     }
 
     @Test

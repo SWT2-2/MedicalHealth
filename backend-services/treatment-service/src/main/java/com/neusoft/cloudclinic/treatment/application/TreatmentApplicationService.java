@@ -136,6 +136,19 @@ public class TreatmentApplicationService {
                 .map(this::toTaskResponse).toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<TreatmentTaskResponse> listVisitResults(CurrentUserInfo currentUser, Long visitCaseId) {
+        if (visitCaseId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "visitCaseId is required");
+        }
+        requireDoctorOrAdmin(currentUser);
+        List<TreatmentTask> tasks = taskRepository.findByVisitCaseIdOrderByCreatedAtDesc(visitCaseId);
+        if ("DOCTOR".equals(currentUser.getActiveRole())) {
+            requireDoctorOwnsTreatmentTasks(currentUser, tasks);
+        }
+        return tasks.stream().map(this::toTaskResponse).toList();
+    }
+
     @Transactional
     public TreatmentTaskResponse accept(CurrentUserInfo currentUser, Long taskId) {
         requireTreatmentOperator(currentUser);
@@ -266,8 +279,8 @@ public class TreatmentApplicationService {
 
     @Transactional(readOnly = true)
     public List<TreatmentExecutionRecordResponse> listExecutionRecords(CurrentUserInfo currentUser, Long taskId) {
-        requireTreatmentOperator(currentUser);
-        requireTask(taskId);
+        TreatmentTask task = requireTask(taskId);
+        requireTreatmentEvidenceReadAccess(currentUser, task);
         return recordRepository.findByTaskIdOrderByRecordedAtDesc(taskId).stream()
                 .map(this::toRecordResponse).toList();
     }
@@ -282,6 +295,7 @@ public class TreatmentApplicationService {
         task.setVisitCaseId(request.visitCaseId());
         task.setRegistrationId(request.registrationId());
         task.setPatientId(request.patientId());
+        task.setDoctorStaffId(request.doctorStaffId());
         task.setChargeBillId(request.chargeBillId());
         task.setPaymentRecordId(request.paymentRecordId());
         task.setItemId(request.itemId());
@@ -370,6 +384,45 @@ public class TreatmentApplicationService {
         String role = currentUser.getActiveRole();
         if (!"TREATMENT".equals(role) && !"ADMIN".equals(role)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "only treatment staff can operate treatment tasks");
+        }
+    }
+
+    private void requireDoctorOrAdmin(CurrentUserInfo currentUser) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        String role = currentUser.getActiveRole();
+        if (!"DOCTOR".equals(role) && !"ADMIN".equals(role)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "only doctor can read visit treatment results");
+        }
+    }
+
+    private void requireTreatmentEvidenceReadAccess(CurrentUserInfo currentUser, TreatmentTask task) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        String role = currentUser.getActiveRole();
+        if ("TREATMENT".equals(role) || "ADMIN".equals(role)) {
+            return;
+        }
+        if ("DOCTOR".equals(role)) {
+            requireDoctorOwnsTreatmentTask(currentUser, task);
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "current role cannot read treatment evidence");
+    }
+
+    private void requireDoctorOwnsTreatmentTasks(CurrentUserInfo currentUser, List<TreatmentTask> tasks) {
+        for (TreatmentTask task : tasks) {
+            requireDoctorOwnsTreatmentTask(currentUser, task);
+        }
+    }
+
+    private void requireDoctorOwnsTreatmentTask(CurrentUserInfo currentUser, TreatmentTask task) {
+        Long staffId = staffId(currentUser);
+        if (staffId == null || task.getDoctorStaffId() == null || !task.getDoctorStaffId().equals(staffId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN,
+                    "doctor can only read treatment results for own visit cases");
         }
     }
 
@@ -470,6 +523,7 @@ public class TreatmentApplicationService {
         payload.put("visitCaseId", task.getVisitCaseId());
         payload.put("registrationId", task.getRegistrationId());
         payload.put("patientId", task.getPatientId());
+        payload.put("doctorStaffId", task.getDoctorStaffId());
         payload.put("chargeBillId", task.getChargeBillId());
         payload.put("paymentRecordId", task.getPaymentRecordId());
         payload.put("itemId", task.getItemId());

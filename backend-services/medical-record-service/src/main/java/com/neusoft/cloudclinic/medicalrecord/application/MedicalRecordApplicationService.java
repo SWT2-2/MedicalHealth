@@ -46,6 +46,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -226,8 +227,14 @@ public class MedicalRecordApplicationService {
         inbox.setManualSkip(false);
         inboxEventRepository.save(inbox);
 
-        MedicalRecordDraft draft = draftRepository.findTopByVisitCaseIdOrderByIdDesc(visitCaseId)
-                .orElseGet(MedicalRecordDraft::new);
+        Optional<MedicalRecordDraft> latestDraft = draftRepository.findTopByVisitCaseIdOrderByIdDesc(visitCaseId);
+        if (latestDraft.isPresent() && shouldIgnoreLateAiFinal(latestDraft.get(), visitCaseId)) {
+            inbox.setStatus(InboxStatus.PROCESSED);
+            inbox.setProcessedAt(LocalDateTime.now());
+            return toDraftResponse(latestDraft.get());
+        }
+
+        MedicalRecordDraft draft = latestDraft.orElseGet(MedicalRecordDraft::new);
         if (draft.getId() == null) {
             draft.setDraftNo("MRD" + UUID.randomUUID().toString().replace("-", "").substring(0, 21));
         }
@@ -248,6 +255,11 @@ public class MedicalRecordApplicationService {
         inbox.setStatus(InboxStatus.PROCESSED);
         inbox.setProcessedAt(LocalDateTime.now());
         return toDraftResponse(draft);
+    }
+
+    private boolean shouldIgnoreLateAiFinal(MedicalRecordDraft draft, Long visitCaseId) {
+        return MedicalRecordDraftStatus.CONFIRMED.equals(draft.getStatus())
+                || recordRepository.findByVisitCaseId(visitCaseId).isPresent();
     }
 
     @Transactional
@@ -412,6 +424,7 @@ public class MedicalRecordApplicationService {
     @Transactional
     public CaseArchiveResponse archive(CurrentUserInfo currentUser, ArchiveCaseRequest request, String idempotencyKey) {
         requireDoctorOrAdmin(currentUser);
+        requireArchiveVisitAccess(currentUser, request.visitCaseId());
         return idempotencyService.execute(idempotencyKey, "CASE_ARCHIVE",
                 "visit:" + request.visitCaseId() + ":operator:" + idempotencyPrincipal(currentUser),
                 new ArchiveIdempotencyRequest(idempotencyPrincipal(currentUser), request), CaseArchiveResponse.class,
@@ -468,12 +481,8 @@ public class MedicalRecordApplicationService {
         if (readinessFact != null) {
             return readinessFact;
         }
-        if (!checklistValue) {
-            return false;
-        }
-        log.warn("Archive readiness fact {} missing; accepting checklist value as verified no downstream fact exists",
-                factName);
-        return true;
+        log.warn("Archive readiness fact {} missing; rejecting archive until authoritative fact arrives", factName);
+        return false;
     }
 
     private boolean optionalArchiveFact(Boolean readinessFact, boolean checklistValue, String factName) {

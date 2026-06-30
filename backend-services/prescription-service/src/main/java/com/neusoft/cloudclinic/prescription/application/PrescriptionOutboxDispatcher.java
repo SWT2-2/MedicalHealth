@@ -40,6 +40,12 @@ public class PrescriptionOutboxDispatcher {
         return dispatch(outboxEventRepository.findByStatus(OutboxStatus.NEW));
     }
 
+    @Transactional
+    public int retryDueFailedEvents() {
+        return dispatch(outboxEventRepository.findByStatusAndNextRetryAtBefore(
+                OutboxStatus.PARTIAL_FAILED, LocalDateTime.now().plusNanos(1)));
+    }
+
     int dispatch(List<OutboxEvent> events) {
         int published = 0;
         for (OutboxEvent event : events) {

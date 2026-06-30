@@ -12,6 +12,10 @@ spring:
         webflux:
           httpclient:
             response-timeout: 1800s
+            pool:
+              max-idle-time: 5s
+              max-life-time: 30s
+              eviction-interval: 10s
           routes:
             - id: auth-service
               uri: ${AUTH_SERVICE_URL:http://127.0.0.1:8101}

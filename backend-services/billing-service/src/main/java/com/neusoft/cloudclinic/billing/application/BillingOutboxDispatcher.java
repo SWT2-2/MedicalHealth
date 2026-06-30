@@ -64,6 +64,12 @@ public class BillingOutboxDispatcher {
         return dispatch(outboxEventRepository.findByStatus(OutboxStatus.NEW));
     }
 
+    @Transactional
+    public int retryDueFailedEvents() {
+        return dispatch(outboxEventRepository.findByStatusAndNextRetryAtBefore(
+                OutboxStatus.PARTIAL_FAILED, LocalDateTime.now().plusNanos(1)));
+    }
+
     int dispatch(List<OutboxEvent> events) {
         int published = 0;
         for (OutboxEvent event : events) {
@@ -121,7 +127,7 @@ public class BillingOutboxDispatcher {
         String businessType = text(payload, "businessType");
         String eventId = text(envelope, "eventId");
         String traceId = coalesce(text(envelope, "traceId"), text(payload, "traceId"));
-        publishPaymentNotification(payload, eventId, traceId);
+        publishPaymentNotificationBestEffort(payload, eventId, traceId);
         if ("REGISTRATION".equals(businessType)) {
             dispatchRegistrationPaymentSucceeded(payload, eventId, traceId);
             return;
@@ -207,6 +213,15 @@ public class BillingOutboxDispatcher {
                 businessType,
                 String.valueOf(longValue(payload, "businessId")),
                 "payment-status:" + eventId), traceId, "notification:payment:" + eventId);
+    }
+
+    private void publishPaymentNotificationBestEffort(JsonNode payload, String eventId, String traceId) {
+        try {
+            publishPaymentNotification(payload, eventId, traceId);
+        } catch (RuntimeException ex) {
+            log.warn("Payment notification publish failed, continuing core billing dispatch eventId={} businessType={}",
+                    eventId, text(payload, "businessType"), ex);
+        }
     }
 
     private void dispatchRefundTerminal(OutboxEvent event) {

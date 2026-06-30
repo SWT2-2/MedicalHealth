@@ -1,9 +1,12 @@
 package com.neusoft.cloudclinic.outpatient.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -16,6 +19,7 @@ import com.neusoft.cloudclinic.outpatient.domain.MedicalOrderType;
 import com.neusoft.cloudclinic.outpatient.domain.VisitCase;
 import com.neusoft.cloudclinic.outpatient.domain.VisitCaseStatus;
 import com.neusoft.cloudclinic.outpatient.dto.ApplyCaseArchivedEventRequest;
+import com.neusoft.cloudclinic.outpatient.dto.ApplyQueueChangedEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ConfirmMedicalOrderRequest;
 import com.neusoft.cloudclinic.outpatient.dto.CompleteRegistrationVisitCommand;
 import com.neusoft.cloudclinic.outpatient.dto.CreateChargeBillResult;
@@ -25,6 +29,7 @@ import com.neusoft.cloudclinic.outpatient.dto.SaveDiagnosisRequest;
 import com.neusoft.cloudclinic.outpatient.dto.SaveInitialConsultationRequest;
 import com.neusoft.cloudclinic.outpatient.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.billing.BillingServiceClient;
+import com.neusoft.cloudclinic.outpatient.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.patient.PatientServiceClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.registration.RegistrationServiceClient;
 import com.neusoft.cloudclinic.outpatient.repository.AiSuggestionDraftRepository;
@@ -45,7 +50,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
-import static org.mockito.Mockito.verify;
 
 class OutpatientApplicationServiceMedicalRecordHomeTest {
 
@@ -58,6 +62,7 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
     private final BillingServiceClient billingServiceClient = mock(BillingServiceClient.class);
     private final PatientServiceClient patientServiceClient = mock(PatientServiceClient.class);
     private final RegistrationServiceClient registrationServiceClient = mock(RegistrationServiceClient.class);
+    private final MedicalRecordArchiveReadinessClient archiveReadinessClient = mock(MedicalRecordArchiveReadinessClient.class);
     private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
     private final AiSceneClient aiSceneClient = mock(AiSceneClient.class);
     private final List<DiagnosisRecord> diagnoses = new ArrayList<>();
@@ -72,7 +77,8 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
     void setUp() {
         service = new OutpatientApplicationService(visitCaseRepository, initialRepository, diagnosisRepository,
                 aiSuggestionRepository, medicalOrderRepository, outboxEventPublisher, billingServiceClient,
-                patientServiceClient, registrationServiceClient, idempotencyService, aiSceneClient, new ObjectMapper());
+                patientServiceClient, registrationServiceClient, archiveReadinessClient, idempotencyService,
+                aiSceneClient, new ObjectMapper());
         visitCase = visitCase();
         when(visitCaseRepository.findById(1L)).thenReturn(Optional.of(visitCase));
         when(patientServiceClient.getSummary(1L, 200L, 100L, null)).thenReturn(new PatientSummaryResponse(100L, "Alice"));
@@ -150,6 +156,22 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
     }
 
     @Test
+    void confirmMedicalOrderFailsBeforePublishingWhenChargeBillCreationFails() {
+        when(billingServiceClient.createOrderBill(any(), any()))
+                .thenReturn(new CreateChargeBillResult(null, "BILL_PENDING", false));
+
+        assertThatThrownBy(() -> service.confirmMedicalOrder(doctor(), 1L,
+                new ConfirmMedicalOrderRequest(MedicalOrderType.LAB_TEST, 20L, "Blood test", 1, "routine",
+                        null, "doctor reviewed"),
+                "order-key-bill-failed"))
+                .isInstanceOf(com.neusoft.cloudclinic.common.exception.BusinessException.class)
+                .hasMessageContaining("charge bill creation failed");
+
+        assertThat(visitCase.getStatus()).isEqualTo(VisitCaseStatus.IN_CONSULTATION);
+        verify(outboxEventPublisher, never()).publish(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void archivedCaseCompletesRegistrationAndQueueReadModel() {
         LocalDateTime archivedAt = LocalDateTime.of(2026, 6, 29, 10, 30);
 
@@ -167,6 +189,18 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
         assertThat(command.archiveId()).isEqualTo(800L);
         assertThat(command.archiveNo()).isEqualTo("CA1");
         assertThat(command.archivedAt()).isEqualTo(archivedAt);
+    }
+
+    @Test
+    void queueAcceptedEventMovesWaitingVisitIntoConsultation() {
+        visitCase.setStatus(VisitCaseStatus.WAITING);
+        when(visitCaseRepository.findByRegistrationId(200L)).thenReturn(Optional.of(visitCase));
+
+        var response = service.applyQueueChanged(new ApplyQueueChangedEventRequest(
+                "queue-event-1", 200L, 21L, "IN_CONSULTATION", "QUEUE_ACCEPTED", "trace-queue"));
+
+        assertThat(response.status()).isEqualTo(VisitCaseStatus.IN_CONSULTATION);
+        assertThat(visitCase.getStatus()).isEqualTo(VisitCaseStatus.IN_CONSULTATION);
     }
 
     private VisitCase visitCase() {

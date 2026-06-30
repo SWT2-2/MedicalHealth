@@ -49,6 +49,12 @@ public class TreatmentController {
         return Result.success(treatmentApplicationService.listByType(currentUser, taskType));
     }
 
+    @GetMapping("/visit-results")
+    public Result<List<TreatmentTaskResponse>> listVisitResults(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam Long visitCaseId) {
+        return Result.success(treatmentApplicationService.listVisitResults(currentUser, visitCaseId));
+    }
+
     @PostMapping("/tasks/{taskId}/accept")
     public Result<TreatmentTaskResponse> accept(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long taskId) {

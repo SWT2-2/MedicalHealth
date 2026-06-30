@@ -280,6 +280,16 @@ public class PrescriptionApplicationService {
         String approvalReference = trimToNull(request.approvalReference());
         requireManualOverrideForHighRisk(record, manualOverrideReason, approvalReference);
 
+        var bill = billingServiceClient.createPrescriptionBill(new CreateChargeBillCommand(
+                BUSINESS_TYPE, prescription.getId(), prescription.getPatientId(), prescription.getTotalAmount(),
+                "处方费用", prescription.getMedicalOrderId(), prescription.getVisitCaseId(),
+                prescription.getRegistrationId(), null, prescription.getDoctorStaffId(), null,
+                prescription.getDepartmentId(), null, "prescription:" + prescription.getId()), UUID.randomUUID().toString());
+        if (bill.chargeBillId() == null) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
+                    "处方账单创建失败，请稍后重试确认处方");
+        }
+
         prescription.setStatus(PrescriptionStatus.CONFIRMED);
         prescription.setConfirmedAt(LocalDateTime.now());
         prescription.setConfirmedAiReviewId(record.getId());
@@ -290,11 +300,6 @@ public class PrescriptionApplicationService {
 
         PrescriptionPaymentReadModel payment = paymentReadModelRepository.findByPrescriptionId(prescriptionId)
                 .orElseGet(() -> createUnpaidPaymentReadModel(prescriptionId));
-        var bill = billingServiceClient.createPrescriptionBill(new CreateChargeBillCommand(
-                BUSINESS_TYPE, prescription.getId(), prescription.getPatientId(), prescription.getTotalAmount(),
-                "处方费用", prescription.getMedicalOrderId(), prescription.getVisitCaseId(),
-                prescription.getRegistrationId(), null, prescription.getDoctorStaffId(), null,
-                prescription.getDepartmentId(), null, "prescription:" + prescription.getId()), UUID.randomUUID().toString());
         prescription.setChargeBillId(bill.chargeBillId());
         payment.setChargeBillId(bill.chargeBillId());
         publishPrescriptionConfirmed(prescription, record, items(prescriptionId), payment);

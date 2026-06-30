@@ -11,4 +11,5 @@ public interface TreatmentTaskRepository extends JpaRepository<TreatmentTask, Lo
     Optional<TreatmentTask> findByChargeBillId(Long chargeBillId);
     List<TreatmentTask> findByPatientIdOrderByCreatedAtDesc(Long patientId);
     List<TreatmentTask> findByTaskTypeOrderByCreatedAtDesc(TreatmentTaskType taskType);
+    List<TreatmentTask> findByVisitCaseIdOrderByCreatedAtDesc(Long visitCaseId);
 }
