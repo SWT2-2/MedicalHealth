@@ -162,6 +162,13 @@ function billTitle(bill: ChargeBill) {
   return map[bill.businessType] || bill.businessType || "费用";
 }
 
+function billDisplayTitle(bill: ChargeBill) {
+  const title = billTitle(bill);
+  const itemName = String(bill.itemName || "").trim();
+  if (!itemName || itemName === title) return title;
+  return `${title} · ${itemName}`;
+}
+
 function billInvoices(billId?: number) {
   return workflow.invoices.filter((invoice) => invoice.chargeBillId === billId);
 }
@@ -239,6 +246,24 @@ function formatOrderStatus(status?: string) {
     SAVED: "已保存"
   };
   return map[status || ""] || status || "";
+}
+
+function formatDispenseStatus(status?: string) {
+  const map: Record<string, string> = {
+    WAITING: "待发药",
+    PENDING: "待发药",
+    DISPENSE_PENDING: "待发药",
+    PENDING_DISPENSE: "待发药",
+    PREPARING: "备药中",
+    PREPARED: "已备药",
+    DISPENSED: "已发药",
+    RETURN_REQUESTED: "退药复核中",
+    RETURNED: "已退药",
+    REJECTED: "已拒绝",
+    FAILED: "失败",
+    MANUAL_CLOSED: "人工关闭"
+  };
+  return map[String(status || "").toUpperCase()] || formatOrderStatus(status);
 }
 
 function billTagType(status?: string) {
@@ -1028,10 +1053,16 @@ onMounted(refreshAll);
             </div>
             <div v-if="workflow.bills.length" class="record-list">
               <article v-for="bill in workflow.bills" :key="bill.id">
-                <strong>{{ billTitle(bill) }} · ￥{{ amount(bill) }}</strong>
-                <span>{{ bill.billNo || `费用单 ${bill.id}` }}</span>
+                <strong>{{ billDisplayTitle(bill) }} · ￥{{ amount(bill) }}</strong>
+                <span>
+                  {{ bill.billNo || `费用单 ${bill.id}` }}
+                  <template v-if="bill.departmentName"> · {{ bill.departmentName }}</template>
+                  <template v-if="bill.visitCaseId"> · 就诊 #{{ bill.visitCaseId }}</template>
+                </span>
                 <div class="record-tags">
                   <el-tag :type="billTagType(bill.status)">{{ formatPaymentStatus(bill.status) }}</el-tag>
+                  <el-tag type="info">{{ bill.businessType }}</el-tag>
+                  <el-tag v-if="bill.patientId" type="info">患者 #{{ bill.patientId }}</el-tag>
                   <el-tag v-if="Number(bill.refundedAmount || 0) > 0" type="info">
                     已退 ￥{{ Number(bill.refundedAmount || 0).toFixed(2) }}
                   </el-tag>
@@ -1094,9 +1125,9 @@ onMounted(refreshAll);
                 <strong>发药单 #{{ item.id }}</strong>
                 <span>关联处方 #{{ item.prescriptionId }}</span>
                 <div class="record-tags">
-                  <el-tag :type="dispenseTagType(item)">{{ formatOrderStatus(item.status) || item.status }}</el-tag>
+                  <el-tag :type="dispenseTagType(item)">{{ formatDispenseStatus(item.status) || item.status }}</el-tag>
                   <el-tag v-if="item.returnStatus && item.returnStatus !== 'NONE'" :type="dispenseTagType(item)">
-                    {{ formatOrderStatus(item.returnStatus) || item.returnStatus }}
+                    {{ formatDispenseStatus(item.returnStatus) || item.returnStatus }}
                   </el-tag>
                   <el-tag v-if="item.chargeBillId" type="info">费用单 #{{ item.chargeBillId }}</el-tag>
                   <el-button size="small" plain @click.stop="openDispenseDetail(item)">查看详情</el-button>

@@ -69,8 +69,15 @@ const canAccept = computed(() => Boolean(selectedTask.value)
 const canStart = computed(() => selectedTask.value?.status === "ACCEPTED");
 const canCompleteExecution = computed(() => selectedTask.value?.status === "IN_PROGRESS" && form.executionSummary.trim().length > 0);
 const canRequestAi = computed(() => selectedTask.value?.status === "COMPLETED");
+const resolvedAiReviewStatuses = new Set(["ADOPTED", "MODIFIED", "MODIFIED_ADOPTED", "REJECTED"]);
+const aiReportReviewResolved = computed(() => !aiReport.value?.id
+  || resolvedAiReviewStatuses.has(String(aiReport.value.status || aiReport.value.reviewStatus || "").toUpperCase()));
+const imageAnalysisReviewResolved = computed(() => !imageAnalysis.value?.id
+  || resolvedAiReviewStatuses.has(String(imageAnalysis.value.reviewStatus || imageAnalysis.value.status || "").toUpperCase()));
+const aiEvidenceReviewResolved = computed(() => aiReportReviewResolved.value && imageAnalysisReviewResolved.value);
 const canSubmitFinal = computed(() => selectedTask.value?.status === "COMPLETED"
-  && form.resultContent.trim().length > 0 && form.conclusion.trim().length > 0);
+  && form.resultContent.trim().length > 0 && form.conclusion.trim().length > 0
+  && aiEvidenceReviewResolved.value);
 
 function formatStatus(status?: string) {
   const map: Record<string, string> = {
@@ -91,7 +98,7 @@ function formatStatus(status?: string) {
 
 function timelineType(status?: string): EvidenceTimelineItem["type"] {
   const normalized = String(status || "").toUpperCase();
-  if (["COMPLETED", "FINAL_RESULT", "FINAL_RESULT_CONFIRMED", "ADOPTED", "MODIFIED"].includes(normalized)) return "success";
+  if (["COMPLETED", "FINAL_RESULT", "FINAL_RESULT_CONFIRMED", "ADOPTED", "MODIFIED", "MODIFIED_ADOPTED"].includes(normalized)) return "success";
   if (["CREATED", "SAMPLE_COLLECTED", "ACCEPTED", "IN_PROGRESS"].includes(normalized)) return "warning";
   if (["REJECTED", "FAILED"].includes(normalized)) return "danger";
   return "info";
@@ -630,6 +637,13 @@ watch(rows, (nextRows) => {
         <el-form-item label="结论">
           <el-input v-model="form.conclusion" placeholder="最终结论" />
         </el-form-item>
+        <el-alert
+          v-if="selectedTask?.status === 'COMPLETED' && !aiEvidenceReviewResolved"
+          title="已生成 AI 初步报告或影像分析，请先完成采纳、修改采纳或拒绝复核，再保存最终结果回流。"
+          type="warning"
+          :closable="false"
+          class="evidence-alert"
+        />
         <el-form-item>
           <el-button type="success" :loading="actionInProgress === 'final'" :disabled="Boolean(actionInProgress) || workflow.busy || !canSubmitFinal" @click="submitFinalResult">保存最终结果并回流</el-button>
         </el-form-item>

@@ -278,9 +278,9 @@ function extractByKeys(result: Record<string, any>, keys: string[]) {
 function extractOrderSuggestions(suggestion: any): SuggestedOrder[] {
   const result = suggestionResult(suggestion);
   const groups: Array<{ orderType: SuggestedOrderType; keys: string[]; fallback: string }> = [
-    { orderType: "EXAMINATION", keys: ["examSuggestions", "examinationSuggestions", "inspectionSuggestions", "checkSuggestions"], fallback: "AI 建议检查项目" },
-    { orderType: "LAB_TEST", keys: ["labSuggestions", "laboratorySuggestions", "testSuggestions", "labTestSuggestions"], fallback: "AI 建议检验项目" },
-    { orderType: "TREATMENT", keys: ["treatmentSuggestions", "procedureSuggestions", "disposalSuggestions", "careSuggestions"], fallback: "AI 建议门诊处置项目" }
+    { orderType: "EXAMINATION", keys: ["examinations", "examSuggestions", "examinationSuggestions", "inspectionSuggestions", "checkSuggestions"], fallback: "AI 建议检查项目" },
+    { orderType: "LAB_TEST", keys: ["labTests", "labSuggestions", "laboratorySuggestions", "testSuggestions", "labTestSuggestions"], fallback: "AI 建议检验项目" },
+    { orderType: "TREATMENT", keys: ["treatments", "treatmentSuggestions", "procedureSuggestions", "disposalSuggestions", "careSuggestions"], fallback: "AI 建议门诊处置项目" }
   ];
   return groups.flatMap((group) => extractByKeys(result, group.keys).map((row) => {
     const itemName = rowText(row, group.fallback);

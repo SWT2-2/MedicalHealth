@@ -90,6 +90,10 @@ function sessionRole(requestedRole: RoleCode, data: LoginResponse): RoleCode {
   return requestedRole === "ROOT" && activeRole === "ADMIN" ? "ROOT" : activeRole;
 }
 
+function pathWithoutQuery(path: string) {
+  return path.split(/[?#]/, 1)[0] || "/";
+}
+
 export const useAuthStore = defineStore("auth", {
   state: (): AuthState => loadState(),
   getters: {
@@ -219,9 +223,10 @@ export const useAuthStore = defineStore("auth", {
       return visibleMenus(role, this.permissions).find((item) => item.role === role || (role === "ADMIN" && item.role === "ADMIN"))?.path || "/app/access-denied";
     },
     canAccessPath(path: string) {
-      if (this.role === "ROOT") return path.startsWith("/app/");
-      if (path === "/app" || path === "/app/access-denied") return true;
-      return visibleMenus(this.role, this.permissions).some((item) => item.path === path);
+      const targetPath = pathWithoutQuery(path);
+      if (this.role === "ROOT") return targetPath.startsWith("/app/");
+      if (targetPath === "/app" || targetPath === "/app/access-denied") return true;
+      return visibleMenus(this.role, this.permissions).some((item) => item.path === targetPath);
     },
     logout() {
       this.token = "";

@@ -20,7 +20,6 @@ const isCancel = computed(() => props.mode.includes("cancel"));
 const isRecords = computed(() => props.mode.includes("records") || props.mode.includes("fees"));
 const isReadOnly = computed(() => props.mode === "doctor-fees");
 const canQueryBilling = computed(() => Boolean(workflow.patientToken) || ["CASHIER", "ADMIN", "ROOT"].includes(auth.role));
-const total = computed(() => workflow.bills.reduce((sum, bill) => sum + billAmount(bill), 0));
 const latestInvoices = ref<InvoiceRecord[]>([]);
 const refundRecords = ref<RefundRecord[]>([]);
 const settlements = ref<SettlementRecord[]>([]);
@@ -37,11 +36,13 @@ const detailEvidence = ref<string[]>([]);
 const detailRaw = ref<unknown>();
 const query = reactive<{
   patientId?: number;
+  patientKeyword: string;
   status?: string;
   businessType?: string;
   dateRange: string[];
 }>({
   patientId: undefined,
+  patientKeyword: "",
   status: isRefund.value ? "PAID" : undefined,
   businessType: undefined,
   dateRange: []
@@ -50,6 +51,57 @@ const query = reactive<{
 function billAmount(bill: ChargeBill) {
   return Number(bill.totalAmount ?? bill.amount ?? 0);
 }
+
+const filteredBills = computed(() => {
+  const keyword = query.patientKeyword.trim().toLowerCase();
+  if (!keyword) return workflow.bills;
+  return workflow.bills.filter((bill) => {
+    const haystack = [
+      bill.billNo,
+      bill.patientId,
+      bill.businessType,
+      bill.itemName,
+      bill.departmentName,
+      bill.status,
+      bill.registrationId,
+      bill.visitCaseId,
+      bill.medicalOrderId
+    ]
+      .filter((value) => value !== undefined && value !== null)
+      .map((value) => String(value).toLowerCase());
+    return haystack.some((value) => value.includes(keyword));
+  });
+});
+
+const total = computed(() => filteredBills.value.reduce((sum, bill) => sum + billAmount(bill), 0));
+const visibleUnpaidBills = computed(() => filteredBills.value.filter((bill) => bill.status === "UNPAID"));
+const visibleBillIds = computed(() => new Set(filteredBills.value.map((bill) => bill.id)));
+const filteredRefundRecords = computed(() => refundRecords.value.filter((record) => visibleBillIds.value.has(record.chargeBillId)));
+const filteredInvoices = computed(() => latestInvoices.value.filter((invoice) => visibleBillIds.value.has(invoice.chargeBillId)));
+const hasScopedBillQuery = computed(() => Boolean(
+  query.patientId
+  || query.patientKeyword.trim()
+  || query.status
+  || query.businessType
+));
+const showPatientSummary = computed(() => {
+  if (!workflow.patient.patientId) return false;
+  if (isRecords.value) return Boolean(query.patientId && query.patientId === workflow.patient.patientId);
+  if (query.patientId && workflow.patient.patientId && query.patientId !== workflow.patient.patientId) return false;
+  return true;
+});
+const billingContextHint = computed(() => {
+  if (showPatientSummary.value) return "";
+  const conditions = [
+    query.patientId ? `患者ID ${query.patientId}` : "",
+    query.patientKeyword.trim() ? `关键字 ${query.patientKeyword.trim()}` : "",
+    query.status ? `状态 ${paymentStatusText(query.status)}` : "",
+    query.businessType ? `类型 ${query.businessType}` : ""
+  ].filter(Boolean);
+  return conditions.length
+    ? `当前为费用记录查询视图，已按 ${conditions.join("、")} 筛选，未锁定单一患者档案。`
+    : "当前为费用记录查询视图，未锁定单一患者档案。";
+});
 
 function effectiveRefundedAmount(bill: ChargeBill) {
   const direct = Number(bill.refundedAmount ?? 0);
@@ -433,7 +485,7 @@ async function paySingleBill(row: ChargeBill) {
 }
 
 async function settleAll() {
-  const pending = [...workflow.unpaidBills];
+  const pending = [...visibleUnpaidBills.value];
   if (!pending.length) {
     ElMessage.info("没有待收费项目");
     return;
@@ -752,7 +804,7 @@ onMounted(refresh);
           <el-option label="处方" value="PRESCRIPTION" />
         </el-select>
         <el-date-picker v-model="query.dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" />
-        <el-input v-model="workflow.patient.realName" placeholder="患者姓名" style="max-width: 180px" />
+        <el-input v-model="query.patientKeyword" clearable placeholder="姓名/账单/项目关键字" style="max-width: 220px" />
         <el-button :icon="Refresh" :loading="workflow.busy && !billingAction" :disabled="Boolean(billingAction)" @click="refresh">搜索</el-button>
         <el-button v-if="!isReadOnly && isCancel" :icon="Money" type="warning" :loading="billingAction.startsWith('cancel-')" :disabled="Boolean(billingAction) || workflow.busy" @click="cancelRegistration()">退号</el-button>
         <el-button v-else-if="!isReadOnly && isRefund" :icon="Money" type="warning" :loading="billingAction.startsWith('refund-')" :disabled="Boolean(billingAction) || workflow.busy" @click="refundBill()">申请退费</el-button>
@@ -782,9 +834,13 @@ onMounted(refresh);
       />
     </section>
 
-    <section class="surface section">
+    <section v-if="showPatientSummary" class="surface section">
       <h2 class="section-title">患者信息确认</h2>
       <PatientSummary />
+    </section>
+    <section v-else class="surface section">
+      <h2 class="section-title">费用查询上下文</h2>
+      <el-alert :title="billingContextHint" type="info" :closable="false" />
     </section>
 
     <section class="surface section">
@@ -793,7 +849,7 @@ onMounted(refresh);
         <el-tag type="success">项目金额 {{ total.toFixed(2) }} 元</el-tag>
       </div>
       <DataTable
-        :rows="workflow.bills"
+        :rows="filteredBills"
         :columns="[
           { prop: 'id', label: '编号', width: 90 },
           { prop: 'billNo', label: '账单号' },
@@ -821,10 +877,10 @@ onMounted(refresh);
       </DataTable>
     </section>
 
-    <section v-if="refundRecords.length" class="surface section">
+    <section v-if="filteredRefundRecords.length" class="surface section">
       <h2 class="section-title">退费复核与异常关闭</h2>
       <DataTable
-        :rows="refundRecords"
+        :rows="filteredRefundRecords"
         :columns="[
           { prop: 'id', label: '退费ID', width: 90 },
           { prop: 'refundNo', label: '退费单号' },
@@ -855,10 +911,10 @@ onMounted(refresh);
       </DataTable>
     </section>
 
-    <section v-if="latestInvoices.length" class="surface section">
+    <section v-if="filteredInvoices.length" class="surface section">
       <h2 class="section-title">发票记录</h2>
       <DataTable
-        :rows="latestInvoices"
+        :rows="filteredInvoices"
         :columns="[
           { prop: 'id', label: '发票ID', width: 90 },
           { prop: 'invoiceNo', label: '发票号' },
@@ -877,7 +933,7 @@ onMounted(refresh);
       </DataTable>
     </section>
 
-    <section v-if="isRecords && settlements.length" class="surface section">
+    <section v-if="isRecords && settlements.length && !hasScopedBillQuery" class="surface section">
       <h2 class="section-title">日结记录</h2>
       <DataTable
         :rows="settlements"

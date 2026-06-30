@@ -104,7 +104,11 @@ export async function request<T>(config: AppRequestConfig) {
     if (shouldClearAuth(error)) {
       clearStoredAuth();
     }
-    showError(errorMessage(error));
+    const friendlyMessage = errorMessage(error);
+    if (friendlyMessage && error instanceof Error) {
+      error.message = friendlyMessage;
+    }
+    showError(friendlyMessage);
     throw error;
   }
 }

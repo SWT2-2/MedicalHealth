@@ -223,9 +223,9 @@ public class OutpatientApplicationService {
             CreateAiSuggestionDraftRequest request) {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseWriteAccess(currentUser, visitCase);
-        var response = aiSceneClient.invoke(scenarioFor(request.suggestionType()), "VISIT",
-                String.valueOf(visitCaseId), visitCase.getPatientId(), currentUser == null ? null : currentUser.getStaffId(),
-                aiSuggestionInput(visitCase, request));
+        String scenario = scenarioFor(request.suggestionType());
+        Map<String, Object> input = aiSuggestionInput(visitCase, request);
+        var response = invokeAiSuggestionWithFallback(scenario, visitCase, currentUser, input);
         AiSuggestionDraft draft = new AiSuggestionDraft();
         draft.setVisitCaseId(visitCaseId);
         draft.setSuggestionType(request.suggestionType());
@@ -239,6 +239,43 @@ public class OutpatientApplicationService {
     private String scenarioFor(com.neusoft.cloudclinic.outpatient.domain.SuggestionType suggestionType) {
         return suggestionType == com.neusoft.cloudclinic.outpatient.domain.SuggestionType.DIAGNOSIS
                 ? "DIAGNOSTIC_ASSIST" : "ORDER_SUGGESTION";
+    }
+
+    private AiSceneClient.AiSceneInvokeResponse invokeAiSuggestionWithFallback(String scenario, VisitCase visitCase,
+            CurrentUserInfo currentUser, Map<String, Object> input) {
+        try {
+            return aiSceneClient.invoke(scenario, "VISIT", String.valueOf(visitCase.getId()),
+                    visitCase.getPatientId(), currentUser == null ? null : currentUser.getStaffId(), input);
+        } catch (RuntimeException ex) {
+            return fallbackAiSuggestion(scenario, visitCase, ex);
+        }
+    }
+
+    private AiSceneClient.AiSceneInvokeResponse fallbackAiSuggestion(String scenario, VisitCase visitCase,
+            RuntimeException ex) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("doctorReviewRequired", true);
+        result.put("fallback", true);
+        result.put("fallbackReason", ex.getClass().getSimpleName());
+        result.put("safetyNotice", "AI 服务暂不可用，以下为规则化演示建议，仅供医生复核后采用。");
+        if ("ORDER_SUGGESTION".equals(scenario)) {
+            result.put("examinations", List.of("暂不默认开立 CT；如出现胸痛、气促或肺部阳性体征，再由医生评估胸片/心电图等检查"));
+            result.put("labTests", List.of("血常规", "C 反应蛋白"));
+            result.put("treatments", List.of("雾化或咽喉护理需结合体征和收费确认"));
+            result.put("overuseWarnings", List.of("普通上呼吸道感染不应默认建议 CT，检查/检验/处置申请必须医生确认并由患者缴费后执行"));
+            result.put("doctorConfirmationRequired", true);
+        } else {
+            result.put("candidateDiagnoses", List.of("急性上呼吸道感染", "急性咽炎待排"));
+            result.put("evidence", List.of("咳嗽、咽痛、低热，肺部体征未提示重症感染"));
+            result.put("exclusionPoints", List.of("持续高热、胸闷气促、肺部啰音或血氧异常时需重新评估"));
+            result.put("riskWarnings", List.of("AI 降级结果不能作为正式诊断，医生需结合查体和必要检验确认"));
+        }
+        result.put("ragEvidence", List.of("RAG_FALLBACK: 上呼吸道感染轻症优先对症治疗，避免无适应证影像检查"));
+        return new AiSceneClient.AiSceneInvokeResponse(null,
+                "AIR-FALLBACK-" + visitCase.getId() + "-" + UUID.randomUUID().toString().substring(0, 8),
+                scenario, "DEGRADED", "FALLBACK", scenario.toLowerCase().replace('_', '-') + "-fallback-v1",
+                true, result, List.of("AI_SCENE_DOWNSTREAM_FAILED:" + ex.getClass().getSimpleName()),
+                Map.of("fallback", true, "visitCaseId", visitCase.getId()));
     }
 
     private Map<String, Object> aiSuggestionInput(VisitCase visitCase, CreateAiSuggestionDraftRequest request) {
