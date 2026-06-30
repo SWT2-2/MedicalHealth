@@ -93,6 +93,74 @@ function dialogResourceName() {
   return form.name || form.templateCode || "未命名模板";
 }
 
+function pickPayload(keys: string[]) {
+  return keys.reduce<Record<string, any>>((payload, key) => {
+    if (form[key] !== undefined) payload[key] = form[key];
+    return payload;
+  }, {});
+}
+
+function enabledMedicines() {
+  return medicines.value.filter((item) => item.status === "ENABLED");
+}
+
+function templateItemMedicineChanged(row: Record<string, any>) {
+  const medicine = medicines.value.find((item) => item.id === row.medicineId);
+  if (!medicine) return;
+  row.medicineCode = medicine.medicineCode;
+  row.medicineName = medicine.genericName;
+  row.specification = medicine.specification;
+  row.dosageForm = medicine.dosageForm;
+  row.unitPrice = Number(medicine.price || 0);
+  row.unit = medicine.unit || "盒";
+  row.quantity = row.quantity || 1;
+}
+
+function normalizedTemplateItems() {
+  return (Array.isArray(form.items) ? form.items : []).map((item: Record<string, any>, index: number) => {
+    const medicine = medicines.value.find((row) => row.id === item.medicineId)
+      || medicines.value.find((row) => row.medicineCode === item.medicineCode)
+      || medicines.value.find((row) => row.genericName === item.medicineName);
+    return {
+      medicineId: item.medicineId || medicine?.id,
+      medicineCode: item.medicineCode || medicine?.medicineCode,
+      medicineName: item.medicineName || medicine?.genericName,
+      specification: item.specification || medicine?.specification,
+      dosageForm: item.dosageForm || medicine?.dosageForm,
+      unitPrice: item.unitPrice ?? medicine?.price,
+      quantity: item.quantity || 1,
+      unit: item.unit || medicine?.unit || "盒",
+      dosage: item.dosage,
+      frequency: item.frequency,
+      usageMethod: item.usageMethod,
+      days: item.days || 3,
+      sortOrder: item.sortOrder || index + 1
+    };
+  });
+}
+
+function catalogPayload() {
+  if (dialogKind.value === "department") {
+    return pickPayload(["code", "name", "departmentType", "location", "triageEnabled", "triageKeywords", "description", "sortOrder", "status"]);
+  }
+  if (dialogKind.value === "medicine") {
+    const payload = pickPayload(["medicineCode", "genericName", "tradeName", "specification", "dosageForm", "unit", "price", "stockUnit", "status"]);
+    payload.unit = payload.unit || "盒";
+    payload.stockUnit = payload.stockUnit || payload.unit;
+    return payload;
+  }
+  if (dialogKind.value === "medicalItem") {
+    return pickPayload(["itemCode", "name", "itemType", "price", "executionDepartmentId", "executionDepartmentName", "sampleRequirement", "bodyPart", "treatmentInstruction", "status"]);
+  }
+  if (dialogKind.value === "staff") {
+    return pickPayload(["staffNo", "name", "staffRole", "departmentId", "title", "phone", "status", "authAccountId", "accountUsername", "accountPassword", "roles", "defaultRole", "tenant"]);
+  }
+  return {
+    ...pickPayload(["templateCode", "name", "scope", "departmentId", "doctorProfileId", "description", "status"]),
+    items: normalizedTemplateItems()
+  };
+}
+
 async function runAction(key: string, fn: () => Promise<void>, success?: string) {
   if (actionLoading.value) {
     ElMessage.warning("操作正在处理中，请勿重复提交");
@@ -132,7 +200,11 @@ async function load() {
       [roles.value, permissions.value] = await Promise.all([authStore.adminRoles(), authStore.adminPermissions()]);
     }
     if (activeMode.value === "CATALOG_TEMPLATES") {
-      const templatePage = await catalogApi.prescriptionTemplates({ size: 100 });
+      const [medicinePage, templatePage] = await Promise.all([
+        catalogApi.medicines({ size: 200 }),
+        catalogApi.prescriptionTemplates({ size: 100 })
+      ]);
+      medicines.value = normalizePage<MedicineCatalogItem>(medicinePage);
       templates.value = normalizePage<PrescriptionTemplateCatalogItem>(templatePage);
     }
     if (activeMode.value === "AI_SCHEDULING") {
@@ -224,7 +296,14 @@ async function submitForm() {
       `${kindLabel}变更终态确认`,
       { type: "warning", confirmButtonText: "确认提交", cancelButtonText: "取消" }
     );
-    const payload = { ...form, operationReason: reason.trim() };
+    const payload = catalogPayload();
+    if (dialogKind.value === "template") {
+      const invalidItems = (payload.items || []).filter((item: any) => !item.medicineId || !item.medicineName);
+      if (invalidItems.length) {
+        ElMessage.error("处方模板药品必须从药品目录选择，不能只手填名称。");
+        throw new Error("处方模板药品必须选择目录药品");
+      }
+    }
     if (dialogKind.value === "department") {
       editingId.value ? await catalogApi.updateDepartment(editingId.value, payload) : await catalogApi.createDepartment(payload);
     } else if (dialogKind.value === "medicine") {
@@ -686,12 +765,28 @@ onMounted(load);
           <el-form-item label="说明"><el-input v-model="form.description" type="textarea" /></el-form-item>
           <el-form-item label="药品明细">
             <el-table :data="form.items" size="small">
-              <el-table-column label="药品"><template #default="{ row }"><el-input v-model="row.medicineName" /></template></el-table-column>
+              <el-table-column label="药品" min-width="180">
+                <template #default="{ row }">
+                  <el-select
+                    v-model="row.medicineId"
+                    filterable
+                    placeholder="选择药品"
+                    @change="templateItemMedicineChanged(row)"
+                  >
+                    <el-option
+                      v-for="item in enabledMedicines()"
+                      :key="item.id"
+                      :label="`${item.genericName} · ${item.medicineCode}`"
+                      :value="item.id"
+                    />
+                  </el-select>
+                </template>
+              </el-table-column>
               <el-table-column label="剂量"><template #default="{ row }"><el-input v-model="row.dosage" /></template></el-table-column>
               <el-table-column label="频次"><template #default="{ row }"><el-input v-model="row.frequency" /></template></el-table-column>
               <el-table-column label="天数" width="120"><template #default="{ row }"><el-input-number v-model="row.days" :min="1" /></template></el-table-column>
             </el-table>
-            <el-button class="mt-12" :icon="Plus" @click="form.items.push({ medicineName: '', quantity: 1, unit: '盒', days: 3 })">添加药品</el-button>
+            <el-button class="mt-12" :icon="Plus" @click="form.items.push({ medicineId: undefined, medicineName: '', quantity: 1, unit: '盒', days: 3 })">添加药品</el-button>
           </el-form-item>
         </template>
       </el-form>

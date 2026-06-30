@@ -65,10 +65,7 @@ public class CaptchaService {
 
     @Transactional
     void purgeExpired() {
-        LocalDateTime now = LocalDateTime.now();
-        challengeRepository.findAll().stream()
-                .filter(challenge -> challenge.getExpiresAt().isBefore(now) || challenge.getConsumedAt() != null)
-                .forEach(challengeRepository::delete);
+        challengeRepository.deleteExpiredOrConsumed(LocalDateTime.now());
     }
 
     private String randomCode() {

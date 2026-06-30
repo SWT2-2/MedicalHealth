@@ -41,8 +41,9 @@ router.beforeEach(async (to) => {
   if (to.path !== "/login" && auth.loggedIn) {
     try {
       await auth.syncSession(true);
-    } catch {
-      if (!auth.loggedIn) {
+    } catch (error: any) {
+      if (error?.response?.status === 401 || !auth.loggedIn) {
+        auth.logout();
         return { path: "/login", query: { redirect: to.fullPath, reason: "expired" } };
       }
       return false;

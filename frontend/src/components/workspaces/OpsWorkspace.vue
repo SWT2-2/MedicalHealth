@@ -75,6 +75,14 @@ function rowId(row: OpsEventRow) {
   return Number(row.id || row.eventId || 0);
 }
 
+function commandStream(row: OpsEventRow) {
+  const stream = String(row.stream || activeStream.value).toLowerCase();
+  if (stream === "dead_letter" || stream === "dead-letter" || stream === "dead-letters") return "dead-letters";
+  if (stream === "outbox") return "outbox";
+  if (stream === "inbox") return "inbox";
+  return activeStream.value;
+}
+
 function canCommand(row: OpsEventRow) {
   return rowId(row) > 0 && row.eventType !== "NO_EVENTS" && Boolean(row.serviceName);
 }
@@ -110,15 +118,16 @@ async function command(action: "replay" | "skip", row: OpsEventRow) {
       skipReason: action === "skip" ? value : undefined
     };
     if (action === "replay") {
-      await opsApi.replay(String(row.stream || activeStream.value), rowId(row), payload);
+      await opsApi.replay(commandStream(row), rowId(row), payload);
     } else {
-      await opsApi.skip(String(row.stream || activeStream.value), rowId(row), payload);
+      await opsApi.skip(commandStream(row), rowId(row), payload);
     }
     await load();
     ElMessage.success(action === "replay" ? "重放命令已提交并刷新" : "跳过命令已提交并刷新");
   } catch (err) {
     if (err !== "cancel") {
-      const message = err instanceof Error && err.message ? err.message : "运维操作失败";
+      const message = (err as any)?.response?.data?.message || (err as any)?.response?.data?.error
+        || (err instanceof Error && err.message ? err.message : "运维操作失败");
       ElMessage.error(message);
     }
   } finally {

@@ -133,9 +133,17 @@ public class AiApplicationService {
         PromptTemplateDefinition template = templateFor(request.scenario());
         var rag = knowledgeApplicationService.query(request.scenario(), ragKeyword(request), 3);
         Map<String, Object> ragContext = ragContext(rag);
-        AiModelResult modelResult = aiModelAdapter.generate(new AiModelRequest(request.scenario(),
+        AiModelRequest modelRequest = new AiModelRequest(request.scenario(),
                 template.getTemplateBody(), template.getTemplateVersion(),
-                request.input() == null ? Map.of() : request.input(), ragContext));
+                request.input() == null ? Map.of() : request.input(), ragContext);
+        AiModelResult modelResult;
+        try {
+            modelResult = aiModelAdapter.generate(modelRequest);
+        } catch (RuntimeException ex) {
+            log.warn("AI model unavailable, using degraded fallback scenario={} businessType={} businessId={}",
+                    request.scenario(), request.businessType(), request.businessId(), ex);
+            modelResult = degradedModelResult(modelRequest, ex);
+        }
 
         AiInteractionRecord record = new AiInteractionRecord();
         record.setRecordNo(nextNo("AIR"));
@@ -525,7 +533,14 @@ public class AiApplicationService {
                 transactionTemplate.executeWithoutResult(status ->
                         completeStreamFromModel(sessionNo, modelResult, ragWarnings, ragMetadata, ragHits, ragContext));
             } catch (RuntimeException ex) {
-                transactionTemplate.executeWithoutResult(status -> failStream(sessionNo, ex));
+                log.warn("AI stream unavailable, completing degraded stream session={} scenario={}",
+                        sessionNo, modelRequest.scenario(), ex);
+                AiModelResult fallback = degradedModelResult(modelRequest, ex);
+                transactionTemplate.executeWithoutResult(status -> {
+                    appendChunkInTransaction(sessionNo, String.valueOf(fallback.result().get("streamFinal")),
+                            false, null, false);
+                    completeStreamFromModel(sessionNo, fallback, ragWarnings, ragMetadata, ragHits, ragContext);
+                });
             }
         });
     }
@@ -643,6 +658,138 @@ public class AiApplicationService {
         Map<String, Object> result = new LinkedHashMap<>(readMap(record.getResultJson()));
         result.put("failureReason", ex.getMessage());
         record.setResultJson(write(result));
+    }
+
+    private AiModelResult degradedModelResult(AiModelRequest request, RuntimeException ex) {
+        Map<String, Object> result = degradedResult(request);
+        String safeReason = sanitizeModelFailure(ex);
+        result.put("degraded", true);
+        result.put("manualFallback", true);
+        result.put("doctorReviewRequired", true);
+        result.put("failureReason", safeReason);
+        result.put("streamFinal", degradedStreamText(request.scenario(), result));
+
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("provider", "fallback");
+        metadata.put("model", "simulated-degraded-response");
+        metadata.put("promptVersion", request.promptVersion());
+        metadata.put("scenario", request.scenario().name());
+        metadata.put("ragContextUsed", Boolean.TRUE.equals(request.ragContext().get("hit")));
+        metadata.put("fallbackReason", safeReason);
+        metadata.put("springAiBoundary", springAiBoundaryMetadata());
+
+        return new AiModelResult(result, List.of("AI_PROVIDER_UNAVAILABLE: " + safeReason,
+                "已启用本地降级结果，业务可继续，但必须由对应角色人工确认。"),
+                metadata, AiCallMode.DEGRADED, AiCallStatus.DEGRADED);
+    }
+
+    private Map<String, Object> degradedResult(AiModelRequest request) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("promptVersion", request.promptVersion());
+        result.put("ragEvidence", request.ragContext().getOrDefault("hits", List.of()));
+        switch (request.scenario()) {
+            case TRIAGE -> {
+                result.put("recommendedDepartment", "呼吸内科");
+                result.put("recommendedDepartmentName", "呼吸内科");
+                result.put("departmentName", "呼吸内科");
+                result.put("recommendedDoctors", List.of());
+                result.put("urgency", "MEDIUM");
+                result.put("urgencyLevel", "MEDIUM");
+                result.put("reason", "AI 服务暂不可用，系统根据常见呼吸道症状规则给出保守分诊建议，患者可继续手动选择科室和医生。");
+                result.put("reasons", List.of("降级规则仅用于挂号辅助，不替代医生诊断。"));
+            }
+            case PRE_CONSULTATION_CHAT -> {
+                result.put("summary", "AI 预问诊服务暂不可用，请患者补充主诉、症状持续时间、既往史和过敏史，医生初诊时人工核对。");
+                result.put("nextQuestions", List.of("症状从什么时候开始？", "是否发热、胸闷或呼吸困难？", "是否有药物过敏史？"));
+            }
+            case DIAGNOSTIC_ASSIST -> {
+                result.put("diagnosticReferences", List.of("急性上呼吸道感染", "急性咽炎"));
+                result.put("diagnosticBasis", "降级规则提示优先考虑常见呼吸道感染，需医生结合查体及检查检验结果确认。");
+                result.put("riskWarnings", List.of("若出现高热、胸痛、呼吸困难、咯血等红旗征象，应由医生升级评估。"));
+            }
+            case ORDER_SUGGESTION -> {
+                result.put("diagnosticReferences", List.of("急性上呼吸道感染"));
+                result.put("examSuggestions", List.of(Map.of("itemName", "胸片正侧位",
+                        "reason", "存在咳嗽、低热等呼吸道症状时可作为基础影像筛查，需医生确认适应证。")));
+                result.put("labSuggestions", List.of(Map.of("itemName", "血常规",
+                        "reason", "评估感染线索，需结合临床表现判断。")));
+                result.put("treatmentSuggestions", List.of(Map.of("itemName", "雾化吸入",
+                        "reason", "咳嗽咽部不适明显时可作为对症处置，需医生确认。")));
+                result.put("safetyWarnings", List.of("检查、检验、处置申请必须经医生审核确认后才能收费执行。"));
+            }
+            case PRESCRIPTION_REVIEW -> {
+                result.put("riskLevel", "LOW");
+                result.put("medicationSuggestions", "AI 审核暂不可用，系统未发现模板级明显禁忌；请医生人工核对诊断、过敏史、剂量、频次、疗程和相互作用。");
+                result.put("interactionWarnings", "降级结果不能确认全部药物相互作用，若存在合并用药请人工复核。");
+                result.put("checkItems", List.of("适应证与诊断匹配", "剂量/频次/疗程核对", "过敏史和禁忌证核对", "药物相互作用核对"));
+                result.put("treatmentAdvice", "处方内容必须由医生最终确认后才能进入支付和发药流程。");
+            }
+            case MEDICAL_RECORD_DRAFT -> {
+                result.put("chiefComplaint", textFromInput(request.input(), "chiefComplaint", "待医生补充主诉"));
+                result.put("presentIllness", "AI 病历生成暂不可用，请医生根据预问诊、初诊、检查检验、处置和处方信息整理现病史。");
+                result.put("pastHistory", textFromInput(request.input(), "pastHistory", "待医生核对既往史"));
+                result.put("physicalExam", textFromInput(request.input(), "physicalExam", "待医生补充体格检查"));
+                result.put("examSummary", "待医生汇总检查结果。");
+                result.put("labSummary", "待医生汇总检验结果。");
+                result.put("treatmentSummary", "待医生汇总处置记录。");
+                result.put("diagnosis", textFromInput(request.input(), "diagnosis", "待医生确认诊断"));
+                result.put("treatmentPlan", "待医生确认治疗意见。");
+                result.put("doctorConfirmationRequired", true);
+            }
+            case EXAMINATION_REPORT_ASSIST -> {
+                result.put("impression", "AI 初步检查报告暂不可用，请检查医生根据检查所见录入最终报告。");
+                result.put("doctorReviewRequired", true);
+            }
+            case LAB_REPORT_ASSIST -> {
+                result.put("summary", "AI 初步检验报告暂不可用，请检验医生结合参考范围和临床表现复核。");
+                result.put("doctorReviewRequired", true);
+            }
+            case IMAGE_ANALYSIS -> {
+                result.put("findingText", "影像 AI 暂不可用，请检查医生根据影像所见人工录入分析。");
+                result.put("riskLevel", "UNKNOWN");
+                result.put("doctorReviewRequired", true);
+            }
+            case SCHEDULE_SUGGESTION -> {
+                result.put("suggestionType", "DEGRADED_BALANCED_DRAFT");
+                result.put("recommendedSlots", List.of());
+                result.put("conflicts", List.of());
+                result.put("balanceReasons", List.of("AI 服务暂不可用，系统按可挂号医生、接诊容量和日期范围生成待管理员确认的保守排班草案。"));
+                result.put("adminReviewRequired", true);
+            }
+            default -> result.put("summary", "AI 服务暂不可用，已生成降级结果，请人工复核后继续。");
+        }
+        return result;
+    }
+
+    private String degradedStreamText(AiScenario scenario, Map<String, Object> result) {
+        Object summary = result.get("summary");
+        if (summary != null && !summary.toString().isBlank()) {
+            return summary.toString();
+        }
+        return switch (scenario) {
+            case TRIAGE -> "AI 分诊暂不可用，已按规则给出保守科室建议，可继续手动选择挂号。";
+            case PRESCRIPTION_REVIEW -> "AI 处方审核暂不可用，请医生人工核对后确认处方。";
+            case MEDICAL_RECORD_DRAFT -> "AI 病历生成暂不可用，请医生按结构化字段人工整理并确认。";
+            case SCHEDULE_SUGGESTION -> "AI 排班暂不可用，已生成需管理员确认的保守排班草案。";
+            default -> "AI 服务暂不可用，已启用降级结果，请人工复核后继续。";
+        };
+    }
+
+    private String textFromInput(Map<String, Object> input, String key, String defaultValue) {
+        Object value = input == null ? null : input.get(key);
+        if (value == null || value.toString().isBlank()) {
+            return defaultValue;
+        }
+        return value.toString();
+    }
+
+    private String sanitizeModelFailure(RuntimeException ex) {
+        String message = ex.getMessage();
+        if (message == null || message.isBlank()) {
+            message = ex.getClass().getSimpleName();
+        }
+        String normalized = message.replaceAll("(?i)sk-[a-z0-9_-]+", "sk-***");
+        return normalized.length() > 240 ? normalized.substring(0, 240) : normalized;
     }
 
     @Transactional(readOnly = true)

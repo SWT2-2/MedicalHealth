@@ -4,6 +4,7 @@ const password = process.env.TEST_PASSWORD || "password";
 
 const state = {
   tokens: {},
+  sessions: {},
   checks: []
 };
 
@@ -24,6 +25,15 @@ function idem(prefix) {
 function authHeaders(role) {
   const token = state.tokens[role];
   return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function jwtPayload(token) {
+  if (!token) return {};
+  const [, payload] = token.split(".");
+  if (!payload) return {};
+  const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+  return JSON.parse(Buffer.from(padded, "base64").toString("utf8"));
 }
 
 async function raw(method, path, { role, body, headers = {}, query, expectSuccess = true } = {}) {
@@ -109,6 +119,7 @@ async function login(role, username, activeRole) {
     body: { username, password, activeRole, captchaId: captcha.captchaId, captcha: captcha.code }
   });
   state.tokens[role] = data.accessToken;
+  state.sessions[role] = { ...jwtPayload(data.accessToken), ...data };
   log("登录成功", `${username}/${activeRole}`);
   return data;
 }
@@ -156,9 +167,12 @@ async function availableSchedule() {
   const now = new Date();
   const start = now.toISOString().slice(0, 10);
   const end = new Date(now.getTime() + 31 * 86400_000).toISOString().slice(0, 10);
+  const doctorProfileId = Number(state.sessions.doctor?.profileId || 0);
+  const doctorDepartmentId = Number(state.sessions.doctor?.departmentId || 0);
+  assert(doctorProfileId, "医生登录响应缺少 profileId，无法验证候诊队列权限");
   let schedules = await get("/api/catalog/schedules/available", {
     role: "admin",
-    query: { doctorProfileId: 101, startDate: start, endDate: end }
+    query: { doctorProfileId, startDate: start, endDate: end }
   });
   let schedule = schedules.find((item) => item.remainingQuota > 0 && item.status === "OPEN");
   if (schedule) return schedule;
@@ -168,8 +182,8 @@ async function availableSchedule() {
     schedule = await post("/api/catalog/schedules", {
       role: "admin",
       body: {
-        doctorProfileId: 101,
-        departmentId: 101,
+        doctorProfileId,
+        departmentId: doctorDepartmentId || 101,
         scheduleDate: future,
         timeSlot: "EVENING",
         totalQuota: 60,
@@ -183,7 +197,7 @@ async function availableSchedule() {
   } catch (error) {
     schedules = await get("/api/catalog/schedules/available", {
       role: "admin",
-      query: { doctorProfileId: 101, startDate: start, endDate: end }
+      query: { doctorProfileId, startDate: start, endDate: end }
     });
     schedule = schedules.find((item) => item.remainingQuota > 0 && item.status === "OPEN");
     if (schedule) return schedule;
@@ -676,6 +690,8 @@ async function testPharmacyReturnBranches() {
 }
 
 async function testAiStreamCancel() {
+  const doctorStaffId = Number(state.sessions.doctor?.staffId || state.sessions.doctor?.profileId || 0);
+  assert(doctorStaffId, "医生登录响应缺少 staffId，无法验证 AI 流式权限");
   const session = await post("/api/ai/stream-sessions", {
     role: "doctor",
     headers: { "Idempotency-Key": idem("stream-cancel-create") },
@@ -684,7 +700,7 @@ async function testAiStreamCancel() {
       businessType: "VISIT",
       businessId: `branch-${RUN_ID}`,
       patientId: 1,
-      operatorStaffId: 101,
+      operatorStaffId: doctorStaffId,
       input: { chiefComplaint: "咳嗽咽痛低热" },
       streamMode: "SIMULATED",
       ragEnabled: true,
