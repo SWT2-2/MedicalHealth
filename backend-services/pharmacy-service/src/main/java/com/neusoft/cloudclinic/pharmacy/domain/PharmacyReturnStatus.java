@@ -4,5 +4,7 @@ public enum PharmacyReturnStatus {
     NONE,
     RETURN_REQUESTED,
     RETURNED,
+    REJECTED,
+    FAILED,
     MANUAL_CLOSED
 }

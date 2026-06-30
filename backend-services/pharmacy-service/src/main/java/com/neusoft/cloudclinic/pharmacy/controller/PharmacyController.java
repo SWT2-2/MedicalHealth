@@ -42,7 +42,7 @@ public class PharmacyController {
         return Result.success(pharmacyApplicationService.queue(currentUser, status));
     }
 
-    @GetMapping("/dispense-orders/{orderId}")
+    @GetMapping("/dispense-orders/{orderId:\\d+}")
     public Result<DispenseOrderResponse> getOrder(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long orderId) {
         return Result.success(pharmacyApplicationService.getOrder(currentUser, orderId));
@@ -81,28 +81,28 @@ public class PharmacyController {
         return Result.success(pharmacyApplicationService.disableInventory(currentUser, inventoryId, idempotencyKey));
     }
 
-    @PostMapping("/dispense-orders/{orderId}/prepare")
+    @PostMapping("/dispense-orders/{orderId:\\d+}/prepare")
     public Result<DispenseOrderResponse> prepare(@PathVariable Long orderId,
             @CurrentUser CurrentUserInfo currentUser, @Valid @RequestBody(required = false) PrepareDispenseRequest request,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         return Result.success(pharmacyApplicationService.prepare(orderId, currentUser, request, idempotencyKey));
     }
 
-    @PostMapping("/dispense-orders/{orderId}/dispense")
+    @PostMapping("/dispense-orders/{orderId:\\d+}/dispense")
     public Result<DispenseOrderResponse> complete(@PathVariable Long orderId,
             @CurrentUser CurrentUserInfo currentUser, @Valid @RequestBody(required = false) CompleteDispenseRequest request,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         return Result.success(pharmacyApplicationService.complete(orderId, currentUser, request, idempotencyKey));
     }
 
-    @PostMapping("/dispense-orders/{orderId}/returns")
+    @PostMapping("/dispense-orders/{orderId:\\d+}/returns")
     public Result<PharmacyReturnResponse> requestReturn(@PathVariable Long orderId,
             @CurrentUser CurrentUserInfo currentUser, @Valid @RequestBody RequestPharmacyReturnRequest request,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         return Result.success(pharmacyApplicationService.requestReturn(orderId, currentUser, request, idempotencyKey));
     }
 
-    @GetMapping("/dispense-orders/{orderId}/returns")
+    @GetMapping("/dispense-orders/{orderId:\\d+}/returns")
     public Result<List<PharmacyReturnResponse>> listReturns(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long orderId) {
         return Result.success(pharmacyApplicationService.listReturns(currentUser, orderId));

@@ -176,7 +176,9 @@ class RegistrationApplicationServiceTest {
         registration.setStatus(RegistrationStatus.WAITING);
         registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
         registration.setChargeBillId(99L);
+        QueueTicket ticket = queueTicket(QueueTicketStatus.WAITING);
         when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
+        when(queueTicketRepository.findByRegistrationId(10L)).thenReturn(Optional.of(ticket));
         when(billingServiceClient.applyRefund(eq(99L), any(ApplyRefundCommand.class), any(), any()))
                 .thenReturn(new RefundResponse(200L, "RF200", 99L, 300L, "REGISTRATION", 10L, 7L,
                         BigDecimal.valueOf(20), "APPLIED", "患者退号", null, null, null,
@@ -191,7 +193,7 @@ class RegistrationApplicationServiceTest {
         assertThat(refundCaptor.getValue().businessType()).isEqualTo("REGISTRATION");
         assertThat(refundCaptor.getValue().businessId()).isEqualTo(10L);
         assertThat(refundCaptor.getValue().amount()).isEqualByComparingTo("20");
-        verify(queueTicketRepository, never()).findByRegistrationId(10L);
+        assertThat(ticket.getStatus()).isEqualTo(QueueTicketStatus.CANCELLED);
     }
 
     @Test
@@ -208,7 +210,7 @@ class RegistrationApplicationServiceTest {
         ticket.setDoctorProfileId(3L);
         ticket.setAppointmentDate(LocalDate.now());
         ticket.setQueueNo(1);
-        ticket.setStatus(QueueTicketStatus.WAITING);
+        ticket.setStatus(QueueTicketStatus.CANCELLED);
         when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
         when(queueTicketRepository.findByRegistrationId(10L)).thenReturn(Optional.of(ticket));
 
@@ -293,6 +295,24 @@ class RegistrationApplicationServiceTest {
         assertThat(response.status()).isEqualTo(QueueTicketStatus.CALLED);
         assertThat(ticket.getCalledAt()).isNotNull();
         verify(outboxEventPublisher).publish(eq("QueueChangedEvent"), eq("QueueTicket"), eq(21L),
+                any(), eq("registration.queue.changed.v1"), any());
+    }
+
+    @Test
+    void callNextRejectsCancelledRefundingRegistrationEvenIfTicketIsWaiting() {
+        QueueTicket ticket = queueTicket(QueueTicketStatus.WAITING);
+        Registration registration = paidTargetRegistration();
+        registration.setStatus(RegistrationStatus.CANCELLED);
+        registration.setPaymentStatus(RegistrationPaymentStatus.REFUNDING);
+        when(queueTicketRepository.findByDoctorProfileIdAndAppointmentDateAndStatusOrderByQueueNoAsc(
+                3L, LocalDate.now(), QueueTicketStatus.WAITING)).thenReturn(List.of(ticket));
+        when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
+
+        assertThatThrownBy(() -> service.callNext(doctorUser(), 3L, LocalDate.now(), "idem-call-next-refunding"))
+                .isInstanceOf(BusinessException.class);
+
+        assertThat(ticket.getStatus()).isEqualTo(QueueTicketStatus.WAITING);
+        verify(outboxEventPublisher, never()).publish(eq("QueueChangedEvent"), eq("QueueTicket"), any(),
                 any(), eq("registration.queue.changed.v1"), any());
     }
 

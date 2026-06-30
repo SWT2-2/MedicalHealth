@@ -4,5 +4,6 @@ public enum PrescriptionStatus {
     DRAFT,
     CONFIRMED,
     WITHDRAWN,
-    PAID
+    PAID,
+    REFUNDED
 }

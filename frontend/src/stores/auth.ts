@@ -216,11 +216,11 @@ export const useAuthStore = defineStore("auth", {
     },
     nextLanding() {
       const role = this.role === "ROOT" ? "ADMIN" : this.role;
-      return visibleMenus(role, this.permissions).find((item) => item.role === role || (role === "ADMIN" && item.role === "ADMIN"))?.path || "/app/patient-portal";
+      return visibleMenus(role, this.permissions).find((item) => item.role === role || (role === "ADMIN" && item.role === "ADMIN"))?.path || "/app/access-denied";
     },
     canAccessPath(path: string) {
       if (this.role === "ROOT") return path.startsWith("/app/");
-      if (path === "/app") return true;
+      if (path === "/app" || path === "/app/access-denied") return true;
       return visibleMenus(this.role, this.permissions).some((item) => item.path === path);
     },
     logout() {

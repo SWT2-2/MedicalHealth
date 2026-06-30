@@ -165,9 +165,11 @@ public class MedicalTechApplicationService {
         if (!"DOCTOR".equals(currentUser.getActiveRole()) && !"ADMIN".equals(currentUser.getActiveRole())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "only doctor can read visit medical tech results");
         }
-        return taskRepository.findByVisitCaseIdOrderByCreatedAtDesc(visitCaseId).stream()
-                .map(this::toTaskResponse)
-                .toList();
+        List<MedicalTechTask> tasks = taskRepository.findByVisitCaseIdOrderByCreatedAtDesc(visitCaseId);
+        if ("DOCTOR".equals(currentUser.getActiveRole())) {
+            requireVisitResultsOwner(currentUser, tasks);
+        }
+        return tasks.stream().map(this::toTaskResponse).toList();
     }
 
     @Transactional
@@ -373,6 +375,10 @@ public class MedicalTechApplicationService {
         task.setVisitCaseId(request.visitCaseId());
         task.setRegistrationId(request.registrationId());
         task.setPatientId(request.patientId());
+        task.setDoctorStaffId(request.doctorStaffId());
+        task.setDoctorProfileId(request.doctorProfileId());
+        task.setDepartmentId(request.departmentId());
+        task.setDepartmentName(request.departmentName());
         task.setChargeBillId(request.chargeBillId());
         task.setPaymentRecordId(request.paymentRecordId());
         task.setItemId(request.itemId());
@@ -464,9 +470,30 @@ public class MedicalTechApplicationService {
         }
         String activeRole = currentUser.getActiveRole();
         if ("DOCTOR".equals(activeRole) || "ADMIN".equals(activeRole)) {
+            if ("DOCTOR".equals(activeRole)) {
+                requireDoctorOwnsTask(currentUser, task);
+            }
             return;
         }
         requireTaskRole(currentUser, task);
+    }
+
+    private void requireVisitResultsOwner(CurrentUserInfo currentUser, List<MedicalTechTask> tasks) {
+        if (tasks.isEmpty()) {
+            return;
+        }
+        for (MedicalTechTask task : tasks) {
+            requireDoctorOwnsTask(currentUser, task);
+        }
+    }
+
+    private void requireDoctorOwnsTask(CurrentUserInfo currentUser, MedicalTechTask task) {
+        Long currentStaffId = staffId(currentUser);
+        if (currentStaffId == null || task.getDoctorStaffId() == null
+                || !task.getDoctorStaffId().equals(currentStaffId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN,
+                    "doctor can only read medical tech results for own visit cases");
+        }
     }
 
     private void requireTaskTypeRole(CurrentUserInfo currentUser, MedicalTechTaskType taskType) {
@@ -500,18 +527,20 @@ public class MedicalTechApplicationService {
         if (request != null && request.extraInput() != null) {
             input.putAll(request.extraInput());
         }
-        AiSceneInvokeResponse ai = aiSceneClient.invoke(scenario, "MEDICAL_TECH_TASK",
-                String.valueOf(task.getId()), task.getPatientId(), staffId(currentUser), input);
+        AiSceneInvokeResponse ai = invokeAiWithFallback(scenario, "MEDICAL_TECH_TASK",
+                String.valueOf(task.getId()), task.getPatientId(), staffId(currentUser), input,
+                Map.of("impression", "AI初步报告暂不可用，已生成降级报告，请医技人员结合执行记录人工复核。"));
 
         AiPreliminaryReport report = new AiPreliminaryReport();
         report.setTaskId(task.getId());
         report.setReportContent(reportContent(ai));
-        report.setSource("ai-service");
+        report.setSource(isAiFallback(ai) ? "ai-fallback" : "ai-service");
         report.setAiRecordId(ai.aiRecordId());
         report.setAiRecordNo(ai.aiRecordNo());
         report.setAiScenario(ai.scenario());
         report.setStructuredResultJson(write(ai.result()));
-        report.setStatus(AiReportStatus.READY_FOR_REVIEW);
+        report.setStatus(isAiFallback(ai) ? AiReportStatus.DEGRADED_READY_FOR_REVIEW
+                : AiReportStatus.READY_FOR_REVIEW);
         aiReportRepository.save(report);
         return toAiReportResponse(report);
     }
@@ -533,8 +562,10 @@ public class MedicalTechApplicationService {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "imageId is required for image analysis");
         }
         String imageId = imageIdValue.toString().trim();
-        AiSceneInvokeResponse ai = aiSceneClient.invoke("IMAGE_ANALYSIS", "IMAGE_ATTACHMENT",
-                imageId, task.getPatientId(), staffId(currentUser), input);
+        AiSceneInvokeResponse ai = invokeAiWithFallback("IMAGE_ANALYSIS", "IMAGE_ATTACHMENT",
+                imageId, task.getPatientId(), staffId(currentUser), input,
+                Map.of("findings", List.of("AI影像分析暂不可用，请医技人员人工判读。"),
+                        "riskLevel", "LOW", "confidence", "FALLBACK"));
 
         ImageAiAnalysisRecord analysis = new ImageAiAnalysisRecord();
         analysis.setTaskId(task.getId());
@@ -545,13 +576,33 @@ public class MedicalTechApplicationService {
         analysis.setOverlaySchemaVersion("1.0");
         analysis.setOverlayCoordinateSystem("NORMALIZED");
         analysis.setOverlayJson(write(overlay(ai, imageId)));
-        analysis.setSource("ai-service");
-        analysis.setReviewStatus(AiReportStatus.READY_FOR_REVIEW);
+        analysis.setSource(isAiFallback(ai) ? "ai-fallback" : "ai-service");
+        analysis.setReviewStatus(isAiFallback(ai) ? AiReportStatus.DEGRADED_READY_FOR_REVIEW
+                : AiReportStatus.READY_FOR_REVIEW);
         analysis.setAiRecordId(ai.aiRecordId());
         analysis.setAiRecordNo(ai.aiRecordNo());
         analysis.setStructuredResultJson(write(ai.result()));
         imageAnalysisRepository.save(analysis);
         return toImageAnalysisResponse(analysis);
+    }
+
+    private AiSceneInvokeResponse invokeAiWithFallback(String scenario, String businessType, String businessId,
+            Long patientId, Long operatorStaffId, Map<String, Object> input, Map<String, Object> fallbackResult) {
+        try {
+            return aiSceneClient.invoke(scenario, businessType, businessId, patientId, operatorStaffId, input);
+        } catch (RuntimeException ex) {
+            Map<String, Object> metadata = new LinkedHashMap<>();
+            metadata.put("fallback", true);
+            metadata.put("fallbackReason", ex.getClass().getSimpleName());
+            metadata.put("fallbackMessage", ex.getMessage() == null ? "" : ex.getMessage());
+            return new AiSceneInvokeResponse(null, null, scenario, "DEGRADED", "FALLBACK",
+                    "fallback-medical-tech-v1", false, fallbackResult,
+                    List.of("AI服务暂不可用，已生成降级结果供人工复核。"), metadata);
+        }
+    }
+
+    private boolean isAiFallback(AiSceneInvokeResponse ai) {
+        return ai != null && ("DEGRADED".equals(ai.status()) || "FALLBACK".equals(ai.mode()));
     }
 
     private String reportContent(AiSceneInvokeResponse ai) {
@@ -712,6 +763,10 @@ public class MedicalTechApplicationService {
         payload.put("visitCaseId", task.getVisitCaseId());
         payload.put("registrationId", task.getRegistrationId());
         payload.put("patientId", task.getPatientId());
+        payload.put("doctorStaffId", task.getDoctorStaffId());
+        payload.put("doctorProfileId", task.getDoctorProfileId());
+        payload.put("departmentId", task.getDepartmentId());
+        payload.put("departmentName", task.getDepartmentName());
         payload.put("chargeBillId", task.getChargeBillId());
         payload.put("paymentRecordId", task.getPaymentRecordId());
         payload.put("itemId", task.getItemId());
@@ -723,6 +778,7 @@ public class MedicalTechApplicationService {
         return new MedicalTechTaskResponse(task.getId(), task.getTaskNo(), task.getTaskType(), task.getStatus(),
                 task.getMedicalOrderId(), task.getVisitCaseId(), task.getRegistrationId(), task.getPatientId(),
                 patientServiceClient.patientName(task.getPatientId(), "medical-tech-task-" + task.getId()),
+                task.getDoctorStaffId(), task.getDoctorProfileId(), task.getDepartmentId(), task.getDepartmentName(),
                 task.getChargeBillId(), task.getPaymentRecordId(), task.getItemId(), task.getItemName(),
                 task.getSampleCollectedAt(), task.getAcceptedAt(), task.getStartedAt(), task.getCompletedAt(),
                 task.getExecutionSummary(), task.getVersion(), finalResultRepository.findByTaskId(task.getId())

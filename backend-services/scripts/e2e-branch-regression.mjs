@@ -125,6 +125,7 @@ async function captchaChallenge() {
 
 async function patientRegisterAndLogin(tag) {
   const phone = `139${Date.now().toString().slice(-6)}${String(tag).padStart(2, "0").slice(-2)}`;
+  const registerCaptcha = await captchaChallenge();
   const registerResponse = await post("/api/patient/register", {
     body: {
       realName: `分支患者${RUN_ID}${tag}`,
@@ -136,7 +137,9 @@ async function patientRegisterAndLogin(tag) {
       idDocumentNo: idCardFor(tag),
       address: "异常分支自动化测试地址",
       emergencyContactName: "自动化联系人",
-      emergencyContactPhone: "13924000002"
+      emergencyContactPhone: "13924000002",
+      captchaId: registerCaptcha.captchaId,
+      captcha: registerCaptcha.code
     }
   });
   const captcha = await captchaChallenge();

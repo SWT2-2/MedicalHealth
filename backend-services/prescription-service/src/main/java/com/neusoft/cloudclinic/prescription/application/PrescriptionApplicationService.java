@@ -195,9 +195,9 @@ public class PrescriptionApplicationService {
         if (!prescription.getVersion().equals(record.getPrescriptionVersion())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "AI_REVIEW_REQUIRED: prescription version changed");
         }
-        AiSceneClient.AiSceneInvokeResponse aiResponse = aiSceneClient.invoke("PRESCRIPTION_REVIEW", BUSINESS_TYPE,
-                String.valueOf(prescriptionId), prescription.getPatientId(), prescription.getDoctorStaffId(),
-                aiReviewInput(prescription, items(prescriptionId), request));
+        List<PrescriptionItem> prescriptionItems = items(prescriptionId);
+        AiSceneClient.AiSceneInvokeResponse aiResponse = invokeAiReviewWithFallback(prescription, prescriptionItems,
+                request);
         Map<String, Object> result = aiResponse.result();
         record.setReviewStatus(PrescriptionAiReviewStatus.READY_FOR_CONFIRM);
         record.setRiskLevel(blankToDefault(text(result, "riskLevel", request.riskLevel()), "LOW"));
@@ -208,6 +208,29 @@ public class PrescriptionApplicationService {
         record.setRawResult(writeAiReviewRaw(aiResponse, request.rawResult()));
         record.setReviewedAt(LocalDateTime.now());
         return toAiReviewResponse(record);
+    }
+
+    private AiSceneClient.AiSceneInvokeResponse invokeAiReviewWithFallback(Prescription prescription,
+            List<PrescriptionItem> prescriptionItems, CreateAiReviewRequest request) {
+        try {
+            return aiSceneClient.invoke("PRESCRIPTION_REVIEW", BUSINESS_TYPE,
+                    String.valueOf(prescription.getId()), prescription.getPatientId(),
+                    prescription.getDoctorStaffId(), aiReviewInput(prescription, prescriptionItems, request));
+        } catch (RuntimeException ex) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("riskLevel", blankToDefault(request.riskLevel(), "LOW"));
+            result.put("medicationSuggestions", blankToDefault(request.medicationSuggestions(),
+                    "AI服务暂不可用，已进入降级审核；请医生根据诊断、过敏史和药品说明人工复核。"));
+            result.put("interactionWarnings", blankToDefault(request.interactionWarnings(),
+                    "AI服务暂不可用，未完成自动相互作用检测，请人工核对后确认。"));
+            Map<String, Object> metadata = new LinkedHashMap<>();
+            metadata.put("fallback", true);
+            metadata.put("fallbackReason", ex.getClass().getSimpleName());
+            metadata.put("fallbackMessage", ex.getMessage() == null ? "" : ex.getMessage());
+            return new AiSceneClient.AiSceneInvokeResponse(null, null, "PRESCRIPTION_REVIEW", "FAILED_FALLBACK",
+                    "FALLBACK", "fallback-prescription-review-v1", false, result,
+                    List.of("AI服务暂不可用，已使用医生输入和规则提示生成降级审核记录。"), metadata);
+        }
     }
 
     private Map<String, Object> aiReviewInput(Prescription prescription, List<PrescriptionItem> items,
@@ -448,6 +471,7 @@ public class PrescriptionApplicationService {
         payment.setRefundSourceEventId(request.eventId());
         if ("RefundSucceededEvent".equals(request.eventType())) {
             payment.setRefundStatus(PrescriptionRefundStatus.REFUNDED);
+            prescription.setStatus(PrescriptionStatus.REFUNDED);
             publishPrescriptionRefundCompleted(prescription, payment, request);
             return toResponse(prescription, items(prescription.getId()));
         }

@@ -395,7 +395,17 @@ public class PharmacyApplicationService {
             publishPharmacyReturnManualClosed(order, record, request);
             return toReturnResponse(record);
         }
-        if ("RefundRejectedEvent".equals(request.eventType()) || "RefundFailedEvent".equals(request.eventType())) {
+        if ("RefundRejectedEvent".equals(request.eventType())) {
+            record.setStatus(PharmacyReturnStatus.REJECTED);
+            record.setCompletedAt(LocalDateTime.now());
+            order.setReturnStatus(PharmacyReturnStatus.REJECTED);
+            publishPharmacyReturnNotCompleted(order, record, request);
+            return toReturnResponse(record);
+        }
+        if ("RefundFailedEvent".equals(request.eventType())) {
+            record.setStatus(PharmacyReturnStatus.FAILED);
+            record.setCompletedAt(LocalDateTime.now());
+            order.setReturnStatus(PharmacyReturnStatus.FAILED);
             publishPharmacyReturnNotCompleted(order, record, request);
             return toReturnResponse(record);
         }

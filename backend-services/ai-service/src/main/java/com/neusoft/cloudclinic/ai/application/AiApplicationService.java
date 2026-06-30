@@ -46,6 +46,7 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
 import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
+import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -119,6 +120,13 @@ public class AiApplicationService {
     public AiSceneResponse invoke(AiSceneRequest request, String idempotencyKey) {
         return idempotencyService.execute(idempotencyKey, "AI_SCENE_INVOKE", businessKey(request),
                 request, AiSceneResponse.class, () -> doInvoke(request));
+    }
+
+    @Transactional
+    public AiSceneResponse invoke(CurrentUserInfo currentUser, AiSceneRequest request, String idempotencyKey) {
+        AiSceneRequest scoped = scopeSceneRequest(currentUser, request);
+        return idempotencyService.execute(idempotencyKey, "AI_SCENE_INVOKE", businessKey(scoped),
+                scoped, AiSceneResponse.class, () -> doInvoke(scoped));
     }
 
     private AiSceneResponse doInvoke(AiSceneRequest request) {
@@ -229,6 +237,13 @@ public class AiApplicationService {
     }
 
     @Transactional(readOnly = true)
+    public AiSceneResponse record(CurrentUserInfo currentUser, Long recordId) {
+        AiInteractionRecord record = requireRecord(recordId);
+        requireRecordAccess(currentUser, record);
+        return toSceneResponse(record);
+    }
+
+    @Transactional(readOnly = true)
     public List<AiRecordSummaryResponse> records(AiScenario scenario, String businessType, String businessId,
             int limit) {
         int cappedLimit = limit <= 0 ? 20 : Math.min(limit, 100);
@@ -243,6 +258,15 @@ public class AiApplicationService {
                     .toList();
         }
         return records.stream().limit(cappedLimit).map(this::toRecordSummaryResponse).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AiRecordSummaryResponse> records(CurrentUserInfo currentUser, AiScenario scenario, String businessType,
+            String businessId, int limit) {
+        requireAuthenticated(currentUser);
+        return records(scenario, businessType, businessId, limit).stream()
+                .filter(summary -> canAccessRecordSummary(currentUser, summary))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -428,6 +452,14 @@ public class AiApplicationService {
                 request, AiStreamSessionResponse.class, () -> doCreateStreamSession(request));
     }
 
+    @Transactional
+    public AiStreamSessionResponse createStreamSession(CurrentUserInfo currentUser, AiStreamCreateRequest request,
+            String idempotencyKey) {
+        AiStreamCreateRequest scoped = scopeStreamRequest(currentUser, request);
+        return idempotencyService.execute(idempotencyKey, "AI_STREAM_CREATE", businessKey(scoped),
+                scoped, AiStreamSessionResponse.class, () -> doCreateStreamSession(scoped));
+    }
+
     private AiStreamSessionResponse doCreateStreamSession(AiStreamCreateRequest request) {
         PromptTemplateDefinition template = templateFor(request.scenario());
         var rag = knowledgeApplicationService.query(request.scenario(), ragKeyword(new AiSceneRequest(
@@ -509,6 +541,13 @@ public class AiApplicationService {
         return idempotencyService.execute(idempotencyKey, "AI_STREAM_APPEND", "stream:" + sessionNo,
                 Map.of("sessionNo", sessionNo, "request", request), AiStreamSessionResponse.class,
                 () -> doAppendChunk(sessionNo, request, traceId));
+    }
+
+    @Transactional
+    public AiStreamSessionResponse appendChunk(CurrentUserInfo currentUser, String sessionNo,
+            AiStreamChunkRequest request, String traceId, String idempotencyKey) {
+        requireStreamAccess(currentUser, requireSession(sessionNo));
+        return appendChunk(sessionNo, request, traceId, idempotencyKey);
     }
 
     private AiStreamSessionResponse doAppendChunk(String sessionNo, AiStreamChunkRequest request, String traceId) {
@@ -612,6 +651,13 @@ public class AiApplicationService {
     }
 
     @Transactional(readOnly = true)
+    public AiStreamSessionResponse streamStatus(CurrentUserInfo currentUser, String sessionNo) {
+        AiStreamSession session = requireSession(sessionNo);
+        requireStreamAccess(currentUser, session);
+        return toStreamResponse(session);
+    }
+
+    @Transactional(readOnly = true)
     public AiStreamSessionResponse streamStatusWithReadToken(String sessionNo, String streamAccessToken) {
         AiStreamSession session = requireStreamAccess(sessionNo, streamAccessToken);
         return toStreamResponse(session);
@@ -620,6 +666,18 @@ public class AiApplicationService {
     @Transactional(readOnly = true)
     public List<AiStreamChunkResponse> streamChunks(String sessionNo, Integer afterSequence) {
         AiStreamSession session = requireSession(sessionNo);
+        int cursor = afterSequence == null ? 0 : Math.max(afterSequence, 0);
+        return streamFragmentRepository
+                .findByStreamSessionIdAndSequenceNoGreaterThanOrderBySequenceNoAsc(session.getId(), cursor)
+                .stream()
+                .map(this::toStreamChunkResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AiStreamChunkResponse> streamChunks(CurrentUserInfo currentUser, String sessionNo, Integer afterSequence) {
+        AiStreamSession session = requireSession(sessionNo);
+        requireStreamAccess(currentUser, session);
         int cursor = afterSequence == null ? 0 : Math.max(afterSequence, 0);
         return streamFragmentRepository
                 .findByStreamSessionIdAndSequenceNoGreaterThanOrderBySequenceNoAsc(session.getId(), cursor)
@@ -657,6 +715,13 @@ public class AiApplicationService {
     }
 
     @Transactional(readOnly = true)
+    public AiStreamFragmentsResponse streamFragments(CurrentUserInfo currentUser, String sessionNo, Integer fromSequence,
+            Integer toSequence) {
+        requireStreamAccess(currentUser, requireSession(sessionNo));
+        return streamFragments(sessionNo, fromSequence, toSequence);
+    }
+
+    @Transactional(readOnly = true)
     public AiStreamFinalResultResponse streamFinalResult(String sessionNo) {
         AiStreamSession session = requireSession(sessionNo);
         AiInteractionRecord record = requireRecord(session.getAiRecordId());
@@ -670,12 +735,25 @@ public class AiApplicationService {
                 session.getFinalResult(), result, sha256(session.getFinalResult()));
     }
 
+    @Transactional(readOnly = true)
+    public AiStreamFinalResultResponse streamFinalResult(CurrentUserInfo currentUser, String sessionNo) {
+        requireStreamAccess(currentUser, requireSession(sessionNo));
+        return streamFinalResult(sessionNo);
+    }
+
     @Transactional
     public AiStreamSessionResponse renewReadToken(String sessionNo, AiStreamReadTokenRequest request,
             String idempotencyKey) {
         return idempotencyService.execute(idempotencyKey, "AI_STREAM_READ_TOKEN", "stream:" + sessionNo + ":read-token",
                 Map.of("sessionNo", sessionNo, "request", request == null ? Map.of() : request),
                 AiStreamSessionResponse.class, () -> doRenewReadToken(sessionNo, request));
+    }
+
+    @Transactional
+    public AiStreamSessionResponse renewReadToken(CurrentUserInfo currentUser, String sessionNo,
+            AiStreamReadTokenRequest request, String idempotencyKey) {
+        requireStreamAccess(currentUser, requireSession(sessionNo));
+        return renewReadToken(sessionNo, request, idempotencyKey);
     }
 
     private AiStreamSessionResponse doRenewReadToken(String sessionNo, AiStreamReadTokenRequest request) {
@@ -703,6 +781,13 @@ public class AiApplicationService {
         return idempotencyService.execute(idempotencyKey, "AI_STREAM_CANCEL", "stream:" + sessionNo + ":cancel",
                 Map.of("sessionNo", sessionNo, "reason", request == null ? "" : textOrDefault(request.reason(), "")),
                 AiStreamSessionResponse.class, () -> doCancelStreamSession(sessionNo, request));
+    }
+
+    @Transactional
+    public AiStreamSessionResponse cancelStreamSession(CurrentUserInfo currentUser, String sessionNo,
+            AiStreamCancelRequest request, String idempotencyKey) {
+        requireStreamAccess(currentUser, requireSession(sessionNo));
+        return cancelStreamSession(sessionNo, request, idempotencyKey);
     }
 
     private AiStreamSessionResponse doCancelStreamSession(String sessionNo, AiStreamCancelRequest request) {
@@ -909,6 +994,116 @@ public class AiApplicationService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "streamAccessToken mismatch");
         }
         return session;
+    }
+
+    private void requireStreamAccess(CurrentUserInfo currentUser, AiStreamSession session) {
+        requireAuthenticated(currentUser);
+        AiInteractionRecord record = requireRecord(session.getAiRecordId());
+        requireRecordAccess(currentUser, record);
+    }
+
+    private void requireRecordAccess(CurrentUserInfo currentUser, AiInteractionRecord record) {
+        requireAuthenticated(currentUser);
+        String role = currentUser.getActiveRole();
+        if ("ADMIN".equals(role)) {
+            return;
+        }
+        if ("PATIENT".equals(role) && currentUser.getPatientId() != null
+                && currentUser.getPatientId().equals(record.getPatientId())) {
+            return;
+        }
+        if (isStaffAiRole(role) && currentUser.getStaffId() != null
+                && currentUser.getStaffId().equals(record.getOperatorStaffId())) {
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "AI record is outside current user scope");
+    }
+
+    private boolean canAccessRecordSummary(CurrentUserInfo currentUser, AiRecordSummaryResponse summary) {
+        try {
+            requireRecordAccess(currentUser, requireRecord(summary.aiRecordId()));
+            return true;
+        } catch (BusinessException ex) {
+            if (ex.getErrorCode() == ErrorCode.FORBIDDEN) {
+                return false;
+            }
+            throw ex;
+        }
+    }
+
+    private AiSceneRequest scopeSceneRequest(CurrentUserInfo currentUser, AiSceneRequest request) {
+        requireAuthenticated(currentUser);
+        if ("ADMIN".equals(currentUser.getActiveRole())) {
+            return request;
+        }
+        if ("PATIENT".equals(currentUser.getActiveRole())) {
+            Long patientId = requirePatientId(currentUser);
+            if (request.patientId() != null && !patientId.equals(request.patientId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "patient can only create own AI records");
+            }
+            return new AiSceneRequest(request.scenario(), request.businessType(), request.businessId(), patientId,
+                    null, request.input());
+        }
+        if (isStaffAiRole(currentUser.getActiveRole())) {
+            Long staffId = requireStaffId(currentUser);
+            if (request.operatorStaffId() != null && !staffId.equals(request.operatorStaffId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "staff can only create own AI records");
+            }
+            return new AiSceneRequest(request.scenario(), request.businessType(), request.businessId(),
+                    request.patientId(), staffId, request.input());
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "current role cannot create AI records");
+    }
+
+    private AiStreamCreateRequest scopeStreamRequest(CurrentUserInfo currentUser, AiStreamCreateRequest request) {
+        requireAuthenticated(currentUser);
+        if ("ADMIN".equals(currentUser.getActiveRole())) {
+            return request;
+        }
+        if ("PATIENT".equals(currentUser.getActiveRole())) {
+            Long patientId = requirePatientId(currentUser);
+            if (request.patientId() != null && !patientId.equals(request.patientId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "patient can only create own AI streams");
+            }
+            return new AiStreamCreateRequest(request.scenario(), request.businessType(), request.businessId(),
+                    patientId, null, request.input(), request.streamMode(), request.ragEnabled(),
+                    request.promptVersion(), request.clientRequestId());
+        }
+        if (isStaffAiRole(currentUser.getActiveRole())) {
+            Long staffId = requireStaffId(currentUser);
+            if (request.operatorStaffId() != null && !staffId.equals(request.operatorStaffId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "staff can only create own AI streams");
+            }
+            return new AiStreamCreateRequest(request.scenario(), request.businessType(), request.businessId(),
+                    request.patientId(), staffId, request.input(), request.streamMode(), request.ragEnabled(),
+                    request.promptVersion(), request.clientRequestId());
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "current role cannot create AI streams");
+    }
+
+    private void requireAuthenticated(CurrentUserInfo currentUser) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+    }
+
+    private Long requirePatientId(CurrentUserInfo currentUser) {
+        if (currentUser.getPatientId() == null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "patient id is required");
+        }
+        return currentUser.getPatientId();
+    }
+
+    private Long requireStaffId(CurrentUserInfo currentUser) {
+        if (currentUser.getStaffId() == null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "staff id is required");
+        }
+        return currentUser.getStaffId();
+    }
+
+    private boolean isStaffAiRole(String role) {
+        return "DOCTOR".equals(role) || "EXAM_DOCTOR".equals(role) || "LAB_DOCTOR".equals(role)
+                || "PHARMACY".equals(role) || "CASHIER".equals(role) || "TREATMENT".equals(role);
     }
 
     private String nextNo(String prefix) {

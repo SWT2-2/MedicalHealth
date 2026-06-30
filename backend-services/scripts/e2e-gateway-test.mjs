@@ -176,6 +176,7 @@ async function main() {
   await login("cashier", "cashier_demo", "CASHIER");
   await login("admin", "admin_demo", "ADMIN");
 
+  const registerCaptcha = await captchaChallenge();
   const registerResponse = await post("/api/patient/register", {
     body: {
       realName: `自动化患者${RUN_ID}`,
@@ -187,7 +188,9 @@ async function main() {
       idDocumentNo: idCardFor(Number(RUN_ID.slice(-4))),
       address: "自动化测试地址",
       emergencyContactName: "自动化联系人",
-      emergencyContactPhone: "13924000002"
+      emergencyContactPhone: "13924000002",
+      captchaId: registerCaptcha.captchaId,
+      captcha: registerCaptcha.code
     }
   });
   state.ids.patientId = registerResponse.patientId;
@@ -734,7 +737,7 @@ async function main() {
     headers: { "Idempotency-Key": idem("settlement") },
     body: { settlementDate: runScopedSettlementDate() }
   });
-  if (settlement.status !== "CONFIRMED") {
+  if (settlement.status !== "CONFIRMED" && settlement.status !== "LOCKED") {
     await post(`/api/billing/settlements/${settlement.id}/confirm`, {
       role: "cashier",
       headers: { "Idempotency-Key": idem("settlement-confirm") },

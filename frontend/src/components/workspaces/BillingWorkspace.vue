@@ -717,10 +717,10 @@ async function createDailySettlement() {
       { type: "warning", confirmButtonText: "确认日结", cancelButtonText: "取消" }
     );
     const settlement = await workflow.run(() => billingApi.createSettlement(date));
-    const confirmed = settlement.status === "CONFIRMED"
+    const confirmed = settlement.status === "CONFIRMED" || settlement.status === "LOCKED"
       ? settlement
       : await workflow.run(() => billingApi.confirmSettlement(settlement.id));
-    if (confirmed.status !== "CONFIRMED") {
+    if (confirmed.status !== "CONFIRMED" && confirmed.status !== "LOCKED") {
       throw new Error(`日结未确认，当前状态 ${confirmed.status}`);
     }
     ElMessage.success(`日结已完成，日结单 ${confirmed.id}`);

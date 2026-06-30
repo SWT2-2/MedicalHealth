@@ -190,12 +190,10 @@ public class RegistrationApplicationService {
         registration.setStatus(RegistrationStatus.CANCELLED);
         registration.setCancelReason(request == null ? null : request.reason());
         registration.setCancelledAt(LocalDateTime.now());
-        if (registration.getPaymentStatus() != RegistrationPaymentStatus.REFUNDING) {
-            queueTicketRepository.findByRegistrationId(registrationId).ifPresent(ticket -> {
-                ticket.setStatus(QueueTicketStatus.CANCELLED);
-                publishQueueChanged(ticket, "QUEUE_CANCELLED");
-            });
-        }
+        queueTicketRepository.findByRegistrationId(registrationId).ifPresent(ticket -> {
+            ticket.setStatus(QueueTicketStatus.CANCELLED);
+            publishQueueChanged(ticket, "QUEUE_CANCELLED");
+        });
         publishRegistrationCancelled(registration);
         clearCompensation(registration);
         return toRegistrationResponse(registration);
@@ -308,6 +306,12 @@ public class RegistrationApplicationService {
                 || "RefundFailedEvent".equals(request.eventType())) {
             registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
             registration.setStatus(restoredStatusAfterUnsuccessfulRefund(registration));
+            queueTicketRepository.findByRegistrationId(registration.getId()).ifPresent(ticket -> {
+                if (ticket.getStatus() == QueueTicketStatus.CANCELLED) {
+                    ticket.setStatus(QueueTicketStatus.WAITING);
+                    publishQueueChanged(ticket, "QUEUE_RESTORED");
+                }
+            });
             clearCompensation(registration);
             return toRegistrationResponse(registration);
         }
@@ -321,7 +325,7 @@ public class RegistrationApplicationService {
                     case CALLED -> RegistrationStatus.CALLED;
                     case SKIPPED -> RegistrationStatus.SKIPPED;
                     case IN_CONSULTATION -> RegistrationStatus.IN_CONSULTATION;
-                    case DONE -> RegistrationStatus.IN_CONSULTATION;
+                    case DONE -> RegistrationStatus.COMPLETED;
                     case CANCELLED -> RegistrationStatus.WAITING;
                 })
                 .orElse(RegistrationStatus.WAITING);
@@ -482,7 +486,13 @@ public class RegistrationApplicationService {
         ticket.setStatus(QueueTicketStatus.DONE);
         ticket.setFinishedAt(LocalDateTime.now());
         registrationRepository.findById(ticket.getRegistrationId())
-                .ifPresent(reg -> reg.setStatus(RegistrationStatus.IN_CONSULTATION));
+                .ifPresent(registration -> {
+                    registration.setStatus(RegistrationStatus.COMPLETED);
+                    registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
+                    publishRegistrationCompleted(registration, new CompleteRegistrationVisitRequest(
+                            "queue-complete:" + ticket.getId(), registration.getId(), null, null, null,
+                            null, LocalDateTime.now(), null));
+                });
         publishQueueChanged(ticket, "QUEUE_DONE");
         return toQueueTicketResponse(ticket);
     }
@@ -503,11 +513,24 @@ public class RegistrationApplicationService {
         if (ticket.getStatus() != QueueTicketStatus.WAITING && ticket.getStatus() != QueueTicketStatus.SKIPPED) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }
+        requireCallableRegistration(ticket.getRegistrationId());
         ticket.setStatus(QueueTicketStatus.CALLED);
         ticket.setCalledAt(LocalDateTime.now());
         registrationRepository.findById(ticket.getRegistrationId()).ifPresent(reg -> reg.setStatus(RegistrationStatus.CALLED));
         publishQueueChanged(ticket, "QUEUE_CALLED");
         return toQueueTicketResponse(ticket);
+    }
+
+    private Registration requireCallableRegistration(Long registrationId) {
+        Registration registration = registrationRepository.findById(registrationId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "registration not found"));
+        if (registration.getStatus() == RegistrationStatus.CANCELLED
+                || registration.getPaymentStatus() == RegistrationPaymentStatus.REFUNDING
+                || registration.getPaymentStatus() == RegistrationPaymentStatus.REFUNDED
+                || registration.getPaymentStatus() == RegistrationPaymentStatus.CANCELLED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "registration is not callable");
+        }
+        return registration;
     }
 
     private QueueTicket requireTicket(Long ticketId) {

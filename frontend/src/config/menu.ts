@@ -87,7 +87,8 @@ export const menuItems: MenuItemConfig[] = [
 ];
 
 function hasMenuPermission(item: MenuItemConfig, permissions?: string[]) {
-  if (!item.permission || !permissions || permissions.length === 0) return true;
+  if (!item.permission) return true;
+  if (!permissions || permissions.length === 0) return false;
   return permissions.includes(item.permission);
 }
 

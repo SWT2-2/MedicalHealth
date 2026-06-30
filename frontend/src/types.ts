@@ -824,6 +824,10 @@ export interface MedicalTask {
   visitCaseId: number
   patientId?: number
   patientName?: string
+  doctorStaffId?: number
+  doctorProfileId?: number
+  departmentId?: number
+  departmentName?: string
   itemName: string
   taskType?: 'EXAMINATION' | 'LAB_TEST'
   status: string

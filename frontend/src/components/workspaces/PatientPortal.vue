@@ -34,6 +34,7 @@ const detailTimeline = ref<EvidenceTimelineItem[]>([]);
 const detailSections = ref<EvidenceSection[]>([]);
 const detailEvidence = ref<string[]>([]);
 const detailRaw = ref<unknown>();
+const MOBILE_PHONE_PATTERN = /^1[3-9]\d{9}$/;
 
 const profileForm = reactive({
   realName: workflow.patient.realName,
@@ -43,6 +44,10 @@ const profileForm = reactive({
   idDocumentType: workflow.patient.idDocumentType,
   idDocumentNo: workflow.patient.idDocumentNo,
   address: workflow.patient.address
+});
+const profilePhoneError = computed(() => {
+  const phone = profileForm.phone.trim();
+  return phone && !MOBILE_PHONE_PATTERN.test(phone) ? "请输入有效的患者手机号" : "";
 });
 
 const triageForm = reactive({
@@ -655,6 +660,7 @@ function prescriptionPaymentTag(item: PrescriptionRecord) {
 function dispenseTagType(item: DispenseOrder) {
   if (item.returnStatus === "RETURNED") return "info";
   if (item.returnStatus === "RETURN_REQUESTED") return "warning";
+  if (["REJECTED", "FAILED", "MANUAL_CLOSED"].includes(String(item.returnStatus || ""))) return "danger";
   return item.status === "DISPENSED" ? "success" : "warning";
 }
 
@@ -751,6 +757,10 @@ async function withPatientAction<T>(key: string, action: () => Promise<T>): Prom
 
 async function updateProfile() {
   await withPatientAction("profile", async () => {
+    if (profilePhoneError.value) {
+      ElMessage.error("请输入有效的患者手机号");
+      return;
+    }
     await ElMessageBox.confirm("确认保存个人资料变更？保存后将同步患者档案。", "确认保存资料", {
       type: "warning",
       confirmButtonText: "确认保存",
@@ -1149,7 +1159,7 @@ onMounted(refreshAll);
           <el-form-item label="姓名">
             <el-input v-model="profileForm.realName" />
           </el-form-item>
-          <el-form-item label="手机号">
+          <el-form-item label="手机号" :error="profilePhoneError">
             <el-input v-model="profileForm.phone" />
           </el-form-item>
           <div class="grid-2">

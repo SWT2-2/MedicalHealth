@@ -394,7 +394,8 @@ public class BillingApplicationService {
 
     @Transactional
     public RefundResponse rejectRefund(Long refundId, RejectRefundRequest request) {
-        return rejectRefundWithOperator(refundId, request, request.operatorId());
+        RejectRefundRequest safeRequest = requireRejectRefundRequest(request);
+        return rejectRefundWithOperator(refundId, safeRequest, safeRequest.operatorId());
     }
 
     @Transactional
@@ -424,11 +425,12 @@ public class BillingApplicationService {
     }
 
     private RefundResponse rejectRefundWithOperator(Long refundId, RejectRefundRequest request, String operatorId) {
+        RejectRefundRequest safeRequest = requireRejectRefundRequest(request);
         RefundRecord refund = requireRefund(refundId);
         requireRefundPending(refund);
         ChargeBill bill = requireBill(refund.getChargeBillId());
         refund.setStatus(RefundStatus.REJECTED);
-        refund.setRejectReason(request.rejectReason());
+        refund.setRejectReason(safeRequest.rejectReason());
         refund.setOperatorId(operatorId);
         refund.setProcessedAt(LocalDateTime.now());
         bill.setStatus(ChargeBillStatus.PAID);
@@ -440,7 +442,8 @@ public class BillingApplicationService {
 
     @Transactional
     public RefundResponse closeFailedRefund(Long refundId, CloseRefundRequest request) {
-        return closeFailedRefundWithOperator(refundId, request, request.operatorId());
+        CloseRefundRequest safeRequest = requireCloseRefundRequest(request);
+        return closeFailedRefundWithOperator(refundId, safeRequest, safeRequest.operatorId());
     }
 
     @Transactional
@@ -471,21 +474,36 @@ public class BillingApplicationService {
 
     private RefundResponse closeFailedRefundWithOperator(Long refundId, CloseRefundRequest request,
             String operatorId) {
+        CloseRefundRequest safeRequest = requireCloseRefundRequest(request);
         RefundRecord refund = requireRefund(refundId);
         if (refund.getStatus() != RefundStatus.FAILED) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "only failed refunds can be manually closed");
         }
         ChargeBill bill = requireBill(refund.getChargeBillId());
         refund.setStatus(RefundStatus.MANUAL_CLOSED);
-        refund.setManualCloseReason(request.reason());
+        refund.setManualCloseReason(safeRequest.reason());
         refund.setOperatorId(operatorId);
-        refund.setAllowArchive(Boolean.TRUE.equals(request.allowArchive()));
+        refund.setAllowArchive(Boolean.TRUE.equals(safeRequest.allowArchive()));
         refund.setClosedAt(LocalDateTime.now());
         bill.setStatus(ChargeBillStatus.PAID);
         archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundManuallyClosedEvent", "billing.refund.manually-closed.v1", refund, bill);
         outboxDispatcher.dispatchNewEvents();
         return toRefundResponse(refund);
+    }
+
+    private RejectRefundRequest requireRejectRefundRequest(RejectRefundRequest request) {
+        if (request == null || request.rejectReason() == null || request.rejectReason().isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "reject reason is required");
+        }
+        return request;
+    }
+
+    private CloseRefundRequest requireCloseRefundRequest(CloseRefundRequest request) {
+        if (request == null || request.reason() == null || request.reason().isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "manual close reason is required");
+        }
+        return request;
     }
 
     @Transactional(readOnly = true)
@@ -700,7 +718,7 @@ public class BillingApplicationService {
         if (settlement.getStatus() != SettlementStatus.GENERATED) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }
-        settlement.setStatus(SettlementStatus.CONFIRMED);
+        settlement.setStatus(SettlementStatus.LOCKED);
         settlement.setConfirmedAt(LocalDateTime.now());
         settlement.setConfirmedBy(operatorId);
         publishSettlement("SettlementLockedEvent", "billing.settlement.locked.v1", settlement);

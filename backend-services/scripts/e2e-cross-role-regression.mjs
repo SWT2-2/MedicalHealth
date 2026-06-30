@@ -71,11 +71,13 @@ function assert(condition, message) {
 }
 
 function idCardFor(tag) {
-  const seed = Number(`${RUN_ID.slice(-8)}${String(tag).padStart(2, "0").slice(-2)}`) % 100000;
-  const day = String((seed % 28) + 1).padStart(2, "0");
-  const month = String((Math.floor(seed / 28) % 12) + 1).padStart(2, "0");
-  const sequence = String((Math.floor(seed / 336) % 1000) || 1).padStart(3, "0");
-  const base = `1101011990${month}${day}${sequence}`;
+  const entropy = `${RUN_ID}${Date.now()}${process.pid}${Math.random().toString().slice(2)}${tag}`;
+  const seed = entropy.split("").reduce((acc, char) => (acc * 31 + char.charCodeAt(0)) % 1_000_000_000, 7);
+  const year = String(1970 + (seed % 35)).padStart(4, "0");
+  const month = String((Math.floor(seed / 35) % 12) + 1).padStart(2, "0");
+  const day = String((Math.floor(seed / 420) % 28) + 1).padStart(2, "0");
+  const sequence = String((Math.floor(seed / 11760) % 999) + 1).padStart(3, "0");
+  const base = `110101${year}${month}${day}${sequence}`;
   const weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
   const checks = ["1", "0", "X", "9", "8", "7", "6", "5", "4", "3", "2"];
   const sum = base.split("").reduce((acc, digit, index) => acc + Number(digit) * weights[index], 0);
@@ -120,6 +122,7 @@ async function login(role, username, activeRole) {
 async function patientRegisterAndLogin() {
   const tag = Number(RUN_ID.slice(-4));
   const phone = `139${Date.now().toString().slice(-6)}88`;
+  const registerCaptcha = await captchaChallenge();
   const registerResponse = await post("/api/patient/register", {
     body: {
       realName: `联动患者${RUN_ID}`,
@@ -131,7 +134,9 @@ async function patientRegisterAndLogin() {
       idDocumentNo: idCardFor(tag),
       address: "跨角色联动测试地址",
       emergencyContactName: "自动化联系人",
-      emergencyContactPhone: "13924000002"
+      emergencyContactPhone: "13924000002",
+      captchaId: registerCaptcha.captchaId,
+      captcha: registerCaptcha.code
     }
   });
   const captcha = await captchaChallenge();

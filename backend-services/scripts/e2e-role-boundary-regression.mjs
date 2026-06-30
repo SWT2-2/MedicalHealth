@@ -108,6 +108,7 @@ async function registerPatientAndLogin() {
   const tag = Number(RUN_ID.slice(-4));
   const phone = `139${Date.now().toString().slice(-6)}88`;
   const realName = `权限患者${RUN_ID}`;
+  const registerCaptcha = await captchaChallenge();
   await expectSuccess("患者注册公开接口", "POST", "/api/patient/register", {
     body: {
       realName,
@@ -119,7 +120,9 @@ async function registerPatientAndLogin() {
       idDocumentNo: idCardFor(tag),
       address: "角色边界测试地址",
       emergencyContactName: "自动化联系人",
-      emergencyContactPhone: "13924000002"
+      emergencyContactPhone: "13924000002",
+      captchaId: registerCaptcha.captchaId,
+      captcha: registerCaptcha.code
     }
   });
   const captcha = await captchaChallenge();

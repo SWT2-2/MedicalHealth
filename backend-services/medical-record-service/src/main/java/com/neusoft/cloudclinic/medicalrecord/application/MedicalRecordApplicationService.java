@@ -107,17 +107,12 @@ public class MedicalRecordApplicationService {
         draft.setPatientId(request.patientId());
         draft.setDoctorStaffId(doctorStaffId);
         draft.setDepartmentId(visitCase.departmentId());
-        var aiResponse = aiSceneClient.invoke(MEDICAL_RECORD_DRAFT_SCENE, "VISIT", String.valueOf(request.visitCaseId()),
-                request.patientId(), doctorStaffId, medicalRecordInput(request));
-        draft.setAiRecordId(aiResponse.aiRecordNo() == null ? String.valueOf(aiResponse.aiRecordId()) : aiResponse.aiRecordNo());
+        var aiResponse = invokeMedicalRecordAiWithFallback(request, doctorStaffId);
+        draft.setAiRecordId(aiResponse.aiRecordNo() == null
+                ? (aiResponse.aiRecordId() == null ? "fallback:" + request.visitCaseId() : String.valueOf(aiResponse.aiRecordId()))
+                : aiResponse.aiRecordNo());
         draft.setAiStreamSessionId(request.aiStreamSessionId());
-        draft.setSourceSnapshot(writeMap(Map.of(
-                "requestSourceSnapshot", request.sourceSnapshot() == null ? "" : request.sourceSnapshot(),
-                "aiRecordId", aiResponse.aiRecordId(),
-                "aiRecordNo", aiResponse.aiRecordNo() == null ? "" : aiResponse.aiRecordNo(),
-                "mode", aiResponse.mode(),
-                "promptVersion", aiResponse.promptVersion(),
-                "warnings", aiResponse.warnings())));
+        draft.setSourceSnapshot(writeMap(aiSourceSnapshot(request, aiResponse)));
         draft.setRagHit(aiResponse.ragHit());
         draft.setAiDegraded("DEGRADED".equals(aiResponse.status()));
         draft.setStatus("DEGRADED".equals(aiResponse.status())
@@ -126,6 +121,56 @@ public class MedicalRecordApplicationService {
         draft.setFinalWrittenAt(LocalDateTime.now());
         draftRepository.save(draft);
         return toDraftResponse(draft);
+    }
+
+    private Map<String, Object> aiSourceSnapshot(GenerateMedicalRecordRequest request,
+            AiSceneClient.AiSceneInvokeResponse aiResponse) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("requestSourceSnapshot", request.sourceSnapshot() == null ? "" : request.sourceSnapshot());
+        snapshot.put("aiRecordId", aiResponse.aiRecordId() == null ? "" : aiResponse.aiRecordId());
+        snapshot.put("aiRecordNo", aiResponse.aiRecordNo() == null ? "" : aiResponse.aiRecordNo());
+        snapshot.put("mode", aiResponse.mode() == null ? "" : aiResponse.mode());
+        snapshot.put("promptVersion", aiResponse.promptVersion() == null ? "" : aiResponse.promptVersion());
+        snapshot.put("warnings", aiResponse.warnings() == null ? List.of() : aiResponse.warnings());
+        snapshot.put("metadata", aiResponse.metadata() == null ? Map.of() : aiResponse.metadata());
+        return snapshot;
+    }
+
+    private AiSceneClient.AiSceneInvokeResponse invokeMedicalRecordAiWithFallback(
+            GenerateMedicalRecordRequest request, Long doctorStaffId) {
+        try {
+            return aiSceneClient.invoke(MEDICAL_RECORD_DRAFT_SCENE, "VISIT", String.valueOf(request.visitCaseId()),
+                    request.patientId(), doctorStaffId, medicalRecordInput(request));
+        } catch (RuntimeException ex) {
+            Map<String, Object> metadata = new LinkedHashMap<>();
+            metadata.put("fallback", true);
+            metadata.put("fallbackReason", ex.getClass().getSimpleName());
+            metadata.put("fallbackMessage", ex.getMessage() == null ? "" : ex.getMessage());
+            return new AiSceneClient.AiSceneInvokeResponse(null, null, MEDICAL_RECORD_DRAFT_SCENE,
+                    "DEGRADED", "FALLBACK", "fallback-medical-record-v1", false,
+                    contentToMap(request.content()),
+                    List.of("AI病历生成暂不可用，已使用医生整理内容生成可编辑降级草稿。"), metadata);
+        }
+    }
+
+    private Map<String, Object> contentToMap(MedicalRecordContentRequest content) {
+        if (content == null) {
+            return Map.of();
+        }
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("chiefComplaint", blankToEmpty(content.chiefComplaint()));
+        values.put("presentIllness", blankToEmpty(content.presentIllness()));
+        values.put("pastHistory", blankToEmpty(content.pastHistory()));
+        values.put("physicalExam", blankToEmpty(content.physicalExam()));
+        values.put("auxiliaryExamSummary", blankToEmpty(content.auxiliaryExamSummary()));
+        values.put("treatmentSummary", blankToEmpty(content.treatmentSummary()));
+        values.put("diagnosis", blankToEmpty(content.diagnosis()));
+        values.put("treatmentAdvice", blankToEmpty(content.treatmentAdvice()));
+        return values;
+    }
+
+    private String blankToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     private Map<String, Object> medicalRecordInput(GenerateMedicalRecordRequest request) {
@@ -340,6 +385,7 @@ public class MedicalRecordApplicationService {
     public CaseArchiveResponse checkArchive(CurrentUserInfo currentUser, Long visitCaseId,
             ArchiveChecklistRequest checklist) {
         requireDoctorOrAdmin(currentUser);
+        requireArchiveVisitAccess(currentUser, visitCaseId);
         return doCheckArchive(visitCaseId, checklist);
     }
 
@@ -399,16 +445,16 @@ public class MedicalRecordApplicationService {
 
     private List<ArchiveIssueResponse> blockingIssues(MedicalRecord record, CaseArchiveReadiness readiness,
             ArchiveChecklistRequest checklist) {
-        boolean paid = factOrChecklist(readiness == null ? null : readiness.getPaymentCompleted(),
-                checklist == null || checklist.paymentCompleted());
-        boolean refunding = factOrChecklist(readiness == null ? null : readiness.getRefundInProgress(),
+        boolean paid = requiredArchiveFact(readiness == null ? null : readiness.getPaymentCompleted(),
+                checklist == null || checklist.paymentCompleted(), "paymentCompleted");
+        boolean refunding = blockingArchiveFact(readiness == null ? null : readiness.getRefundInProgress(),
                 checklist != null && checklist.refundInProgress());
-        boolean resultDone = factOrChecklist(readiness == null ? null : readiness.getMedicalTechResultCompleted(),
-                checklist == null || checklist.medicalTechResultCompleted())
-                && factOrChecklist(readiness == null ? null : readiness.getTreatmentCompleted(),
-                checklist == null || checklist.treatmentCompleted());
-        boolean dispensed = factOrChecklist(readiness == null ? null : readiness.getDispenseCompleted(),
-                checklist == null || checklist.dispenseCompleted());
+        boolean resultDone = optionalArchiveFact(readiness == null ? null : readiness.getMedicalTechResultCompleted(),
+                checklist == null || checklist.medicalTechResultCompleted(), "medicalTechResultCompleted")
+                && optionalArchiveFact(readiness == null ? null : readiness.getTreatmentCompleted(),
+                checklist == null || checklist.treatmentCompleted(), "treatmentCompleted");
+        boolean dispensed = optionalArchiveFact(readiness == null ? null : readiness.getDispenseCompleted(),
+                checklist == null || checklist.dispenseCompleted(), "dispenseCompleted");
         return java.util.stream.Stream.of(
                 !paid ? issue(ArchiveIssueSeverity.BLOCKING, "UNPAID", "未支付费用") : null,
                 refunding ? issue(ArchiveIssueSeverity.BLOCKING, "REFUND_IN_PROGRESS", "存在退款中费用") : null,
@@ -418,8 +464,31 @@ public class MedicalRecordApplicationService {
                 .filter(java.util.Objects::nonNull).toList();
     }
 
-    private boolean factOrChecklist(Boolean readinessFact, boolean checklistValue) {
-        return readinessFact == null ? checklistValue : readinessFact;
+    private boolean requiredArchiveFact(Boolean readinessFact, boolean checklistValue, String factName) {
+        if (readinessFact != null) {
+            return readinessFact;
+        }
+        if (!checklistValue) {
+            return false;
+        }
+        log.warn("Archive readiness fact {} missing; accepting checklist value as verified no downstream fact exists",
+                factName);
+        return true;
+    }
+
+    private boolean optionalArchiveFact(Boolean readinessFact, boolean checklistValue, String factName) {
+        if (readinessFact != null) {
+            return readinessFact;
+        }
+        if (!checklistValue) {
+            return false;
+        }
+        log.info("Archive readiness fact {} missing; treating as not applicable", factName);
+        return true;
+    }
+
+    private boolean blockingArchiveFact(Boolean readinessFact, boolean checklistValue) {
+        return readinessFact != null ? readinessFact : checklistValue;
     }
 
     private List<ArchiveIssueResponse> warningIssues(ArchiveChecklistRequest checklist, MedicalRecord record,
@@ -572,6 +641,23 @@ public class MedicalRecordApplicationService {
         }
         if (!"DOCTOR".equals(currentUser.getActiveRole()) && !"ADMIN".equals(currentUser.getActiveRole())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "only doctors can archive cases");
+        }
+    }
+
+    private void requireArchiveVisitAccess(CurrentUserInfo currentUser, Long visitCaseId) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if ("ADMIN".equals(currentUser.getActiveRole())) {
+            return;
+        }
+        VisitCaseSnapshot visitCase = outpatientServiceClient.getVisitCase(visitCaseId,
+                "medical-record-archive-access-" + visitCaseId);
+        if (visitCase == null || visitCase.id() == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "visit case not found");
+        }
+        if (!java.util.Objects.equals(currentUser.getStaffId(), visitCase.doctorStaffId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "doctor can only check own visit archives");
         }
     }
 

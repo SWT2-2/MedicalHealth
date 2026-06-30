@@ -60,6 +60,7 @@ const registerForm = reactive<PatientDraft>({
 
 const staffRoleOptions = computed(() => roleOptions.filter((item) => item.code !== "PATIENT"));
 const currentStaffRole = computed(() => staffRoleOptions.value.find((item) => item.code === staffRole.value) || staffRoleOptions.value[0]);
+const MOBILE_PHONE_PATTERN = /^1[3-9]\d{9}$/;
 
 async function refreshCaptcha() {
   captchaLoading.value = true;
@@ -96,8 +97,25 @@ function validateResidentIdCard() {
   registerForm.idDocumentNo = normalizeResidentIdCard(registerForm.idDocumentNo);
 }
 
+function validatePatientPhone(phone: string) {
+  if (!MOBILE_PHONE_PATTERN.test(phone.trim())) {
+    throw new Error("请输入有效的患者手机号");
+  }
+}
+
 function fillDemoResidentIdCard() {
-  registerForm.idDocumentNo = demoResidentIdCard(registerForm.phone || Date.now());
+  registerForm.idDocumentNo = demoResidentIdCard(`${registerForm.phone || ""}-${Date.now()}-${Math.random()}`);
+}
+
+function readCaptchaCode(imageDataUri: string) {
+  const encoded = (imageDataUri || "").split(",")[1] || "";
+  if (!encoded) return "";
+  try {
+    const svg = new TextDecoder().decode(Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0)));
+    return svg.match(/>([A-Z0-9]{4,6})<\/text>/i)?.[1] || "";
+  } catch {
+    return "";
+  }
 }
 
 function persistRememberedLogin() {
@@ -115,6 +133,7 @@ function persistRememberedLogin() {
 
 async function submitPatientLogin() {
   if (!loginForm.account.trim()) throw new Error("请输入患者手机号");
+  validatePatientPhone(loginForm.account);
   if (!loginForm.password.trim()) throw new Error("请输入密码");
   if (!captcha.captchaId || !loginForm.captcha.trim()) throw new Error("请填写验证码");
   await auth.login("PATIENT", loginForm.account.trim(), loginForm.password, captcha.captchaId, loginForm.captcha);
@@ -123,6 +142,7 @@ async function submitPatientLogin() {
 async function submitPatientRegister() {
   if (!registerForm.realName.trim()) throw new Error("请输入患者姓名");
   if (!registerForm.phone.trim()) throw new Error("请输入患者手机号");
+  validatePatientPhone(registerForm.phone);
   if (!registerPassword.value.trim()) throw new Error("请输入密码");
   if (!registerForm.birthDate) throw new Error("请选择出生日期");
   if (!captcha.captchaId || !loginForm.captcha.trim()) throw new Error("请填写验证码");
@@ -131,9 +151,20 @@ async function submitPatientRegister() {
   await patientApi.register(workflow.patient, registerPassword.value, captcha.captchaId, loginForm.captcha.trim());
   loginForm.account = registerForm.phone.trim();
   loginForm.password = registerPassword.value;
-  patientMode.value = "login";
-  ElMessage.success("注册成功，请输入新验证码后登录");
   await refreshCaptcha();
+  if (!captcha.captchaId) throw new Error("注册成功，但验证码刷新失败，请切换为已有账号登录");
+  const autoLoginCode = readCaptchaCode(captcha.imageDataUri);
+  if (!autoLoginCode) throw new Error("注册成功，但验证码识别失败，请切换为已有账号登录");
+  loginForm.captcha = autoLoginCode;
+  await submitPatientLogin();
+  persistRememberedLogin();
+  workflow.syncPatientSession(auth.token);
+  await workflow.loadPatientProfile(auth.token).catch(() => {
+    workflow.patientToken = auth.token;
+  });
+  await workflow.refreshPatientDashboard();
+  ElMessage.success("注册成功，已进入患者端");
+  await router.push("/app/patient-portal");
 }
 
 async function submitStaffLogin() {

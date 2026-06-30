@@ -164,7 +164,7 @@ function withRecommendationReason(item: ScheduleItem, triage: any): ScheduleItem
 }
 
 function isPaidBill(bill: ChargeBill) {
-  return bill.status === "PAID" || bill.status === "SETTLED";
+  return bill.status === "PAID" || bill.status === "SETTLED" || bill.status === "REFUNDED";
 }
 
 function isTerminalTaskStatus(status?: string) {
@@ -786,12 +786,15 @@ export const useWorkflowStore = defineStore("workflow", {
         throw new Error("未找到可接诊的挂号单或队列票");
       }
       const schedule = this.selectedSchedule;
-      const called = await this.run(() => registrationApi.callNext({
-        doctorProfileId: schedule?.doctorProfileId || this.registration?.doctorProfileId,
-        appointmentDate: schedule?.scheduleDate || this.registration?.appointmentDate
-      }), "叫号完成");
+      const queueTicketId = this.registration?.queueTicketId ? Number(this.registration.queueTicketId) : undefined;
+      const called = queueTicketId
+        ? await this.run(() => registrationApi.call(queueTicketId), "叫号完成")
+        : await this.run(() => registrationApi.callNext({
+          doctorProfileId: schedule?.doctorProfileId || this.registration?.doctorProfileId,
+          appointmentDate: schedule?.scheduleDate || this.registration?.appointmentDate
+        }), "叫号完成");
       this.queueTicket = await this.run(
-        () => registrationApi.accept(Number(called.id || this.registration!.queueTicketId!)),
+        () => registrationApi.accept(Number(called.id || queueTicketId)),
         "接诊完成"
       );
       await this.loadVisitCase();
@@ -1268,6 +1271,7 @@ export const useWorkflowStore = defineStore("workflow", {
       const hasBillingFacts = visitBills.length > 0 || Boolean(this.prescription?.payment?.paymentStatus);
       const hasMedicalTechFacts = currentExamTasks.length > 0 || currentLabTasks.length > 0;
       const hasTreatmentFacts = currentTreatmentTasks.length > 0;
+      const hasDownstreamMedicalOrders = hasMedicalTechFacts || hasTreatmentFacts;
       const hasDispenseFacts = !this.prescription || this.dispenseOrders.some((order) => order.prescriptionId === this.prescription?.id);
       const currentPrescriptions = this.prescriptions.filter((item) => item.visitCaseId === this.visitCase?.id);
       const currentDispenseOrders = this.dispenseOrders.filter((item) => {
@@ -1289,8 +1293,8 @@ export const useWorkflowStore = defineStore("workflow", {
       const blockers: string[] = [];
       if (!home?.workflowStatus.hasInitialConsultation) blockers.push("病历首页未保存");
       if (!home?.workflowStatus.hasDiagnosis) blockers.push("诊断未确认");
-      if (!home?.workflowStatus.hasMedicalOrder) blockers.push("医嘱未确认");
-      if (!home?.workflowStatus.orderChargeLinked) blockers.push("医嘱收费单未生成");
+      if (hasDownstreamMedicalOrders && !home?.workflowStatus.hasMedicalOrder) blockers.push("医嘱未确认");
+      if (hasDownstreamMedicalOrders && !home?.workflowStatus.orderChargeLinked) blockers.push("医嘱收费单未生成");
       if (hasBillingFacts && !checklist.paymentCompleted) blockers.push("仍有费用未完成缴费");
       if (hasMedicalTechFacts && !checklist.medicalTechResultCompleted) blockers.push("检查/检验结果未全部回流");
       if (hasTreatmentFacts && !checklist.treatmentCompleted) blockers.push("处置结果未全部完成");

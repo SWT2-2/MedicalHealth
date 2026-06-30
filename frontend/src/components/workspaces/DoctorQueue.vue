@@ -95,6 +95,12 @@ function pushQueueEvidence(message: string) {
   queueEvidence.value = [`${new Date().toLocaleTimeString()} ${message}`, ...queueEvidence.value].slice(0, 8);
 }
 
+function canAcceptRegistration(row: any) {
+  return Boolean(row?.queueTicketId)
+    && row?.paymentStatus === "PAID"
+    && !["CANCELLED", "COMPLETED"].includes(String(row?.status || ""));
+}
+
 async function runQueueAction(
   ticket: any,
   action: () => Promise<unknown>,
@@ -318,7 +324,7 @@ watch(() => props.mode, refreshAll);
         >
           <el-table-column label="操作" width="170">
             <template #default="{ row }">
-              <el-button size="small" :icon="User" type="primary" :loading="queueAction === `accept-registration-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy" @click="callAndAccept(row)">接诊</el-button>
+              <el-button size="small" :icon="User" type="primary" :loading="queueAction === `accept-registration-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || !canAcceptRegistration(row)" @click="callAndAccept(row)">接诊</el-button>
             </template>
           </el-table-column>
         </DataTable>

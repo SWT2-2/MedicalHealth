@@ -60,22 +60,24 @@ public class AiController {
     }
 
     @PostMapping("/scenes/invoke")
-    public Result<AiSceneResponse> invoke(@RequestHeader("Idempotency-Key") String idempotencyKey,
+    public Result<AiSceneResponse> invoke(@CurrentUser CurrentUserInfo currentUser,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody AiSceneRequest request) {
-        return Result.success(aiApplicationService.invoke(request, idempotencyKey));
+        return Result.success(aiApplicationService.invoke(currentUser, request, idempotencyKey));
     }
 
     @GetMapping("/records/{recordId}")
-    public Result<AiSceneResponse> record(@PathVariable Long recordId) {
-        return Result.success(aiApplicationService.record(recordId));
+    public Result<AiSceneResponse> record(@CurrentUser CurrentUserInfo currentUser, @PathVariable Long recordId) {
+        return Result.success(aiApplicationService.record(currentUser, recordId));
     }
 
     @GetMapping("/records")
-    public Result<List<AiRecordSummaryResponse>> records(@RequestParam(required = false) AiScenario scene,
+    public Result<List<AiRecordSummaryResponse>> records(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam(required = false) AiScenario scene,
             @RequestParam(required = false) String businessObjectType,
             @RequestParam(required = false) String businessObjectId,
             @RequestParam(defaultValue = "20") int size) {
-        return Result.success(aiApplicationService.records(scene, businessObjectType, businessObjectId, size));
+        return Result.success(aiApplicationService.records(currentUser, scene, businessObjectType, businessObjectId, size));
     }
 
     @GetMapping("/prompt-templates")
@@ -135,56 +137,63 @@ public class AiController {
     }
 
     @PostMapping("/stream-sessions")
-    public Result<AiStreamSessionResponse> createStreamSession(
+    public Result<AiStreamSessionResponse> createStreamSession(@CurrentUser CurrentUserInfo currentUser,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody AiStreamCreateRequest request) {
-        return Result.success(aiApplicationService.createStreamSession(request, idempotencyKey));
+        return Result.success(aiApplicationService.createStreamSession(currentUser, request, idempotencyKey));
     }
 
     @PostMapping("/stream-sessions/{sessionNo}/chunks")
-    public Result<AiStreamSessionResponse> appendChunk(@PathVariable String sessionNo,
+    public Result<AiStreamSessionResponse> appendChunk(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String sessionNo,
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody AiStreamChunkRequest request) {
-        return Result.success(aiApplicationService.appendChunk(sessionNo, request, traceId, idempotencyKey));
+        return Result.success(aiApplicationService.appendChunk(currentUser, sessionNo, request, traceId, idempotencyKey));
     }
 
     @GetMapping("/stream-sessions/{sessionNo}")
-    public Result<AiStreamSessionResponse> streamStatus(@PathVariable String sessionNo) {
-        return Result.success(aiApplicationService.streamStatus(sessionNo));
+    public Result<AiStreamSessionResponse> streamStatus(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String sessionNo) {
+        return Result.success(aiApplicationService.streamStatus(currentUser, sessionNo));
     }
 
     @GetMapping("/stream-sessions/{sessionNo}/chunks")
-    public Result<List<AiStreamChunkResponse>> streamChunks(@PathVariable String sessionNo,
+    public Result<List<AiStreamChunkResponse>> streamChunks(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String sessionNo,
             @RequestParam(required = false) Integer afterSequence) {
-        return Result.success(aiApplicationService.streamChunks(sessionNo, afterSequence));
+        return Result.success(aiApplicationService.streamChunks(currentUser, sessionNo, afterSequence));
     }
 
     @GetMapping("/stream-sessions/{sessionNo}/fragments")
-    public Result<AiStreamFragmentsResponse> streamFragments(@PathVariable String sessionNo,
+    public Result<AiStreamFragmentsResponse> streamFragments(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String sessionNo,
             @RequestParam(required = false) Integer fromSequence,
             @RequestParam(required = false) Integer toSequence,
             @RequestParam(required = false, defaultValue = "true") Boolean includePayload) {
-        return Result.success(aiApplicationService.streamFragments(sessionNo, fromSequence, toSequence));
+        return Result.success(aiApplicationService.streamFragments(currentUser, sessionNo, fromSequence, toSequence));
     }
 
     @GetMapping("/stream-sessions/{sessionNo}/final-result")
-    public Result<AiStreamFinalResultResponse> finalResult(@PathVariable String sessionNo) {
-        return Result.success(aiApplicationService.streamFinalResult(sessionNo));
+    public Result<AiStreamFinalResultResponse> finalResult(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String sessionNo) {
+        return Result.success(aiApplicationService.streamFinalResult(currentUser, sessionNo));
     }
 
     @PostMapping("/stream-sessions/{sessionNo}/read-token")
-    public Result<AiStreamSessionResponse> readToken(@PathVariable String sessionNo,
+    public Result<AiStreamSessionResponse> readToken(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String sessionNo,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestBody(required = false) AiStreamReadTokenRequest request) {
-        return Result.success(aiApplicationService.renewReadToken(sessionNo, request, idempotencyKey));
+        return Result.success(aiApplicationService.renewReadToken(currentUser, sessionNo, request, idempotencyKey));
     }
 
     @PostMapping("/stream-sessions/{sessionNo}/cancel")
-    public Result<AiStreamSessionResponse> cancel(@PathVariable String sessionNo,
+    public Result<AiStreamSessionResponse> cancel(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String sessionNo,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestBody(required = false) AiStreamCancelRequest request) {
-        return Result.success(aiApplicationService.cancelStreamSession(sessionNo, request, idempotencyKey));
+        return Result.success(aiApplicationService.cancelStreamSession(currentUser, sessionNo, request, idempotencyKey));
     }
 
     @GetMapping(path = "/stream-sessions/{sessionNo}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

@@ -4,6 +4,7 @@ import { useAuthStore } from "../stores/auth";
 import LoginView from "../views/LoginView.vue";
 import ShellLayout from "../views/ShellLayout.vue";
 import PrototypePage from "../views/PrototypePage.vue";
+import AccessDeniedView from "../views/AccessDeniedView.vue";
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -22,7 +23,12 @@ export const router = createRouter({
         name: item.key,
         component: PrototypePage,
         meta: { menuKey: item.key, title: item.title, role: item.role }
-      }))
+      })).concat({
+        path: "access-denied",
+        name: "access-denied",
+        component: AccessDeniedView,
+        meta: { menuKey: "access-denied", title: "权限不足", role: "PATIENT" }
+      })
     }
   ]
 });
@@ -45,7 +51,7 @@ router.beforeEach(async (to) => {
   if (to.path === "/login" && auth.loggedIn) {
     return "/app";
   }
-  if (to.path.startsWith("/app/") && !auth.canAccessPath(to.path)) {
+  if (to.path.startsWith("/app/") && to.path !== "/app/access-denied" && !auth.canAccessPath(to.path)) {
     return { path: auth.nextLanding(), query: { reason: "forbidden", denied: to.fullPath } };
   }
   return true;
