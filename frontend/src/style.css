@@ -1,29 +1,51 @@
 :root {
   font-family: Inter, "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
-  color: #253040;
-  background: #eef3f8;
+  color: #203243;
+  background:
+    radial-gradient(circle at top left, rgba(48, 168, 174, 0.12), transparent 28%),
+    radial-gradient(circle at 85% 15%, rgba(47, 155, 124, 0.10), transparent 24%),
+    linear-gradient(180deg, #f6fbfe 0%, #eef4f8 48%, #f7faf8 100%);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --brand: #146c94;
+  --brand: #1f7aa8;
   --brand-deep: #0e4f6d;
+  --brand-soft: #dff3f8;
   --mint: #2f9b7c;
-  --amber: #b87316;
+  --amber: #b77716;
   --rose: #b94045;
-  --ink: #253040;
-  --muted: #687789;
-  --line: #dbe4ee;
-  --panel: #ffffff;
+  --ink: #203243;
+  --muted: #6e7f8d;
+  --line: #d9e5ee;
+  --panel: rgba(255, 255, 255, 0.92);
+  --panel-strong: #ffffff;
+  --shadow-lg: 0 18px 42px rgba(19, 43, 64, 0.10);
+  --shadow-md: 0 10px 24px rgba(19, 43, 64, 0.07);
+  --radius-lg: 14px;
+  --radius-md: 12px;
+  --radius-sm: 10px;
+  --el-color-primary: #1f7aa8;
+  --el-color-primary-light-3: #5aa3c1;
+  --el-color-primary-light-5: #8fc0d4;
+  --el-color-primary-light-7: #c4dde8;
+  --el-color-primary-light-8: #d8ebf1;
+  --el-color-primary-light-9: #edf7fa;
+  --el-color-primary-dark-2: #155d82;
+  --el-color-success: #2f9b7c;
+  --el-color-warning: #b77716;
+  --el-color-danger: #b94045;
 }
 
-* {
-  box-sizing: border-box;
-}
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
 
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  color: var(--ink);
+  background: transparent;
 }
 
 button,
@@ -33,9 +55,7 @@ select {
   font: inherit;
 }
 
-#app {
-  min-height: 100vh;
-}
+#app { min-height: 100vh; }
 
 .page {
   display: flex;
@@ -51,21 +71,23 @@ select {
 }
 
 .surface {
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid rgba(217, 229, 238, 0.95);
+  border-radius: var(--radius-lg);
   background: var(--panel);
-  box-shadow: 0 8px 24px rgba(21, 44, 69, 0.06);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(14px);
 }
 
 .section {
-  padding: 16px;
+  padding: 18px;
 }
 
 .section-title {
-  margin: 0 0 12px;
+  margin: 0 0 14px;
   color: var(--ink);
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 800;
+  letter-spacing: 0;
 }
 
 .compact-title {
@@ -90,15 +112,17 @@ select {
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .metric {
-  min-height: 78px;
-  padding: 13px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #f8fbfd;
+  min-height: 86px;
+  padding: 15px;
+  border: 1px solid rgba(217, 229, 238, 0.95);
+  border-radius: var(--radius-md);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 251, 253, 0.96) 100%);
+  box-shadow: 0 12px 28px rgba(22, 45, 68, 0.05);
 }
 
 .metric strong {
@@ -106,24 +130,21 @@ select {
   margin-top: 7px;
   color: var(--ink);
   font-size: 22px;
+  letter-spacing: 0;
 }
 
-.muted {
-  color: var(--muted);
-}
-
-.danger-text {
-  color: var(--rose);
-}
+.muted { color: var(--muted); }
+.danger-text { color: var(--rose); }
 
 .patient-strip {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid #cfe0ec;
-  border-radius: 8px;
-  background: #f3f9fc;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid rgba(207, 224, 236, 0.9);
+  border-radius: var(--radius-md);
+  background: linear-gradient(90deg, rgba(237, 246, 250, 0.96), rgba(245, 250, 247, 0.96));
+  box-shadow: 0 8px 20px rgba(22, 45, 68, 0.05);
 }
 
 .patient-strip span {
@@ -132,20 +153,33 @@ select {
   text-overflow: ellipsis;
 }
 
-.full-width {
-  width: 100%;
-}
+.full-width { width: 100%; }
 
 .el-card {
-  --el-card-border-radius: 8px;
+  --el-card-border-radius: 14px;
+  border-radius: 14px;
 }
 
 .el-button {
   letter-spacing: 0;
+  border-radius: 10px;
 }
 
+.el-button.is-circle { border-radius: 999px; }
+
 .el-table {
-  --el-table-header-bg-color: #f3f7fa;
+  --el-table-header-bg-color: #f4f8fb;
+  --el-table-row-hover-bg-color: #f4f9fd;
+  --el-table-border-color: #e0e8f0;
+  --el-table-border: 1px solid #e0e8f0;
+}
+
+.el-tag {
+  border-radius: 999px;
+}
+
+.el-drawer {
+  --el-drawer-bg-color: #fff;
 }
 
 @media (max-width: 1100px) {

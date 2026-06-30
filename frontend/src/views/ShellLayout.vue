@@ -76,7 +76,7 @@ watch(activeNotificationToken, (token) => {
           :default-active="String(route.name || '')"
           :collapse="collapsed"
           router
-          background-color="#10364a"
+          background-color="transparent"
           text-color="#dbeaf1"
           active-text-color="#ffffff"
         >
@@ -131,21 +131,26 @@ watch(activeNotificationToken, (token) => {
 <style scoped>
 .app-shell {
   min-height: 100vh;
+  background:
+    radial-gradient(circle at 16% 0%, rgba(47, 155, 124, 0.12), transparent 28%),
+    linear-gradient(180deg, #f6fbfe 0%, #eef4f8 100%);
 }
 
 .sidebar {
-  background: #10364a;
+  background:
+    linear-gradient(180deg, rgba(13, 55, 76, 0.98) 0%, rgba(8, 38, 56, 0.98) 100%);
   color: #fff;
   transition: width 0.2s ease;
+  box-shadow: 14px 0 34px rgba(13, 38, 56, 0.16);
 }
 
 .sidebar-brand {
-  height: 64px;
+  height: 68px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 0 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
 }
 
 .logo-mark {
@@ -153,23 +158,44 @@ watch(activeNotificationToken, (token) => {
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: 8px;
-  background: #2f9b7c;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #36b190, #1f7aa8);
   color: #fff;
   font-weight: 800;
+  box-shadow: 0 12px 24px rgba(28, 133, 139, 0.32);
 }
 
 .sidebar :deep(.el-menu) {
   border-right: none;
+  padding: 10px 8px;
+}
+
+.sidebar :deep(.el-sub-menu__title),
+.sidebar :deep(.el-menu-item) {
+  height: 42px;
+  margin: 3px 0;
+  border-radius: 12px;
+}
+
+.sidebar :deep(.el-sub-menu__title:hover),
+.sidebar :deep(.el-menu-item:hover) {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.sidebar :deep(.el-menu-item.is-active) {
+  background: linear-gradient(90deg, rgba(47, 155, 124, 0.95), rgba(31, 122, 168, 0.95));
+  box-shadow: 0 10px 22px rgba(18, 82, 96, 0.32);
 }
 
 .topbar {
-  height: 64px;
+  height: 68px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid var(--line);
-  background: #fff;
+  border-bottom: 1px solid rgba(217, 229, 238, 0.85);
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 8px 22px rgba(28, 53, 77, 0.05);
 }
 
 .topbar-subtitle {
@@ -178,12 +204,48 @@ watch(activeNotificationToken, (token) => {
 }
 
 .main-area {
-  min-height: calc(100vh - 64px);
-  padding: 18px;
-  background: #eef3f8;
+  min-height: calc(100vh - 68px);
+  padding: 20px;
+  background:
+    radial-gradient(circle at 92% 4%, rgba(47, 155, 124, 0.08), transparent 28%),
+    linear-gradient(180deg, #f5f9fc 0%, #eef4f8 100%);
 }
 
 .route-alert {
   margin-bottom: 14px;
+}
+
+@media (max-width: 720px) {
+  .app-shell {
+    display: block;
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  .topbar {
+    min-height: 62px;
+    height: auto;
+    padding: 8px 10px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .topbar > .toolbar {
+    max-width: 100%;
+  }
+
+  .topbar-subtitle {
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .main-area {
+    min-height: calc(100vh - 62px);
+    padding: 10px;
+  }
 }
 </style>

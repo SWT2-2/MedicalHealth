@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRoute } from "vue-router";
-import { Picture } from "@element-plus/icons-vue";
+import { Grid, Picture } from "@element-plus/icons-vue";
 import { findMenu } from "../config/menu";
 import CashierRegistration from "../components/workspaces/CashierRegistration.vue";
 import BillingWorkspace from "../components/workspaces/BillingWorkspace.vue";
@@ -26,11 +26,16 @@ const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-regis
 <template>
   <div class="page">
     <section class="page-head surface">
-      <div>
-        <h1>{{ menu.title }}</h1>
-        <p class="muted">{{ menu.group }} · {{ menu.role }} · 来源 prototype-design 原型菜单</p>
+      <div class="page-head-left">
+        <div class="page-icon">
+          <el-icon><Grid /></el-icon>
+        </div>
+        <div>
+          <h1>{{ menu.title }}</h1>
+          <p class="muted">{{ menu.group }} · {{ menu.role }} · 来源 prototype-design 原型菜单</p>
+        </div>
       </div>
-      <el-button v-if="menu.prototypeImage" :icon="Picture" @click="drawer = true">原型参考</el-button>
+      <el-button v-if="menu.prototypeImage" :icon="Picture" type="primary" plain @click="drawer = true">原型参考</el-button>
     </section>
 
     <PatientPortal v-if="menu.kind === 'patient-portal'" :key="menu.key" />
@@ -60,12 +65,43 @@ const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-regis
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 16px;
+  padding: 18px;
+  overflow: hidden;
+  position: relative;
+}
+
+.page-head::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto auto;
+  width: 260px;
+  height: 120px;
+  background: radial-gradient(circle, rgba(47, 155, 124, 0.12), transparent 68%);
+  pointer-events: none;
+}
+
+.page-head-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.page-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #e4f5f5, #edf7ff);
+  color: var(--brand);
+  box-shadow: 0 10px 22px rgba(31, 122, 168, 0.12);
 }
 
 .page-head h1 {
   margin: 0 0 4px;
-  font-size: 22px;
+  font-size: 23px;
   letter-spacing: 0;
 }
 
