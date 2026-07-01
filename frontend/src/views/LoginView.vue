@@ -214,25 +214,24 @@ onMounted(() => { refreshCaptcha(); });
               <div class="pc-brand-panel">
                 <div class="brand-kicker">CloudClinic OS</div>
                 <h1>门诊全流程工作台</h1>
-                <p class="brand-copy">以身份安全为入口，连接坐诊、医技、药房、收费与 AI 辅助决策。</p>
-                <div class="clinical-constellation" aria-hidden="true">
-                  <span class="constellation-node node-core"></span>
-                  <span class="constellation-node node-a"></span>
-                  <span class="constellation-node node-b"></span>
-                  <span class="constellation-node node-c"></span>
-                  <span class="constellation-line line-a"></span>
-                  <span class="constellation-line line-b"></span>
-                  <span class="constellation-line line-c"></span>
+                <p class="brand-copy">以身份安全为入口，串联挂号、问诊、医技、开方与结算，让每一次诊疗都有迹可循。</p>
+                <div class="flow-diagram" aria-hidden="true">
+                  <div class="flow-track"></div>
+                  <ol class="flow-steps">
+                    <li><span class="flow-node"></span><span class="flow-label">挂号</span></li>
+                    <li><span class="flow-node"></span><span class="flow-label">问诊</span></li>
+                    <li><span class="flow-node is-active"></span><span class="flow-label">医技</span></li>
+                    <li><span class="flow-node"></span><span class="flow-label">开方</span></li>
+                    <li><span class="flow-node"></span><span class="flow-label">结算</span></li>
+                  </ol>
                 </div>
-                <div class="hero-stats">
-                  <div><strong>42</strong><span>界面模块</span></div>
-                  <div><strong>14</strong><span>微服务</span></div>
-                  <div><strong>7</strong><span>角色</span></div>
+                <div class="brand-signature">
+                  <span class="signature-rule"></span>
+                  <span class="signature-text">以身份为入口 · 以流程为骨架</span>
                 </div>
                 <div class="staff-status-strip">
-                  <span>JWT</span>
-                  <span>RBAC</span>
-                  <span>Gateway</span>
+                  <span class="secure-dot"></span>
+                  <span class="status-strip-text">身份 · 权限 · 审计 · 留痕</span>
                 </div>
               </div>
 
@@ -291,11 +290,11 @@ onMounted(() => { refreshCaptcha(); });
                               <el-form-item label="手机号"><el-input v-model="registerForm.phone" placeholder="用于患者登录" /></el-form-item>
                               <el-form-item label="密码"><el-input v-model="registerPassword" type="password" show-password placeholder="用于患者登录" /></el-form-item>
                               <el-form-item label="性别">
-                                <el-select v-model="registerForm.gender" class="full-width"><el-option label="女" value="FEMALE" /><el-option label="男" value="MALE" /><el-option label="未知" value="UNKNOWN" /></el-select>
+                                <el-select v-model="registerForm.gender" class="full-width" popper-class="clinselect-popper"><el-option label="女" value="FEMALE" /><el-option label="男" value="MALE" /><el-option label="未知" value="UNKNOWN" /></el-select>
                               </el-form-item>
                               <el-form-item label="出生日期"><el-date-picker v-model="registerForm.birthDate" type="date" value-format="YYYY-MM-DD" class="full-width" /></el-form-item>
                               <el-form-item label="证件类型">
-                                <el-select v-model="registerForm.idDocumentType" class="full-width"><el-option label="居民身份证" value="ID_CARD" /><el-option label="护照（暂不开放）" value="PASSPORT" disabled /><el-option label="其他证件（暂不开放）" value="OTHER" disabled /></el-select>
+                                <el-select v-model="registerForm.idDocumentType" class="full-width" popper-class="clinselect-popper"><el-option label="居民身份证" value="ID_CARD" /><el-option label="护照（暂不开放）" value="PASSPORT" disabled /><el-option label="其他证件（暂不开放）" value="OTHER" disabled /></el-select>
                               </el-form-item>
                             </div>
                           </div>
@@ -327,7 +326,7 @@ onMounted(() => { refreshCaptcha(); });
                       <section v-else key="staff-login" class="stage-pane">
                         <div class="field-card">
                           <el-form-item label="工作角色">
-                            <el-select v-model="staffRole" class="full-width">
+                            <el-select v-model="staffRole" class="full-width" popper-class="clinselect-popper">
                               <el-option v-for="item in staffRoleOptions" :key="item.code" :label="item.label" :value="item.code" />
                             </el-select>
                           </el-form-item>
@@ -384,12 +383,15 @@ onMounted(() => { refreshCaptcha(); });
 }
 
 .floating-role-switcher {
+  position: absolute;
+  top: 24px;
+  right: 28px;
+  z-index: 20;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
   gap: 12px;
   min-width: 342px;
-  margin-bottom: 32px;
   padding: 8px 10px 8px 18px;
   border: 1px solid rgba(255, 255, 255, 0.62);
   border-radius: 99px;
@@ -462,11 +464,11 @@ onMounted(() => { refreshCaptcha(); });
   flex-direction: column;
   justify-content: flex-start;
   align-items: stretch;
-  width: 375px;
-  max-width: calc(100vw - 32px);
-  height: 812px;
+  width: min(375px, calc(100vw - 32px), calc((100vh - 120px) * 0.47669));
+  aspect-ratio: 77.6 / 163;
+  height: auto;
   border: 12px solid #1d1d1f;
-  border-radius: 44px;
+  border-radius: 46px;
   overflow-x: hidden;
   overflow-y: scroll;
   background:
@@ -483,13 +485,13 @@ onMounted(() => { refreshCaptcha(); });
 .morph-container.is-mobile-mockup::before {
   content: "";
   position: absolute;
-  top: 12px;
+  top: 21px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 100;
-  width: 120px;
-  height: 35px;
-  border-radius: 20px;
+  width: 102px;
+  height: 30px;
+  border-radius: 15px;
   background: #000000;
   pointer-events: none;
 }
@@ -497,11 +499,11 @@ onMounted(() => { refreshCaptcha(); });
 .morph-container.is-mobile-mockup::after {
   content: "";
   position: absolute;
-  bottom: 8px;
+  bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 100;
-  width: 134px;
+  width: 110px;
   height: 5px;
   border-radius: 100px;
   background: #1d1d1f;
@@ -547,13 +549,7 @@ onMounted(() => { refreshCaptcha(); });
 }
 
 .is-pc-terminal .pc-brand-panel::after {
-  content: "";
-  position: absolute;
-  left: 42px;
-  right: 42px;
-  bottom: 118px;
-  height: 1px;
-  background: linear-gradient(90deg, rgba(18, 38, 43, 0.18), rgba(18, 38, 43, 0.02));
+  content: none;
 }
 
 .is-mobile-mockup .pc-brand-panel {
@@ -598,122 +594,98 @@ onMounted(() => { refreshCaptcha(); });
   line-height: 1.75;
 }
 
-.clinical-constellation {
+.flow-diagram {
   position: relative;
-  width: 218px;
-  height: 74px;
+  margin-top: 34px;
+  padding: 18px 6px 4px;
+}
+
+.flow-track {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 30px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(12, 87, 80, 0.04), rgba(12, 87, 80, 0.28) 28%, rgba(12, 87, 80, 0.28) 72%, rgba(12, 87, 80, 0.04));
+}
+
+.flow-steps {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-steps li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.flow-node {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1.5px rgba(12, 87, 80, 0.34), 0 0 0 5px rgba(255, 255, 255, 0.92);
+  transition: box-shadow 220ms ease;
+}
+
+.flow-node.is-active {
+  background: #0f766e;
+  box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.14), 0 0 0 8px rgba(255, 255, 255, 0.92);
+}
+
+.flow-label {
+  color: #5c6b70;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.brand-signature {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   margin-top: 30px;
 }
 
-.constellation-node,
-.constellation-line {
-  position: absolute;
-  display: block;
-}
-
-.constellation-node {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #0f766e;
-  box-shadow: 0 0 0 6px rgba(15, 118, 110, 0.08);
-}
-
-.node-core {
-  left: 91px;
-  top: 30px;
-  width: 14px;
-  height: 14px;
-  background: #1d1d1f;
-  box-shadow: 0 0 0 8px rgba(29, 29, 31, 0.06);
-}
-
-.node-a {
-  left: 16px;
-  top: 14px;
-}
-
-.node-b {
-  right: 22px;
-  top: 8px;
-}
-
-.node-c {
-  right: 54px;
-  bottom: 8px;
-}
-
-.constellation-line {
+.signature-rule {
+  flex: 1;
   height: 1px;
-  transform-origin: left center;
-  background: linear-gradient(90deg, rgba(15, 118, 110, 0.4), rgba(15, 118, 110, 0.08));
+  background: linear-gradient(90deg, rgba(18, 38, 43, 0.2), rgba(18, 38, 43, 0.02));
 }
 
-.line-a {
-  left: 28px;
-  top: 23px;
-  width: 70px;
-  transform: rotate(12deg);
-}
-
-.line-b {
-  left: 104px;
-  top: 36px;
-  width: 90px;
-  transform: rotate(-18deg);
-}
-
-.line-c {
-  left: 104px;
-  top: 43px;
-  width: 66px;
-  transform: rotate(25deg);
-}
-
-.hero-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  width: 100%;
-  margin-top: 28px;
-}
-
-.hero-stats div {
-  min-width: 0;
-  padding: 10px 0;
-}
-
-.hero-stats strong {
-  display: block;
-  color: #1d1d1f;
-  font-size: 28px;
-  line-height: 1;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-.hero-stats span {
-  display: block;
-  margin-top: 7px;
-  color: #86868b;
+.signature-text {
+  color: #4f5b62;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
 }
 
 .staff-status-strip {
-  display: flex;
-  gap: 8px;
-  margin-top: 16px;
-}
-
-.staff-status-strip span {
-  padding: 6px 8px;
-  border: 1px solid rgba(12, 87, 80, 0.08);
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 18px;
+  padding: 8px 13px;
+  border: 1px solid rgba(12, 87, 80, 0.1);
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.52);
-  color: #5c6b70;
+  background: rgba(236, 247, 244, 0.62);
+  color: #0c5750;
   font-size: 11px;
   font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.status-strip-text {
+  white-space: nowrap;
 }
 
 .form-panel {
@@ -1183,6 +1155,11 @@ onMounted(() => { refreshCaptcha(); });
   color: #1d1d1f;
 }
 
+.form-panel :deep(.el-select__caret) {
+  color: #0c5750;
+  font-size: 15px;
+}
+
 .form-panel :deep(.el-checkbox__input) {
   --el-checkbox-input-height: 16px;
   --el-checkbox-input-width: 16px;
@@ -1204,7 +1181,11 @@ onMounted(() => { refreshCaptcha(); });
 
 .form-panel :deep(.el-checkbox__inner::after) {
   border-width: 2px;
-  top: 2px;
+  border-left: 0;
+  border-top: 0;
+  height: 7px;
+  width: 3px;
+  top: 3px;
   left: 5px;
 }
 
@@ -1329,7 +1310,8 @@ onMounted(() => { refreshCaptcha(); });
   .floating-role-switcher {
     flex-direction: column;
     gap: 8px;
-    margin-bottom: 18px;
+    top: 14px;
+    right: 14px;
     padding: 10px;
   }
 
@@ -1344,7 +1326,7 @@ onMounted(() => { refreshCaptcha(); });
   }
 
   .morph-container.is-mobile-mockup {
-    height: 812px;
+    width: min(375px, calc(100vw - 24px), calc((100vh - 88px) * 0.47669));
   }
 
   .pc-brand-panel {
@@ -1354,10 +1336,6 @@ onMounted(() => { refreshCaptcha(); });
 
   .pc-brand-panel h1 {
     font-size: 30px;
-  }
-
-  .hero-stats {
-    margin-top: 24px;
   }
 
   .form-panel {
@@ -1376,5 +1354,54 @@ onMounted(() => { refreshCaptcha(); });
     align-items: flex-start;
     gap: 8px;
   }
+}
+</style>
+
+<style>
+.clinselect-popper.el-select__popper {
+  border-radius: 16px !important;
+  border: 1px solid rgba(12, 87, 80, 0.1);
+  box-shadow: 0 24px 60px rgba(12, 24, 30, 0.14), 0 2px 8px rgba(12, 24, 30, 0.06) !important;
+  padding: 6px !important;
+  background: #ffffff !important;
+}
+
+.clinselect-popper .el-select-dropdown__item {
+  border-radius: 10px;
+  margin: 2px 0;
+  color: #2a3a40;
+  font-weight: 500;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.clinselect-popper .el-select-dropdown__item.hover,
+.clinselect-popper .el-select-dropdown__item:hover {
+  background: rgba(12, 87, 80, 0.06);
+  color: #0c5750;
+}
+
+.clinselect-popper .el-select-dropdown__item.selected {
+  color: #0c5750;
+  font-weight: 700;
+  background: rgba(12, 87, 80, 0.08);
+}
+
+.clinselect-popper .el-select-dropdown__item.selected.hover,
+.clinselect-popper .el-select-dropdown__item.selected:hover {
+  background: rgba(12, 87, 80, 0.12);
+}
+
+.clinselect-popper .el-select-dropdown__item.is-disabled {
+  color: #b7b7bd;
+}
+
+.clinselect-popper .el-popper__arrow::before {
+  display: none;
+}
+
+.clinselect-popper .el-select-dropdown__empty {
+  padding: 14px;
+  color: #86868b;
+  font-size: 13px;
 }
 </style>
