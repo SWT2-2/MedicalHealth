@@ -25,7 +25,7 @@ const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-regis
 
 <template>
   <div class="page">
-    <section class="page-head surface">
+    <section v-if="menu.kind !== 'patient-portal'" class="page-head surface">
       <div class="page-head-left">
         <div class="page-icon">
           <el-icon><Grid /></el-icon>

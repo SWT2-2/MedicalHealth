@@ -17,6 +17,7 @@ const workflow = useWorkflowStore();
 const collapsed = ref(false);
 const notificationVisible = ref(false);
 const lastRouteNotice = ref("");
+const isPatient = computed(() => auth.role === "PATIENT");
 
 const menus = computed(() => visibleMenus(auth.role, auth.permissions));
 const activeNotificationToken = computed(() => workflow.patientToken || auth.token);
@@ -65,7 +66,40 @@ watch(activeNotificationToken, (token) => {
 </script>
 
 <template>
-  <el-container class="app-shell">
+  <main v-if="isPatient" class="patient-shell">
+    <div class="p-phone-frame">
+      <div class="p-phone-screen">
+        <div class="p-dynamic-island" aria-hidden="true"></div>
+        <header class="p-phone-statusbar">
+          <span class="p-status-title">{{ route.meta.title || "患者门户" }}</span>
+          <div class="p-status-controls">
+            <el-badge :value="notifications.unreadCount" :hidden="notifications.unreadCount === 0" :max="99">
+              <el-button :icon="Bell" circle size="small" @click="openNotifications" />
+            </el-badge>
+            <el-button :icon="SwitchButton" circle size="small" type="danger" plain @click="logout" />
+          </div>
+        </header>
+        <div class="p-phone-scroll">
+          <div class="p-phone-content">
+            <el-alert
+              v-if="route.query.reason === 'forbidden'"
+              class="route-alert"
+              type="warning"
+              :closable="false"
+              show-icon
+              title="权限不足，已返回当前角色首页"
+              description="当前账号角色不能访问刚才的页面，请切换到有权限的账号后再操作。"
+            />
+            <RouterView />
+          </div>
+        </div>
+        <div class="p-home-indicator" aria-hidden="true"></div>
+      </div>
+    </div>
+    <NotificationCenter v-model="notificationVisible" />
+  </main>
+
+  <el-container v-else class="app-shell">
     <el-aside :width="collapsed ? '72px' : '238px'" class="sidebar">
       <div class="sidebar-brand">
         <span class="logo-mark">HIS</span>
@@ -129,6 +163,117 @@ watch(activeNotificationToken, (token) => {
 </template>
 
 <style scoped>
+.patient-shell {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 20px 16px 32px;
+  background:
+    linear-gradient(rgba(20, 33, 39, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(20, 33, 39, 0.028) 1px, transparent 1px),
+    linear-gradient(135deg, #f8f8fa 0%, #f1f4f5 44%, #f7f7f8 100%);
+  background-size: 42px 42px, 42px 42px, auto;
+}
+
+.p-phone-frame {
+  position: relative;
+  width: min(430px, calc(100vw - 32px), calc((100vh - 60px) * 0.47669));
+  aspect-ratio: 77.6 / 163;
+  height: auto;
+  border: 12px solid #1d1d1f;
+  border-radius: 46px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #ffffff 0%, #fbfbfc 46%, #f5f5f7 100%);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.15), 0 10px 24px rgba(0, 0, 0, 0.08);
+}
+
+.p-phone-screen {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.p-dynamic-island {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  width: 96px;
+  height: 28px;
+  border-radius: 14px;
+  background: #000000;
+  pointer-events: none;
+}
+
+.p-phone-statusbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 24px 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.86) 100%);
+  backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.p-status-title {
+  color: #1d1d1f;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.p-status-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.p-status-controls :deep(.el-button) {
+  border-radius: 12px;
+}
+
+.p-phone-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.p-phone-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.p-phone-content {
+  min-height: 100%;
+  padding: 18px 18px 44px;
+}
+
+.p-home-indicator {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  width: 110px;
+  height: 5px;
+  border-radius: 100px;
+  background: #1d1d1f;
+  pointer-events: none;
+}
+
 .app-shell {
   min-height: 100vh;
   background:
@@ -246,6 +391,16 @@ watch(activeNotificationToken, (token) => {
   .main-area {
     min-height: calc(100vh - 62px);
     padding: 10px;
+  }
+}
+
+@media (max-width: 720px) {
+  .patient-shell {
+    padding: 10px 8px 20px;
+  }
+
+  .p-phone-frame {
+    width: min(430px, calc(100vw - 16px), calc((100vh - 40px) * 0.47669));
   }
 }
 </style>
