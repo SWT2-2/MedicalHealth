@@ -36,20 +36,6 @@ const detailEvidence = ref<string[]>([]);
 const detailRaw = ref<unknown>();
 const MOBILE_PHONE_PATTERN = /^1[3-9]\d{9}$/;
 
-const profileForm = reactive({
-  realName: workflow.patient.realName,
-  phone: workflow.patient.phone,
-  gender: workflow.patient.gender,
-  birthDate: workflow.patient.birthDate,
-  idDocumentType: workflow.patient.idDocumentType,
-  idDocumentNo: workflow.patient.idDocumentNo,
-  address: workflow.patient.address
-});
-const profilePhoneError = computed(() => {
-  const phone = profileForm.phone.trim();
-  return phone && !MOBILE_PHONE_PATTERN.test(phone) ? "请输入有效的患者手机号" : "";
-});
-
 const triageForm = reactive({
   chiefComplaint: "咳嗽、咽痛两天，低热",
   symptomDescription: "受凉后出现咽痛、鼻塞、干咳，体温 37.8℃，无胸闷气促。",
@@ -104,6 +90,10 @@ const TERMINAL_REGISTRATION_STATUSES = new Set(["COMPLETED", "CANCELLED", "DONE"
 const CANCELLABLE_REGISTRATION_STATUSES = new Set(["WAIT_PAY_BILL_PENDING", "WAITING_PAYMENT"]);
 const completedRegistrationStatuses = new Set(["COMPLETED", "DONE", "ARCHIVED"]);
 
+function wait(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
 const nextStepTitle = computed(() => {
   if (!workflow.registration && !workflow.registrations.length) return "选择推荐排班";
   const status = String(currentRegistration.value?.status || "").toUpperCase();
@@ -133,18 +123,6 @@ const patientTimeline = computed(() => [
   { label: "诊疗结果", done: hasCareTasks.value, icon: FirstAidKit },
   { label: "病历归档", done: hasArchivedRecord.value, icon: Document }
 ]);
-
-function syncProfileForm() {
-  Object.assign(profileForm, {
-    realName: workflow.patient.realName,
-    phone: workflow.patient.phone,
-    gender: workflow.patient.gender,
-    birthDate: workflow.patient.birthDate,
-    idDocumentType: workflow.patient.idDocumentType,
-    idDocumentNo: workflow.patient.idDocumentNo,
-    address: workflow.patient.address
-  });
-}
 
 function amount(bill: ChargeBill) {
   return Number(bill.totalAmount ?? bill.amount ?? 0).toFixed(2);
@@ -756,7 +734,6 @@ async function refreshAll() {
       workflow.refreshPatientDashboard(),
       notifications.loadLatest(20, workflow.patientToken || (auth.role === "PATIENT" ? auth.token : undefined))
     ]);
-    syncProfileForm();
   } finally {
     refreshing.value = false;
   }
@@ -780,25 +757,10 @@ async function withPatientAction<T>(key: string, action: () => Promise<T>): Prom
   }
 }
 
-async function updateProfile() {
-  await withPatientAction("profile", async () => {
-    if (profilePhoneError.value) {
-      ElMessage.error("请输入有效的患者手机号");
-      return;
-    }
-    await ElMessageBox.confirm("确认保存个人资料变更？保存后将同步患者档案。", "确认保存资料", {
-      type: "warning",
-      confirmButtonText: "确认保存",
-      cancelButtonText: "取消"
-    });
-    await workflow.updatePatientProfile(profileForm);
-    syncProfileForm();
-  });
-}
-
 async function runTriage() {
   await withPatientAction("triage", async () => {
     await workflow.triageConsult({ ...triageForm });
+    await wait(10000);
     await workflow.loadSchedules();
     activeTab.value = "register";
   });
@@ -911,40 +873,54 @@ onMounted(refreshAll);
       <el-tabs v-model="activeTab" stretch class="patient-tabs">
         <el-tab-pane label="问诊" name="triage">
           <div class="tab-body">
-            <h3>AI 预问诊与智能分诊</h3>
-            <el-form label-position="top">
-              <el-form-item label="主诉">
-                <el-input v-model="triageForm.chiefComplaint" />
-              </el-form-item>
-              <el-form-item label="症状描述">
-                <el-input v-model="triageForm.symptomDescription" type="textarea" :rows="3" />
-              </el-form-item>
-              <el-form-item label="既往史">
-                <el-input v-model="triageForm.medicalHistory" />
-              </el-form-item>
-              <el-form-item label="就诊诉求">
-                <el-input v-model="triageForm.visitPurpose" />
-              </el-form-item>
-              <div class="action-row">
-                <el-button type="primary" :loading="patientAction === 'triage' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="runTriage">开始分诊</el-button>
-                <el-button :loading="patientAction === 'stream' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="runStream">流式说明</el-button>
-                <el-button :loading="patientAction === 'stream-cancel' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="cancelStream">取消流式</el-button>
-              </div>
-            </el-form>
+            <div class="tab-section-head">
+              <h3>AI 预问诊与智能分诊</h3>
+              <span class="tab-section-sub">描述症状，由 AI 推荐科室与医生</span>
+            </div>
+            <div class="triage-form-card">
+              <el-form label-position="top">
+                <el-form-item label="主诉">
+                  <el-input v-model="triageForm.chiefComplaint" placeholder="一句话概括主要不适" />
+                </el-form-item>
+                <el-form-item label="症状描述">
+                  <el-input v-model="triageForm.symptomDescription" type="textarea" :rows="3" placeholder="起病时间、症状变化、伴随情况" />
+                </el-form-item>
+                <el-form-item label="既往史">
+                  <el-input v-model="triageForm.medicalHistory" placeholder="过敏史、慢性病、手术史" />
+                </el-form-item>
+                <el-form-item label="就诊诉求">
+                  <el-input v-model="triageForm.visitPurpose" placeholder="希望得到的诊疗帮助" />
+                </el-form-item>
+                <div class="action-row">
+                  <el-button type="primary" :loading="patientAction === 'triage' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="runTriage">开始分诊</el-button>
+                  <el-button :loading="patientAction === 'stream' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="runStream">流式说明</el-button>
+                  <el-button :loading="patientAction === 'stream-cancel' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="cancelStream">取消流式</el-button>
+                </div>
+              </el-form>
+            </div>
 
             <div v-if="workflow.triage" class="result-card">
               <div class="result-head">
-                <strong>{{ workflow.triage.departmentName || workflow.triage.department || "推荐科室" }}</strong>
-                <el-tag type="warning">紧急程度 {{ formatUrgency(workflow.triage.urgency) }}</el-tag>
-                <el-tag effect="plain">{{ triageStatusText }}</el-tag>
+                <div class="result-head-title">
+                  <span class="result-badge">分诊结果</span>
+                  <strong>{{ workflow.triage.departmentName || workflow.triage.department || "推荐科室" }}</strong>
+                </div>
+                <div class="result-head-tags">
+                  <el-tag type="warning" effect="light">紧急程度 {{ formatUrgency(workflow.triage.urgency) }}</el-tag>
+                  <el-tag effect="plain">{{ triageStatusText }}</el-tag>
+                </div>
               </div>
-              <p>{{ workflow.triage.reason || workflow.triage.summary || "AI 已完成分诊建议。" }}</p>
-              <p v-if="triageEvidenceText" class="muted">{{ triageEvidenceText }}</p>
-              <p v-if="workflow.triage.ragHitSummary" class="muted">知识库：{{ formatRagStatus(workflow.triage.ragHitSummary) }}</p>
-              <p class="muted">推荐医生：{{ recommendedDoctorsText }}</p>
+              <p class="result-reason">{{ workflow.triage.reason || workflow.triage.summary || "AI 已完成分诊建议。" }}</p>
+              <div class="result-meta">
+                <p v-if="triageEvidenceText" class="muted">{{ triageEvidenceText }}</p>
+                <p v-if="workflow.triage.ragHitSummary" class="muted">知识库：{{ formatRagStatus(workflow.triage.ragHitSummary) }}</p>
+                <p class="muted">推荐医生：{{ recommendedDoctorsText }}</p>
+              </div>
               <div class="doctor-list">
                 <button v-for="doctor in recommendedDoctors" :key="doctor.doctorProfileId" type="button" @click="loadSchedules(Number(doctor.doctorProfileId))">
-                  {{ doctor.doctorName }} · {{ doctor.title || "医生" }} · 选择挂号
+                  <span class="doctor-name">{{ doctor.doctorName }}</span>
+                  <span class="doctor-title">{{ doctor.title || "医生" }}</span>
+                  <span class="doctor-action">选择挂号 →</span>
                 </button>
               </div>
             </div>
@@ -957,7 +933,10 @@ onMounted(refreshAll);
             />
             <div v-if="streamText" class="stream-card">
               <div class="result-head">
-                <strong>流式生成内容</strong>
+                <div class="result-head-title">
+                  <span class="result-badge">流式生成</span>
+                  <strong>就诊说明</strong>
+                </div>
                 <el-tag effect="plain">{{ streamStatusText }}</el-tag>
               </div>
               <pre class="stream-box">{{ streamText }}</pre>
@@ -967,8 +946,11 @@ onMounted(refreshAll);
 
         <el-tab-pane label="挂号" name="register">
           <div class="tab-body">
-            <h3>推荐挂号</h3>
-            <div class="selected-line">
+            <div class="tab-section-head">
+              <h3>推荐挂号</h3>
+              <span class="tab-section-sub">选择合适号源后确认线上挂号</span>
+            </div>
+            <div class="selected-line selected-line-highlight">
               <el-icon><Calendar /></el-icon>
               <span>{{ selectedScheduleText }}</span>
             </div>
@@ -986,9 +968,12 @@ onMounted(refreshAll);
                 :class="{ active: workflow.selectedSchedule?.scheduleId === schedule.scheduleId }"
                 @click="selectSchedule(schedule)"
               >
-                <strong>{{ schedule.departmentName }} · {{ schedule.doctorName }}</strong>
-                <span>{{ schedule.scheduleDate }} {{ formatTimeSlot(schedule.timeSlot) }} · 余号 {{ schedule.remainingQuota }}</span>
-                <span v-if="schedule.recommendationReason" class="muted">{{ schedule.recommendationReason }}</span>
+                <div class="schedule-row-top">
+                  <strong>{{ schedule.departmentName }} · {{ schedule.doctorName }}</strong>
+                  <span class="schedule-quota">余 {{ schedule.remainingQuota }}</span>
+                </div>
+                <span class="schedule-date">{{ schedule.scheduleDate }} {{ formatTimeSlot(schedule.timeSlot) }}</span>
+                <span v-if="schedule.recommendationReason" class="muted schedule-reason">{{ schedule.recommendationReason }}</span>
               </button>
             </div>
           </div>
@@ -996,12 +981,17 @@ onMounted(refreshAll);
 
         <el-tab-pane label="候诊" name="queue">
           <div class="tab-body">
-            <h3>我的挂号与候诊</h3>
+            <div class="tab-section-head">
+              <h3>我的挂号与候诊</h3>
+              <span class="tab-section-sub">查看挂号状态与候诊叫号</span>
+            </div>
             <template v-if="workflow.registrations.length">
               <div class="record-list">
-                <article v-for="item in workflow.registrations" :key="item.id">
-                  <strong>{{ item.departmentName }} · {{ item.doctorName }}</strong>
-                  <span>{{ item.appointmentDate }} {{ formatTimeSlot(item.timeSlot) }}</span>
+                <article v-for="item in workflow.registrations" :key="item.id" class="reg-card">
+                  <div class="reg-card-head">
+                    <strong>{{ item.departmentName }} · {{ item.doctorName }}</strong>
+                    <span class="reg-date">{{ item.appointmentDate }} {{ formatTimeSlot(item.timeSlot) }}</span>
+                  </div>
                   <div class="record-tags">
                     <el-tag>{{ registrationStatusText(item) }}</el-tag>
                     <el-tag :type="item.paymentStatus === 'PAID' ? 'success' : 'warning'">{{ formatPaymentStatus(item.paymentStatus) }}</el-tag>
@@ -1031,9 +1021,9 @@ onMounted(refreshAll);
                   </div>
                 </article>
               </div>
-              <div class="selected-line">
-                <el-icon><Tickets /></el-icon>
-                <span>{{ nextStepTitle }}：{{ nextStepDescription }}</span>
+              <div class="next-step-card">
+                <div class="next-step-label">{{ nextStepTitle }}</div>
+                <div class="next-step-desc">{{ nextStepDescription }}</div>
               </div>
             </template>
             <el-empty v-else description="暂无挂号记录" />
@@ -1042,19 +1032,25 @@ onMounted(refreshAll);
 
         <el-tab-pane label="缴费" name="billing">
           <div class="tab-body">
-            <h3>缴费与发票状态</h3>
+            <div class="tab-section-head">
+              <h3>缴费与发票状态</h3>
+              <span class="tab-section-sub">查看费用明细、支付与发票</span>
+            </div>
             <div class="metric-row">
-              <div><span class="muted">待缴费</span><strong>{{ unpaidBills.length }}</strong></div>
-              <div><span class="muted">已支付</span><strong>{{ paidBills.length }}</strong></div>
+              <div class="metric-item metric-unpaid"><span class="muted">待缴费</span><strong>{{ unpaidBills.length }}</strong></div>
+              <div class="metric-item metric-paid"><span class="muted">已支付</span><strong>{{ paidBills.length }}</strong></div>
             </div>
             <div class="selected-line">
               <el-icon><Wallet /></el-icon>
               <span>挂号费：{{ registrationPaymentText }}</span>
             </div>
             <div v-if="workflow.bills.length" class="record-list">
-              <article v-for="bill in workflow.bills" :key="bill.id">
-                <strong>{{ billDisplayTitle(bill) }} · ￥{{ amount(bill) }}</strong>
-                <span>
+              <article v-for="bill in workflow.bills" :key="bill.id" class="bill-card">
+                <div class="bill-card-head">
+                  <strong>{{ billDisplayTitle(bill) }}</strong>
+                  <span class="bill-amount">￥{{ amount(bill) }}</span>
+                </div>
+                <span class="bill-no">
                   {{ bill.billNo || `费用单 ${bill.id}` }}
                   <template v-if="bill.departmentName"> · {{ bill.departmentName }}</template>
                   <template v-if="bill.visitCaseId"> · 就诊 #{{ bill.visitCaseId }}</template>
@@ -1080,38 +1076,38 @@ onMounted(refreshAll);
 
         <el-tab-pane label="诊疗" name="medicine">
           <div class="tab-body">
-            <h3>处方、检查检验、取药和处置状态</h3>
+            <div class="tab-section-head">
+              <h3>处方、检查检验、取药和处置</h3>
+              <span class="tab-section-sub">诊疗过程中的医嘱执行状态</span>
+            </div>
             <div class="record-list">
-              <article v-for="item in workflow.examTasks" :key="`exam-${item.id}`">
-                <strong>检查任务 #{{ item.id }}</strong>
-                <span>{{ item.itemName }}</span>
+              <article v-for="item in workflow.examTasks" :key="`exam-${item.id}`" class="care-card">
+                <div class="care-card-head"><span class="care-badge care-badge-exam">检查</span><strong>任务 #{{ item.id }}</strong></div>
+                <span class="care-item-name">{{ item.itemName }}</span>
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
                   <el-button size="small" plain @click.stop="openTaskDetail(item, '检查')">查看详情</el-button>
                 </div>
               </article>
-              <article v-for="item in workflow.labTasks" :key="`lab-${item.id}`">
-                <strong>检验任务 #{{ item.id }}</strong>
-                <span>{{ item.itemName }}</span>
+              <article v-for="item in workflow.labTasks" :key="`lab-${item.id}`" class="care-card">
+                <div class="care-card-head"><span class="care-badge care-badge-lab">检验</span><strong>任务 #{{ item.id }}</strong></div>
+                <span class="care-item-name">{{ item.itemName }}</span>
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
                   <el-button size="small" plain @click.stop="openTaskDetail(item, '检验')">查看详情</el-button>
                 </div>
               </article>
-              <article v-for="item in workflow.treatmentTasks" :key="`treatment-${item.id}`">
-                <strong>处置任务 #{{ item.id }}</strong>
-                <span>{{ item.itemName }}</span>
+              <article v-for="item in workflow.treatmentTasks" :key="`treatment-${item.id}`" class="care-card">
+                <div class="care-card-head"><span class="care-badge care-badge-treat">处置</span><strong>任务 #{{ item.id }}</strong></div>
+                <span class="care-item-name">{{ item.itemName }}</span>
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
                   <el-button size="small" plain @click.stop="openTaskDetail(item, '处置')">查看详情</el-button>
                 </div>
               </article>
-              <article v-for="item in workflow.prescriptions" :key="`rx-${item.id}`">
-                <strong>处方 #{{ item.id }}</strong>
-                <span>
-                  金额 ￥{{ Number(item.totalAmount || 0).toFixed(2) }}
-                  <template v-if="item.chargeBillId"> · 费用单 #{{ item.chargeBillId }}</template>
-                </span>
+              <article v-for="item in workflow.prescriptions" :key="`rx-${item.id}`" class="care-card">
+                <div class="care-card-head"><span class="care-badge care-badge-rx">处方</span><strong>处方 #{{ item.id }}</strong></div>
+                <span class="care-item-name">金额 ￥{{ Number(item.totalAmount || 0).toFixed(2) }}<template v-if="item.chargeBillId"> · 费用单 #{{ item.chargeBillId }}</template></span>
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
                   <el-tag :type="prescriptionPaymentTag(item)">{{ prescriptionPaymentText(item) }}</el-tag>
@@ -1121,9 +1117,9 @@ onMounted(refreshAll);
                   <el-button size="small" plain @click.stop="openPrescriptionDetail(item)">查看详情</el-button>
                 </div>
               </article>
-              <article v-for="item in workflow.dispenseOrders" :key="`drug-${item.id}`">
-                <strong>发药单 #{{ item.id }}</strong>
-                <span>关联处方 #{{ item.prescriptionId }}</span>
+              <article v-for="item in workflow.dispenseOrders" :key="`drug-${item.id}`" class="care-card">
+                <div class="care-card-head"><span class="care-badge care-badge-drug">取药</span><strong>发药单 #{{ item.id }}</strong></div>
+                <span class="care-item-name">关联处方 #{{ item.prescriptionId }}</span>
                 <div class="record-tags">
                   <el-tag :type="dispenseTagType(item)">{{ formatDispenseStatus(item.status) || item.status }}</el-tag>
                   <el-tag v-if="item.returnStatus && item.returnStatus !== 'NONE'" :type="dispenseTagType(item)">
@@ -1140,11 +1136,14 @@ onMounted(refreshAll);
 
         <el-tab-pane label="病历" name="record">
           <div class="tab-body">
-            <h3>电子病历与通知</h3>
+            <div class="tab-section-head">
+              <h3>电子病历与通知</h3>
+              <span class="tab-section-sub">归档病历、就诊记录与实时消息</span>
+            </div>
             <div v-if="workflow.medicalRecords.length" class="record-list">
-              <article v-for="item in workflow.medicalRecords" :key="item.id">
-                <strong>{{ item.recordNo || `病历 #${item.id}` }}</strong>
-                <span>{{ item.patientName || workflow.patient.realName }}</span>
+              <article v-for="item in workflow.medicalRecords" :key="item.id" class="care-card">
+                <div class="care-card-head"><span class="care-badge care-badge-record">病历</span><strong>{{ item.recordNo || `病历 #${item.id}` }}</strong></div>
+                <span class="care-item-name">{{ item.patientName || workflow.patient.realName }}</span>
                 <div class="record-tags">
                   <el-tag :type="String(item.status).toUpperCase() === 'ARCHIVED' ? 'success' : 'warning'">
                     {{ formatOrderStatus(item.status) || "已保存" }}
@@ -1155,9 +1154,9 @@ onMounted(refreshAll);
             </div>
             <el-empty v-else description="暂无电子病历" />
             <div v-if="workflow.visitOverviews.length" class="record-list">
-              <article v-for="item in workflow.visitOverviews" :key="`visit-${item.visitCaseId}`">
-                <strong>{{ item.visitNo || `就诊记录 #${item.visitCaseId}` }}</strong>
-                <span>{{ item.departmentName }} · {{ item.doctorName }}</span>
+              <article v-for="item in workflow.visitOverviews" :key="`visit-${item.visitCaseId}`" class="care-card">
+                <div class="care-card-head"><span class="care-badge care-badge-visit">就诊</span><strong>{{ item.visitNo || `就诊记录 #${item.visitCaseId}` }}</strong></div>
+                <span class="care-item-name">{{ item.departmentName }} · {{ item.doctorName }}</span>
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
                   <el-button size="small" plain @click.stop="openVisitDetail(item)">查看详情</el-button>
@@ -1169,12 +1168,14 @@ onMounted(refreshAll);
               <strong>实时通知</strong>
             </div>
             <div v-if="notifications.items.length" class="record-list">
-              <article v-for="item in notifications.items" :key="item.notificationId">
-                <strong>{{ item.title || "通知" }}</strong>
-                <span>{{ item.content || item.status }}</span>
-                <el-tag size="small" :type="item.status === 'UNREAD' ? 'warning' : 'info'">
-                  {{ item.status === "UNREAD" ? "未读" : "已读" }}
-                </el-tag>
+              <article v-for="item in notifications.items" :key="item.notificationId" class="notice-card">
+                <div class="notice-card-head">
+                  <strong>{{ item.title || "通知" }}</strong>
+                  <el-tag size="small" :type="item.status === 'UNREAD' ? 'warning' : 'info'">
+                    {{ item.status === "UNREAD" ? "未读" : "已读" }}
+                  </el-tag>
+                </div>
+                <span class="notice-content">{{ item.content || item.status }}</span>
               </article>
             </div>
             <el-empty v-else description="暂无通知" />
@@ -1182,55 +1183,6 @@ onMounted(refreshAll);
         </el-tab-pane>
       </el-tabs>
     </div>
-
-    <aside class="patient-side">
-      <section class="surface section">
-        <h3 class="section-title">个人中心</h3>
-        <el-form label-position="top">
-          <el-form-item label="姓名">
-            <el-input v-model="profileForm.realName" />
-          </el-form-item>
-          <el-form-item label="手机号" :error="profilePhoneError">
-            <el-input v-model="profileForm.phone" />
-          </el-form-item>
-          <div class="grid-2">
-            <el-form-item label="性别">
-              <el-radio-group v-model="profileForm.gender">
-                <el-radio-button value="MALE">男</el-radio-button>
-                <el-radio-button value="FEMALE">女</el-radio-button>
-              </el-radio-group>
-            </el-form-item>
-            <el-form-item label="出生日期">
-              <el-date-picker v-model="profileForm.birthDate" value-format="YYYY-MM-DD" type="date" class="full-width" />
-            </el-form-item>
-          </div>
-          <el-form-item label="证件类型">
-            <el-select v-model="profileForm.idDocumentType" class="full-width">
-              <el-option label="居民身份证" value="ID_CARD" />
-              <el-option label="护照（暂不开放）" value="PASSPORT" disabled />
-              <el-option label="其他证件（暂不开放）" value="OTHER" disabled />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="身份证号">
-            <el-input v-model="profileForm.idDocumentNo" />
-          </el-form-item>
-          <el-form-item label="地址">
-            <el-input v-model="profileForm.address" />
-          </el-form-item>
-          <el-button type="primary" :loading="patientAction === 'profile' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="updateProfile">保存资料</el-button>
-        </el-form>
-      </section>
-
-      <section class="surface section">
-        <h3 class="section-title">就诊闭环状态</h3>
-        <div class="coverage-list">
-          <span v-for="item in patientTimeline" :key="item.label" :class="{ done: item.done }">
-            <el-icon><component :is="item.done ? CircleCheck : item.icon" /></el-icon>
-            {{ item.label }}
-          </span>
-        </div>
-      </section>
-    </aside>
 
     <EvidenceDrawer
       v-model="detailVisible"
@@ -1249,7 +1201,7 @@ onMounted(refreshAll);
 .patient-portal {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 24px;
   align-items: stretch;
   width: 100%;
 }
@@ -1264,12 +1216,13 @@ onMounted(refreshAll);
   gap: 16px;
 }
 
+/* ===== Header ===== */
 .phone-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 4px 8px;
+  padding: 4px 4px 6px;
   background: transparent;
   color: #1d1d1f;
 }
@@ -1287,7 +1240,7 @@ onMounted(refreshAll);
   color: #0f766e;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
@@ -1296,13 +1249,19 @@ onMounted(refreshAll);
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.12;
-  margin-top: 4px;
+  margin-top: 5px;
 }
 
+.phone-header :deep(.el-button) {
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+
+/* ===== Patient Card ===== */
 .patient-card {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
   margin: 0;
 }
 
@@ -1337,7 +1296,18 @@ onMounted(refreshAll);
   letter-spacing: 0.04em;
 }
 
-.patient-card strong,
+.patient-card strong {
+  display: block;
+  margin-top: 8px;
+  color: #1d1d1f;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .metric-row strong {
   display: block;
   margin-top: 8px;
@@ -1348,6 +1318,7 @@ onMounted(refreshAll);
   word-break: break-all;
 }
 
+/* ===== Timeline ===== */
 .timeline {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1355,8 +1326,7 @@ onMounted(refreshAll);
   padding: 0;
 }
 
-.timeline div,
-.coverage-list span {
+.timeline div {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1379,14 +1349,14 @@ onMounted(refreshAll);
   font-size: 16px;
 }
 
-.timeline .done,
-.coverage-list .done {
+.timeline .done {
   background: linear-gradient(160deg, #eefaf5 0%, #e0f4ec 100%);
   color: #0f766e;
   font-weight: 700;
   box-shadow: 0 4px 14px rgba(15, 118, 110, 0.12);
 }
 
+/* ===== Tabs ===== */
 .patient-tabs {
   padding: 0;
 }
@@ -1420,6 +1390,7 @@ onMounted(refreshAll);
   height: 3px;
 }
 
+/* ===== Tab Body ===== */
 .tab-body {
   display: flex;
   flex-direction: column;
@@ -1427,14 +1398,28 @@ onMounted(refreshAll);
   padding: 2px 2px 10px;
 }
 
-.tab-body h3 {
+.tab-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tab-section-head h3 {
   margin: 2px 0 0;
   font-size: 17px;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   color: #1d1d1f;
 }
 
+.tab-section-sub {
+  color: #a8a8ae;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+/* ===== Forms ===== */
 .tab-body :deep(.el-form-item) {
   margin-bottom: 14px;
 }
@@ -1475,6 +1460,21 @@ onMounted(refreshAll);
   font-size: 15px;
 }
 
+.tab-body :deep(.el-input__inner::placeholder),
+.tab-body :deep(.el-textarea__inner::placeholder) {
+  color: #c4c4ca;
+}
+
+/* ===== Triage Form Card ===== */
+.triage-form-card {
+  padding: 18px;
+  border-radius: 20px;
+  background: linear-gradient(165deg, #ffffff 0%, #f7fbfa 100%);
+  border: 1px solid rgba(15, 118, 110, 0.06);
+  box-shadow: 0 8px 24px rgba(15, 118, 110, 0.04), 0 1px 0 rgba(255, 255, 255, 0.9) inset;
+}
+
+/* ===== Action Row ===== */
 .action-row,
 .record-tags,
 .result-head,
@@ -1488,7 +1488,7 @@ onMounted(refreshAll);
 
 .action-row {
   gap: 10px;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .action-row :deep(.el-button) {
@@ -1508,6 +1508,7 @@ onMounted(refreshAll);
   background: #0f1112;
 }
 
+/* ===== Selected Line ===== */
 .selected-line {
   padding: 14px 16px;
   border-radius: 16px;
@@ -1518,11 +1519,19 @@ onMounted(refreshAll);
   font-weight: 500;
 }
 
+.selected-line-highlight {
+  background: linear-gradient(160deg, #eefaf5 0%, #e0f4ec 100%);
+  border: 1px solid rgba(15, 118, 110, 0.1);
+  color: #0c5750;
+  font-weight: 600;
+}
+
 .selected-line :deep(.el-icon) {
   color: #0f766e;
   font-size: 17px;
 }
 
+/* ===== Result Card ===== */
 .result-card,
 .stream-card {
   padding: 18px;
@@ -1532,22 +1541,58 @@ onMounted(refreshAll);
   box-shadow: 0 10px 30px rgba(15, 118, 110, 0.05), 0 1px 0 rgba(255, 255, 255, 0.9) inset;
 }
 
-.result-card .result-head {
+.result-head {
+  justify-content: space-between;
   margin-bottom: 4px;
 }
 
-.result-card .result-head strong {
+.result-head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.result-badge {
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: #0f766e;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.result-head-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.result-head strong {
   font-size: 16px;
   font-weight: 700;
   color: #0c5750;
   letter-spacing: -0.01em;
 }
 
-.result-card p {
-  margin: 10px 0 0;
+.result-reason {
+  margin: 12px 0 0;
   line-height: 1.65;
-  font-size: 13px;
-  color: #3a3a3c;
+  font-size: 14px;
+  color: #2a3a40;
+  font-weight: 500;
+}
+
+.result-meta {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.result-meta p {
+  margin: 4px 0 0;
 }
 
 .result-card .muted {
@@ -1556,24 +1601,62 @@ onMounted(refreshAll);
   line-height: 1.5;
 }
 
-.result-card .muted + .muted {
-  margin-top: 4px;
-}
-
 .triage-alert {
   --el-alert-border-radius-base: 16px;
 }
 
+/* ===== Doctor List ===== */
 .doctor-list,
 .schedule-list,
-.record-list,
-.coverage-list {
+.record-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.doctor-list button,
+.doctor-list button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 13px 16px;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 16px;
+  background: linear-gradient(160deg, #ffffff 0%, #fafafc 100%);
+  color: #1d1d1f;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: all 200ms cubic-bezier(0.25, 0.8, 0.25, 1);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.025);
+}
+
+.doctor-list button:hover {
+  border-color: rgba(15, 118, 110, 0.3);
+  background: linear-gradient(160deg, #f7fbfa 0%, #eefaf5 100%);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(15, 118, 110, 0.1);
+}
+
+.doctor-name {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.doctor-title {
+  color: #86868b;
+  font-size: 12px;
+}
+
+.doctor-action {
+  margin-left: auto;
+  color: #0f766e;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* ===== Schedule List ===== */
 .schedule-list button {
   display: flex;
   flex-direction: column;
@@ -1591,7 +1674,6 @@ onMounted(refreshAll);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.025);
 }
 
-.doctor-list button:hover,
 .schedule-list button:hover {
   border-color: rgba(15, 118, 110, 0.3);
   background: linear-gradient(160deg, #f7fbfa 0%, #eefaf5 100%);
@@ -1605,18 +1687,40 @@ onMounted(refreshAll);
   box-shadow: 0 8px 22px rgba(15, 118, 110, 0.15);
 }
 
-.doctor-list button strong,
-.schedule-list button strong {
+.schedule-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.schedule-row-top strong {
   font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
-.schedule-list button .muted {
+.schedule-quota {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: rgba(15, 118, 110, 0.1);
+  color: #0f766e;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.schedule-date {
+  color: #6e6e73;
+  font-size: 13px;
+}
+
+.schedule-reason {
   color: #86868b;
   font-size: 12px;
 }
 
+/* ===== Record List (cards) ===== */
 .record-list article {
   display: flex;
   flex-direction: column;
@@ -1661,14 +1765,170 @@ onMounted(refreshAll);
   font-weight: 600;
 }
 
+/* ===== Registration Card ===== */
+.reg-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.reg-date {
+  color: #86868b;
+  font-size: 13px;
+}
+
+/* ===== Next Step Card ===== */
+.next-step-card {
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: linear-gradient(160deg, #f5f5f7 0%, #ececf1 100%);
+  border: 1px solid rgba(0, 0, 0, 0.04);
+}
+
+.next-step-label {
+  color: #0f766e;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  margin-bottom: 6px;
+}
+
+.next-step-desc {
+  color: #3a3a3c;
+  font-size: 14px;
+  line-height: 1.6;
+  font-weight: 500;
+}
+
+/* ===== Metric Row ===== */
+.metric-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.metric-item {
+  position: relative;
+  padding: 16px 16px 14px;
+  border: none;
+  border-radius: 18px;
+  background: linear-gradient(160deg, #ffffff 0%, #f5f5f7 100%);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 6px 18px rgba(0, 0, 0, 0.035);
+  overflow: hidden;
+}
+
+.metric-unpaid::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  height: 100%;
+  background: linear-gradient(180deg, #d97706, rgba(217, 119, 6, 0.15));
+}
+
+.metric-paid::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  height: 100%;
+  background: linear-gradient(180deg, #0f766e, rgba(15, 118, 110, 0.15));
+}
+
+/* ===== Bill Card ===== */
+.bill-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bill-card-head strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: #1d1d1f;
+}
+
+.bill-amount {
+  font-size: 18px;
+  font-weight: 700;
+  color: #0f766e;
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
+}
+
+.bill-no {
+  color: #86868b;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+/* ===== Care Card (medicine/record) ===== */
+.care-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.care-badge {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fff;
+}
+
+.care-badge-exam { background: #2563eb; }
+.care-badge-lab { background: #7c3aed; }
+.care-badge-treat { background: #db2777; }
+.care-badge-rx { background: #0f766e; }
+.care-badge-drug { background: #0891b2; }
+.care-badge-record { background: #4b5563; }
+.care-badge-visit { background: #0f766e; }
+
+.care-item-name {
+  color: #6e6e73;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* ===== Notice Card ===== */
+.notice-card {
+  gap: 8px;
+}
+
+.notice-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notice-card-head strong {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.notice-content {
+  color: #6e6e73;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* ===== Stream Box ===== */
 .stream-box {
   overflow: auto;
-  max-height: 200px;
+  max-height: 220px;
   padding: 14px;
   border: 1px solid rgba(15, 118, 110, 0.06);
   border-radius: 14px;
   background: #f5f5f7;
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   white-space: pre-wrap;
   color: #264557;
   font-size: 13px;
@@ -1676,147 +1936,14 @@ onMounted(refreshAll);
   font-family: "SF Mono", "Menlo", monospace;
 }
 
-.metric-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
+/* ===== Empty State ===== */
+.tab-body :deep(.el-empty) {
+  padding: 32px 0;
 }
 
-.patient-side {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.patient-side .section {
-  padding: 20px 18px;
-  border: 1px solid rgba(0, 0, 0, 0.05);
-  border-radius: 24px;
-  background: linear-gradient(165deg, #ffffff 0%, #f7fbfa 100%);
-  box-shadow: 0 10px 30px rgba(15, 118, 110, 0.04), 0 1px 0 rgba(255, 255, 255, 0.9) inset;
-}
-
-.section-title {
-  margin: 0 0 18px;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  color: #0c5750;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.section-title::before {
-  content: "";
-  display: inline-block;
-  width: 4px;
-  height: 18px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, #0f766e, #0c5750);
-}
-
-.patient-side :deep(.el-form-item) {
-  margin-bottom: 14px;
-}
-
-.patient-side :deep(.el-form-item__label) {
-  font-size: 12px;
-  font-weight: 600;
-  color: #6f6f76;
-  margin-bottom: 7px;
-  padding: 0;
-  letter-spacing: 0.01em;
-}
-
-.patient-side :deep(.el-input__wrapper),
-.patient-side :deep(.el-select__wrapper),
-.patient-side :deep(.el-date-editor.el-input__wrapper) {
-  border-radius: 14px;
-  background: #f2f2f7;
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.04) !important;
-  transition: box-shadow 180ms ease;
-}
-
-.patient-side :deep(.el-form-item:focus-within .el-input__wrapper),
-.patient-side :deep(.el-form-item:focus-within .el-select__wrapper) {
-  box-shadow: 0 0 0 2px #1d1d1f inset, 0 4px 12px rgba(0, 0, 0, 0.04) !important;
-}
-
-.patient-side :deep(.el-date-editor.el-input),
-.patient-side :deep(.el-date-editor.el-input__inner) {
-  width: 100%;
-}
-
-.patient-side :deep(.el-input__inner),
-.patient-side :deep(.el-select__selected-item) {
-  font-size: 15px;
-}
-
-.patient-side :deep(.el-radio-group) {
-  width: 100%;
-  display: flex;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 14px;
-  background: #e3e3e8;
-}
-
-.patient-side :deep(.el-radio-button__inner) {
-  width: 100%;
-  border-radius: 11px;
-  font-weight: 600;
-}
-
-.patient-side :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
-  background: #ffffff;
-  color: #1d1d1f;
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.1);
-}
-
-.patient-side :deep(.el-button--primary) {
-  width: 100%;
-  border-radius: 16px;
-  font-weight: 600;
-  height: 46px;
-  background: #1d1d1f;
-  border-color: #1d1d1f;
-  box-shadow: 0 10px 24px rgba(29, 29, 31, 0.18);
-}
-
-.patient-side :deep(.el-button--primary:hover) {
-  background: #0f1112;
-}
-
-.grid-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.coverage-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.coverage-list span {
-  flex: 1 1 auto;
-  min-height: 44px;
-}
-
-.notification-head {
-  margin-top: 8px;
-  padding: 0 2px 6px;
-  font-size: 14px;
-  font-weight: 700;
-  color: #0c5750;
-  letter-spacing: -0.01em;
-}
-
-.notification-head :deep(.el-icon) {
-  color: #0f766e;
-  font-size: 16px;
+.tab-body :deep(.el-empty__description) {
+  color: #a8a8ae;
+  font-size: 13px;
 }
 
 @media (max-width: 520px) {
@@ -1824,12 +1951,7 @@ onMounted(refreshAll);
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 
-  .patient-card,
   .metric-row {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .grid-2 {
     grid-template-columns: 1fr 1fr;
   }
 }

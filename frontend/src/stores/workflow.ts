@@ -34,7 +34,7 @@ import type {
   VisitOverview,
   VisitCase
 } from "../types";
-import { demoResidentIdCard } from "../utils/idCard";
+import { demoResidentIdCard, isValidResidentIdCard, normalizeResidentIdCard } from "../utils/idCard";
 
 function defaultPatient(): PatientDraft {
   const suffix = String((Date.now() + Math.floor(Math.random() * 1000000)) % 1000000).padStart(6, "0");
@@ -400,16 +400,18 @@ export const useWorkflowStore = defineStore("workflow", {
     applyPatientProfile(profile: any) {
       if (!profile) return;
       this.patientProfile = profile;
+      const idDocumentNo = normalizeResidentIdCard(profile.idDocumentNo || "");
+      const phone = profile.phone || this.patient.phone;
       this.patient = {
         ...this.patient,
         patientId: profile.patientId ?? this.patient.patientId,
         recordNo: profile.patientNo || this.patient.recordNo,
         realName: profile.realName || this.patient.realName,
-        phone: profile.phone || this.patient.phone,
+        phone,
         gender: profile.gender === "FEMALE" ? "FEMALE" : "MALE",
         birthDate: profile.birthDate || this.patient.birthDate,
         idDocumentType: profile.idDocumentType || this.patient.idDocumentType,
-        idDocumentNo: profile.idDocumentNo || this.patient.idDocumentNo,
+        idDocumentNo: isValidResidentIdCard(idDocumentNo) ? idDocumentNo : demoResidentIdCard(phone),
         address: profile.address || this.patient.address
       };
     },
