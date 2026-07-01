@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
+import dayjs from "dayjs";
 import { Bell, Check, Close, Document, MoreFilled, Phone, Refresh, Search, User } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useWorkflowStore } from "../../stores/workflow";
@@ -12,7 +13,9 @@ const detailVisible = ref(false);
 const queueEvidence = ref<string[]>([]);
 const queueAction = ref("");
 const filters = reactive({
+  recordKeyword: "",
   patientKeyword: "",
+  queryDate: dayjs().format("YYYY-MM-DD"),
   status: ""
 });
 
@@ -26,8 +29,62 @@ const queueStatusMap: Record<string, string> = {
   COMPLETED: "已完成",
   CANCELLED: "已取消"
 };
+const visitStatusMap: Record<string, string> = {
+  WAITING: "候诊中",
+  ORDER_CONFIRMED: "医嘱已确认",
+  ARCHIVED: "已归档",
+  IN_CONSULTATION: "接诊中",
+  COMPLETED: "已完成",
+  FINISHED: "已完成"
+};
 
 const isVisitRecords = computed(() => props.mode === "doctor-visit-records");
+const pendingQueue = computed(() => workflow.queue.filter((item: any) => {
+  const status = String(item.status || "").toUpperCase();
+  return ["WAITING", "CALLED", "SKIPPED"].includes(status);
+}));
+const filteredQueue = computed(() => {
+  const recordKeyword = filters.recordKeyword.trim().toLowerCase();
+  const patientKeyword = filters.patientKeyword.trim().toLowerCase();
+  return pendingQueue.value.filter((item: any) => {
+    const recordTargets = [
+      item.recordNo,
+      item.patientNo,
+      item.patientId,
+      item.registrationNo,
+      item.registrationId,
+      item.ticketNo,
+      item.no
+    ].map((value) => String(value || "").toLowerCase());
+    const patientTargets = [
+      item.patientName,
+      item.patient,
+      item.patientId,
+      item.registrationNo,
+      item.ticketNo,
+      item.no
+    ].map((value) => String(value || "").toLowerCase());
+    const matchesRecord = !recordKeyword || recordTargets.some((value) => value.includes(recordKeyword));
+    const matchesPatient = !patientKeyword || patientTargets.some((value) => value.includes(patientKeyword));
+    return matchesRecord && matchesPatient;
+  });
+});
+const queueStats = computed(() => {
+  const stats = {
+    waiting: 0,
+    called: 0,
+    inConsultation: 0,
+    finished: 0
+  };
+  workflow.queue.forEach((item: any) => {
+    const status = String(item.status || "").toUpperCase();
+    if (status === "WAITING") stats.waiting += 1;
+    if (status === "CALLED" || status === "SKIPPED") stats.called += 1;
+    if (status === "IN_CONSULTATION") stats.inConsultation += 1;
+    if (["DONE", "FINISHED", "COMPLETED"].includes(status)) stats.finished += 1;
+  });
+  return stats;
+});
 const filteredVisits = computed(() => {
   const keyword = filters.patientKeyword.trim().toLowerCase();
   return workflow.visitOverviews.filter((item: any) => {
@@ -50,10 +107,40 @@ const currentTreatmentTasks = computed(() => workflow.treatmentTasks.filter((tas
 const currentBills = computed(() => workflow.bills.filter((bill) => {
   return bill.patientId === currentVisit.value?.patientId || bill.businessId === currentVisit.value?.id;
 }));
+const currentDoctorTicket = computed(() => workflow.queue.find((item: any) => {
+  const status = String(item.status || "").toUpperCase();
+  return status === "IN_CONSULTATION"
+    || Number(item.registrationId || 0) === Number(workflow.visitCase?.registrationId || 0);
+}) || (String(workflow.queueTicket?.status || "").toUpperCase() === "IN_CONSULTATION" ? workflow.queueTicket : undefined));
+const currentDoctorPatient = computed(() => {
+  if (workflow.visitCase?.patientId) {
+    return {
+      patientId: workflow.visitCase.patientId,
+      realName: workflow.visitCase.patientName || workflow.patient.realName,
+      recordNo: `P${workflow.visitCase.patientId}`,
+      phone: workflow.patient.patientId === workflow.visitCase.patientId ? workflow.patient.phone : "",
+      gender: workflow.patient.patientId === workflow.visitCase.patientId ? workflow.patient.gender : undefined,
+      birthDate: workflow.patient.patientId === workflow.visitCase.patientId ? workflow.patient.birthDate : "",
+      age: workflow.patient.patientId === workflow.visitCase.patientId ? workflow.patient.age : undefined
+    };
+  }
+  const activeTicket = currentDoctorTicket.value;
+  if (!activeTicket?.patientId) return null;
+  return {
+    patientId: Number(activeTicket.patientId),
+    realName: activeTicket.patientName || activeTicket.patient || "",
+    recordNo: `P${activeTicket.patientId}`,
+    phone: workflow.patient.patientId === Number(activeTicket.patientId) ? workflow.patient.phone : "",
+    gender: workflow.patient.patientId === Number(activeTicket.patientId) ? workflow.patient.gender : undefined,
+    birthDate: workflow.patient.patientId === Number(activeTicket.patientId) ? workflow.patient.birthDate : "",
+    age: workflow.patient.patientId === Number(activeTicket.patientId) ? workflow.patient.age : undefined
+  };
+});
 const currentQueueStatus = computed(() => {
   const currentRegistrationId = workflow.registration?.id || workflow.visitCase?.registrationId;
   const ticket = workflow.queueTicket
-    || workflow.queue.find((item: any) => Number(item.registrationId) === Number(currentRegistrationId));
+    || workflow.queue.find((item: any) => Number(item.registrationId) === Number(currentRegistrationId))
+    || currentDoctorTicket.value;
   return ticket?.status || workflow.registration?.status || workflow.visitCase?.status;
 });
 
@@ -71,7 +158,18 @@ async function refreshAll() {
   if (isVisitRecords.value) {
     await workflow.loadDoctorVisitOverviews();
   } else {
-    await workflow.refreshQueue();
+    await workflow.refreshQueue({ appointmentDate: filters.queryDate || dayjs().format("YYYY-MM-DD") });
+  }
+}
+
+async function queryQueue() {
+  await refreshAll();
+  if (!workflow.queue.length) {
+    ElMessage.info(`当前登录医生在 ${filters.queryDate || dayjs().format("YYYY-MM-DD")} 暂无候诊患者`);
+    return;
+  }
+  if (!filteredQueue.value.length) {
+    ElMessage.info("已刷新队列，但未找到匹配患者");
   }
 }
 
@@ -107,14 +205,12 @@ function queueStatusText(status?: string) {
   return queueStatusMap[status || ""] || status || "-";
 }
 
-function pushQueueEvidence(message: string) {
-  queueEvidence.value = [`${new Date().toLocaleTimeString()} ${message}`, ...queueEvidence.value].slice(0, 8);
+function visitStatusText(status?: string) {
+  return visitStatusMap[status || ""] || status || "-";
 }
 
-function canAcceptRegistration(row: any) {
-  return Boolean(row?.queueTicketId)
-    && row?.paymentStatus === "PAID"
-    && !["CANCELLED", "COMPLETED"].includes(String(row?.status || ""));
+function pushQueueEvidence(message: string) {
+  queueEvidence.value = [`${new Date().toLocaleTimeString()} ${message}`, ...queueEvidence.value].slice(0, 8);
 }
 
 function queueStatusClass(status?: string) {
@@ -309,7 +405,7 @@ watch(() => props.mode, refreshAll);
         </div>
         <div class="metric">
           <span class="muted">当前排队</span>
-          <strong :class="metricValueClass(workflow.queue.length)" :title="String(workflow.queue.length)">{{ workflow.queue.length }}</strong>
+          <strong :class="metricValueClass(pendingQueue.length)" :title="String(pendingQueue.length)">{{ pendingQueue.length }}</strong>
         </div>
         <div class="metric">
           <span class="muted">当前挂号</span>
@@ -324,12 +420,33 @@ watch(() => props.mode, refreshAll);
       <section class="surface section command-panel">
         <div class="toolbar command-bar">
           <div class="command-copy">
-            <span>Command Hub</span>
+            <span>候诊操作</span>
             <strong>候诊接诊指挥台</strong>
           </div>
-          <el-input class="command-input" placeholder="请输入患者病历号" />
-          <el-input class="command-input" v-model="workflow.patient.realName" placeholder="请输入患者姓名" />
-          <el-button class="soft-action-button" :icon="Refresh" :loading="workflow.busy" :disabled="Boolean(queueAction)" @click="refreshAll">查询</el-button>
+          <el-input
+            v-model="filters.recordKeyword"
+            class="command-input"
+            clearable
+            placeholder="请输入患者病历号"
+            @keyup.enter="queryQueue"
+          />
+          <el-input
+            v-model="filters.patientKeyword"
+            class="command-input"
+            clearable
+            placeholder="请输入患者姓名"
+            @keyup.enter="queryQueue"
+          />
+          <el-date-picker
+            v-model="filters.queryDate"
+            class="command-input"
+            clearable
+            value-format="YYYY-MM-DD"
+            type="date"
+            placeholder="请选择日期"
+            @change="queryQueue"
+          />
+          <el-button class="soft-action-button" :icon="Refresh" :loading="workflow.busy" :disabled="Boolean(queueAction)" @click="queryQueue">查询</el-button>
           <el-button class="master-call-button" :icon="Phone" type="primary" :loading="queueAction === 'call-accept-next' || workflow.busy" :disabled="Boolean(queueAction) || workflow.busy" @click="callAndAccept()">叫号并接诊</el-button>
         </div>
       </section>
@@ -337,16 +454,41 @@ watch(() => props.mode, refreshAll);
       <section class="surface section medical-id-panel">
         <div class="wallet-head">
           <div>
-            <span class="panel-eyebrow">Medical ID Wallet</span>
+            <span class="panel-eyebrow">当前患者</span>
             <h2 class="section-title">患者信息</h2>
           </div>
-          <span class="active-session"><i></i> Active Session</span>
+          <span class="active-session"><i></i> 接诊会话中</span>
         </div>
-        <PatientSummary />
+        <PatientSummary
+          :patient="currentDoctorPatient"
+          :fallback-to-workflow="false"
+          empty-title="未选择患者"
+          empty-meta="请先从候诊队列叫号或接诊患者"
+        />
+        <div v-if="currentDoctorTicket" class="current-patient-actions">
+          <el-button
+            class="soft-action-button"
+            :icon="Document"
+            :loading="queueAction === `resume-${currentDoctorTicket.id}`"
+            :disabled="Boolean(queueAction) || workflow.busy"
+            @click="resumeTicket(currentDoctorTicket)"
+          >
+            接续诊疗
+          </el-button>
+          <el-button
+            class="row-primary-command"
+            :icon="Check"
+            :loading="queueAction === `complete-${currentDoctorTicket.id}`"
+            :disabled="Boolean(queueAction) || workflow.busy"
+            @click="completeTicket(currentDoctorTicket)"
+          >
+            完成就诊
+          </el-button>
+        </div>
         <el-descriptions class="mt-12 clinical-descriptions" :column="4">
-          <el-descriptions-item label="当前科室">{{ workflow.visitCase?.departmentName || workflow.registration?.departmentName || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="接诊医生">{{ workflow.visitCase?.doctorName || workflow.registration?.doctorName || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="预约日期">{{ workflow.visitCase?.appointmentDate || workflow.registration?.appointmentDate || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="当前科室">{{ workflow.visitCase?.departmentName || workflow.registration?.departmentName || currentDoctorTicket?.departmentName || currentDoctorTicket?.department || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="接诊医生">{{ workflow.visitCase?.doctorName || workflow.registration?.doctorName || currentDoctorTicket?.doctorName || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="预约日期">{{ workflow.visitCase?.appointmentDate || workflow.registration?.appointmentDate || currentDoctorTicket?.appointmentDate || '-' }}</el-descriptions-item>
           <el-descriptions-item label="就诊状态">{{ queueStatusText(currentQueueStatus) }}</el-descriptions-item>
         </el-descriptions>
       </section>
@@ -354,12 +496,12 @@ watch(() => props.mode, refreshAll);
       <section class="surface section queue-panel">
         <div class="panel-head">
           <div>
-            <span class="panel-eyebrow">Live Queue</span>
+            <span class="panel-eyebrow">实时队列</span>
             <h2 class="section-title">候诊队列</h2>
           </div>
-          <span class="queue-count">{{ workflow.queue.length }} 位候诊</span>
+          <span class="queue-count">{{ filteredQueue.length }} / {{ pendingQueue.length }} 位待处理 · {{ filters.queryDate }}</span>
         </div>
-        <el-table :data="workflow.queue" border stripe empty-text="暂无数据" class="full-width ticket-table">
+        <el-table :data="filteredQueue" border stripe empty-text="暂无数据" class="full-width ticket-table">
           <el-table-column prop="ticketNo" label="排队号" width="150" class-name="telemetry-cell" show-overflow-tooltip />
           <el-table-column label="患者" width="150">
             <template #default="{ row }">
@@ -369,11 +511,12 @@ watch(() => props.mode, refreshAll);
               </span>
             </template>
           </el-table-column>
-          <el-table-column prop="patientId" label="患者ID" width="100" class-name="telemetry-cell" show-overflow-tooltip />
           <el-table-column prop="departmentName" label="科室" width="120" show-overflow-tooltip />
-          <el-table-column prop="doctorName" label="医生" width="120" show-overflow-tooltip />
-          <el-table-column prop="appointmentDate" label="日期" class-name="telemetry-cell" show-overflow-tooltip />
-          <el-table-column prop="registrationId" label="挂号单" class-name="telemetry-cell" show-overflow-tooltip />
+          <el-table-column label="挂号单" class-name="telemetry-cell" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ row.registrationNo || row.registrationId || '-' }}
+            </template>
+          </el-table-column>
           <el-table-column label="状态" width="120">
             <template #default="{ row }">
               <span class="status-text">{{ queueStatusText(row.status) }}</span>
@@ -407,12 +550,6 @@ watch(() => props.mode, refreshAll);
                       <el-dropdown-item :disabled="row.status !== 'SKIPPED'" @click="recallTicket(row)">
                         <el-icon><Bell /></el-icon> 重叫
                       </el-dropdown-item>
-                      <el-dropdown-item :disabled="row.status !== 'IN_CONSULTATION'" @click="resumeTicket(row)">
-                        <el-icon><Document /></el-icon> 接续诊疗
-                      </el-dropdown-item>
-                      <el-dropdown-item :disabled="row.status !== 'IN_CONSULTATION'" @click="completeTicket(row)">
-                        <el-icon><Check /></el-icon> 完成就诊
-                      </el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
@@ -434,34 +571,35 @@ watch(() => props.mode, refreshAll);
         />
       </section>
 
-      <section class="surface section queue-panel secondary-panel">
+      <section class="surface section queue-brief-panel">
         <div class="panel-head">
           <div>
-            <span class="panel-eyebrow">Registration Ledger</span>
-            <h2 class="section-title">挂号患者列表</h2>
+            <span class="panel-eyebrow">队列说明</span>
+            <h2 class="section-title">今日候诊挂号</h2>
           </div>
-          <span class="queue-count">{{ workflow.registrations.length }} 张挂号单</span>
+          <span class="queue-count">{{ workflow.queue.length }} 张已进入候诊的挂号单</span>
         </div>
-        <DataTable
-          :rows="workflow.registrations"
-          :columns="[
-            { prop: 'id', label: '编号', width: 90 },
-            { prop: 'registrationNo', label: '挂号单' },
-            { prop: 'departmentName', label: '科室' },
-            { prop: 'doctorName', label: '医生' },
-            { prop: 'appointmentDate', label: '日期' },
-            { prop: 'paymentStatus', label: '支付' },
-            { prop: 'queueTicketId', label: '队列票' }
-          ]"
-        >
-          <el-table-column label="操作" width="170" align="right">
-            <template #default="{ row }">
-              <div class="command-cell">
-                <el-button class="row-primary-command" size="small" :icon="User" :loading="queueAction === `accept-registration-${row.id}`" :disabled="Boolean(queueAction) || workflow.busy || !canAcceptRegistration(row)" @click="callAndAccept(row)">接诊</el-button>
-              </div>
-            </template>
-          </el-table-column>
-        </DataTable>
+        <div class="queue-brief-grid">
+          <div class="queue-brief-item">
+            <span>待叫号</span>
+            <strong>{{ queueStats.waiting }}</strong>
+          </div>
+          <div class="queue-brief-item">
+            <span>已叫号/待处理</span>
+            <strong>{{ queueStats.called }}</strong>
+          </div>
+          <div class="queue-brief-item">
+            <span>接诊中</span>
+            <strong>{{ queueStats.inConsultation }}</strong>
+          </div>
+          <div class="queue-brief-item">
+            <span>已完成</span>
+            <strong>{{ queueStats.finished }}</strong>
+          </div>
+        </div>
+        <p class="queue-brief-note">
+          这里统计的是已缴费并进入候诊流程的挂号单。未缴费、已取消或未进入队列的挂号记录不在医生接诊队列中展示。
+        </p>
       </section>
     </template>
 
@@ -488,7 +626,7 @@ watch(() => props.mode, refreshAll);
       <section class="surface section command-panel">
         <div class="toolbar command-bar">
           <div class="command-copy">
-            <span>Case Archive</span>
+            <span>病案检索</span>
             <strong>就诊病案检索</strong>
           </div>
           <el-input class="command-input wide" v-model="filters.patientKeyword" :prefix-icon="Search" placeholder="患者ID / 姓名 / 就诊单" clearable />
@@ -504,7 +642,7 @@ watch(() => props.mode, refreshAll);
       <section class="surface section queue-panel">
         <div class="panel-head">
           <div>
-            <span class="panel-eyebrow">Clinical Records</span>
+            <span class="panel-eyebrow">就诊记录</span>
             <h2 class="section-title">看诊记录</h2>
           </div>
           <span class="queue-count">{{ filteredVisits.length }} 条记录</span>
@@ -516,11 +654,15 @@ watch(() => props.mode, refreshAll);
             { prop: 'patientId', label: '患者ID', width: 100 },
             { prop: 'departmentName', label: '科室' },
             { prop: 'appointmentDate', label: '日期' },
-            { prop: 'status', label: '状态' },
             { prop: 'diagnosisCount', label: '诊断数', width: 90 },
             { prop: 'orderCount', label: '医嘱数', width: 90 }
           ]"
         >
+          <el-table-column label="状态" width="120">
+            <template #default="{ row }">
+              {{ visitStatusText(row.status) }}
+            </template>
+          </el-table-column>
           <el-table-column label="初诊" width="90">
             <template #default="{ row }">
               <el-tag :type="row.hasInitialConsultation ? 'success' : 'warning'">
@@ -544,7 +686,7 @@ watch(() => props.mode, refreshAll);
             <el-descriptions class="clinical-descriptions" :column="3">
               <el-descriptions-item label="就诊单">{{ currentVisit.visitNo }}</el-descriptions-item>
               <el-descriptions-item label="患者ID">{{ currentVisit.patientId }}</el-descriptions-item>
-              <el-descriptions-item label="状态">{{ currentVisit.status }}</el-descriptions-item>
+              <el-descriptions-item label="状态">{{ visitStatusText(currentVisit.status) }}</el-descriptions-item>
               <el-descriptions-item label="科室">{{ currentVisit.departmentName }}</el-descriptions-item>
               <el-descriptions-item label="医生">{{ currentVisit.doctorName }}</el-descriptions-item>
               <el-descriptions-item label="日期">{{ currentVisit.appointmentDate }}</el-descriptions-item>
@@ -627,7 +769,7 @@ watch(() => props.mode, refreshAll);
   color: #1d1d1f;
   font-size: 20px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
 }
 
 .panel-eyebrow,
@@ -637,8 +779,7 @@ watch(() => props.mode, refreshAll);
   color: #86868b;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0;
 }
 
 .doctor-telemetry {
@@ -671,8 +812,7 @@ watch(() => props.mode, refreshAll);
   color: #86868b;
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  letter-spacing: 0;
 }
 
 .doctor-telemetry .metric strong {
@@ -686,7 +826,7 @@ watch(() => props.mode, refreshAll);
   font-size: clamp(24px, 2vw, 34px);
   font-variant-numeric: tabular-nums;
   font-weight: 700;
-  letter-spacing: -0.035em;
+  letter-spacing: 0;
   line-height: 1.04;
   text-overflow: clip;
   white-space: nowrap;
@@ -700,14 +840,14 @@ watch(() => props.mode, refreshAll);
   font-size: clamp(17px, 1.24vw, 21px);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-weight: 800;
-  letter-spacing: -0.025em;
+  letter-spacing: 0;
 }
 
 .doctor-telemetry .metric strong.is-dense {
   font-size: clamp(11px, 0.78vw, 14px);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-weight: 800;
-  letter-spacing: -0.055em;
+  letter-spacing: 0;
 }
 
 .command-panel {
@@ -718,7 +858,7 @@ watch(() => props.mode, refreshAll);
 
 .command-bar {
   display: grid;
-  grid-template-columns: minmax(170px, 1fr) minmax(180px, 220px) minmax(180px, 220px) auto auto;
+  grid-template-columns: minmax(170px, 1fr) minmax(160px, 200px) minmax(160px, 200px) minmax(150px, 190px) auto auto;
   gap: 12px;
   align-items: center;
 }
@@ -728,7 +868,7 @@ watch(() => props.mode, refreshAll);
   color: #1d1d1f;
   font-size: 18px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   white-space: nowrap;
 }
 
@@ -848,7 +988,7 @@ watch(() => props.mode, refreshAll);
   color: #1d1d1f;
   font-size: 28px;
   font-weight: 800;
-  letter-spacing: -0.04em;
+  letter-spacing: 0;
 }
 
 .medical-id-panel :deep(.patient-summary p),
@@ -860,6 +1000,18 @@ watch(() => props.mode, refreshAll);
   border: none;
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.68);
+}
+
+.current-patient-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.current-patient-actions .soft-action-button,
+.current-patient-actions .row-primary-command {
+  min-width: 112px;
 }
 
 .clinical-descriptions {
@@ -922,8 +1074,7 @@ watch(() => props.mode, refreshAll);
   color: #86868b;
   font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  letter-spacing: 0;
 }
 
 .queue-panel :deep(.el-table td.el-table__cell) {
@@ -1001,7 +1152,7 @@ watch(() => props.mode, refreshAll);
   color: #86868b;
   font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
 }
 
 .command-cell {
@@ -1058,6 +1209,48 @@ watch(() => props.mode, refreshAll);
 
 .evidence-alert + .evidence-alert {
   margin-top: 8px;
+}
+
+.queue-brief-panel {
+  background:
+    linear-gradient(135deg, rgba(248, 252, 255, 0.96), #ffffff 42%, rgba(249, 255, 251, 0.96));
+}
+
+.queue-brief-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.queue-brief-item {
+  min-height: 96px;
+  padding: 16px;
+  border-radius: 16px;
+  background: rgba(245, 245, 247, 0.86);
+}
+
+.queue-brief-item span {
+  display: block;
+  color: #6e6e73;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.queue-brief-item strong {
+  display: block;
+  margin-top: 12px;
+  color: #1d1d1f;
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.queue-brief-note {
+  margin: 14px 0 0;
+  color: #6e6e73;
+  font-size: 13px;
+  line-height: 1.7;
 }
 
 .drawer-studio {
@@ -1142,6 +1335,15 @@ watch(() => props.mode, refreshAll);
   .panel-head {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .current-patient-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .queue-brief-grid {
+    grid-template-columns: 1fr 1fr;
   }
 }
 </style>

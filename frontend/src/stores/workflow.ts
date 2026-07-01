@@ -944,11 +944,29 @@ export const useWorkflowStore = defineStore("workflow", {
       ]);
       return this.queueTicket;
     },
-    async refreshQueue() {
-      this.queue = await registrationApi.queue({
-        doctorProfileId: this.selectedSchedule?.doctorProfileId || this.registration?.doctorProfileId,
-        appointmentDate: this.selectedSchedule?.scheduleDate || this.registration?.appointmentDate
+    async refreshQueue(params: Record<string, any> = {}) {
+      this.queue = await registrationApi.queue(params);
+    },
+    async restoreActiveDoctorVisit(params: Record<string, any> = {}) {
+      await this.refreshQueue(params);
+      const activeTicket = this.queue.find((item: QueueTicket) => {
+        const status = String(item.status || "").toUpperCase();
+        return status === "IN_CONSULTATION";
       });
+      if (!activeTicket?.registrationId) return undefined;
+      this.queueTicket = activeTicket;
+      const registration = registrationFromTicket(activeTicket, this.registration);
+      if (registration) this.registration = registration;
+      if (activeTicket.patientId) {
+        this.patient = {
+          ...this.patient,
+          patientId: Number(activeTicket.patientId),
+          realName: activeTicket.patientName || activeTicket.patient || this.patient.realName,
+          recordNo: `P${activeTicket.patientId}`
+        };
+      }
+      await this.loadVisitCase(Number(activeTicket.registrationId));
+      return this.visitCase;
     },
     async loadDoctorVisitOverviews() {
       this.visitOverviews = await this.run(() => outpatientApi.visitOverviews());

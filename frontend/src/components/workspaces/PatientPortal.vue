@@ -7,6 +7,7 @@ import {
   Calendar,
   ChatDotRound,
   CircleCheck,
+  Close,
   Document,
   FirstAidKit,
   Refresh,
@@ -36,6 +37,8 @@ const detailTimeline = ref<EvidenceTimelineItem[]>([]);
 const detailSections = ref<EvidenceSection[]>([]);
 const detailEvidence = ref<string[]>([]);
 const detailRaw = ref<unknown>();
+const billDetailVisible = ref(false);
+const currentBillDetail = ref<ChargeBill | null>(null);
 const MOBILE_PHONE_PATTERN = /^1[3-9]\d{9}$/;
 
 const triageForm = reactive({
@@ -188,6 +191,21 @@ function billDisplayTitle(bill: ChargeBill) {
 
 function billInvoices(billId?: number) {
   return workflow.invoices.filter((invoice) => invoice.chargeBillId === billId);
+}
+
+function invoiceSummary(bill: ChargeBill) {
+  const count = billInvoices(bill.id).length;
+  if (!count) return "";
+  return count === 1 ? "发票已开具" : `发票 ${count} 张`;
+}
+
+function billCardSubtitle(bill: ChargeBill) {
+  const parts = [
+    bill.departmentName,
+    bill.createdAt ? `生成时间 ${bill.createdAt}` : "",
+    bill.visitCaseId ? "已关联本次就诊" : ""
+  ].filter(Boolean);
+  return parts.join(" · ") || "线上门诊费用";
 }
 
 function formatTimeSlot(slot?: string) {
@@ -355,6 +373,41 @@ function billTimeline(bill: ChargeBill): EvidenceTimelineItem[] {
   ];
 }
 
+function patientBillTimeline(bill: ChargeBill): EvidenceTimelineItem[] {
+  const invoices = billInvoices(bill.id);
+  return [
+    {
+      title: "费用生成",
+      status: "已生成",
+      time: bill.createdAt,
+      description: bill.departmentName ? `${bill.departmentName} 已生成${billTitle(bill)}。` : `${billTitle(bill)}已生成。`,
+      type: "info"
+    },
+    {
+      title: "支付状态",
+      status: formatPaymentStatus(bill.status),
+      time: bill.paidAt,
+      description: Number(bill.paidAmount || 0) > 0
+        ? `已支付 ￥${Number(bill.paidAmount || 0).toFixed(2)}。`
+        : `待支付 ￥${amount(bill)}。`,
+      type: timelineType(bill.status)
+    },
+    ...(Number(bill.refundedAmount || 0) > 0 ? [{
+      title: "退款状态",
+      status: "已退款",
+      description: `已退款 ￥${Number(bill.refundedAmount || 0).toFixed(2)}。`,
+      type: "success" as const
+    }] : []),
+    ...(invoices.length ? [{
+      title: "发票状态",
+      status: "已开具",
+      time: invoices[0].issuedAt,
+      description: invoiceSummary(bill),
+      type: "success" as const
+    }] : [])
+  ];
+}
+
 function taskTimeline(item: any, typeName: string): EvidenceTimelineItem[] {
   const normalized = String(item.status || "").toUpperCase();
   return [
@@ -451,52 +504,12 @@ function dispenseTimeline(item: DispenseOrder): EvidenceTimelineItem[] {
 }
 
 function openBillDetail(bill: ChargeBill) {
-  const invoices = billInvoices(bill.id);
-  openEvidenceDetail({
-    title: `${billTitle(bill)}详情`,
-    subtitle: "费用单、支付、退款、发票和业务关联证据",
-    summary: [
-      { label: "费用单ID", value: bill.id },
-      { label: "费用单号", value: bill.billNo },
-      { label: "业务类型", value: bill.businessType },
-      { label: "关联业务ID", value: bill.businessId || bill.medicalOrderId || bill.registrationId },
-      { label: "金额", value: `￥${amount(bill)}` },
-      { label: "已收", value: `￥${Number(bill.paidAmount || 0).toFixed(2)}` },
-      { label: "已退", value: `￥${Number(bill.refundedAmount || 0).toFixed(2)}` },
-      { label: "状态", value: formatPaymentStatus(bill.status), tagType: billTagType(bill.status) as any },
-      { label: "科室", value: bill.departmentName },
-      { label: "就诊ID", value: bill.visitCaseId }
-    ],
-    timeline: billTimeline(bill),
-    sections: [
-      {
-        title: "关联证据",
-        records: [
-          `患者 ID：${bill.patientId || workflow.patient.patientId || "-"}`,
-          `挂号单 ID：${bill.registrationId || "-"}`,
-          `医嘱/业务 ID：${bill.medicalOrderId || bill.businessId || "-"}`,
-          `支付时间：${bill.paidAt || "未支付或后端未返回"}`
-        ]
-      },
-      {
-        title: "发票记录",
-        table: {
-          title: "发票记录",
-          rows: invoices as any[],
-          columns: [
-            { prop: "invoiceNo", label: "发票号" },
-            { prop: "invoiceAmount", label: "金额", width: 100 },
-            { prop: "status", label: "状态", width: 100 },
-            { prop: "printedCount", label: "打印次数", width: 100 },
-            { prop: "issuedAt", label: "开票时间" },
-            { prop: "lastPrintedAt", label: "最近打印" }
-          ],
-          emptyText: "暂无发票记录"
-        }
-      }
-    ],
-    raw: bill
-  });
+  currentBillDetail.value = bill;
+  billDetailVisible.value = true;
+}
+
+function closeBillDetail() {
+  billDetailVisible.value = false;
 }
 
 function openTaskDetail(item: any, typeName: string) {
@@ -1122,21 +1135,14 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
                   <strong>{{ billDisplayTitle(bill) }}</strong>
                   <span class="bill-amount">￥{{ amount(bill) }}</span>
                 </div>
-                <span class="bill-no">
-                  {{ bill.billNo || `费用单 ${bill.id}` }}
-                  <template v-if="bill.departmentName"> · {{ bill.departmentName }}</template>
-                  <template v-if="bill.visitCaseId"> · 就诊 #{{ bill.visitCaseId }}</template>
-                </span>
+                <span class="bill-no">{{ billCardSubtitle(bill) }}</span>
                 <div class="record-tags">
                   <el-tag :type="billTagType(bill.status)">{{ formatPaymentStatus(bill.status) }}</el-tag>
-                  <el-tag type="info">{{ bill.businessType }}</el-tag>
-                  <el-tag v-if="bill.patientId" type="info">患者 #{{ bill.patientId }}</el-tag>
+                  <el-tag type="info">{{ billTitle(bill) }}</el-tag>
                   <el-tag v-if="Number(bill.refundedAmount || 0) > 0" type="info">
                     已退 ￥{{ Number(bill.refundedAmount || 0).toFixed(2) }}
                   </el-tag>
-                  <el-tag v-for="invoice in billInvoices(bill.id)" :key="invoice.id" type="success">
-                    发票 {{ invoice.invoiceNo }} · 打印 {{ invoice.printedCount }} 次
-                  </el-tag>
+                  <el-tag v-if="invoiceSummary(bill)" type="success">{{ invoiceSummary(bill) }}</el-tag>
                   <el-button size="small" plain @click.stop="openBillDetail(bill)">查看详情</el-button>
                   <el-button v-if="bill.status === 'UNPAID'" size="small" type="primary" :loading="patientAction === `pay-${bill.id}`" :disabled="Boolean(patientAction) || workflow.busy" @click="payBill(bill)">确认支付</el-button>
                 </div>
@@ -1255,6 +1261,85 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
         </el-tab-pane>
       </el-tabs>
     </div>
+
+    <Teleport to=".p-phone-screen">
+      <transition name="phone-detail-fade">
+        <div
+          v-if="billDetailVisible && currentBillDetail"
+          class="phone-detail-mask"
+          @click.self="closeBillDetail"
+        >
+          <section
+            class="phone-detail-panel"
+            role="dialog"
+            aria-modal="true"
+            :aria-label="`${billTitle(currentBillDetail)}详情`"
+          >
+            <div class="phone-detail-grabber" aria-hidden="true"></div>
+            <header class="phone-detail-header">
+              <div>
+                <span>费用详情</span>
+                <h2>{{ billDisplayTitle(currentBillDetail) }}</h2>
+              </div>
+              <el-button :icon="Close" circle text aria-label="关闭费用详情" @click="closeBillDetail" />
+            </header>
+
+            <div class="phone-detail-total">
+              <span>应付金额</span>
+              <strong>￥{{ amount(currentBillDetail) }}</strong>
+              <el-tag :type="billTagType(currentBillDetail.status)">{{ formatPaymentStatus(currentBillDetail.status) }}</el-tag>
+            </div>
+
+            <div class="phone-detail-grid">
+              <div>
+                <span>费用项目</span>
+                <strong>{{ billTitle(currentBillDetail) }}</strong>
+              </div>
+              <div v-if="currentBillDetail.departmentName">
+                <span>就诊科室</span>
+                <strong>{{ currentBillDetail.departmentName }}</strong>
+              </div>
+              <div>
+                <span>已支付</span>
+                <strong>￥{{ Number(currentBillDetail.paidAmount || 0).toFixed(2) }}</strong>
+              </div>
+              <div v-if="Number(currentBillDetail.refundedAmount || 0) > 0">
+                <span>已退款</span>
+                <strong>￥{{ Number(currentBillDetail.refundedAmount || 0).toFixed(2) }}</strong>
+              </div>
+              <div v-if="currentBillDetail.createdAt">
+                <span>生成时间</span>
+                <strong>{{ currentBillDetail.createdAt }}</strong>
+              </div>
+              <div v-if="currentBillDetail.paidAt">
+                <span>支付时间</span>
+                <strong>{{ currentBillDetail.paidAt }}</strong>
+              </div>
+            </div>
+
+            <div v-if="billInvoices(currentBillDetail.id).length" class="phone-detail-section">
+              <h3>发票状态</h3>
+              <p>{{ invoiceSummary(currentBillDetail) }}，可在收费窗口按需补打。</p>
+            </div>
+
+            <div class="phone-detail-section">
+              <h3>状态记录</h3>
+              <ol class="phone-timeline">
+                <li v-for="item in patientBillTimeline(currentBillDetail)" :key="`${item.title}-${item.status || ''}`">
+                  <i :class="`timeline-dot timeline-dot-${item.type || 'info'}`"></i>
+                  <div>
+                    <strong>{{ item.title }}</strong>
+                    <span v-if="item.status">{{ item.status }}</span>
+                    <p v-if="item.description">{{ item.description }}</p>
+                    <small v-if="item.time">{{ item.time }}</small>
+                  </div>
+                </li>
+              </ol>
+            </div>
+          </section>
+        </div>
+      </transition>
+    </Teleport>
 
     <EvidenceDrawer
       v-model="detailVisible"
@@ -2151,6 +2236,246 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
   font-size: 12px;
   line-height: 1.5;
   word-break: break-all;
+}
+
+/* ===== Phone Detail Modal ===== */
+.phone-detail-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 92;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px 34px;
+  background: rgba(29, 29, 31, 0.28);
+  backdrop-filter: blur(10px) saturate(150%);
+}
+
+.phone-detail-panel {
+  width: min(100%, 356px);
+  max-height: min(76vh, 640px);
+  overflow-y: auto;
+  padding: 10px 16px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  border-radius: 26px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.96) 100%);
+  box-shadow: 0 26px 70px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.phone-detail-panel::-webkit-scrollbar {
+  display: none;
+}
+
+.phone-detail-grabber {
+  width: 44px;
+  height: 4px;
+  margin: 0 auto 12px;
+  border-radius: 999px;
+  background: rgba(60, 60, 67, 0.22);
+}
+
+.phone-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.phone-detail-header span,
+.phone-detail-total span,
+.phone-detail-grid span {
+  display: block;
+  color: #86868b;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.phone-detail-header h2 {
+  margin: 4px 0 0;
+  color: #1d1d1f;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0;
+  line-height: 1.18;
+}
+
+.phone-detail-header :deep(.el-button) {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  margin: -4px -4px 0 0;
+  background: rgba(242, 242, 247, 0.9);
+  color: #1d1d1f;
+}
+
+.phone-detail-total {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 16px;
+  border-radius: 20px;
+  background: linear-gradient(150deg, #ecfbf8 0%, #f5f8ff 100%);
+  border: 1px solid rgba(15, 118, 110, 0.08);
+}
+
+.phone-detail-total strong {
+  grid-column: 1;
+  color: #0f766e;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: 0;
+  line-height: 1.05;
+}
+
+.phone-detail-total :deep(.el-tag) {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  border: none;
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.phone-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.phone-detail-grid > div {
+  min-width: 0;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(245, 245, 247, 0.92);
+}
+
+.phone-detail-grid strong {
+  display: block;
+  margin-top: 5px;
+  color: #1d1d1f;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.phone-detail-section {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.045);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.035);
+}
+
+.phone-detail-section h3 {
+  margin: 0 0 10px;
+  color: #1d1d1f;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.phone-detail-section p {
+  margin: 0;
+  color: #5f6368;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.phone-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phone-timeline li {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.timeline-dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: #007aff;
+  box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.1);
+}
+
+.timeline-dot-success {
+  background: #34c759;
+  box-shadow: 0 0 0 4px rgba(52, 199, 89, 0.12);
+}
+
+.timeline-dot-warning {
+  background: #ff9500;
+  box-shadow: 0 0 0 4px rgba(255, 149, 0, 0.12);
+}
+
+.timeline-dot-danger {
+  background: #ff3b30;
+  box-shadow: 0 0 0 4px rgba(255, 59, 48, 0.12);
+}
+
+.phone-timeline strong {
+  display: inline;
+  color: #1d1d1f;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.phone-timeline span {
+  display: inline-flex;
+  margin-left: 8px;
+  color: #0f766e;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.phone-timeline p {
+  margin: 4px 0 0;
+}
+
+.phone-timeline small {
+  display: block;
+  margin-top: 3px;
+  color: #a0a0a6;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.phone-detail-fade-enter-active,
+.phone-detail-fade-leave-active {
+  transition: opacity 180ms ease;
+}
+
+.phone-detail-fade-enter-active .phone-detail-panel,
+.phone-detail-fade-leave-active .phone-detail-panel {
+  transition: transform 200ms ease, opacity 180ms ease;
+}
+
+.phone-detail-fade-enter-from,
+.phone-detail-fade-leave-to {
+  opacity: 0;
+}
+
+.phone-detail-fade-enter-from .phone-detail-panel,
+.phone-detail-fade-leave-to .phone-detail-panel {
+  opacity: 0;
+  transform: translateY(14px) scale(0.98);
 }
 
 /* ===== Care Card (medicine/record) ===== */

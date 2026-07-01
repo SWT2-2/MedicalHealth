@@ -2,27 +2,48 @@
 import { computed } from "vue";
 import { Calendar, User, Van } from "@element-plus/icons-vue";
 import { useWorkflowStore } from "../../stores/workflow";
+import type { PatientDraft } from "../../types";
 
 const workflow = useWorkflowStore();
+const props = withDefaults(defineProps<{
+  patient?: Partial<PatientDraft> | null;
+  fallbackToWorkflow?: boolean;
+  emptyTitle?: string;
+  emptyMeta?: string;
+  label?: string;
+}>(), {
+  fallbackToWorkflow: true,
+  emptyTitle: "未选择患者",
+  emptyMeta: "未生成病历号 · 未建档",
+  label: "当前患者"
+});
 
-const genderText = computed(() => workflow.patient.gender === 'MALE' ? '男' : workflow.patient.gender === 'FEMALE' ? '女' : '未知');
+const summary = computed<Partial<PatientDraft>>(() => props.patient || (props.fallbackToWorkflow ? workflow.patient : {}));
+const hasPatient = computed(() => Boolean(summary.value.realName || summary.value.patientId || summary.value.recordNo));
+const genderText = computed(() => summary.value.gender === "MALE" ? "男" : summary.value.gender === "FEMALE" ? "女" : "未知");
+const metaText = computed(() => {
+  if (!hasPatient.value) return props.emptyMeta;
+  const record = summary.value.recordNo || "未生成病历号";
+  const patient = summary.value.patientId ? `患者ID ${summary.value.patientId}` : "未建档";
+  return `${record} · ${patient}`;
+});
 </script>
 
 <template>
   <div class="patient-summary surface">
     <div class="patient-summary-head">
       <div>
-        <span class="eyebrow">当前患者</span>
-        <h3>{{ workflow.patient.realName || '未选择患者' }}</h3>
-        <p>{{ workflow.patient.recordNo || '未生成病历号' }} · {{ workflow.patient.patientId ? `患者ID ${workflow.patient.patientId}` : '未建档' }}</p>
+        <span class="eyebrow">{{ label }}</span>
+        <h3>{{ summary.realName || emptyTitle }}</h3>
+        <p>{{ metaText }}</p>
       </div>
-      <div class="patient-badge">{{ workflow.patient.age || '-' }} 岁</div>
+      <div class="patient-badge">{{ summary.age || '-' }} 岁</div>
     </div>
 
     <div class="patient-summary-grid">
       <div><User /><span>性别</span><strong>{{ genderText }}</strong></div>
-      <div><Calendar /><span>出生日期</span><strong>{{ workflow.patient.birthDate || '-' }}</strong></div>
-      <div><Van /><span>手机号</span><strong>{{ workflow.patient.phone || '-' }}</strong></div>
+      <div><Calendar /><span>出生日期</span><strong>{{ summary.birthDate || '-' }}</strong></div>
+      <div><Van /><span>手机号</span><strong>{{ summary.phone || '-' }}</strong></div>
     </div>
   </div>
 </template>

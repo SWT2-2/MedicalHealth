@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { DocumentChecked, MagicStick, Refresh, Search } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import dayjs from "dayjs";
 import { useWorkflowStore } from "../../stores/workflow";
 import PatientSummary from "../common/PatientSummary.vue";
 
@@ -32,6 +33,19 @@ const form = reactive({
 
 const isDiagnosis = computed(() => props.mode.includes("diagnosis"));
 const home = computed(() => workflow.recordHome);
+const currentRecordPatient = computed(() => {
+  const visit = workflow.visitCase || home.value?.visitCase;
+  if (!visit?.patientId) return null;
+  return {
+    patientId: visit.patientId,
+    realName: visit.patientName || workflow.patient.realName,
+    recordNo: `P${visit.patientId}`,
+    phone: workflow.patient.patientId === visit.patientId ? workflow.patient.phone : "",
+    gender: workflow.patient.patientId === visit.patientId ? workflow.patient.gender : undefined,
+    birthDate: workflow.patient.patientId === visit.patientId ? workflow.patient.birthDate : "",
+    age: workflow.patient.patientId === visit.patientId ? workflow.patient.age : undefined
+  };
+});
 const primaryDiagnosis = computed(() => home.value?.diagnoses.find((item) => item.primaryDiagnosis) || home.value?.diagnoses[0]);
 const latestAiSuggestion = computed(() => home.value?.aiSuggestions[0]);
 const latestMedicalOrderSuggestion = computed(() => home.value?.aiSuggestions.find((item) => item.suggestionType === "MEDICAL_ORDER"));
@@ -74,6 +88,26 @@ const recordFields = [
   { key: "diagnosis", label: "诊断结论", rows: 2 },
   { key: "treatmentAdvice", label: "治疗意见", rows: 3 }
 ] as const;
+
+const statusTextMap: Record<string, string> = {
+  WAITING: "候诊中",
+  CALLED: "已叫号",
+  SKIPPED: "已跳过",
+  IN_CONSULTATION: "接诊中",
+  ORDER_CONFIRMED: "医嘱已确认",
+  ARCHIVED: "已归档",
+  COMPLETED: "已完成",
+  FINISHED: "已完成",
+  CANCELLED: "已取消"
+};
+const urgencyTextMap: Record<string, string> = {
+  HIGH: "较高",
+  URGENT: "紧急",
+  EMERGENCY: "紧急",
+  MEDIUM: "普通",
+  NORMAL: "普通",
+  LOW: "较低"
+};
 
 type SuggestedOrderType = "EXAMINATION" | "LAB_TEST" | "TREATMENT";
 
@@ -135,7 +169,10 @@ async function load() {
     } else if (workflow.visitCase?.id) {
       await workflow.loadMedicalRecordHome(workflow.visitCase.id);
     } else {
-      await workflow.loadVisitCase();
+      await workflow.restoreActiveDoctorVisit({ appointmentDate: dayjs().format("YYYY-MM-DD") });
+      if (!workflow.visitCase?.id) {
+        throw new Error("请先从患者队列接诊患者，再填写病例首页");
+      }
     }
     if (workflow.visitCase?.id) {
       await Promise.allSettled([
@@ -266,6 +303,14 @@ function rowText(row: Record<string, any>, fallback = "") {
 
 function rowReason(row: Record<string, any>, fallback = "") {
   return String(row.reason || row.rationale || row.indication || row.description || fallback || "").trim();
+}
+
+function statusText(status?: string) {
+  return statusTextMap[String(status || "").toUpperCase()] || status || "-";
+}
+
+function urgencyText(urgency?: string) {
+  return urgencyTextMap[String(urgency || "").toUpperCase()] || urgency || "-";
 }
 
 function extractByKeys(result: Record<string, any>, keys: string[]) {
@@ -422,7 +467,12 @@ onMounted(load);
         <h2 class="section-title">患者信息</h2>
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
       </div>
-      <PatientSummary />
+      <PatientSummary
+        :patient="currentRecordPatient"
+        :fallback-to-workflow="false"
+        empty-title="未选择患者"
+        empty-meta="请先从患者队列接诊患者，再填写病例首页"
+      />
     </section>
 
     <section v-if="loadError" class="surface section">
@@ -448,7 +498,7 @@ onMounted(load);
         <el-descriptions-item label="就诊号">{{ home.visitCase.visitNo }}</el-descriptions-item>
         <el-descriptions-item label="科室">{{ home.visitCase.departmentName }}</el-descriptions-item>
         <el-descriptions-item label="医生">{{ home.visitCase.doctorName }}</el-descriptions-item>
-        <el-descriptions-item label="状态">{{ home.visitCase.status }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ statusText(home.visitCase.status) }}</el-descriptions-item>
         <el-descriptions-item label="挂号收费">{{ home.workflowStatus.registrationFeeLinked ? "已关联" : "未关联" }}</el-descriptions-item>
         <el-descriptions-item label="医嘱收费">{{ home.workflowStatus.orderChargeLinked ? "已关联" : "待关联" }}</el-descriptions-item>
         <el-descriptions-item label="诊断数">{{ home.diagnoses.length }}</el-descriptions-item>
@@ -465,7 +515,7 @@ onMounted(load);
           <template #default>
             <el-descriptions :column="2" border class="full-width">
               <el-descriptions-item label="预问诊ID">{{ preConsultation.preConsultationSessionId }}</el-descriptions-item>
-              <el-descriptions-item label="紧急程度">{{ preConsultation.preConsultationUrgency || '-' }}</el-descriptions-item>
+              <el-descriptions-item label="紧急程度">{{ urgencyText(preConsultation.preConsultationUrgency) }}</el-descriptions-item>
               <el-descriptions-item label="患者主诉" :span="2">{{ preConsultation.preConsultationChiefComplaint || '-' }}</el-descriptions-item>
               <el-descriptions-item label="分诊摘要" :span="2">{{ preConsultation.preConsultationTriageSummary || preConsultation.preConsultationSummary || '-' }}</el-descriptions-item>
               <el-descriptions-item label="RAG 依据" :span="2">{{ preConsultation.preConsultationRagHitSummary || '-' }}</el-descriptions-item>
