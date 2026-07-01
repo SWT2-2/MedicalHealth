@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
-import { Calendar, Location, Lock, Monitor, Phone, Refresh, UserFilled } from "@element-plus/icons-vue";
+import { Location, Lock, Phone, Refresh, UserFilled } from "@element-plus/icons-vue";
 import { authApi, patientApi } from "../api/services";
 import { roleOptions } from "../config/menu";
 import { useAuthStore } from "../stores/auth";
@@ -195,43 +195,31 @@ onMounted(() => { refreshCaptcha(); });
 
 <template>
   <main class="login-shell">
-    <section class="login-visual surface">
-      <div class="login-visual-inner">
-        <div class="brand-row">
-          <el-icon><Monitor /></el-icon>
-          <span>东软云医院 HIS 系统</span>
-        </div>
-        <div class="hero-copy">
-          <div class="hero-kicker"><Lock /> 安全认证 · AI 辅助 · 全流程门诊</div>
-          <h1>门诊全流程工作台</h1>
-          <p>患者端与工作人员端共用统一入口，覆盖 AI 预问诊、线上挂号、候诊、缴费、处方、发药和电子病历归档。</p>
-        </div>
+    <div class="floating-role-switcher" aria-label="入口类型">
+      <span>入口类型</span>
+      <el-radio-group v-model="loginScope" class="segmented-control role-segmented">
+        <el-radio-button value="PATIENT">患者</el-radio-button>
+        <el-radio-button value="STAFF">工作人员</el-radio-button>
+      </el-radio-group>
+    </div>
+
+    <section class="morph-container" :class="{ 'is-mobile-mockup': loginScope === 'PATIENT', 'is-pc-terminal': loginScope === 'STAFF' }">
+      <div class="pc-brand-panel">
+        <h1>门诊全流程工作台</h1>
         <div class="hero-stats">
           <div><strong>42</strong><span>界面模块</span></div>
-          <div><strong>14</strong><span>业务微服务</span></div>
-          <div><strong>7</strong><span>角色工作台</span></div>
-        </div>
-        <div class="flow-strip">
-          <span>患者建档</span><span>AI 问诊</span><span>推荐挂号</span><span>候诊缴费</span><span>取药病历</span>
+          <div><strong>14</strong><span>微服务</span></div>
+          <div><strong>7</strong><span>角色</span></div>
         </div>
       </div>
-    </section>
 
-    <section class="login-panel-shell">
-      <div class="login-panel" :class="{ 'is-mobile-mockup': loginScope === 'PATIENT', 'is-desktop-terminal': loginScope === 'STAFF' }">
+      <div class="form-panel">
         <div class="phone-sensor" aria-hidden="true"></div>
         <h2>登录入口</h2>
         <p class="muted">患者和工作人员通过同一入口登录；患者注册仅开放居民身份证。</p>
         <el-alert v-if="route.query.reason === 'expired'" type="warning" :closable="false" show-icon title="登录已失效，请重新登录" />
 
         <el-form class="login-form" label-position="top" @submit.prevent>
-          <el-form-item label="入口类型">
-            <el-radio-group v-model="loginScope" class="segmented-control segmented-control-role">
-              <el-radio-button value="PATIENT">患者</el-radio-button>
-              <el-radio-button value="STAFF">工作人员</el-radio-button>
-            </el-radio-group>
-          </el-form-item>
-
           <el-form-item v-if="loginScope === 'PATIENT'" label="患者模式">
             <el-radio-group v-model="patientMode" class="segmented-control segmented-control-mode">
               <el-radio-button value="register">快速注册</el-radio-button>
@@ -326,6 +314,7 @@ onMounted(() => { refreshCaptcha(); });
         </el-form>
       </div>
     </section>
+
     <div class="login-version">受保护的企业入口 - v1.0</div>
   </main>
 </template>
@@ -334,236 +323,249 @@ onMounted(() => { refreshCaptcha(); });
 .login-shell {
   position: relative;
   min-height: 100vh;
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(420px, 472px);
-  gap: 36px;
-  align-items: center;
-  padding: 48px 48px 76px;
-  background:
-    radial-gradient(circle at 10% 8%, rgba(12, 81, 90, 0.05), transparent 26%),
-    radial-gradient(circle at 82% 18%, rgba(0, 0, 0, 0.035), transparent 24%),
-    linear-gradient(135deg, #fbfbfc 0%, #f5f6f7 48%, #ffffff 100%);
-}
-
-.login-visual {
-  position: relative;
-  overflow: hidden;
-  min-height: 680px;
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.94), rgba(247, 248, 249, 0.92)),
-    url("../assets/hero.png") center / cover;
-}
-
-.login-visual::after {
-  content: "";
-  position: absolute;
-  inset: auto 28px 28px auto;
-  width: 220px;
-  height: 220px;
-  border: 1px solid rgba(0, 0, 0, 0.045);
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.45);
-}
-
-.login-visual-inner {
-  position: relative;
-  z-index: 1;
-  min-height: 100%;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  padding: 48px;
-}
-
-.brand-row {
-  display: inline-flex;
-  width: fit-content;
+  justify-content: center;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border: 1px solid rgba(0, 0, 0, 0.05);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.78);
-  color: #1d1d1f;
-  font-weight: 800;
-  box-shadow: none;
+  padding: 48px 20px 72px;
+  background: #f5f5f7;
 }
 
-.hero-copy {
-  max-width: 680px;
-}
-
-.hero-kicker {
+.floating-role-switcher {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 18px;
-  color: #354f52;
+  flex-shrink: 0;
+  gap: 12px;
+  min-width: 342px;
+  margin-bottom: 32px;
+  padding: 8px 10px 8px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.7);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+  backdrop-filter: blur(20px);
+  white-space: nowrap;
+}
+
+.floating-role-switcher > span {
+  flex: 0 0 auto;
+  color: #6e6e73;
   font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-.hero-kicker :deep(svg) {
-  width: 17px;
-  height: 17px;
-}
-
-.login-visual h1 {
-  margin: 0 0 16px;
+.morph-container {
+  position: relative;
+  box-sizing: border-box;
+  background: #ffffff;
   color: #1d1d1f;
-  font-size: 48px;
+  transition: all 0.7s cubic-bezier(0.25, 1, 0.3, 1);
+}
+
+.morph-container.is-pc-terminal {
+  width: min(880px, calc(100vw - 48px));
+  height: 520px;
+  display: flex;
+  border: 1px solid rgba(0, 0, 0, 0.05);
+  border-radius: 20px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.morph-container.is-mobile-mockup {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  width: 375px;
+  max-width: calc(100vw - 32px);
+  height: 812px;
+  border: 12px solid #1d1d1f;
+  border-radius: 44px;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  background:
+    linear-gradient(180deg, #ffffff 0%, #fbfbfc 46%, #f5f5f7 100%);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.15), 0 10px 24px rgba(0, 0, 0, 0.08);
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.morph-container.is-mobile-mockup::-webkit-scrollbar {
+  display: none;
+}
+
+.morph-container.is-mobile-mockup::before {
+  content: "";
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  width: 120px;
+  height: 35px;
+  border-radius: 20px;
+  background: #000000;
+  pointer-events: none;
+}
+
+.morph-container.is-mobile-mockup::after {
+  content: "";
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  width: 134px;
+  height: 5px;
+  border-radius: 100px;
+  background: #1d1d1f;
+  pointer-events: none;
+}
+
+.pc-brand-panel {
+  flex: 0 0 40%;
+  width: 40%;
+  padding: 56px 42px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+  opacity: 1;
+  transition: width 0.7s cubic-bezier(0.25, 1, 0.3, 1), flex-basis 0.7s cubic-bezier(0.25, 1, 0.3, 1), opacity 0.35s ease, padding 0.7s cubic-bezier(0.25, 1, 0.3, 1);
+}
+
+.is-mobile-mockup .pc-brand-panel {
+  width: 0;
+  flex-basis: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pc-brand-panel h1 {
+  margin: 0;
+  max-width: 280px;
+  color: #1d1d1f;
+  font-size: 38px;
   line-height: 1.08;
   font-weight: 700;
-  letter-spacing: -0.04em;
-}
-
-.login-visual p {
-  max-width: 640px;
-  margin: 0;
-  color: #86868b;
-  font-size: 18px;
-  line-height: 1.8;
+  letter-spacing: -0.02em;
 }
 
 .hero-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin: 30px 0;
-  max-width: 520px;
+  gap: 16px;
+  width: 100%;
+  margin-top: 52px;
 }
 
 .hero-stats div {
-  padding: 16px;
-  border: 1px solid rgba(0, 0, 0, 0.04);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.72);
-  box-shadow: none;
+  min-width: 0;
 }
 
 .hero-stats strong {
   display: block;
   color: #1d1d1f;
-  font-size: 26px;
-  letter-spacing: -0.03em;
+  font-size: 28px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 .hero-stats span {
+  display: block;
+  margin-top: 8px;
   color: #86868b;
-  font-size: 13px;
+  font-size: 12px;
+  font-weight: 500;
 }
 
-.flow-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.flow-strip span {
-  padding: 9px 13px;
-  border: 1px solid rgba(0, 0, 0, 0.045);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.72);
-  color: #525257;
-  font-weight: 700;
-}
-
-.login-panel-shell {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  min-width: 0;
-}
-
-.login-panel {
+.form-panel {
   position: relative;
-  width: 100%;
-  color: #1d1d1f;
-  background: #ffffff;
-  box-sizing: border-box;
-  transition: all 0.6s cubic-bezier(0.25, 1, 0.3, 1);
-}
-
-.login-panel.is-desktop-terminal {
-  width: 100%;
-  max-width: 420px;
-  height: auto;
-  max-height: calc(100vh - 120px);
-  border: 1px solid transparent;
-  border-radius: 16px;
-  padding: 40px;
-  overflow: visible;
-  box-shadow: none;
-}
-
-.login-panel.is-mobile-mockup {
-  width: 375px;
-  height: 812px;
-  border: 12px solid #1d1d1f;
-  border-radius: 44px;
-  padding: 40px 24px;
+  flex: 1 1 60%;
+  width: 60%;
+  min-width: 0;
+  padding: 48px 54px;
   overflow-y: auto;
-  background: #ffffff;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.12);
+  transition: width 0.7s cubic-bezier(0.25, 1, 0.3, 1), flex-basis 0.7s cubic-bezier(0.25, 1, 0.3, 1), padding 0.7s cubic-bezier(0.25, 1, 0.3, 1);
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
 
-.login-panel.is-mobile-mockup::-webkit-scrollbar {
+.form-panel::-webkit-scrollbar {
   display: none;
+}
+
+.is-mobile-mockup .form-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  width: 100%;
+  min-height: 100%;
+  padding: 80px 24px 88px;
 }
 
 .phone-sensor {
   display: none;
 }
 
-.login-panel.is-mobile-mockup .phone-sensor {
-  position: sticky;
-  top: -28px;
-  z-index: 2;
-  display: block;
-  width: 96px;
-  height: 6px;
-  margin: -16px auto 26px;
-  border-radius: 999px;
-  background: #1d1d1f;
-  opacity: 0.9;
+.is-mobile-mockup .phone-sensor {
+  display: none;
 }
 
-.login-panel {
-  align-self: center;
-}
-
-.login-panel.is-mobile-mockup,
-.login-panel.is-desktop-terminal {
-  justify-self: center;
-}
-
-.login-panel h2 {
+.form-panel h2 {
   margin: 0 0 6px;
   color: #1d1d1f;
   font-size: 24px;
+  font-weight: 700;
   letter-spacing: -0.02em;
 }
 
-.login-panel > .muted {
-  margin: 0 0 18px;
-  color: #86868b;
+.is-mobile-mockup .form-panel h2 {
+  margin: 0 0 16px;
+  color: #000000;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.12;
+  text-align: left;
 }
 
-.login-form {
+.form-panel > .muted {
+  margin: 0 0 20px;
+  color: #86868b;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.is-mobile-mockup .form-panel > .muted {
+  margin-bottom: 26px;
+  color: #77777c;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.login-form,
+.stage-pane {
   display: grid;
   gap: 20px;
+}
+
+.is-mobile-mockup .login-form {
+  gap: 18px;
+}
+
+.is-mobile-mockup .stage-pane {
+  gap: 16px;
 }
 
 .form-stage {
   min-height: 0;
-}
-
-.stage-pane {
-  display: grid;
-  gap: 20px;
 }
 
 .captcha-row,
@@ -574,21 +576,45 @@ onMounted(() => { refreshCaptcha(); });
   align-items: center;
 }
 
-.captcha-box {
-  position: relative;
+.is-mobile-mockup .captcha-row,
+.is-mobile-mockup .id-card-row {
+  grid-template-columns: 1fr;
+}
+
+.captcha-box,
+.demo-button {
   height: 44px;
   border: none;
   border-radius: 12px;
   background: rgba(0, 122, 255, 0.08);
   color: #007aff;
-  padding: 0;
-  overflow: hidden;
-  cursor: pointer;
   font-weight: 500;
   transition: background-color 160ms ease, transform 160ms ease;
 }
 
-.captcha-box:hover {
+.is-mobile-mockup .captcha-box,
+.is-mobile-mockup .demo-button {
+  border-radius: 18px;
+  background: #f2f2f7;
+  color: #0a84ff;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+}
+
+.is-mobile-mockup .captcha-box:hover,
+.is-mobile-mockup .demo-button:hover {
+  background: #ececf1;
+  transform: none;
+}
+
+.captcha-box {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.captcha-box:hover,
+.demo-button:hover {
   background: rgba(0, 122, 255, 0.15);
   transform: translateY(-1px);
 }
@@ -612,29 +638,20 @@ onMounted(() => { refreshCaptcha(); });
   letter-spacing: 0.18em;
 }
 
-.demo-button {
-  height: 44px;
-  background: rgba(0, 122, 255, 0.08);
-  color: #007aff;
-  border: none;
-  border-radius: 12px;
-  font-weight: 500;
-  transition: background-color 160ms ease, transform 160ms ease;
-}
-
-.demo-button:hover {
-  background: rgba(0, 122, 255, 0.15);
-  transform: translateY(-1px);
-}
-
 .login-options {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 14px;
-  margin-top: 4px;
-  padding: 4px 0 6px;
+  padding: 2px 0 4px;
   color: #60707c;
+}
+
+.is-mobile-mockup .login-options {
+  margin: 2px 0 4px;
+  padding: 0;
+  color: #707078;
+  font-size: 14px;
 }
 
 .login-tenant-chip {
@@ -646,44 +663,61 @@ onMounted(() => { refreshCaptcha(); });
 
 .login-submit {
   width: 100%;
-  margin-top: 2px;
   min-height: 48px;
-  font-weight: 700;
   border: none;
-  border-radius: 16px;
-  background: linear-gradient(180deg, #2a2a2d 0%, #1d1d1f 55%, #0f0f10 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.38), 0 16px 32px rgba(0, 0, 0, 0.18);
-  transform: translateZ(0);
+  border-radius: 99px;
+  background: #1d1d1f;
+  color: #ffffff;
+  font-weight: 500;
+  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.16);
   transition: transform 140ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.is-mobile-mockup .login-submit {
+  min-height: 54px;
+  margin-top: 2px;
+  border-radius: 28px;
+  background: #111111;
+  font-size: 17px;
+  font-weight: 700;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.18);
 }
 
 .login-submit:hover,
 .login-submit:focus-visible {
-  background: linear-gradient(180deg, #303033 0%, #1d1d1f 55%, #0d0d0e 100%);
+  background: #111113;
 }
 
 .login-submit:active {
   transform: scale(0.98);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), inset 0 -1px 0 rgba(0, 0, 0, 0.42), 0 8px 18px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.14);
 }
 
-.login-panel :deep(.el-radio-group.segmented-control) {
+.floating-role-switcher :deep(.el-radio-group.segmented-control),
+.form-panel :deep(.el-radio-group.segmented-control) {
   display: flex;
   gap: 4px;
   width: 100%;
   padding: 4px;
-  border-radius: 10px;
+  border-radius: 99px;
   background: #f1f1f3;
 }
 
-.login-panel :deep(.segmented-control .el-radio-button) {
+.floating-role-switcher :deep(.role-segmented) {
+  width: 232px;
+  flex: 0 0 232px;
+}
+
+.floating-role-switcher :deep(.segmented-control .el-radio-button),
+.form-panel :deep(.segmented-control .el-radio-button) {
   flex: 1 1 0;
 }
 
-.login-panel :deep(.segmented-control .el-radio-button__inner) {
+.floating-role-switcher :deep(.segmented-control .el-radio-button__inner),
+.form-panel :deep(.segmented-control .el-radio-button__inner) {
   width: 100%;
   border: none;
-  border-radius: 8px;
+  border-radius: 99px;
   background: transparent;
   color: #86868b;
   box-shadow: none;
@@ -691,27 +725,31 @@ onMounted(() => { refreshCaptcha(); });
   transition: transform 200ms cubic-bezier(0.25, 0.8, 0.25, 1), background-color 200ms cubic-bezier(0.25, 0.8, 0.25, 1), color 200ms cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 200ms cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
-.login-panel :deep(.segmented-control .el-radio-button__original-radio:checked + .el-radio-button__inner) {
+.floating-role-switcher :deep(.segmented-control .el-radio-button__original-radio:checked + .el-radio-button__inner),
+.form-panel :deep(.segmented-control .el-radio-button__original-radio:checked + .el-radio-button__inner) {
   background: #ffffff;
   color: #1d1d1f;
   font-weight: 600;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  transform: translateY(-0.5px);
 }
 
-.login-panel :deep(.el-form-item:focus-within .el-input__wrapper),
-.login-panel :deep(.el-form-item:focus-within .el-select__wrapper),
-.login-panel :deep(.el-form-item:focus-within .el-range-editor.el-input__wrapper),
-.login-panel :deep(.el-form-item:focus-within .el-textarea__inner) {
-  background: #ffffff;
-  border-color: #1d1d1f !important;
-  box-shadow: 0 0 0 2px #1d1d1f inset, 0 4px 12px rgba(0, 0, 0, 0.05) !important;
+.form-panel :deep(.el-form-item) {
+  margin-bottom: 20px;
 }
 
-.login-panel :deep(.el-input__wrapper),
-.login-panel :deep(.el-select__wrapper),
-.login-panel :deep(.el-textarea__inner),
-.login-panel :deep(.el-date-editor.el-input__wrapper) {
+.form-panel :deep(.el-form-item__label) {
+  margin-bottom: 6px;
+  padding-bottom: 0;
+  color: #6e6e73;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.form-panel :deep(.el-input__wrapper),
+.form-panel :deep(.el-select__wrapper),
+.form-panel :deep(.el-textarea__inner),
+.form-panel :deep(.el-date-editor.el-input__wrapper) {
   height: 44px;
   min-height: 44px;
   padding: 0 12px;
@@ -722,38 +760,97 @@ onMounted(() => { refreshCaptcha(); });
   transition: all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
-.login-panel :deep(.el-input__wrapper:hover),
-.login-panel :deep(.el-select__wrapper:hover),
-.login-panel :deep(.el-textarea__inner:hover),
-.login-panel :deep(.el-date-editor.el-input__wrapper:hover) {
+.is-mobile-mockup .form-panel :deep(.el-radio-group.segmented-control) {
+  height: 32px;
+  padding: 2px;
+  border-radius: 9px;
+  background: #e3e3e8;
+}
+
+.is-mobile-mockup .form-panel :deep(.segmented-control .el-radio-button__inner) {
+  min-height: 28px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  color: #3a3a3c;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.is-mobile-mockup .form-panel :deep(.segmented-control .el-radio-button__original-radio:checked + .el-radio-button__inner) {
+  background: #ffffff;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12) !important;
+}
+
+.is-mobile-mockup .form-panel :deep(.el-input__wrapper),
+.is-mobile-mockup .form-panel :deep(.el-select__wrapper),
+.is-mobile-mockup .form-panel :deep(.el-textarea__inner),
+.is-mobile-mockup .form-panel :deep(.el-date-editor.el-input__wrapper) {
+  height: 48px;
+  min-height: 48px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 14px;
+  background: #f2f2f7;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.025), inset 0 0 0 0.5px rgba(0, 0, 0, 0.035) !important;
+}
+
+.is-mobile-mockup .form-panel :deep(.el-input__inner),
+.is-mobile-mockup .form-panel :deep(.el-select__selected-item),
+.is-mobile-mockup .form-panel :deep(.el-range-input) {
+  font-size: 17px;
+  font-weight: 450;
+}
+
+.is-mobile-mockup .form-panel :deep(.el-input__wrapper:hover),
+.is-mobile-mockup .form-panel :deep(.el-select__wrapper:hover),
+.is-mobile-mockup .form-panel :deep(.el-textarea__inner:hover),
+.is-mobile-mockup .form-panel :deep(.el-date-editor.el-input__wrapper:hover),
+.is-mobile-mockup .form-panel :deep(.el-form-item:focus-within .el-input__wrapper),
+.is-mobile-mockup .form-panel :deep(.el-form-item:focus-within .el-select__wrapper),
+.is-mobile-mockup .form-panel :deep(.el-form-item:focus-within .el-range-editor.el-input__wrapper),
+.is-mobile-mockup .form-panel :deep(.el-form-item:focus-within .el-textarea__inner) {
+  background: #eeeef3;
+  box-shadow: none !important;
+}
+
+.is-mobile-mockup .form-panel :deep(.el-form-item) {
+  margin-bottom: 16px;
+}
+
+.is-mobile-mockup .form-panel :deep(.el-form-item__label) {
+  margin-bottom: 8px;
+  color: #6f6f76;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.form-panel :deep(.el-input__wrapper:hover),
+.form-panel :deep(.el-select__wrapper:hover),
+.form-panel :deep(.el-textarea__inner:hover),
+.form-panel :deep(.el-date-editor.el-input__wrapper:hover) {
   background: #f1f1f4;
 }
 
-.login-panel :deep(.el-form-item) {
-  margin-bottom: 20px;
+.form-panel :deep(.el-form-item:focus-within .el-input__wrapper),
+.form-panel :deep(.el-form-item:focus-within .el-select__wrapper),
+.form-panel :deep(.el-form-item:focus-within .el-range-editor.el-input__wrapper),
+.form-panel :deep(.el-form-item:focus-within .el-textarea__inner) {
+  background: #ffffff;
+  box-shadow: 0 0 0 2px #1d1d1f inset, 0 4px 12px rgba(0, 0, 0, 0.05) !important;
 }
 
-.login-panel :deep(.el-form-item__label) {
-  margin-bottom: 6px;
-  padding-bottom: 0;
-  color: #6e6e73;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.35;
-}
-
-.login-panel :deep(.el-input__inner),
-.login-panel :deep(.el-select__selected-item),
-.login-panel :deep(.el-range-input) {
+.form-panel :deep(.el-input__inner),
+.form-panel :deep(.el-select__selected-item),
+.form-panel :deep(.el-range-input) {
   color: #1d1d1f;
 }
 
-.login-panel :deep(.el-checkbox__input) {
+.form-panel :deep(.el-checkbox__input) {
   --el-checkbox-input-height: 16px;
   --el-checkbox-input-width: 16px;
 }
 
-.login-panel :deep(.el-checkbox__inner) {
+.form-panel :deep(.el-checkbox__inner) {
   width: 16px;
   height: 16px;
   border-radius: 4px;
@@ -762,12 +859,12 @@ onMounted(() => { refreshCaptcha(); });
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.04) inset;
 }
 
-.login-panel :deep(.el-checkbox__input.is-checked .el-checkbox__inner) {
+.form-panel :deep(.el-checkbox__input.is-checked .el-checkbox__inner) {
   background: #1d1d1f;
   border-color: #1d1d1f;
 }
 
-.login-panel :deep(.el-checkbox__inner::after) {
+.form-panel :deep(.el-checkbox__inner::after) {
   border-width: 2px;
   top: 2px;
   left: 5px;
@@ -782,6 +879,14 @@ onMounted(() => { refreshCaptcha(); });
   background: linear-gradient(180deg, #fcfcfd 0%, #f7f8fa 100%);
 }
 
+.is-mobile-mockup .register-mini-panel {
+  padding: 20px;
+  border: none;
+  border-radius: 30px;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.09), inset 0 0 0 0.5px rgba(255, 255, 255, 0.76);
+}
+
 .mini-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -789,11 +894,6 @@ onMounted(() => { refreshCaptcha(); });
 }
 
 .is-mobile-mockup .mini-form-grid {
-  grid-template-columns: 1fr;
-}
-
-.is-mobile-mockup .captcha-row,
-.is-mobile-mockup .id-card-row {
   grid-template-columns: 1fr;
 }
 
@@ -820,35 +920,64 @@ onMounted(() => { refreshCaptcha(); });
   transform: translateY(8px);
 }
 
-@media (max-width: 1100px) {
-  .login-shell {
-    grid-template-columns: 1fr;
+@media (max-width: 940px) {
+  .morph-container.is-pc-terminal {
+    width: min(720px, calc(100vw - 32px));
   }
 
-  .login-visual {
-    min-height: 420px;
+  .pc-brand-panel {
+    padding: 42px 30px;
+  }
+
+  .form-panel {
+    padding: 42px 36px;
   }
 }
 
 @media (max-width: 720px) {
   .login-shell {
-    padding: 16px;
+    padding: 24px 12px 64px;
   }
 
-  .login-visual {
-    min-height: auto;
+  .floating-role-switcher {
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 18px;
+    padding: 10px;
   }
 
-  .login-visual-inner,
-  .login-panel {
-    padding: 20px;
+  .floating-role-switcher :deep(.role-segmented) {
+    width: min(300px, calc(100vw - 48px));
   }
 
-  .login-visual h1 {
-    font-size: 34px;
+  .morph-container.is-pc-terminal {
+    display: block;
+    width: min(420px, calc(100vw - 24px));
+    height: auto;
   }
 
-  .hero-stats,
+  .morph-container.is-mobile-mockup {
+    height: 812px;
+  }
+
+  .pc-brand-panel {
+    width: 100%;
+    padding: 28px 24px 0;
+  }
+
+  .pc-brand-panel h1 {
+    font-size: 30px;
+  }
+
+  .hero-stats {
+    margin-top: 24px;
+  }
+
+  .form-panel {
+    width: 100%;
+    padding: 28px 24px;
+  }
+
   .mini-form-grid,
   .captcha-row,
   .id-card-row {
@@ -859,10 +988,6 @@ onMounted(() => { refreshCaptcha(); });
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
-  }
-
-  .form-stage {
-    min-height: 0;
   }
 }
 </style>
