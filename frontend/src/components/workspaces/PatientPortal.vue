@@ -957,12 +957,13 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
                 <el-form-item label="就诊诉求">
                   <el-input v-model="triageForm.visitPurpose" placeholder="希望得到的诊疗帮助" />
                 </el-form-item>
-                <div class="action-row">
-                  <el-button type="primary" :loading="patientAction === 'triage' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="runTriage">开始分诊</el-button>
-                  <el-button :loading="patientAction === 'stream' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="runStream">流式说明</el-button>
-                  <el-button :loading="patientAction === 'stream-cancel' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="cancelStream">取消流式</el-button>
-                </div>
               </el-form>
+            </div>
+
+            <div class="action-row triage-action-dock">
+              <el-button type="primary" :loading="patientAction === 'triage' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="runTriage">开始分诊</el-button>
+              <el-button :loading="patientAction === 'stream' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="runStream">流式说明</el-button>
+              <el-button :loading="patientAction === 'stream-cancel' || workflow.busy" :disabled="Boolean(patientAction) || workflow.busy" @click="cancelStream">取消流式</el-button>
             </div>
 
             <div v-if="workflow.triage" class="result-card">
@@ -972,8 +973,8 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
                   <strong>{{ workflow.triage.departmentName || workflow.triage.department || "推荐科室" }}</strong>
                 </div>
                 <div class="result-head-tags">
-                  <el-tag type="warning" effect="light">紧急程度 {{ formatUrgency(workflow.triage.urgency) }}</el-tag>
-                  <el-tag effect="plain">{{ triageStatusText }}</el-tag>
+                  <span class="status-pill status-pill-warning">紧急程度 {{ formatUrgency(workflow.triage.urgency) }}</span>
+                  <span class="status-pill status-pill-success">{{ triageStatusText }}</span>
                 </div>
               </div>
               <p class="result-reason">{{ workflow.triage.reason || workflow.triage.summary || "AI 已完成分诊建议。" }}</p>
@@ -984,8 +985,13 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
               </div>
               <div class="doctor-list">
                 <button v-for="doctor in recommendedDoctors" :key="doctor.doctorProfileId" type="button" @click="loadSchedules(Number(doctor.doctorProfileId))">
-                  <span class="doctor-name">{{ doctor.doctorName }}</span>
-                  <span class="doctor-title">{{ doctor.title || "医生" }}</span>
+                  <span class="doctor-profile">
+                    <span class="doctor-avatar">{{ (doctor.doctorName || "医").charAt(0) }}</span>
+                    <span>
+                      <span class="doctor-name">{{ doctor.doctorName }}</span>
+                      <span class="doctor-title">{{ doctor.title || "医生" }}</span>
+                    </span>
+                  </span>
                   <span class="doctor-action">选择挂号 →</span>
                 </button>
               </div>
@@ -1003,9 +1009,9 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
                   <span class="result-badge">流式生成</span>
                   <strong>就诊说明</strong>
                 </div>
-                <el-tag effect="plain">{{ streamStatusText }}</el-tag>
+                <span class="status-pill status-pill-ai">{{ streamStatusText }}</span>
               </div>
-              <pre class="stream-box">{{ streamText }}</pre>
+              <div class="stream-box">{{ streamText }}</div>
             </div>
           </div>
         </el-tab-pane>
@@ -1584,7 +1590,7 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
 .triage-form-card :deep(.el-input__wrapper),
 .triage-form-card :deep(.el-textarea__inner) {
   border: none;
-  border-radius: 18px;
+  border-radius: 20px 20px 4px 20px;
   background: #f2f2f7;
   box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.035) !important;
 }
@@ -1630,21 +1636,49 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
   margin-top: 6px;
 }
 
+.triage-action-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
+  margin: -2px -2px 0;
+  padding: 16px 2px 32px;
+  background: linear-gradient(to top, rgba(255, 255, 255, 0.98) 50%, rgba(255, 255, 255, 0));
+  backdrop-filter: blur(18px) saturate(160%);
+}
+
+.triage-action-dock :deep(.el-button) {
+  flex: 1 1 calc(50% - 5px);
+  margin: 0;
+}
+
+.triage-action-dock :deep(.el-button--primary) {
+  flex-basis: 100%;
+}
+
 .action-row :deep(.el-button) {
-  border-radius: 16px;
+  border: none;
+  border-radius: 999px;
   font-weight: 600;
-  height: 42px;
-  padding: 0 18px;
+  height: 44px;
+  padding: 0 17px;
+  background: rgba(242, 242, 247, 0.9);
+  color: #1d1d1f;
+  box-shadow: none;
 }
 
 .action-row :deep(.el-button--primary) {
   background: #1d1d1f;
   border-color: #1d1d1f;
-  box-shadow: 0 8px 20px rgba(29, 29, 31, 0.18);
+  color: #ffffff;
+  box-shadow: 0 12px 26px rgba(29, 29, 31, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 .action-row :deep(.el-button--primary:hover) {
   background: #0f1112;
+}
+
+.triage-action-dock :deep(.el-button:active) {
+  transform: scale(0.98);
 }
 
 /* ===== Selected Line ===== */
@@ -1673,14 +1707,43 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
 /* ===== Result Card ===== */
 .result-card,
 .stream-card {
+  position: relative;
   padding: 18px;
-  border: 1px solid rgba(15, 118, 110, 0.08);
-  border-radius: 20px;
-  background: linear-gradient(165deg, #ffffff 0%, #f7fbfa 100%);
-  box-shadow: 0 10px 30px rgba(15, 118, 110, 0.05), 0 1px 0 rgba(255, 255, 255, 0.9) inset;
+  border: none;
+  border-radius: 24px;
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(135deg, rgba(0, 199, 190, 0.22), rgba(175, 82, 222, 0.16), rgba(255, 149, 0, 0.14)) border-box;
+  border: 1px solid transparent;
+  box-shadow: 0 16px 34px rgba(33, 117, 143, 0.07), 0 0 34px rgba(175, 82, 222, 0.08), 0 1px 0 rgba(255, 255, 255, 0.92) inset;
+  overflow: hidden;
+}
+
+.result-card::before,
+.stream-card::before {
+  content: "";
+  position: absolute;
+  inset: -90px -70px auto auto;
+  width: 180px;
+  height: 180px;
+  border-radius: 999px;
+  background: conic-gradient(from 90deg, rgba(0, 199, 190, 0.1), rgba(175, 82, 222, 0.1), rgba(255, 149, 0, 0.08), rgba(0, 199, 190, 0.1));
+  filter: blur(24px);
+  animation: ai-card-shift 8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes ai-card-shift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(-20px, 18px, 0) rotate(18deg);
+  }
 }
 
 .result-head {
+  position: relative;
   justify-content: space-between;
   margin-bottom: 4px;
 }
@@ -1693,10 +1756,10 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
 }
 
 .result-badge {
-  padding: 3px 9px;
-  border-radius: 8px;
-  background: #0f766e;
-  color: #fff;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(0, 122, 255, 0.1);
+  color: #007aff;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -1712,8 +1775,35 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
 .result-head strong {
   font-size: 16px;
   font-weight: 700;
-  color: #0c5750;
+  color: #1d1d1f;
   letter-spacing: -0.01em;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.status-pill-success {
+  background: rgba(52, 199, 89, 0.15);
+  color: #248a3d;
+}
+
+.status-pill-warning {
+  background: rgba(255, 149, 0, 0.15);
+  color: #a45f00;
+}
+
+.status-pill-ai {
+  background: rgba(0, 122, 255, 0.1);
+  color: #007aff;
 }
 
 .result-reason {
@@ -1722,6 +1812,11 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
   font-size: 14px;
   color: #2a3a40;
   font-weight: 500;
+  border-radius: 20px 20px 20px 4px;
+  padding: 14px 15px;
+  background: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.035), inset 0 0 0 1px rgba(255, 255, 255, 0.75);
 }
 
 .result-meta {
@@ -1756,43 +1851,70 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
 .doctor-list button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 12px;
   width: 100%;
-  padding: 13px 16px;
-  border: 1px solid rgba(0, 0, 0, 0.06);
+  padding: 14px;
+  border: none;
   border-radius: 16px;
-  background: linear-gradient(160deg, #ffffff 0%, #fafafc 100%);
+  background: #ffffff;
   color: #1d1d1f;
   font-size: 13px;
   text-align: left;
   cursor: pointer;
   transition: all 200ms cubic-bezier(0.25, 0.8, 0.25, 1);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.025);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
 }
 
 .doctor-list button:hover {
-  border-color: rgba(15, 118, 110, 0.3);
-  background: linear-gradient(160deg, #f7fbfa 0%, #eefaf5 100%);
-  transform: translateY(-1px);
-  box-shadow: 0 8px 22px rgba(15, 118, 110, 0.1);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.065), 0 1px 2px rgba(0, 0, 0, 0.02);
+}
+
+.doctor-profile {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.doctor-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(0, 122, 255, 0.14), rgba(88, 86, 214, 0.12));
+  color: #007aff;
+  font-size: 15px;
+  font-weight: 800;
 }
 
 .doctor-name {
+  display: block;
   font-weight: 700;
   font-size: 14px;
 }
 
 .doctor-title {
+  display: block;
+  margin-top: 2px;
   color: #86868b;
   font-size: 12px;
 }
 
 .doctor-action {
   margin-left: auto;
-  color: #0f766e;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(0, 122, 255, 0.1);
+  color: #007aff;
   font-size: 12px;
   font-weight: 600;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 /* ===== Schedule List ===== */
@@ -1895,8 +2017,34 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
 }
 
 .record-tags :deep(.el-tag) {
-  border-radius: 8px;
+  min-height: 24px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(0, 122, 255, 0.1);
+  color: #007aff;
   font-weight: 600;
+  font-size: 11px;
+  padding: 0 10px;
+}
+
+.record-tags :deep(.el-tag.el-tag--success) {
+  background: rgba(52, 199, 89, 0.15);
+  color: #248a3d;
+}
+
+.record-tags :deep(.el-tag.el-tag--warning) {
+  background: rgba(255, 149, 0, 0.15);
+  color: #a45f00;
+}
+
+.record-tags :deep(.el-tag.el-tag--danger) {
+  background: rgba(255, 59, 48, 0.14);
+  color: #d70015;
+}
+
+.record-tags :deep(.el-tag.el-tag--info) {
+  background: rgba(142, 142, 147, 0.14);
+  color: #636366;
 }
 
 .record-tags :deep(.el-button) {
@@ -2063,16 +2211,24 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
 .stream-box {
   overflow: auto;
   max-height: 220px;
-  padding: 14px;
-  border: 1px solid rgba(15, 118, 110, 0.06);
-  border-radius: 14px;
-  background: #f5f5f7;
-  margin: 10px 0 0;
+  padding: 15px 16px;
+  border: none;
+  border-radius: 20px 20px 20px 4px;
+  background: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(20px) saturate(160%);
+  margin: 12px 0 0;
   white-space: pre-wrap;
   color: #264557;
   font-size: 13px;
   line-height: 1.6;
-  font-family: "SF Mono", "Menlo", monospace;
+  font-family: inherit;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.035), inset 0 0 0 1px rgba(255, 255, 255, 0.75);
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.stream-box::-webkit-scrollbar {
+  display: none;
 }
 
 /* ===== Empty State ===== */

@@ -785,25 +785,25 @@ onMounted(refresh);
 </script>
 
 <template>
-  <div class="page">
+  <div :class="['page', { 'doctor-glass-page': isReadOnly }]">
     <section class="surface section">
       <div class="toolbar">
         <el-input-number v-model="query.patientId" :min="1" placeholder="患者ID" style="max-width: 180px" />
-        <el-select v-model="query.status" clearable placeholder="状态" style="max-width: 160px">
+        <el-select v-model="query.status" clearable placeholder="状态" popper-class="doctor-glass-popper" style="max-width: 160px">
           <el-option label="待收费" value="UNPAID" />
           <el-option label="已收费" value="PAID" />
           <el-option label="退费中" value="REFUNDING" />
           <el-option label="已退费" value="REFUNDED" />
           <el-option label="已取消" value="CANCELLED" />
         </el-select>
-        <el-select v-model="query.businessType" clearable placeholder="类型" style="max-width: 180px">
+        <el-select v-model="query.businessType" clearable placeholder="类型" popper-class="doctor-glass-popper" style="max-width: 180px">
           <el-option label="挂号" value="REGISTRATION" />
           <el-option label="检查" value="EXAMINATION" />
           <el-option label="检验" value="LAB_TEST" />
           <el-option label="处置" value="TREATMENT" />
           <el-option label="处方" value="PRESCRIPTION" />
         </el-select>
-        <el-date-picker v-model="query.dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" />
+        <el-date-picker v-model="query.dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" popper-class="doctor-glass-popper" />
         <el-input v-model="query.patientKeyword" clearable placeholder="姓名/账单/项目关键字" style="max-width: 220px" />
         <el-button :icon="Refresh" :loading="workflow.busy && !billingAction" :disabled="Boolean(billingAction)" @click="refresh">搜索</el-button>
         <el-button v-if="!isReadOnly && isCancel" :icon="Money" type="warning" :loading="billingAction.startsWith('cancel-')" :disabled="Boolean(billingAction) || workflow.busy" @click="cancelRegistration()">退号</el-button>

@@ -7,7 +7,7 @@ defineProps<{
 </script>
 
 <template>
-  <el-table :data="rows" border stripe :empty-text="emptyText || '暂无数据'" class="full-width">
+  <el-table :data="rows" :empty-text="emptyText || '暂无数据'" class="full-width">
     <el-table-column
       v-for="column in columns"
       :key="column.prop"

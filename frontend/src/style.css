@@ -182,6 +182,293 @@ select {
   --el-drawer-bg-color: #fff;
 }
 
+.doctor-glass-page {
+  --doctor-studio-ink: #1d1d1f;
+  --doctor-studio-muted: #86868b;
+  --doctor-studio-surface: rgba(255, 255, 255, 0.9);
+  --doctor-studio-soft: #f5f5f7;
+  --doctor-studio-line: rgba(0, 0, 0, 0.045);
+}
+
+.doctor-glass-page .surface {
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  border-radius: 24px;
+  background: var(--doctor-studio-surface);
+  box-shadow: 0 12px 34px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+}
+
+.doctor-glass-page .section {
+  padding: 24px;
+}
+
+.doctor-glass-page .section-title {
+  color: var(--doctor-studio-ink);
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.doctor-glass-page .toolbar {
+  gap: 12px;
+}
+
+.doctor-glass-page .el-button {
+  min-height: 38px;
+  border: none;
+  border-radius: 999px;
+  font-weight: 700;
+  box-shadow: none;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.doctor-glass-page .el-button:active {
+  transform: scale(0.98);
+}
+
+.doctor-glass-page .el-button:not(.is-link):not(.is-text):not(.is-circle) {
+  padding-inline: 18px;
+}
+
+.doctor-glass-page .el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.is-link):not(.is-text) {
+  background: var(--doctor-studio-soft);
+  color: var(--doctor-studio-ink);
+}
+
+.doctor-glass-page .el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.is-link):not(.is-text):hover,
+.doctor-glass-page .el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.is-link):not(.is-text):focus {
+  background: #ffffff;
+  color: #007aff;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.055);
+}
+
+.doctor-glass-page .el-button--primary {
+  background: #1d1d1f;
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 12px 26px rgba(29, 29, 31, 0.16);
+}
+
+.doctor-glass-page .el-button--primary:hover,
+.doctor-glass-page .el-button--primary:focus {
+  background: #007aff;
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 14px 28px rgba(0, 122, 255, 0.22);
+}
+
+.doctor-glass-page .el-button--success {
+  background: rgba(52, 199, 89, 0.12);
+  color: #248a3d;
+}
+
+.doctor-glass-page .el-button--warning {
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(110deg, rgba(0, 122, 255, 0.34), rgba(191, 90, 242, 0.26), rgba(255, 159, 10, 0.24), rgba(48, 209, 88, 0.24)) border-box;
+  border: 1px solid transparent;
+  color: var(--doctor-studio-ink);
+  box-shadow: 0 10px 24px rgba(0, 122, 255, 0.08);
+}
+
+.doctor-glass-page .el-button--danger {
+  background: rgba(255, 59, 48, 0.09);
+  color: #b42318;
+}
+
+.doctor-glass-page .el-button.is-plain {
+  background: var(--doctor-studio-soft);
+  color: var(--doctor-studio-ink);
+}
+
+.doctor-glass-page .el-button.is-link,
+.doctor-glass-page .el-button.is-text {
+  min-height: 30px;
+  border-radius: 999px;
+}
+
+.doctor-glass-page .el-input__wrapper,
+.doctor-glass-page .el-select__wrapper,
+.doctor-glass-page .el-textarea__inner {
+  min-height: 44px;
+  border: none;
+  border-radius: 14px;
+  background: var(--doctor-studio-soft);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.015) inset;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.doctor-glass-page .el-input-number {
+  border: none;
+  border-radius: 14px;
+  background: var(--doctor-studio-soft);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.015) inset;
+}
+
+.doctor-glass-page .el-input-number .el-input__wrapper {
+  background: transparent;
+  box-shadow: none;
+}
+
+.doctor-glass-page .el-input__wrapper:hover,
+.doctor-glass-page .el-select__wrapper:hover,
+.doctor-glass-page .el-textarea__inner:hover,
+.doctor-glass-page .el-input-number:hover {
+  background: #ffffff;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(0, 0, 0, 0.03) inset;
+}
+
+.doctor-glass-page .el-input__wrapper.is-focus,
+.doctor-glass-page .el-select__wrapper.is-focused,
+.doctor-glass-page .el-textarea__inner:focus {
+  background: #ffffff;
+  box-shadow: 0 0 0 1.5px #1d1d1f inset, 0 6px 16px rgba(0, 0, 0, 0.045);
+}
+
+.doctor-glass-page .el-input__inner,
+.doctor-glass-page .el-select__placeholder,
+.doctor-glass-page .el-textarea__inner {
+  color: #1d1d1f;
+  font-weight: 600;
+}
+
+.doctor-glass-page .el-input__inner::placeholder,
+.doctor-glass-page .el-textarea__inner::placeholder {
+  color: #a1a1a6;
+  font-weight: 500;
+}
+
+.doctor-glass-page .el-table {
+  --el-table-header-bg-color: transparent;
+  --el-table-row-hover-bg-color: #f8f8fa;
+  --el-table-border-color: transparent;
+  --el-table-border: 0;
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  overflow: hidden;
+  border-radius: 20px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.doctor-glass-page .el-table__inner-wrapper::before,
+.doctor-glass-page .el-table__border-left-patch,
+.doctor-glass-page .el-table__border-right-patch,
+.doctor-glass-page .el-table::before,
+.doctor-glass-page .el-table::after {
+  display: none;
+}
+
+.doctor-glass-page .el-table th.el-table__cell,
+.doctor-glass-page .el-table td.el-table__cell {
+  border-right: none !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.032) !important;
+}
+
+.doctor-glass-page .el-table th.el-table__cell,
+.doctor-glass-page .el-table tr,
+.doctor-glass-page .el-table td.el-table__cell {
+  background: transparent;
+}
+
+.doctor-glass-page .el-table th.el-table__cell {
+  color: var(--doctor-studio-muted);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.doctor-glass-page .el-table td.el-table__cell {
+  color: #1d1d1f;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.doctor-glass-page .el-table .el-table__row {
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.doctor-glass-page .el-table .el-table__row:hover > td.el-table__cell {
+  background: #f8f8fa;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.018);
+}
+
+.doctor-glass-page .el-descriptions {
+  overflow: hidden;
+  border-radius: 18px;
+}
+
+.doctor-glass-page .el-tag {
+  border: none;
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.doctor-glass-popper.el-popper,
+.doctor-glass-popper.el-select__popper,
+.doctor-glass-popper.el-picker__popper {
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.78) !important;
+  border-radius: 18px !important;
+  background: rgba(255, 255, 255, 0.78) !important;
+  box-shadow: 0 18px 50px rgba(15, 23, 42, 0.12) !important;
+  backdrop-filter: blur(24px) saturate(180%);
+}
+
+.doctor-glass-popper .el-popper__arrow {
+  display: none;
+}
+
+.doctor-glass-popper .el-select-dropdown,
+.doctor-glass-popper .el-select-dropdown__wrap,
+.doctor-glass-popper .el-picker-panel {
+  border: none;
+  background: transparent;
+}
+
+.doctor-glass-popper .el-select-dropdown__list {
+  padding: 8px;
+}
+
+.doctor-glass-popper .el-select-dropdown__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 42px;
+  margin: 2px 0;
+  padding: 0 14px;
+  border-radius: 12px;
+  color: #1d1d1f;
+  font-size: 14px;
+  font-weight: 650;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.doctor-glass-popper .el-select-dropdown__item.hover,
+.doctor-glass-popper .el-select-dropdown__item:hover {
+  background: #f5f5f7;
+  color: #007aff;
+}
+
+.doctor-glass-popper .el-select-dropdown__item.is-selected {
+  background: rgba(0, 122, 255, 0.1);
+  color: #007aff;
+  font-weight: 800;
+}
+
+.doctor-glass-popper .option-meta {
+  color: #8e8e93;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.doctor-glass-popper .el-scrollbar__bar.is-vertical {
+  right: 5px;
+}
+
+.doctor-glass-popper .el-scrollbar__thumb {
+  background: rgba(60, 60, 67, 0.24);
+}
+
 @media (max-width: 1100px) {
   .grid-2,
   .grid-3,

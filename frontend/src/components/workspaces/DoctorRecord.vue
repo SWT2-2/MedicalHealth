@@ -416,7 +416,7 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="page">
+  <div class="page doctor-glass-page">
     <section class="surface section">
       <div class="section-head">
         <h2 class="section-title">患者信息</h2>
@@ -525,28 +525,27 @@ onMounted(load);
           </el-form-item>
         </el-form>
 
-        <div class="toolbar">
-          <el-button :icon="DocumentChecked" type="primary" :loading="recordAction === 'save' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="save">
+        <div class="toolbar record-action-bar">
+          <el-button class="record-primary-button" :icon="DocumentChecked" :loading="recordAction === 'save' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="save">
             {{ isDiagnosis ? "确诊提交" : "保存" }}
           </el-button>
-          <el-button :icon="MagicStick" type="success" :loading="recordAction === 'ai-suggestion' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="generateAiSuggestion">
+          <el-button class="record-ai-button" :icon="MagicStick" :loading="recordAction === 'ai-suggestion' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="generateAiSuggestion">
             生成 AI 建议
           </el-button>
-          <el-button :icon="MagicStick" type="warning" :loading="recordAction === 'record-draft' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="generateMedicalRecordDraft">
+          <el-button class="record-ai-button" :icon="MagicStick" :loading="recordAction === 'record-draft' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="generateMedicalRecordDraft">
             AI 生成病历草稿
           </el-button>
-          <el-button :icon="DocumentChecked" :loading="recordAction === 'record-save' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="saveConfirmedRecord">
+          <el-button class="record-soft-button" :icon="DocumentChecked" :loading="recordAction === 'record-save' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="saveConfirmedRecord">
             医生确认保存病历
           </el-button>
-          <el-button :icon="Search" :loading="recordAction === 'archive-check' || workflow.busy" :disabled="operationDisabled" @click="checkArchive">
+          <el-button class="record-soft-button" :icon="Search" :loading="recordAction === 'archive-check' || workflow.busy" :disabled="operationDisabled" @click="checkArchive">
             归档材料检查
           </el-button>
           <el-tooltip :disabled="!archiveDisabledReason" :content="archiveDisabledReason" placement="top">
             <span class="inline-action">
               <el-button
+                class="record-danger-button"
                 :icon="DocumentChecked"
-                type="danger"
-                plain
                 :loading="recordAction === 'archive' || workflow.busy"
                 :disabled="operationDisabled || !archiveReady"
                 @click="archive"
@@ -555,7 +554,7 @@ onMounted(load);
               </el-button>
             </span>
           </el-tooltip>
-          <el-button :icon="Refresh" :disabled="operationDisabled || recordEditLocked" @click="clear">清空</el-button>
+          <el-button class="record-soft-button" :icon="Refresh" :disabled="operationDisabled || recordEditLocked" @click="clear">清空</el-button>
         </div>
 
         <el-divider />
@@ -669,7 +668,7 @@ onMounted(load);
             <el-table-column prop="reason" label="推荐依据" min-width="220" />
             <el-table-column label="操作" width="150">
               <template #default="{ row }">
-                <el-button size="small" type="primary" @click="applySuggestionToOrder(row)">带入申请</el-button>
+                <el-button class="record-table-action" size="small" @click="applySuggestionToOrder(row)">带入申请</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -682,7 +681,7 @@ onMounted(load);
         <h2 class="section-title">病历列表与详情</h2>
         <div class="search-bar">
           <el-input v-model="recordQuery" clearable placeholder="患者ID或姓名" />
-          <el-button :icon="Search" :loading="recordAction === 'record-search' || workflow.busy" @click="searchRecords">查询</el-button>
+          <el-button class="record-soft-button" :icon="Search" :loading="recordAction === 'record-search' || workflow.busy" @click="searchRecords">查询</el-button>
         </div>
       </div>
       <el-table :data="workflow.medicalRecords" empty-text="暂无正式病历">
@@ -779,6 +778,107 @@ onMounted(load);
   flex-wrap: wrap;
   gap: 12px;
   margin-top: 16px;
+}
+
+.record-action-bar {
+  align-items: center;
+}
+
+.record-action-bar :deep(.el-button),
+.search-bar :deep(.el-button.record-soft-button),
+.record-table-action {
+  margin-left: 0;
+  border: none;
+  border-radius: 999px;
+  font-weight: 700;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.record-action-bar :deep(.el-button:active),
+.search-bar :deep(.el-button.record-soft-button:active),
+.record-table-action:active {
+  transform: scale(0.98);
+}
+
+.record-primary-button {
+  height: 46px;
+  padding: 0 24px;
+  background: #1d1d1f;
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 12px 26px rgba(29, 29, 31, 0.16);
+}
+
+.record-primary-button:hover,
+.record-primary-button:focus {
+  background: #007aff;
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 14px 28px rgba(0, 122, 255, 0.22);
+}
+
+.record-ai-button {
+  height: 44px;
+  padding: 0 20px;
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(110deg, rgba(0, 122, 255, 0.34), rgba(191, 90, 242, 0.26), rgba(255, 159, 10, 0.24), rgba(48, 209, 88, 0.24)) border-box;
+  border: 1px solid transparent !important;
+  color: #1d1d1f;
+  box-shadow: 0 10px 24px rgba(0, 122, 255, 0.08);
+}
+
+.record-ai-button:hover,
+.record-ai-button:focus {
+  background:
+    linear-gradient(#f8fbff, #f8fbff) padding-box,
+    linear-gradient(110deg, rgba(0, 122, 255, 0.48), rgba(191, 90, 242, 0.36), rgba(255, 159, 10, 0.32), rgba(48, 209, 88, 0.3)) border-box;
+  color: #007aff;
+  box-shadow: 0 12px 28px rgba(0, 122, 255, 0.12);
+}
+
+.record-soft-button,
+.search-bar :deep(.record-soft-button) {
+  height: 44px;
+  padding: 0 18px;
+  background: #f5f5f7;
+  color: #1d1d1f;
+  box-shadow: none;
+}
+
+.record-soft-button:hover,
+.record-soft-button:focus,
+.search-bar :deep(.record-soft-button:hover),
+.search-bar :deep(.record-soft-button:focus) {
+  background: #ffffff;
+  color: #007aff;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.055);
+}
+
+.record-danger-button {
+  height: 44px;
+  padding: 0 18px;
+  background: rgba(255, 59, 48, 0.08);
+  color: #b42318;
+  box-shadow: none;
+}
+
+.record-danger-button:hover,
+.record-danger-button:focus {
+  background: rgba(255, 59, 48, 0.14);
+  color: #b42318;
+  box-shadow: 0 8px 20px rgba(255, 59, 48, 0.1);
+}
+
+.record-table-action {
+  background: rgba(0, 122, 255, 0.1);
+  color: #007aff;
+  box-shadow: none;
+}
+
+.record-table-action:hover,
+.record-table-action:focus {
+  background: #007aff;
+  color: #ffffff;
+  box-shadow: 0 9px 20px rgba(0, 122, 255, 0.18);
 }
 
 .tag-row,

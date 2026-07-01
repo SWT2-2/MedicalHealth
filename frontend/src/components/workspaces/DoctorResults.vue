@@ -250,7 +250,7 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="page">
+  <div class="page doctor-glass-page">
     <section class="surface section">
       <h2 class="section-title">患者信息</h2>
       <PatientSummary />
@@ -262,6 +262,7 @@ onMounted(load);
           v-model="selectedVisitCaseId"
           placeholder="选择就诊记录"
           filterable
+          popper-class="doctor-glass-popper"
           style="max-width: 320px"
           @change="applyVisit(Number(selectedVisitCaseId))"
         >

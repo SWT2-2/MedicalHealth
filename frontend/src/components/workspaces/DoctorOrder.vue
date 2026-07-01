@@ -207,7 +207,7 @@ async function viewPendingBills() {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page doctor-glass-page">
     <section class="surface section">
       <h2 class="section-title">患者信息</h2>
       <PatientSummary />
@@ -254,6 +254,7 @@ async function viewPendingBills() {
             v-model="form.itemId"
             filterable
             class="full-width"
+            popper-class="doctor-glass-popper"
             placeholder="请选择目录项目"
             @change="applyCatalogItem"
           >

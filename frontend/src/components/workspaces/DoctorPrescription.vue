@@ -559,7 +559,7 @@ async function viewPrescriptionBills() {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page doctor-glass-page">
     <section class="surface section">
       <h2 class="section-title">患者信息</h2>
       <PatientSummary />
@@ -625,6 +625,7 @@ async function viewPrescriptionBills() {
               clearable
               placeholder="选择公共 / 科室 / 个人模板"
               class="medicine-select"
+              popper-class="doctor-glass-popper"
               :loading="templateLoading"
               @change="selectTemplate"
             >
@@ -652,7 +653,7 @@ async function viewPrescriptionBills() {
         </el-form-item>
         <el-form-item label="选择药品">
           <div class="medicine-picker">
-            <el-select v-model="selectedMedicineId" filterable placeholder="请选择药品" class="medicine-select">
+            <el-select v-model="selectedMedicineId" filterable placeholder="请选择药品" class="medicine-select" popper-class="doctor-glass-popper">
               <el-option
                 v-for="item in workflow.medicines"
                 :key="item.id"

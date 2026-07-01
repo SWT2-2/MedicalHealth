@@ -292,8 +292,8 @@ async function saveProfile() {
           :collapse="collapsed"
           router
           background-color="transparent"
-          text-color="#dbeaf1"
-          active-text-color="#ffffff"
+          text-color="#6e6e73"
+          active-text-color="#1d1d1f"
         >
           <el-sub-menu v-for="[group, items] in grouped" :key="group" :index="group">
             <template #title>
@@ -492,17 +492,24 @@ async function saveProfile() {
 
 .app-shell {
   min-height: 100vh;
+  padding: 18px;
+  gap: 18px;
   background:
-    radial-gradient(circle at 16% 0%, rgba(47, 155, 124, 0.12), transparent 28%),
-    linear-gradient(180deg, #f6fbfe 0%, #eef4f8 100%);
+    radial-gradient(circle at 18% 0%, rgba(0, 122, 255, 0.055), transparent 30%),
+    radial-gradient(circle at 88% 10%, rgba(52, 199, 89, 0.06), transparent 28%),
+    linear-gradient(180deg, #f5f5f7 0%, #f5f5f7 100%);
 }
 
 .sidebar {
-  background:
-    linear-gradient(180deg, rgba(13, 55, 76, 0.98) 0%, rgba(8, 38, 56, 0.98) 100%);
-  color: #fff;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-right: 1px solid rgba(0, 0, 0, 0.05);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.6);
+  color: #1d1d1f;
+  backdrop-filter: blur(40px) saturate(200%);
   transition: width 0.2s ease;
-  box-shadow: 14px 0 34px rgba(13, 38, 56, 0.16);
+  box-shadow: 0 18px 52px rgba(0, 0, 0, 0.055);
 }
 
 .sidebar-brand {
@@ -511,7 +518,8 @@ async function saveProfile() {
   align-items: center;
   gap: 10px;
   padding: 0 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.045);
+  color: #1d1d1f;
 }
 
 .logo-mark {
@@ -519,11 +527,11 @@ async function saveProfile() {
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #36b190, #1f7aa8);
-  color: #fff;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #007aff;
   font-weight: 800;
-  box-shadow: 0 12px 24px rgba(28, 133, 139, 0.32);
+  box-shadow: 0 8px 22px rgba(0, 122, 255, 0.12), inset 0 0 0 1px rgba(0, 122, 255, 0.08);
 }
 
 .sidebar :deep(.el-menu) {
@@ -534,18 +542,22 @@ async function saveProfile() {
 .sidebar :deep(.el-sub-menu__title),
 .sidebar :deep(.el-menu-item) {
   height: 42px;
-  margin: 3px 0;
-  border-radius: 12px;
+  margin: 4px 0;
+  border-radius: 14px;
+  color: #6e6e73;
+  font-weight: 600;
 }
 
 .sidebar :deep(.el-sub-menu__title:hover),
 .sidebar :deep(.el-menu-item:hover) {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.7);
+  color: #1d1d1f;
 }
 
 .sidebar :deep(.el-menu-item.is-active) {
-  background: linear-gradient(90deg, rgba(47, 155, 124, 0.95), rgba(31, 122, 168, 0.95));
-  box-shadow: 0 10px 22px rgba(18, 82, 96, 0.32);
+  background: #ffffff;
+  color: #1d1d1f;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.055), 0 1px 2px rgba(0, 0, 0, 0.025);
 }
 
 .topbar {
@@ -553,10 +565,13 @@ async function saveProfile() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid rgba(217, 229, 238, 0.85);
-  background: rgba(255, 255, 255, 0.82);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 8px 22px rgba(28, 53, 77, 0.05);
+  margin-left: 18px;
+  padding: 0 20px;
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.045);
 }
 
 .topbar-subtitle {
@@ -566,10 +581,8 @@ async function saveProfile() {
 
 .main-area {
   min-height: calc(100vh - 68px);
-  padding: 20px;
-  background:
-    radial-gradient(circle at 92% 4%, rgba(47, 155, 124, 0.08), transparent 28%),
-    linear-gradient(180deg, #f5f9fc 0%, #eef4f8 100%);
+  padding: 18px 0 0 18px;
+  background: transparent;
 }
 
 .route-alert {
