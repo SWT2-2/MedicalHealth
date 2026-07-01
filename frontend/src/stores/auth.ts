@@ -102,7 +102,11 @@ export const useAuthStore = defineStore("auth", {
   },
   actions: {
     persist() {
-      localStorage.setItem("cloudclinic.auth", JSON.stringify(this.$state));
+      try {
+        localStorage.setItem("cloudclinic.auth", JSON.stringify(this.$state));
+      } catch {
+        // Ignore storage quota / privacy mode failures.
+      }
     },
     async login(role: RoleCode, username?: string, password?: string, captchaId?: string, captcha?: string) {
       const option = roleOptions.find((item) => item.code === role) || roleOptions[0];

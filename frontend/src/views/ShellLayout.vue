@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Bell, Fold, SwitchButton, User, ArrowLeft } from "@element-plus/icons-vue";
@@ -80,6 +80,10 @@ watch(() => [route.query.reason, route.query.denied], showRouteNotice, { immedia
 watch(activeNotificationToken, (token) => {
   notifications.disconnect();
   notifications.connectWebSocket(token);
+});
+
+onBeforeUnmount(() => {
+  notifications.disconnect();
 });
 
 const profileForm = reactive({

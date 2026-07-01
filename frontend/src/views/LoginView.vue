@@ -255,7 +255,10 @@ onMounted(() => { refreshCaptcha(); });
                   </el-form-item>
 
                   <div class="login-options">
-                    <el-checkbox v-model="loginForm.remember" label="记住登录" :value="true">记住登录</el-checkbox>
+                    <div class="remember-switch">
+                      <el-switch v-model="loginForm.remember" inline-prompt active-text="开" inactive-text="关" />
+                      <span>记住登录</span>
+                    </div>
                     <span class="login-tenant-chip"><el-icon><Refresh /></el-icon> {{ loginScope === 'PATIENT' ? '患者端' : currentStaffRole?.label }}</span>
                   </div>
 
@@ -957,6 +960,16 @@ onMounted(() => { refreshCaptcha(); });
   color: #6e6e73;
 }
 
+.remember-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1;
+}
+
 .login-submit {
   width: 100%;
   min-height: 48px;
@@ -1167,35 +1180,6 @@ onMounted(() => { refreshCaptcha(); });
 .form-panel :deep(.el-select__caret) {
   color: #0c5750;
   font-size: 15px;
-}
-
-.form-panel :deep(.el-checkbox__input) {
-  --el-checkbox-input-height: 16px;
-  --el-checkbox-input-width: 16px;
-}
-
-.form-panel :deep(.el-checkbox__inner) {
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  border-color: rgba(0, 0, 0, 0.18);
-  background: #ffffff;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.04) inset;
-}
-
-.form-panel :deep(.el-checkbox__input.is-checked .el-checkbox__inner) {
-  background: #1d1d1f;
-  border-color: #1d1d1f;
-}
-
-.form-panel :deep(.el-checkbox__inner::after) {
-  border-width: 2px;
-  border-left: 0;
-  border-top: 0;
-  height: 7px;
-  width: 3px;
-  top: 3px;
-  left: 5px;
 }
 
 .register-mini-panel {

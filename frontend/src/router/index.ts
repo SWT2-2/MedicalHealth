@@ -1,10 +1,10 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { menuItems, visibleMenus } from "../config/menu";
 import { useAuthStore } from "../stores/auth";
-import LoginView from "../views/LoginView.vue";
-import ShellLayout from "../views/ShellLayout.vue";
-import PrototypePage from "../views/PrototypePage.vue";
-import AccessDeniedView from "../views/AccessDeniedView.vue";
+const LoginView = () => import("../views/LoginView.vue");
+const ShellLayout = () => import("../views/ShellLayout.vue");
+const PrototypePage = () => import("../views/PrototypePage.vue");
+const AccessDeniedView = () => import("../views/AccessDeniedView.vue");
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -50,7 +50,10 @@ router.beforeEach(async (to) => {
     }
   }
   if (to.path === "/login" && auth.loggedIn) {
-    return "/app";
+    const redirect = typeof to.query.redirect === "string" && auth.canAccessPath(to.query.redirect)
+      ? to.query.redirect
+      : auth.nextLanding();
+    return redirect;
   }
   if (to.path.startsWith("/app/") && to.path !== "/app/access-denied" && !auth.canAccessPath(to.path)) {
     return { path: auth.nextLanding(), query: { reason: "forbidden", denied: to.fullPath } };

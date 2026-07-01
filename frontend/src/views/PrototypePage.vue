@@ -1,25 +1,76 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, defineAsyncComponent } from "vue";
 import { useRoute } from "vue-router";
 import { Grid } from "@element-plus/icons-vue";
 import { findMenu } from "../config/menu";
-import CashierRegistration from "../components/workspaces/CashierRegistration.vue";
-import BillingWorkspace from "../components/workspaces/BillingWorkspace.vue";
-import DoctorQueue from "../components/workspaces/DoctorQueue.vue";
-import DoctorRecord from "../components/workspaces/DoctorRecord.vue";
-import DoctorOrder from "../components/workspaces/DoctorOrder.vue";
-import DoctorResults from "../components/workspaces/DoctorResults.vue";
-import DoctorPrescription from "../components/workspaces/DoctorPrescription.vue";
-import TechWorkspace from "../components/workspaces/TechWorkspace.vue";
-import PharmacyWorkspace from "../components/workspaces/PharmacyWorkspace.vue";
-import TreatmentWorkspace from "../components/workspaces/TreatmentWorkspace.vue";
-import CatalogWorkspace from "../components/workspaces/CatalogWorkspace.vue";
-import AiWorkspace from "../components/workspaces/AiWorkspace.vue";
-import OpsWorkspace from "../components/workspaces/OpsWorkspace.vue";
-import PatientPortal from "../components/workspaces/PatientPortal.vue";
+
+const PatientPortal = defineAsyncComponent(() => import("../components/workspaces/PatientPortal.vue"));
+const CashierRegistration = defineAsyncComponent(() => import("../components/workspaces/CashierRegistration.vue"));
+const BillingWorkspace = defineAsyncComponent(() => import("../components/workspaces/BillingWorkspace.vue"));
+const DoctorQueue = defineAsyncComponent(() => import("../components/workspaces/DoctorQueue.vue"));
+const DoctorRecord = defineAsyncComponent(() => import("../components/workspaces/DoctorRecord.vue"));
+const DoctorOrder = defineAsyncComponent(() => import("../components/workspaces/DoctorOrder.vue"));
+const DoctorResults = defineAsyncComponent(() => import("../components/workspaces/DoctorResults.vue"));
+const DoctorPrescription = defineAsyncComponent(() => import("../components/workspaces/DoctorPrescription.vue"));
+const TechWorkspace = defineAsyncComponent(() => import("../components/workspaces/TechWorkspace.vue"));
+const PharmacyWorkspace = defineAsyncComponent(() => import("../components/workspaces/PharmacyWorkspace.vue"));
+const TreatmentWorkspace = defineAsyncComponent(() => import("../components/workspaces/TreatmentWorkspace.vue"));
+const CatalogWorkspace = defineAsyncComponent(() => import("../components/workspaces/CatalogWorkspace.vue"));
+const AiWorkspace = defineAsyncComponent(() => import("../components/workspaces/AiWorkspace.vue"));
+const OpsWorkspace = defineAsyncComponent(() => import("../components/workspaces/OpsWorkspace.vue"));
 
 const route = useRoute();
 const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-register")));
+const workspaceProps = computed(() => {
+  if (menu.value.kind === "doctor-order") {
+    return { orderType: menu.value.orderType || "EXAMINATION" };
+  }
+  if (menu.value.kind === "doctor-results" || menu.value.kind === "tech-workspace" || menu.value.kind === "cashier-billing" || menu.value.kind === "pharmacy-workspace" || menu.value.kind === "treatment-workspace" || menu.value.kind === "catalog-workspace" || menu.value.kind === "ai-workspace") {
+    return { mode: menu.value.serviceMode || "EXAMINATION", pageKey: menu.value.key };
+  }
+  if (menu.value.kind === "doctor-queue" || menu.value.kind === "doctor-record") {
+    return { mode: menu.value.key };
+  }
+  if (menu.value.kind === "cashier-registration") {
+    return {};
+  }
+  return {};
+});
+
+const workspaceComponent = computed(() => {
+  switch (menu.value.kind) {
+    case "patient-portal":
+      return PatientPortal;
+    case "cashier-registration":
+      return CashierRegistration;
+    case "cashier-billing":
+      return BillingWorkspace;
+    case "doctor-queue":
+      return DoctorQueue;
+    case "doctor-record":
+      return DoctorRecord;
+    case "doctor-order":
+      return DoctorOrder;
+    case "doctor-results":
+      return DoctorResults;
+    case "doctor-prescription":
+      return DoctorPrescription;
+    case "tech-workspace":
+      return TechWorkspace;
+    case "pharmacy-workspace":
+      return PharmacyWorkspace;
+    case "treatment-workspace":
+      return TreatmentWorkspace;
+    case "catalog-workspace":
+      return CatalogWorkspace;
+    case "ai-workspace":
+      return AiWorkspace;
+    case "ops-workspace":
+      return OpsWorkspace;
+    default:
+      return PatientPortal;
+  }
+});
 </script>
 
 <template>
@@ -36,20 +87,7 @@ const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-regis
       </div>
     </section>
 
-    <PatientPortal v-if="menu.kind === 'patient-portal'" :key="menu.key" />
-    <CashierRegistration v-else-if="menu.kind === 'cashier-registration'" :key="menu.key" />
-    <BillingWorkspace v-else-if="menu.kind === 'cashier-billing'" :key="menu.key" :mode="menu.key" />
-    <DoctorQueue v-else-if="menu.kind === 'doctor-queue'" :key="menu.key" :mode="menu.key" />
-    <DoctorRecord v-else-if="menu.kind === 'doctor-record'" :key="menu.key" :mode="menu.key" />
-    <DoctorOrder v-else-if="menu.kind === 'doctor-order'" :key="menu.key" :order-type="menu.orderType || 'EXAMINATION'" />
-    <DoctorResults v-else-if="menu.kind === 'doctor-results'" :key="menu.key" :mode="menu.serviceMode || 'EXAMINATION'" />
-    <DoctorPrescription v-else-if="menu.kind === 'doctor-prescription'" :key="menu.key" />
-    <TechWorkspace v-else-if="menu.kind === 'tech-workspace'" :key="menu.key" :mode="menu.serviceMode || 'EXAMINATION'" :page-key="menu.key" />
-    <PharmacyWorkspace v-else-if="menu.kind === 'pharmacy-workspace'" :key="menu.key" :page-key="menu.key" />
-    <TreatmentWorkspace v-else-if="menu.kind === 'treatment-workspace'" :key="menu.key" :page-key="menu.key" />
-    <CatalogWorkspace v-else-if="menu.kind === 'catalog-workspace'" :key="menu.key" :mode="menu.serviceMode" />
-    <AiWorkspace v-else-if="menu.kind === 'ai-workspace'" :key="menu.key" :mode="menu.serviceMode" />
-    <OpsWorkspace v-else-if="menu.kind === 'ops-workspace'" :key="menu.key" />
+    <component :is="workspaceComponent" :key="menu.key" v-bind="workspaceProps" />
   </div>
 </template>
 
