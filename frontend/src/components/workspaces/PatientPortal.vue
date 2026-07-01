@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   Bell,
@@ -20,6 +21,7 @@ import EvidenceDrawer from "../common/EvidenceDrawer.vue";
 import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
 
 const auth = useAuthStore();
+const route = useRoute();
 const notifications = useNotificationStore();
 const workflow = useWorkflowStore();
 const activeTab = ref("triage");
@@ -116,12 +118,49 @@ const nextStepDescription = computed(() => {
   return "缴费已完成，请等待候诊队列刷新。";
 });
 
-const patientTimeline = computed(() => [
-  { label: "AI 问诊", done: Boolean(workflow.triage), icon: ChatDotRound },
-  { label: "线上挂号", done: Boolean(workflow.registration || workflow.registrations.length), icon: Tickets },
-  { label: "缴费", done: workflow.bills.length > 0 && unpaidBills.value.length === 0, icon: Wallet },
-  { label: "诊疗结果", done: hasCareTasks.value, icon: FirstAidKit },
-  { label: "病历归档", done: hasArchivedRecord.value, icon: Document }
+const portalActions = computed(() => [
+  {
+    key: "triage",
+    label: "AI 问诊",
+    caption: workflow.triage ? "建议已生成" : "症状预分诊",
+    icon: ChatDotRound,
+    done: Boolean(workflow.triage)
+  },
+  {
+    key: "register",
+    label: "挂号",
+    caption: workflow.registration || workflow.registrations.length ? "已选择号源" : "推荐医生",
+    icon: Tickets,
+    done: Boolean(workflow.registration || workflow.registrations.length)
+  },
+  {
+    key: "queue",
+    label: "候诊",
+    caption: currentQueueTicketId.value ? `候诊 #${currentQueueTicketId.value}` : "叫号状态",
+    icon: Calendar,
+    done: Boolean(currentQueueTicketId.value)
+  },
+  {
+    key: "billing",
+    label: "缴费",
+    caption: unpaidBills.value.length ? `${unpaidBills.value.length} 笔待支付` : "费用状态",
+    icon: Wallet,
+    done: workflow.bills.length > 0 && unpaidBills.value.length === 0
+  },
+  {
+    key: "medicine",
+    label: "诊疗",
+    caption: hasCareTasks.value ? "医嘱已同步" : "检查处方",
+    icon: FirstAidKit,
+    done: hasCareTasks.value
+  },
+  {
+    key: "record",
+    label: "病历",
+    caption: hasArchivedRecord.value ? "已归档" : "就诊记录",
+    icon: Document,
+    done: hasArchivedRecord.value
+  }
 ]);
 
 function amount(bill: ChargeBill) {
@@ -838,36 +877,63 @@ async function cancelRegistration(item: any) {
   });
 }
 
-onMounted(refreshAll);
+async function syncRouteTab() {
+  const targetTab = String(route.query.patientTab || "");
+  if (targetTab && portalActions.value.some((item) => item.key === targetTab)) {
+    activeTab.value = targetTab;
+  }
+  await nextTick();
+  if (route.query.patientSection === "notifications") {
+    document.querySelector("#patient-notifications")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+onMounted(async () => {
+  await refreshAll();
+  await syncRouteTab();
+});
+
+watch(() => [route.query.patientTab, route.query.patientSection, route.query.notificationAt], () => {
+  syncRouteTab();
+});
 </script>
 
 <template>
   <section class="patient-portal">
     <div class="phone-shell surface">
-      <header class="phone-header">
-        <div class="phone-header-text">
-          <p class="muted">东软云医院</p>
-          <h2>{{ workflow.patient.realName || "患者端" }}</h2>
-        </div>
-        <el-button :icon="Refresh" circle :loading="refreshing" @click="refreshAll" />
-      </header>
-
       <div class="patient-card">
-        <div class="patient-card-item">
-          <span class="muted">病历号</span>
-          <strong>{{ workflow.patient.recordNo || workflow.patient.patientId || "未建档" }}</strong>
+        <div class="patient-card-glow" aria-hidden="true"></div>
+        <div class="patient-pass-top">
+          <div>
+            <span class="pass-label">Medical ID Wallet Pass</span>
+            <strong>{{ workflow.patient.realName || "现场患者" }}</strong>
+          </div>
+          <el-button :icon="Refresh" circle :loading="refreshing" @click="refreshAll" />
         </div>
-        <div class="patient-card-item">
-          <span class="muted">手机号</span>
-          <strong>{{ workflow.patient.phone }}</strong>
+        <div class="patient-pass-meta">
+          <div class="patient-card-item">
+            <span class="muted">病历号</span>
+            <strong>{{ workflow.patient.recordNo || workflow.patient.patientId || "未建档" }}</strong>
+          </div>
+          <div class="patient-card-item">
+            <span class="muted">手机号</span>
+            <strong>{{ workflow.patient.phone }}</strong>
+          </div>
         </div>
       </div>
 
-      <div class="timeline">
-        <div v-for="item in patientTimeline" :key="item.label" :class="{ done: item.done }">
-          <el-icon><component :is="item.done ? CircleCheck : item.icon" /></el-icon>
-          <span>{{ item.label }}</span>
-        </div>
+      <div class="action-grid" aria-label="患者门户操作入口">
+        <button
+          v-for="item in portalActions"
+          :key="item.key"
+          type="button"
+          :class="{ active: activeTab === item.key, done: item.done }"
+          @click="activeTab = item.key"
+        >
+          <span class="action-icon"><el-icon><component :is="item.done ? CircleCheck : item.icon" /></el-icon></span>
+          <strong>{{ item.label }}</strong>
+          <small>{{ item.caption }}</small>
+        </button>
       </div>
 
       <el-tabs v-model="activeTab" stretch class="patient-tabs">
@@ -1163,7 +1229,7 @@ onMounted(refreshAll);
                 </div>
               </article>
             </div>
-            <div class="notification-head">
+            <div id="patient-notifications" class="notification-head">
               <el-icon><Bell /></el-icon>
               <strong>实时通知</strong>
             </div>
@@ -1213,78 +1279,86 @@ onMounted(refreshAll);
   background: transparent;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-/* ===== Header ===== */
-.phone-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 4px 6px;
-  background: transparent;
-  color: #1d1d1f;
-}
-
-.phone-header-text {
-  min-width: 0;
-}
-
-.phone-header p,
-.phone-header h2 {
-  margin: 0;
-}
-
-.phone-header p.muted {
-  color: #0f766e;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.phone-header h2 {
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.12;
-  margin-top: 5px;
-}
-
-.phone-header :deep(.el-button) {
-  border-radius: 12px;
-  flex-shrink: 0;
+  gap: 18px;
 }
 
 /* ===== Patient Card ===== */
 .patient-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  margin: 0;
-}
-
-.patient-card-item,
-.metric-row > div {
   position: relative;
-  padding: 16px 16px 14px;
-  border: none;
-  border-radius: 18px;
-  background: linear-gradient(160deg, #ffffff 0%, #f5f5f7 100%);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 6px 18px rgba(0, 0, 0, 0.035);
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: 0;
+  padding: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   overflow: hidden;
 }
 
-.patient-card-item::before,
-.metric-row > div::before {
-  content: "";
+.patient-card-glow {
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 3px;
-  height: 100%;
-  background: linear-gradient(180deg, #0f766e, rgba(15, 118, 110, 0.15));
+  inset: -48px auto auto -30px;
+  z-index: -1;
+  width: 190px;
+  height: 190px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(79, 209, 197, 0.28), rgba(125, 211, 252, 0.13) 48%, transparent 70%);
+  filter: blur(2px);
+}
+
+.patient-pass-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.patient-pass-top > div {
+  min-width: 0;
+}
+
+.pass-label {
+  display: block;
+  margin-bottom: 7px;
+  color: #6e6e73;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.patient-pass-top strong {
+  display: block;
+  color: #111112;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+}
+
+.patient-pass-top :deep(.el-button) {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(242, 242, 247, 0.82);
+  color: #1d1d1f;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+}
+
+.patient-pass-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.patient-card-item {
+  min-width: 0;
 }
 
 .patient-card .muted,
@@ -1296,15 +1370,17 @@ onMounted(refreshAll);
   letter-spacing: 0.04em;
 }
 
-.patient-card strong {
+.patient-card-item strong {
   display: block;
-  margin-top: 8px;
+  margin-top: 5px;
   color: #1d1d1f;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
   line-height: 1.2;
   white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1318,42 +1394,77 @@ onMounted(refreshAll);
   word-break: break-all;
 }
 
-/* ===== Timeline ===== */
-.timeline {
+/* ===== Action Grid ===== */
+.action-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 7px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
   padding: 0;
 }
 
-.timeline div {
+.action-grid button {
+  position: relative;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  gap: 5px;
-  min-height: 52px;
-  padding: 8px 4px;
+  gap: 6px;
+  min-width: 0;
+  min-height: 96px;
+  padding: 13px;
   border: none;
-  border-radius: 14px;
-  background: #f5f5f7;
-  color: #a8a8ae;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.2;
-  text-align: center;
+  border-radius: 22px;
+  background: linear-gradient(160deg, rgba(246, 252, 253, 0.96) 0%, rgba(236, 248, 250, 0.96) 100%);
+  color: #1d1d1f;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.86), 0 8px 22px rgba(36, 125, 146, 0.055);
   transition: all 200ms cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
-.timeline div :deep(.el-icon) {
-  font-size: 16px;
+.action-grid button:hover,
+.action-grid button.active {
+  transform: translateY(-1px);
+  background: linear-gradient(145deg, #e8fbff 0%, #f2fff9 100%);
+  box-shadow: inset 0 0 0 1px rgba(113, 206, 226, 0.28), 0 14px 28px rgba(34, 136, 158, 0.12);
 }
 
-.timeline .done {
-  background: linear-gradient(160deg, #eefaf5 0%, #e0f4ec 100%);
-  color: #0f766e;
-  font-weight: 700;
-  box-shadow: 0 4px 14px rgba(15, 118, 110, 0.12);
+.action-grid button.done .action-icon {
+  background: linear-gradient(135deg, #52d8c4 0%, #4fb8ff 100%);
+  color: #ffffff;
+}
+
+.action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.78);
+  color: #14849c;
+  box-shadow: 0 5px 12px rgba(43, 137, 158, 0.08);
+}
+
+.action-icon :deep(.el-icon) {
+  font-size: 17px;
+}
+
+.action-grid strong {
+  color: #1d1d1f;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.action-grid small {
+  display: block;
+  max-width: 100%;
+  color: #7b8084;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
 }
 
 /* ===== Tabs ===== */
@@ -1362,32 +1473,7 @@ onMounted(refreshAll);
 }
 
 .patient-tabs :deep(.el-tabs__header) {
-  margin: 0 0 18px;
-}
-
-.patient-tabs :deep(.el-tabs__nav-wrap::after) {
-  background-color: rgba(0, 0, 0, 0.06);
-  height: 1px;
-}
-
-.patient-tabs :deep(.el-tabs__item) {
-  font-size: 14px;
-  font-weight: 600;
-  height: 42px;
-  padding: 0 12px;
-  color: #a8a8ae;
-  transition: color 200ms ease;
-}
-
-.patient-tabs :deep(.el-tabs__item.is-active) {
-  color: #0f766e;
-  font-weight: 700;
-}
-
-.patient-tabs :deep(.el-tabs__active-bar) {
-  background-color: #0f766e;
-  border-radius: 2px;
-  height: 3px;
+  display: none;
 }
 
 /* ===== Tab Body ===== */
@@ -1446,7 +1532,8 @@ onMounted(refreshAll);
 .tab-body :deep(.el-form-item:focus-within .el-input__wrapper),
 .tab-body :deep(.el-form-item:focus-within .el-textarea__inner),
 .tab-body :deep(.el-form-item:focus-within .el-select__wrapper) {
-  box-shadow: 0 0 0 2px #1d1d1f inset, 0 4px 12px rgba(0, 0, 0, 0.04) !important;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(80, 178, 255, 0.24) inset, 0 0 0 5px rgba(86, 196, 255, 0.08), 0 8px 22px rgba(86, 196, 255, 0.1) !important;
 }
 
 .tab-body :deep(.el-date-editor.el-input),
@@ -1467,11 +1554,63 @@ onMounted(refreshAll);
 
 /* ===== Triage Form Card ===== */
 .triage-form-card {
+  position: relative;
   padding: 18px;
-  border-radius: 20px;
-  background: linear-gradient(165deg, #ffffff 0%, #f7fbfa 100%);
-  border: 1px solid rgba(15, 118, 110, 0.06);
-  box-shadow: 0 8px 24px rgba(15, 118, 110, 0.04), 0 1px 0 rgba(255, 255, 255, 0.9) inset;
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 10% 0%, rgba(110, 231, 255, 0.18), transparent 38%),
+    linear-gradient(165deg, rgba(255, 255, 255, 0.92) 0%, rgba(247, 250, 255, 0.86) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow: 0 12px 30px rgba(47, 135, 163, 0.065), 0 1px 0 rgba(255, 255, 255, 0.95) inset;
+  overflow: hidden;
+}
+
+.triage-form-card::before {
+  content: "";
+  position: absolute;
+  inset: -40% -28% auto auto;
+  width: 180px;
+  height: 180px;
+  border-radius: 999px;
+  background: conic-gradient(from 110deg, rgba(20, 184, 166, 0.14), rgba(96, 165, 250, 0.16), rgba(168, 85, 247, 0.09), rgba(20, 184, 166, 0.14));
+  filter: blur(18px);
+  pointer-events: none;
+}
+
+.triage-form-card :deep(.el-form) {
+  position: relative;
+}
+
+.triage-form-card :deep(.el-input__wrapper),
+.triage-form-card :deep(.el-textarea__inner) {
+  border: none;
+  border-radius: 18px;
+  background: #f2f2f7;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.035) !important;
+}
+
+.triage-form-card :deep(.el-input__wrapper) {
+  min-height: 46px;
+  padding: 0 16px;
+}
+
+.triage-form-card :deep(.el-textarea__inner) {
+  min-height: 112px !important;
+  padding: 15px 16px;
+  resize: none;
+}
+
+.triage-form-card :deep(.el-form-item:focus-within) {
+  animation: ai-pulse 2.8s ease-in-out infinite;
+}
+
+@keyframes ai-pulse {
+  0%, 100% {
+    filter: drop-shadow(0 0 0 rgba(86, 196, 255, 0));
+  }
+  50% {
+    filter: drop-shadow(0 0 12px rgba(86, 196, 255, 0.16));
+  }
 }
 
 /* ===== Action Row ===== */

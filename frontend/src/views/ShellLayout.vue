@@ -44,6 +44,19 @@ function logout() {
 }
 
 function openNotifications() {
+  if (isPatient.value) {
+    notificationVisible.value = false;
+    router.push({
+      path: "/app/patient-portal",
+      query: {
+        ...route.query,
+        patientTab: "record",
+        patientSection: "notifications",
+        notificationAt: String(Date.now())
+      }
+    });
+    return;
+  }
   notificationVisible.value = true;
 }
 
@@ -152,9 +165,12 @@ async function saveProfile() {
     <div class="p-phone-frame">
       <div class="p-phone-screen">
         <div class="p-dynamic-island" aria-hidden="true"></div>
-        <header class="p-phone-statusbar">
-          <span class="p-status-title">{{ route.meta.title || "患者门户" }}</span>
-          <div class="p-status-controls">
+        <header class="p-phone-native-header">
+          <div class="p-phone-title-row">
+            <span class="p-phone-eyebrow">AI Outpatient</span>
+            <h1>{{ route.meta.title || "患者门户" }}</h1>
+          </div>
+          <div class="p-status-controls" aria-label="患者端快捷操作">
             <el-button :icon="User" circle size="small" @click="openProfile" />
             <el-badge :value="notifications.unreadCount" :hidden="notifications.unreadCount === 0" :max="99">
               <el-button :icon="Bell" circle size="small" @click="openNotifications" />
@@ -259,8 +275,6 @@ async function saveProfile() {
             </div>
           </div>
         </transition>
-
-        <div class="p-home-indicator" aria-hidden="true"></div>
       </div>
     </div>
     <NotificationCenter v-model="notificationVisible" />
@@ -364,6 +378,20 @@ async function saveProfile() {
   flex-direction: column;
 }
 
+.p-phone-screen::after {
+  content: "";
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  width: 110px;
+  height: 5px;
+  border-radius: 100px;
+  background: #1d1d1f;
+  pointer-events: none;
+}
+
 .p-dynamic-island {
   position: absolute;
   top: 10px;
@@ -377,37 +405,71 @@ async function saveProfile() {
   pointer-events: none;
 }
 
-.p-phone-statusbar {
+.p-phone-native-header {
   flex: 0 0 auto;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: 12px;
-  padding: 18px 16px 14px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.86) 100%);
-  backdrop-filter: blur(16px);
-  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  gap: 10px;
+  padding: max(env(safe-area-inset-top), 54px) 20px 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 255, 255, 0.72) 100%);
+  backdrop-filter: blur(22px) saturate(170%);
 }
 
-.p-status-title {
-  color: #1d1d1f;
-  font-size: 17px;
+.p-phone-title-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.p-phone-eyebrow {
+  display: block;
+  margin-bottom: 4px;
+  color: #5f6f74;
+  font-size: 11px;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.p-phone-title-row h1 {
+  margin: 0;
+  color: #1d1d1f;
+  font-size: 31px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .p-status-controls {
+  padding: 5px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.64);
+  backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.07);
 }
 
 .p-status-controls :deep(.el-button) {
-  border-radius: 12px;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(242, 242, 247, 0.9);
+  color: #1d1d1f;
+  box-shadow: none;
+}
+
+.p-status-controls :deep(.el-button:hover) {
+  background: #ffffff;
+  transform: translateY(-1px);
 }
 
 .p-phone-scroll {
@@ -425,20 +487,7 @@ async function saveProfile() {
 
 .p-phone-content {
   min-height: 100%;
-  padding: 18px 18px 44px;
-}
-
-.p-home-indicator {
-  position: absolute;
-  bottom: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 100;
-  width: 110px;
-  height: 5px;
-  border-radius: 100px;
-  background: #1d1d1f;
-  pointer-events: none;
+  padding: 8px 18px 76px;
 }
 
 .app-shell {
