@@ -196,7 +196,7 @@ onMounted(() => { refreshCaptcha(); });
 <template>
   <main class="login-shell">
     <div class="floating-role-switcher" aria-label="入口类型">
-      <span>入口类型</span>
+      <span class="role-switcher-label">入口类型</span>
       <el-radio-group v-model="loginScope" class="segmented-control role-segmented">
         <el-radio-button value="PATIENT">患者</el-radio-button>
         <el-radio-button value="STAFF">工作人员</el-radio-button>
@@ -204,114 +204,162 @@ onMounted(() => { refreshCaptcha(); });
     </div>
 
     <section class="morph-container" :class="{ 'is-mobile-mockup': loginScope === 'PATIENT', 'is-pc-terminal': loginScope === 'STAFF' }">
-      <div class="pc-brand-panel">
-        <h1>门诊全流程工作台</h1>
-        <div class="hero-stats">
-          <div><strong>42</strong><span>界面模块</span></div>
-          <div><strong>14</strong><span>微服务</span></div>
-          <div><strong>7</strong><span>角色</span></div>
-        </div>
-      </div>
-
-      <div class="form-panel">
-        <div class="phone-sensor" aria-hidden="true"></div>
-        <h2>登录入口</h2>
-        <p class="muted">患者和工作人员通过同一入口登录；患者注册仅开放居民身份证。</p>
-        <el-alert v-if="route.query.reason === 'expired'" type="warning" :closable="false" show-icon title="登录已失效，请重新登录" />
-
-        <el-form class="login-form" label-position="top" @submit.prevent>
-          <el-form-item v-if="loginScope === 'PATIENT'" label="患者模式">
-            <el-radio-group v-model="patientMode" class="segmented-control segmented-control-mode">
-              <el-radio-button value="register">快速注册</el-radio-button>
-              <el-radio-button value="login">登录</el-radio-button>
-            </el-radio-group>
-          </el-form-item>
-
-          <div class="login-options">
-            <el-checkbox v-model="loginForm.remember" label="记住登录" :value="true">记住登录</el-checkbox>
-            <span class="login-tenant-chip"><el-icon><Refresh /></el-icon> {{ loginScope === 'PATIENT' ? '患者端' : currentStaffRole?.label }}</span>
-          </div>
-
-          <div class="form-stage">
-            <transition name="fade-slide" mode="out-in">
-              <section v-if="currentAuthStage === 'patient-login'" key="patient-login" class="stage-pane">
-                <el-form-item label="用户名/邮箱">
-                  <el-input v-model="loginForm.account" :prefix-icon="Phone" placeholder="请输入用户名/邮箱" autocomplete="username" />
-                </el-form-item>
-                <el-form-item label="密码">
-                  <el-input v-model="loginForm.password" :prefix-icon="Lock" type="password" show-password placeholder="请输入密码" autocomplete="current-password" />
-                </el-form-item>
-                <el-form-item label="验证码">
-                  <div class="captcha-row">
-                    <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
-                    <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
-                      <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
-                      <span class="captcha-code-hint">{{ captchaLoading ? "..." : captchaDisplayCode }}</span>
-                    </button>
-                  </div>
-                </el-form-item>
-              </section>
-
-              <section v-else-if="currentAuthStage === 'patient-register'" key="patient-register" class="stage-pane register-mini-panel">
-                <div class="mini-form-grid">
-                  <el-form-item label="姓名"><el-input v-model="registerForm.realName" placeholder="患者真实姓名" /></el-form-item>
-                  <el-form-item label="手机号"><el-input v-model="registerForm.phone" placeholder="用于患者登录" /></el-form-item>
-                  <el-form-item label="密码"><el-input v-model="registerPassword" type="password" show-password placeholder="用于患者登录" /></el-form-item>
-                  <el-form-item label="性别">
-                    <el-select v-model="registerForm.gender" class="full-width"><el-option label="女" value="FEMALE" /><el-option label="男" value="MALE" /><el-option label="未知" value="UNKNOWN" /></el-select>
-                  </el-form-item>
-                  <el-form-item label="出生日期"><el-date-picker v-model="registerForm.birthDate" type="date" value-format="YYYY-MM-DD" class="full-width" /></el-form-item>
-                  <el-form-item label="证件类型">
-                    <el-select v-model="registerForm.idDocumentType" class="full-width"><el-option label="居民身份证" value="ID_CARD" /><el-option label="护照（暂不开放）" value="PASSPORT" disabled /><el-option label="其他证件（暂不开放）" value="OTHER" disabled /></el-select>
-                  </el-form-item>
+      <!-- iPhone 硬件外壳 -->
+      <div class="phone-frame">
+        <div class="phone-screen">
+          <div class="dynamic-island" aria-hidden="true"></div>
+          <!-- 屏幕内容（滚动区） -->
+          <div class="phone-scroll">
+            <div class="phone-content">
+              <div class="pc-brand-panel">
+                <div class="brand-kicker">CloudClinic OS</div>
+                <h1>门诊全流程工作台</h1>
+                <p class="brand-copy">以身份安全为入口，连接坐诊、医技、药房、收费与 AI 辅助决策。</p>
+                <div class="clinical-constellation" aria-hidden="true">
+                  <span class="constellation-node node-core"></span>
+                  <span class="constellation-node node-a"></span>
+                  <span class="constellation-node node-b"></span>
+                  <span class="constellation-node node-c"></span>
+                  <span class="constellation-line line-a"></span>
+                  <span class="constellation-line line-b"></span>
+                  <span class="constellation-line line-c"></span>
                 </div>
-                <el-form-item label="居民身份证号">
-                  <div class="id-card-row">
-                    <el-input v-model="registerForm.idDocumentNo" placeholder="18位身份证号" />
-                    <el-button class="demo-button" @click="fillDemoResidentIdCard">生成合法示例</el-button>
-                  </div>
-                </el-form-item>
-                <el-form-item label="验证码">
-                  <div class="captcha-row">
-                    <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
-                    <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
-                      <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
-                      <span class="captcha-code-hint">{{ captchaLoading ? "..." : captchaDisplayCode }}</span>
-                    </button>
-                  </div>
-                </el-form-item>
-                <el-form-item label="地址"><el-input v-model="registerForm.address" placeholder="可选" :prefix-icon="Location" /></el-form-item>
-              </section>
+                <div class="hero-stats">
+                  <div><strong>42</strong><span>界面模块</span></div>
+                  <div><strong>14</strong><span>微服务</span></div>
+                  <div><strong>7</strong><span>角色</span></div>
+                </div>
+                <div class="staff-status-strip">
+                  <span>JWT</span>
+                  <span>RBAC</span>
+                  <span>Gateway</span>
+                </div>
+              </div>
 
-              <section v-else key="staff-login" class="stage-pane">
-                <el-form-item label="工作角色">
-                  <el-select v-model="staffRole" class="full-width">
-                    <el-option v-for="item in staffRoleOptions" :key="item.code" :label="item.label" :value="item.code" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="用户名/邮箱">
-                  <el-input v-model="loginForm.account" :prefix-icon="UserFilled" :placeholder="`请输入${currentStaffRole?.label || '账号'}`" autocomplete="username" />
-                </el-form-item>
-                <el-form-item label="密码">
-                  <el-input v-model="loginForm.password" :prefix-icon="Lock" type="password" show-password placeholder="请输入密码" autocomplete="current-password" />
-                </el-form-item>
-                <el-form-item label="验证码">
-                  <div class="captcha-row">
-                    <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
-                    <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
-                      <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
-                      <span class="captcha-code-hint">{{ captchaLoading ? "..." : captchaDisplayCode }}</span>
-                    </button>
+              <div class="form-panel">
+                <header class="form-panel-head">
+                  <div v-if="loginScope === 'STAFF'" class="staff-secure-mark">
+                    <span class="secure-dot"></span>
+                    <span>安全认证 · 权限隔离 · 审计留痕</span>
                   </div>
-                </el-form-item>
-              </section>
-            </transition>
+                  <h2>{{ loginScope === 'PATIENT' ? (patientMode === 'register' ? '创建患者账户' : '欢迎回来') : '工作人员登录' }}</h2>
+                  <p class="muted">{{ loginScope === 'PATIENT' ? '居民身份证注册 · 即刻进入患者端' : '统一身份认证 · 进入门诊工作台' }}</p>
+                </header>
+                <el-alert v-if="route.query.reason === 'expired'" type="warning" :closable="false" show-icon title="登录已失效，请重新登录" />
+
+                <el-form class="login-form" label-position="top" @submit.prevent>
+                  <el-form-item v-if="loginScope === 'PATIENT'" label="患者模式" class="mode-segment-item">
+                    <el-radio-group v-model="patientMode" class="segmented-control segmented-control-mode">
+                      <el-radio-button value="register">快速注册</el-radio-button>
+                      <el-radio-button value="login">登录</el-radio-button>
+                    </el-radio-group>
+                  </el-form-item>
+
+                  <div class="login-options">
+                    <el-checkbox v-model="loginForm.remember" label="记住登录" :value="true">记住登录</el-checkbox>
+                    <span class="login-tenant-chip"><el-icon><Refresh /></el-icon> {{ loginScope === 'PATIENT' ? '患者端' : currentStaffRole?.label }}</span>
+                  </div>
+
+                  <div class="form-stage">
+                    <transition name="fade-slide" mode="out-in">
+                      <section v-if="currentAuthStage === 'patient-login'" key="patient-login" class="stage-pane">
+                        <div class="field-card">
+                          <el-form-item label="用户名/邮箱">
+                            <el-input v-model="loginForm.account" :prefix-icon="Phone" placeholder="请输入用户名/邮箱" autocomplete="username" />
+                          </el-form-item>
+                          <el-form-item label="密码">
+                            <el-input v-model="loginForm.password" :prefix-icon="Lock" type="password" show-password placeholder="请输入密码" autocomplete="current-password" />
+                          </el-form-item>
+                          <el-form-item label="验证码">
+                            <div class="captcha-row">
+                              <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
+                              <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
+                                <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
+                                <span class="captcha-code-hint">{{ captchaLoading ? "..." : captchaDisplayCode }}</span>
+                              </button>
+                            </div>
+                          </el-form-item>
+                        </div>
+                      </section>
+
+                      <section v-else-if="currentAuthStage === 'patient-register'" key="patient-register" class="stage-pane">
+                        <div class="register-card">
+                          <div class="field-group">
+                            <div class="field-group-label">基本信息</div>
+                            <div class="mini-form-grid">
+                              <el-form-item label="姓名"><el-input v-model="registerForm.realName" placeholder="患者真实姓名" /></el-form-item>
+                              <el-form-item label="手机号"><el-input v-model="registerForm.phone" placeholder="用于患者登录" /></el-form-item>
+                              <el-form-item label="密码"><el-input v-model="registerPassword" type="password" show-password placeholder="用于患者登录" /></el-form-item>
+                              <el-form-item label="性别">
+                                <el-select v-model="registerForm.gender" class="full-width"><el-option label="女" value="FEMALE" /><el-option label="男" value="MALE" /><el-option label="未知" value="UNKNOWN" /></el-select>
+                              </el-form-item>
+                              <el-form-item label="出生日期"><el-date-picker v-model="registerForm.birthDate" type="date" value-format="YYYY-MM-DD" class="full-width" /></el-form-item>
+                              <el-form-item label="证件类型">
+                                <el-select v-model="registerForm.idDocumentType" class="full-width"><el-option label="居民身份证" value="ID_CARD" /><el-option label="护照（暂不开放）" value="PASSPORT" disabled /><el-option label="其他证件（暂不开放）" value="OTHER" disabled /></el-select>
+                              </el-form-item>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <div class="field-group-label">身份信息</div>
+                            <el-form-item label="居民身份证号">
+                              <div class="id-card-row">
+                                <el-input v-model="registerForm.idDocumentNo" placeholder="18位身份证号" />
+                                <el-button class="demo-button" @click="fillDemoResidentIdCard">生成合法示例</el-button>
+                              </div>
+                            </el-form-item>
+                            <el-form-item label="地址"><el-input v-model="registerForm.address" placeholder="可选" :prefix-icon="Location" /></el-form-item>
+                          </div>
+                          <div class="field-group">
+                            <div class="field-group-label">安全验证</div>
+                            <el-form-item label="验证码">
+                              <div class="captcha-row">
+                                <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
+                                <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
+                                  <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
+                                  <span class="captcha-code-hint">{{ captchaLoading ? "..." : captchaDisplayCode }}</span>
+                                </button>
+                              </div>
+                            </el-form-item>
+                          </div>
+                        </div>
+                      </section>
+
+                      <section v-else key="staff-login" class="stage-pane">
+                        <div class="field-card">
+                          <el-form-item label="工作角色">
+                            <el-select v-model="staffRole" class="full-width">
+                              <el-option v-for="item in staffRoleOptions" :key="item.code" :label="item.label" :value="item.code" />
+                            </el-select>
+                          </el-form-item>
+                          <el-form-item label="用户名/邮箱">
+                            <el-input v-model="loginForm.account" :prefix-icon="UserFilled" :placeholder="`请输入${currentStaffRole?.label || '账号'}`" autocomplete="username" />
+                          </el-form-item>
+                          <el-form-item label="密码">
+                            <el-input v-model="loginForm.password" :prefix-icon="Lock" type="password" show-password placeholder="请输入密码" autocomplete="current-password" />
+                          </el-form-item>
+                          <el-form-item label="验证码">
+                            <div class="captcha-row">
+                              <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
+                              <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
+                                <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
+                                <span class="captcha-code-hint">{{ captchaLoading ? "..." : captchaDisplayCode }}</span>
+                              </button>
+                            </div>
+                          </el-form-item>
+                        </div>
+                      </section>
+                    </transition>
+                  </div>
+
+                  <el-button type="primary" size="large" class="login-submit" :loading="loading" :disabled="loading" @click="submitLogin">
+                    {{ currentSubmitText }}
+                  </el-button>
+                </el-form>
+              </div>
+            </div>
           </div>
-
-          <el-button type="primary" size="large" class="login-submit" :loading="loading" :disabled="loading" @click="submitLogin">
-            {{ currentSubmitText }}
-          </el-button>
-        </el-form>
+          <div class="home-indicator" aria-hidden="true"></div>
+        </div>
       </div>
     </section>
 
@@ -328,7 +376,11 @@ onMounted(() => { refreshCaptcha(); });
   justify-content: center;
   align-items: center;
   padding: 48px 20px 72px;
-  background: #f5f5f7;
+  background:
+    linear-gradient(rgba(20, 33, 39, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(20, 33, 39, 0.028) 1px, transparent 1px),
+    linear-gradient(135deg, #f8f8fa 0%, #f1f4f5 44%, #f7f7f8 100%);
+  background-size: 42px 42px, 42px 42px, auto;
 }
 
 .floating-role-switcher {
@@ -364,13 +416,44 @@ onMounted(() => { refreshCaptcha(); });
 }
 
 .morph-container.is-pc-terminal {
-  width: min(880px, calc(100vw - 48px));
-  height: 520px;
+  width: min(920px, calc(100vw - 48px));
+  height: 560px;
   display: flex;
   border: 1px solid rgba(0, 0, 0, 0.05);
-  border-radius: 20px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.08);
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 28px 80px rgba(12, 24, 30, 0.12), 0 2px 0 rgba(255, 255, 255, 0.82) inset;
   overflow: hidden;
+}
+
+.is-pc-terminal .phone-frame,
+.is-pc-terminal .phone-screen,
+.is-pc-terminal .phone-scroll,
+.is-pc-terminal .phone-content {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+}
+
+.is-pc-terminal .phone-frame,
+.is-pc-terminal .phone-screen,
+.is-pc-terminal .phone-scroll {
+  display: block;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.is-pc-terminal .phone-content {
+  display: flex;
+  align-items: stretch;
+}
+
+.is-pc-terminal .dynamic-island,
+.is-pc-terminal .home-indicator {
+  display: none;
 }
 
 .morph-container.is-mobile-mockup {
@@ -437,7 +520,44 @@ onMounted(() => { refreshCaptcha(); });
   transition: width 0.7s cubic-bezier(0.25, 1, 0.3, 1), flex-basis 0.7s cubic-bezier(0.25, 1, 0.3, 1), opacity 0.35s ease, padding 0.7s cubic-bezier(0.25, 1, 0.3, 1);
 }
 
+.is-pc-terminal .pc-brand-panel {
+  position: relative;
+  isolation: isolate;
+  flex: 0 0 40%;
+  width: 40%;
+  min-height: 100%;
+  border-right: 1px solid rgba(0, 0, 0, 0.05);
+  background:
+    linear-gradient(rgba(18, 38, 43, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(18, 38, 43, 0.045) 1px, transparent 1px),
+    linear-gradient(153deg, #ffffff 0%, #eef6f3 48%, #f8f8fa 100%);
+  background-size: 28px 28px, 28px 28px, auto;
+}
+
+.is-pc-terminal .pc-brand-panel::before {
+  content: "";
+  position: absolute;
+  inset: 28px;
+  z-index: -1;
+  border: 1px solid rgba(12, 87, 80, 0.08);
+  border-radius: 24px;
+  background:
+    linear-gradient(120deg, transparent 0 44%, rgba(12, 87, 80, 0.045) 44% 45%, transparent 45% 100%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.18));
+}
+
+.is-pc-terminal .pc-brand-panel::after {
+  content: "";
+  position: absolute;
+  left: 42px;
+  right: 42px;
+  bottom: 118px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(18, 38, 43, 0.18), rgba(18, 38, 43, 0.02));
+}
+
 .is-mobile-mockup .pc-brand-panel {
+  display: none;
   width: 0;
   flex-basis: 0;
   padding: 0;
@@ -449,22 +569,118 @@ onMounted(() => { refreshCaptcha(); });
   margin: 0;
   max-width: 280px;
   color: #1d1d1f;
-  font-size: 38px;
-  line-height: 1.08;
+  font-size: 40px;
+  line-height: 1.02;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.045em;
+}
+
+.brand-kicker {
+  width: fit-content;
+  margin-bottom: 18px;
+  padding: 7px 11px;
+  border: 1px solid rgba(12, 87, 80, 0.11);
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.68);
+  color: #0c5750;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  box-shadow: 0 8px 20px rgba(12, 87, 80, 0.06);
+}
+
+.brand-copy {
+  max-width: 260px;
+  margin: 16px 0 0;
+  color: #667579;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.clinical-constellation {
+  position: relative;
+  width: 218px;
+  height: 74px;
+  margin-top: 30px;
+}
+
+.constellation-node,
+.constellation-line {
+  position: absolute;
+  display: block;
+}
+
+.constellation-node {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #0f766e;
+  box-shadow: 0 0 0 6px rgba(15, 118, 110, 0.08);
+}
+
+.node-core {
+  left: 91px;
+  top: 30px;
+  width: 14px;
+  height: 14px;
+  background: #1d1d1f;
+  box-shadow: 0 0 0 8px rgba(29, 29, 31, 0.06);
+}
+
+.node-a {
+  left: 16px;
+  top: 14px;
+}
+
+.node-b {
+  right: 22px;
+  top: 8px;
+}
+
+.node-c {
+  right: 54px;
+  bottom: 8px;
+}
+
+.constellation-line {
+  height: 1px;
+  transform-origin: left center;
+  background: linear-gradient(90deg, rgba(15, 118, 110, 0.4), rgba(15, 118, 110, 0.08));
+}
+
+.line-a {
+  left: 28px;
+  top: 23px;
+  width: 70px;
+  transform: rotate(12deg);
+}
+
+.line-b {
+  left: 104px;
+  top: 36px;
+  width: 90px;
+  transform: rotate(-18deg);
+}
+
+.line-c {
+  left: 104px;
+  top: 43px;
+  width: 66px;
+  transform: rotate(25deg);
 }
 
 .hero-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
+  gap: 10px;
   width: 100%;
-  margin-top: 52px;
+  margin-top: 28px;
 }
 
 .hero-stats div {
   min-width: 0;
+  padding: 10px 0;
 }
 
 .hero-stats strong {
@@ -478,10 +694,26 @@ onMounted(() => { refreshCaptcha(); });
 
 .hero-stats span {
   display: block;
-  margin-top: 8px;
+  margin-top: 7px;
   color: #86868b;
   font-size: 12px;
   font-weight: 500;
+}
+
+.staff-status-strip {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.staff-status-strip span {
+  padding: 6px 8px;
+  border: 1px solid rgba(12, 87, 80, 0.08);
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.52);
+  color: #5c6b70;
+  font-size: 11px;
+  font-weight: 650;
 }
 
 .form-panel {
@@ -496,6 +728,20 @@ onMounted(() => { refreshCaptcha(); });
   scrollbar-width: none;
 }
 
+.is-pc-terminal .form-panel {
+  flex: 1 1 60%;
+  width: 60%;
+  height: 100%;
+  padding: 32px 54px 34px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(250, 251, 251, 0.96)),
+    linear-gradient(90deg, rgba(12, 87, 80, 0.04), transparent 28%);
+}
+
+.is-pc-terminal .form-panel-head {
+  margin-bottom: 16px;
+}
+
 .form-panel::-webkit-scrollbar {
   display: none;
 }
@@ -507,7 +753,24 @@ onMounted(() => { refreshCaptcha(); });
   align-items: stretch;
   width: 100%;
   min-height: 100%;
-  padding: 80px 24px 88px;
+  padding: 66px 24px 78px;
+}
+
+.is-mobile-mockup .phone-scroll {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.is-mobile-mockup .phone-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.is-mobile-mockup .phone-content {
+  display: block;
+  min-height: 100%;
 }
 
 .phone-sensor {
@@ -526,10 +789,32 @@ onMounted(() => { refreshCaptcha(); });
   letter-spacing: -0.02em;
 }
 
+.staff-secure-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 7px 10px;
+  border: 1px solid rgba(12, 87, 80, 0.1);
+  border-radius: 99px;
+  background: rgba(236, 247, 244, 0.78);
+  color: #0c5750;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.secure-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #0f766e;
+  box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.12);
+}
+
 .is-mobile-mockup .form-panel h2 {
-  margin: 0 0 16px;
+  margin: 0 0 10px;
   color: #000000;
-  font-size: 34px;
+  font-size: 32px;
   font-weight: 700;
   letter-spacing: 0.01em;
   line-height: 1.12;
@@ -544,7 +829,7 @@ onMounted(() => { refreshCaptcha(); });
 }
 
 .is-mobile-mockup .form-panel > .muted {
-  margin-bottom: 26px;
+  margin-bottom: 18px;
   color: #77777c;
   font-size: 15px;
   line-height: 1.55;
@@ -556,15 +841,27 @@ onMounted(() => { refreshCaptcha(); });
   gap: 20px;
 }
 
+.is-pc-terminal .login-form {
+  gap: 13px;
+}
+
+.is-pc-terminal .stage-pane {
+  gap: 12px;
+}
+
 .is-mobile-mockup .login-form {
-  gap: 18px;
+  gap: 14px;
 }
 
 .is-mobile-mockup .stage-pane {
-  gap: 16px;
+  gap: 14px;
 }
 
 .form-stage {
+  min-height: 0;
+}
+
+.is-pc-terminal .form-stage {
   min-height: 0;
 }
 
@@ -579,6 +876,13 @@ onMounted(() => { refreshCaptcha(); });
 .is-mobile-mockup .captcha-row,
 .is-mobile-mockup .id-card-row {
   grid-template-columns: 1fr;
+  width: 100%;
+}
+
+.is-mobile-mockup .id-card-row :deep(.el-input),
+.is-mobile-mockup .id-card-row :deep(.el-input__wrapper),
+.is-mobile-mockup .id-card-row .demo-button {
+  width: 100%;
 }
 
 .captcha-box,
@@ -647,8 +951,24 @@ onMounted(() => { refreshCaptcha(); });
   color: #60707c;
 }
 
+.is-pc-terminal .login-options {
+  padding: 0;
+  margin-bottom: 0;
+}
+
+.is-pc-terminal .login-tenant-chip {
+  padding: 8px 11px;
+  border: 1px solid rgba(0, 0, 0, 0.035);
+  border-radius: 99px;
+  background: rgba(245, 245, 247, 0.9);
+  color: #4f5b62;
+  font-size: 13px;
+  line-height: 1;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.85) inset;
+}
+
 .is-mobile-mockup .login-options {
-  margin: 2px 0 4px;
+  margin: 0;
   padding: 0;
   color: #707078;
   font-size: 14px;
@@ -671,6 +991,12 @@ onMounted(() => { refreshCaptcha(); });
   font-weight: 500;
   box-shadow: 0 16px 32px rgba(0, 0, 0, 0.16);
   transition: transform 140ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.is-pc-terminal .login-submit {
+  min-height: 50px;
+  background: linear-gradient(180deg, #1e2425 0%, #0f1112 100%);
+  box-shadow: 0 18px 32px rgba(15, 17, 18, 0.2), 0 1px 0 rgba(255, 255, 255, 0.15) inset;
 }
 
 .is-mobile-mockup .login-submit {
@@ -814,7 +1140,7 @@ onMounted(() => { refreshCaptcha(); });
 }
 
 .is-mobile-mockup .form-panel :deep(.el-form-item) {
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 
 .is-mobile-mockup .form-panel :deep(.el-form-item__label) {
@@ -837,6 +1163,18 @@ onMounted(() => { refreshCaptcha(); });
 .form-panel :deep(.el-form-item:focus-within .el-textarea__inner) {
   background: #ffffff;
   box-shadow: 0 0 0 2px #1d1d1f inset, 0 4px 12px rgba(0, 0, 0, 0.05) !important;
+}
+
+.is-mobile-mockup .form-panel :deep(.el-input__wrapper:hover),
+.is-mobile-mockup .form-panel :deep(.el-select__wrapper:hover),
+.is-mobile-mockup .form-panel :deep(.el-textarea__inner:hover),
+.is-mobile-mockup .form-panel :deep(.el-date-editor.el-input__wrapper:hover),
+.is-mobile-mockup .form-panel :deep(.el-form-item:focus-within .el-input__wrapper),
+.is-mobile-mockup .form-panel :deep(.el-form-item:focus-within .el-select__wrapper),
+.is-mobile-mockup .form-panel :deep(.el-form-item:focus-within .el-range-editor.el-input__wrapper),
+.is-mobile-mockup .form-panel :deep(.el-form-item:focus-within .el-textarea__inner) {
+  background: #eeeef3;
+  box-shadow: none !important;
 }
 
 .form-panel :deep(.el-input__inner),
@@ -879,12 +1217,61 @@ onMounted(() => { refreshCaptcha(); });
   background: linear-gradient(180deg, #fcfcfd 0%, #f7f8fa 100%);
 }
 
+.is-pc-terminal .field-card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13px 14px;
+  padding: 17px 18px;
+  border: 1px solid rgba(12, 87, 80, 0.06);
+  border-radius: 24px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(247, 249, 249, 0.88)),
+    #f7f7f9;
+  box-shadow: 0 20px 38px rgba(20, 33, 39, 0.065), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.is-pc-terminal .field-card :deep(.el-form-item:first-child),
+.is-pc-terminal .field-card :deep(.el-form-item:last-child) {
+  grid-column: 1 / -1;
+}
+
+.is-pc-terminal .field-card :deep(.el-form-item) {
+  margin-bottom: 0;
+}
+
+.is-pc-terminal .captcha-row {
+  grid-template-columns: minmax(0, 1fr) 126px;
+  gap: 10px;
+}
+
 .is-mobile-mockup .register-mini-panel {
-  padding: 20px;
+  padding: 14px;
   border: none;
-  border-radius: 30px;
+  border-radius: 24px;
   background: rgba(255, 255, 255, 0.82);
   box-shadow: 0 22px 54px rgba(0, 0, 0, 0.09), inset 0 0 0 0.5px rgba(255, 255, 255, 0.76);
+}
+
+.is-mobile-mockup .field-card,
+.is-mobile-mockup .register-card {
+  display: grid;
+  gap: 14px;
+}
+
+.is-mobile-mockup .field-group {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.07), inset 0 0 0 0.5px rgba(255, 255, 255, 0.78);
+}
+
+.is-mobile-mockup .field-group-label {
+  color: #8e8e93;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .mini-form-grid {
