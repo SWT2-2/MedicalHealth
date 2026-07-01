@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed } from "vue";
 import { useRoute } from "vue-router";
-import { Grid, Picture } from "@element-plus/icons-vue";
+import { Grid } from "@element-plus/icons-vue";
 import { findMenu } from "../config/menu";
 import CashierRegistration from "../components/workspaces/CashierRegistration.vue";
 import BillingWorkspace from "../components/workspaces/BillingWorkspace.vue";
@@ -19,7 +19,6 @@ import OpsWorkspace from "../components/workspaces/OpsWorkspace.vue";
 import PatientPortal from "../components/workspaces/PatientPortal.vue";
 
 const route = useRoute();
-const drawer = ref(false);
 const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-register")));
 </script>
 
@@ -32,10 +31,9 @@ const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-regis
         </div>
         <div>
           <h1>{{ menu.title }}</h1>
-          <p class="muted">{{ menu.group }} · {{ menu.role }} · 来源 prototype-design 原型菜单</p>
+          <p class="muted">{{ menu.group }} · {{ menu.role }}</p>
         </div>
       </div>
-      <el-button v-if="menu.prototypeImage" :icon="Picture" type="primary" plain @click="drawer = true">原型参考</el-button>
     </section>
 
     <PatientPortal v-if="menu.kind === 'patient-portal'" :key="menu.key" />
@@ -52,10 +50,6 @@ const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-regis
     <CatalogWorkspace v-else-if="menu.kind === 'catalog-workspace'" :key="menu.key" :mode="menu.serviceMode" />
     <AiWorkspace v-else-if="menu.kind === 'ai-workspace'" :key="menu.key" :mode="menu.serviceMode" />
     <OpsWorkspace v-else-if="menu.kind === 'ops-workspace'" :key="menu.key" />
-
-    <el-drawer v-model="drawer" size="72%" title="原型截图参考">
-      <img v-if="menu.prototypeImage" class="prototype-image" :src="menu.prototypeImage" :alt="menu.title" />
-    </el-drawer>
   </div>
 </template>
 
@@ -107,12 +101,5 @@ const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-regis
 
 .page-head p {
   margin: 0;
-}
-
-.prototype-image {
-  width: 100%;
-  height: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
 }
 </style>

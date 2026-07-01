@@ -45,7 +45,6 @@ export interface MenuItemConfig {
   group: string
   icon: Component
   kind: PageKind
-  prototypeImage?: string
   serviceMode?: 'EXAMINATION' | 'LAB_TEST' | 'TREATMENT' | 'PHARMACY' | 'CATALOG' | 'AI' | 'OPS'
     | 'CATALOG_MASTER' | 'CATALOG_DOCTORS' | 'CATALOG_ACCESS' | 'CATALOG_TEMPLATES'
     | 'AI_KNOWLEDGE' | 'AI_PROMPTS' | 'AI_SCHEDULING'
