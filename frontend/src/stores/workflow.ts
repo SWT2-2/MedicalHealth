@@ -237,6 +237,64 @@ function absoluteStreamUrl(sseUrl?: string) {
   return new URL(sseUrl, window.location.origin).toString();
 }
 
+function tryParseJsonObject(value: unknown): Record<string, any> | undefined {
+  if (!value) return undefined;
+  if (typeof value === "object" && !Array.isArray(value)) return value as Record<string, any>;
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  if (!text.startsWith("{") || !text.endsWith("}")) return undefined;
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeReasonText(value: unknown) {
+  if (Array.isArray(value)) return value.map((item) => String(item || "").trim()).filter(Boolean).join("；");
+  return String(value || "").trim();
+}
+
+function doctorDisplayNames(value: unknown) {
+  const names = compactStrings(value);
+  return names.length ? names.join("、") : "呼吸内科可挂号医生";
+}
+
+function friendlyUrgency(value: unknown) {
+  const normalized = String(value || "").toUpperCase();
+  if (["HIGH", "URGENT", "EMERGENCY"].includes(normalized)) return "较高";
+  if (["MEDIUM", "NORMAL"].includes(normalized)) return "普通";
+  if (["LOW"].includes(normalized)) return "较低";
+  return String(value || "普通");
+}
+
+function triageNarrative(source: any, fallbackInput?: Record<string, any>) {
+  const data = tryParseJsonObject(source) || source || {};
+  const department = data.departmentName || data.recommendedDepartmentName || data.recommendedDepartment || data.department || "呼吸内科";
+  const urgency = friendlyUrgency(data.urgencyLevel || data.urgency);
+  const doctors = doctorDisplayNames(data.recommendedDoctors || data.doctors || data.doctorName);
+  const reason = normalizeReasonText(data.reason || data.reasons || data.summary)
+    || "结合你的主诉、症状持续时间和既往史，系统已完成智能分诊建议。";
+  const chiefComplaint = fallbackInput?.chiefComplaint ? `你描述的主要不适是${fallbackInput.chiefComplaint}。` : "";
+  return [
+    "我已完成预问诊信息整理。",
+    chiefComplaint,
+    `建议优先选择${department}就诊，紧急程度为${urgency}。`,
+    `推荐医生：${doctors}。`,
+    `推荐理由：${reason}`,
+    "后续你可以直接选择推荐医生挂号；如果症状加重、出现胸闷气促或持续高热，请及时线下就医。"
+  ].filter(Boolean).join("\n");
+}
+
+function triageDisplayText(source: any, fallbackInput?: Record<string, any>) {
+  const parsed = tryParseJsonObject(source);
+  if (parsed) return triageNarrative(parsed, fallbackInput);
+  const text = String(source || "").trim();
+  if (text.startsWith("{") || text.startsWith("[")) return triageNarrative(undefined, fallbackInput);
+  return text || triageNarrative(undefined, fallbackInput);
+}
+
 export const useWorkflowStore = defineStore("workflow", {
   state: (): WorkflowState => ({
     patient: defaultPatient(),
@@ -380,6 +438,10 @@ export const useWorkflowStore = defineStore("workflow", {
       this.applyPatientProfile(profile);
     },
     async ensurePatient() {
+      if (this.patientToken) {
+        const profile = await patientApi.profile(this.patientToken);
+        this.applyPatientProfile(profile);
+      }
       if (this.patient.patientId && this.patientToken) return;
       throw new Error("请先完成患者注册/登录后再继续操作");
     },
@@ -410,23 +472,32 @@ export const useWorkflowStore = defineStore("workflow", {
         }
         this.triage = await patientApi.triage(this.patientToken, triageInput);
       }, "AI 分诊完成");
-      this.patientStreamStatus = this.triage?.aiCallStatus === "DEGRADED" ? "DEGRADED" : "COMPLETED";
+      this.patientStreamStatus = this.triage?.aiCallStatus === "DEGRADED" ? "DEGRADED" : "STREAMING";
       if (this.triage?.aiCallStatus === "DEGRADED") {
         this.triageFallbackNotice = "AI 分诊已降级为保守推荐，你可以继续手动选择科室或医生挂号。";
       }
-      this.patientStreamText = this.triage?.summary || this.patientStreamText;
+      await this.animatePatientStream(triageNarrative(this.triage, triageInput), this.triage?.aiCallStatus === "DEGRADED" ? "DEGRADED" : "COMPLETED");
+    },
+    async animatePatientStream(text: string, finalStatus = "COMPLETED") {
+      this.patientStreamText = "";
+      this.patientStreamStatus = "STREAMING";
+      for (const char of Array.from(text || "")) {
+        this.patientStreamText += char;
+        await delay(char === "\n" ? 90 : 18);
+      }
+      this.patientStreamStatus = finalStatus;
     },
     async startTriageStream(input: Record<string, any>) {
       const session = await aiApi.createTriageStream({
         businessType: "PRE_CONSULTATION",
         businessId: String(this.patient.patientId || "patient"),
-        patientId: this.patient.patientId,
+        patientId: this.patient.patientId || undefined,
         input,
         streamMode: "SPRING_AI",
         ragEnabled: true
       }, this.patientToken);
       this.triageStreamSessionNo = session.streamSessionNo;
-      this.patientStreamText = "";
+      this.patientStreamText = "正在连接 AI 分诊服务，分析你的症状和知识库依据...";
       const sseUrl = absoluteStreamUrl(session.sseUrl);
       if (sseUrl && typeof EventSource !== "undefined") {
         try {
@@ -448,13 +519,14 @@ export const useWorkflowStore = defineStore("workflow", {
         if (Array.isArray(chunks) && chunks.length) {
           chunks.forEach((chunk: any) => {
             cursor = Math.max(cursor, Number(chunk.sequenceNo || cursor));
-            if (chunk.content) this.patientStreamText += chunk.content;
           });
+          if (!this.patientStreamText || this.patientStreamText.startsWith("{")) {
+            this.patientStreamText = "正在接收 AI 分诊结果，稍后为你整理成就诊建议...";
+          }
         }
         const status = await aiApi.streamStatus(session.streamSessionNo, this.patientToken);
         this.patientStreamStatus = status?.status || this.patientStreamStatus;
         if (status?.finalResult) {
-          this.patientStreamText = status.finalResult;
           return status;
         }
         if (["COMPLETED", "FAILED", "CANCELLED"].includes(String(status?.status || "").toUpperCase())) {
@@ -491,8 +563,8 @@ export const useWorkflowStore = defineStore("workflow", {
         }, 120000);
         const acceptChunk = (event: MessageEvent) => {
           lastSequence = Math.max(lastSequence, Number(event.lastEventId || lastSequence));
-          if (event.data) {
-            this.patientStreamText += event.data;
+          if (event.data && !this.patientStreamText) {
+            this.patientStreamText = "正在接收 AI 分诊结果...";
           }
           this.patientStreamStatus = "STREAMING";
         };
@@ -505,9 +577,6 @@ export const useWorkflowStore = defineStore("workflow", {
           if (settled) return;
           settled = true;
           cleanup();
-          if ((event as MessageEvent).data) {
-            this.patientStreamText = (event as MessageEvent).data;
-          }
           this.patientStreamStatus = "COMPLETED";
           try {
             resolve(await aiApi.streamStatus(session.streamSessionNo, this.patientToken));
@@ -697,11 +766,19 @@ export const useWorkflowStore = defineStore("workflow", {
       };
       const messages = Array.isArray(session.messages) ? session.messages : [];
       const latestAiMessage = [...messages].reverse().find((message) => message?.role === "AI" && message?.content);
-      this.patientStreamText = latestAiMessage?.content
-        || session.conversationSummary
-        || triageResult.summary
-        || triageResult.reason
-        || this.patientStreamText;
+      this.patientStreamText = triageDisplayText(
+        latestAiMessage?.content
+          || session.conversationSummary
+          || triageResult.summary
+          || triageResult.reason
+          || this.patientStreamText,
+        {
+          chiefComplaint: session.chiefComplaint || triageResult.chiefComplaint,
+          symptomDescription: session.symptomDescription,
+          medicalHistory: session.medicalHistory,
+          visitPurpose: session.visitPurpose
+        }
+      );
       this.patientStreamStatus = this.triage.aiStatus || this.patientStreamStatus;
     },
     async refreshPatientPreConsultation() {
