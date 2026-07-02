@@ -36,7 +36,14 @@ export const router = createRouter({
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
   if (to.path !== "/login" && !auth.loggedIn) {
-    return { path: "/login", query: { redirect: to.fullPath, reason: "expired" } };
+    try {
+      if (auth.canRecoverSession) await auth.refreshSession(true);
+    } catch {
+      auth.logout();
+    }
+    if (!auth.loggedIn) {
+      return { path: "/login", query: { redirect: to.fullPath, reason: "expired" } };
+    }
   }
   if (to.path !== "/login" && auth.loggedIn) {
     try {

@@ -4,6 +4,8 @@ import type { ApiResult } from "../types";
 
 export type AppRequestConfig = AxiosRequestConfig & {
   skipAuth?: boolean;
+  silent?: boolean;
+  _retriedAfterRefresh?: boolean;
 };
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
@@ -15,6 +17,7 @@ export const http = axios.create({
 
 let lastErrorMessage = "";
 let lastErrorAt = 0;
+let authRefreshHandler: (() => Promise<string | undefined>) | undefined;
 
 const AUTH_SESSION_EXPIRED_CODES = new Set([
   "TOKEN_EXPIRED",
@@ -23,17 +26,34 @@ const AUTH_SESSION_EXPIRED_CODES = new Set([
   "ROLE_SWITCH_REQUIRED"
 ]);
 
-function readAuthToken() {
+type StoredAuthState = {
+  token?: string;
+  refreshToken?: string;
+  expiresAt?: number;
+};
+
+function readAuthState(): StoredAuthState | undefined {
   try {
     const raw = localStorage.getItem("cloudclinic.auth");
     if (!raw) return undefined;
-    const state = JSON.parse(raw) as { token?: string; expiresAt?: number };
-    if (!state.token) return undefined;
-    if (state.expiresAt && Date.now() >= state.expiresAt) return undefined;
-    return state.token;
+    return JSON.parse(raw) as StoredAuthState;
   } catch {
     return undefined;
   }
+}
+
+function usableToken(state?: StoredAuthState) {
+  if (!state?.token) return undefined;
+  if (state.expiresAt && Date.now() >= state.expiresAt) return undefined;
+  return state.token;
+}
+
+function needsRefresh(state?: StoredAuthState) {
+  return Boolean(state?.refreshToken) && (!state?.token || Boolean(state.expiresAt && Date.now() + 120000 >= state.expiresAt));
+}
+
+export function setAuthRefreshHandler(handler: (() => Promise<string | undefined>) | undefined) {
+  authRefreshHandler = handler;
 }
 
 function clearStoredAuth() {
@@ -77,12 +97,20 @@ function shouldClearAuth(error: any) {
   return code === "AUTH_REQUIRED" && url.startsWith("/api/auth/me");
 }
 
-http.interceptors.request.use((config) => {
+http.interceptors.request.use(async (config) => {
+  config.headers = config.headers || {};
   if ((config as AppRequestConfig).skipAuth) {
     delete config.headers.Authorization;
   } else {
-    const token = config.headers?.Authorization ? undefined : readAuthToken();
-    if (token) config.headers.Authorization = `Bearer ${token}`;
+    const hasAuthorization = Boolean(config.headers.Authorization || config.headers.authorization);
+    if (!hasAuthorization) {
+      const state = readAuthState();
+      const refreshedToken = needsRefresh(state) && authRefreshHandler
+        ? await authRefreshHandler().catch(() => undefined)
+        : undefined;
+      const token = refreshedToken || usableToken(readAuthState()) || usableToken(state);
+      if (token) config.headers.Authorization = `Bearer ${token}`;
+    }
   }
   config.headers["X-Trace-Id"] = `web-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   return config;
@@ -101,14 +129,28 @@ export async function request<T>(config: AppRequestConfig) {
     }
     return body.data;
   } catch (error: any) {
-    if (shouldClearAuth(error)) {
+    if (shouldClearAuth(error) && !config.skipAuth && !config._retriedAfterRefresh && authRefreshHandler) {
+      const token = await authRefreshHandler().catch(() => undefined);
+      if (token && error?.config) {
+        const retryConfig = {
+          ...error.config,
+          headers: {
+            ...(error.config.headers || {}),
+            Authorization: `Bearer ${token}`
+          },
+          _retriedAfterRefresh: true
+        } as AppRequestConfig;
+        return request<T>(retryConfig);
+      }
+    }
+    if (shouldClearAuth(error) && !config.skipAuth) {
       clearStoredAuth();
     }
     const friendlyMessage = errorMessage(error);
     if (friendlyMessage && error instanceof Error) {
       error.message = friendlyMessage;
     }
-    showError(friendlyMessage);
+    if (!config.silent) showError(friendlyMessage);
     throw error;
   }
 }

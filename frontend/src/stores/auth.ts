@@ -6,6 +6,7 @@ import type { AuthPermissionDefinition, AuthRoleDefinition, LoginResponse, RoleC
 
 interface AuthState {
   token: string;
+  refreshToken?: string;
   role: RoleCode;
   roles: RoleCode[];
   permissions: string[];
@@ -35,6 +36,8 @@ function defaultState(): AuthState {
 
 const knownRoleCodes = new Set<RoleCode>(roleOptions.map((item) => item.code));
 let sessionSync: Promise<void> | undefined;
+let tokenRefresh: Promise<string | undefined> | undefined;
+const REFRESH_LEEWAY_MS = 120000;
 
 function normalizeRole(value: unknown, fallback: RoleCode): RoleCode {
   return typeof value === "string" && knownRoleCodes.has(value as RoleCode) ? value as RoleCode : fallback;
@@ -48,8 +51,12 @@ function normalizeRoles(value: unknown, fallback: RoleCode): RoleCode[] {
   return roles.length ? roles : [fallback];
 }
 
-function isExpired(state: AuthState) {
-  return Boolean(state.expiresAt && Date.now() >= state.expiresAt);
+function isExpired(state: AuthState, leewayMs = 0) {
+  return Boolean(state.expiresAt && Date.now() + leewayMs >= state.expiresAt);
+}
+
+function shouldRefresh(state: AuthState, leewayMs = REFRESH_LEEWAY_MS) {
+  return Boolean(state.refreshToken) && (!state.token || isExpired(state, leewayMs));
 }
 
 function loadState(): AuthState {
@@ -69,10 +76,11 @@ function loadState(): AuthState {
         permissionsVersion: typeof parsed.permissionsVersion === "number" ? parsed.permissionsVersion : 0,
         username: typeof parsed.username === "string" ? parsed.username : "",
         displayName: typeof parsed.displayName === "string" ? parsed.displayName : defaultState().displayName,
+        refreshToken: typeof parsed.refreshToken === "string" ? parsed.refreshToken : undefined,
         apiBaseUrl,
         lastSyncedAt: undefined
       };
-      return isExpired(state) ? defaultState() : state;
+      return isExpired(state) && !state.refreshToken ? defaultState() : state;
     }
   } catch {
     // Ignore invalid local storage.
@@ -98,6 +106,7 @@ export const useAuthStore = defineStore("auth", {
   state: (): AuthState => loadState(),
   getters: {
     loggedIn: (state) => Boolean(state.token) && !isExpired(state),
+    canRecoverSession: (state) => Boolean(state.refreshToken),
     roleLabel: (state) => roleOptions.find((item) => item.code === state.role)?.label || state.role
   },
   actions: {
@@ -113,6 +122,7 @@ export const useAuthStore = defineStore("auth", {
       if (role === "PATIENT") {
         const data = await patientApi.login(username || option.username, password || option.password, captchaId, captcha);
         this.token = data.accessToken;
+        this.refreshToken = data.refreshToken;
         this.role = sessionRole(role, data);
         this.roles = normalizeRoles(data.roles, this.role);
         this.username = data.username || username || option.username;
@@ -128,6 +138,7 @@ export const useAuthStore = defineStore("auth", {
       const activeRole = role === "ROOT" ? "ADMIN" : role;
       const data = await authApi.login(username || option.username, password || option.password, activeRole, captchaId, captcha);
       this.token = data.accessToken;
+      this.refreshToken = data.refreshToken;
       this.role = sessionRole(role, data);
       this.roles = normalizeRoles(data.roles, this.role);
       this.username = data.username || username || option.username;
@@ -139,6 +150,40 @@ export const useAuthStore = defineStore("auth", {
       await this.syncPermissions(data.accessToken);
       this.persist();
       return data;
+    },
+    applyTokens(data: Partial<LoginResponse>) {
+      if (typeof data.accessToken === "string" && data.accessToken) this.token = data.accessToken;
+      if (typeof data.refreshToken === "string" && data.refreshToken) this.refreshToken = data.refreshToken;
+      if (data.activeRole) this.role = sessionRole(this.role, data as LoginResponse);
+      if (Array.isArray(data.roles)) this.roles = normalizeRoles(data.roles, this.role);
+      if (typeof data.username === "string" && data.username) this.username = data.username;
+      if (typeof data.staffId === "number") this.staffId = data.staffId;
+      if (typeof data.departmentId === "number") this.departmentId = data.departmentId;
+      if (typeof data.profileId === "number") this.profileId = data.profileId;
+      if (typeof data.expiresIn === "number") this.expiresAt = expiresAt(data as LoginResponse);
+      this.lastSyncedAt = undefined;
+      this.persist();
+    },
+    async refreshSession(force = false) {
+      if (!this.refreshToken) return this.loggedIn ? this.token : undefined;
+      if (!force && !shouldRefresh(this.$state)) return this.loggedIn ? this.token : undefined;
+      if (tokenRefresh) return tokenRefresh;
+      tokenRefresh = authApi.refresh(this.refreshToken)
+        .then(async (data) => {
+          this.applyTokens(data);
+          await this.syncPermissions(data.accessToken || this.token);
+          this.persist();
+          return this.token || undefined;
+        })
+        .catch((error) => {
+          const status = error?.response?.status;
+          if (status === 400 || status === 401) this.logout();
+          throw error;
+        })
+        .finally(() => {
+          tokenRefresh = undefined;
+        });
+      return tokenRefresh;
     },
     async syncPermissions(token?: string) {
       const effectiveToken = token || this.token;
@@ -170,6 +215,7 @@ export const useAuthStore = defineStore("auth", {
     },
     setSession(role: RoleCode, token: string, username: string, displayName?: string) {
       this.token = token;
+      this.refreshToken = undefined;
       this.role = role;
       this.roles = [role];
       this.permissions = [];
@@ -181,6 +227,7 @@ export const useAuthStore = defineStore("auth", {
       this.persist();
     },
     async syncSession(force = false) {
+      if (shouldRefresh(this.$state)) await this.refreshSession(true);
       if (!this.loggedIn) return;
       if (!force && this.lastSyncedAt && Date.now() - this.lastSyncedAt < 30000) return;
       if (sessionSync) return sessionSync;
@@ -234,6 +281,7 @@ export const useAuthStore = defineStore("auth", {
     },
     logout() {
       this.token = "";
+      this.refreshToken = undefined;
       this.roles = [];
       this.permissions = [];
       this.permissionsVersion = 0;

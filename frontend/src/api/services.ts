@@ -58,6 +58,15 @@ export const authApi = {
       data: { username, password, activeRole, captchaId, captcha }
     });
   },
+  refresh(refreshToken: string) {
+    return request<LoginResponse>({
+      method: "POST",
+      url: "/api/auth/refresh",
+      skipAuth: true,
+      silent: true,
+      data: { refreshToken }
+    });
+  },
   me() {
     return request<any>({ method: "GET", url: "/api/auth/me" });
   },
