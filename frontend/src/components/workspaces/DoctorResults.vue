@@ -52,13 +52,36 @@ function formatStatus(status?: string) {
     FINAL_RESULT: "结果已回流",
     FINAL_RESULT_CONFIRMED: "结果已确认",
     REPORTED: "报告已出",
-    ARCHIVED: "已归档"
+    ARCHIVED: "已归档",
+    ADOPTED: "已采纳",
+    MODIFIED: "已修改采纳",
+    MODIFIED_ADOPTED: "已修改采纳",
+    REJECTED: "已拒绝",
+    ORDER_CONFIRMED: "医嘱已确认"
   };
-  return map[status || ""] || status || "-";
+  return map[String(status || "").toUpperCase()] || status || "-";
+}
+
+function formatTaskType(type?: string) {
+  const map: Record<string, string> = {
+    LAB_TEST: "检验",
+    EXAMINATION: "检查",
+    TREATMENT: "处置"
+  };
+  return map[String(type || "").toUpperCase()] || type || "-";
+}
+
+function formatAiScenario(scenario?: string) {
+  const map: Record<string, string> = {
+    LAB_REPORT_ASSIST: "检验报告辅助",
+    EXAMINATION_REPORT_ASSIST: "检查报告辅助",
+    IMAGE_ANALYSIS_ASSIST: "影像分析辅助"
+  };
+  return map[String(scenario || "").toUpperCase()] || "AI 辅助";
 }
 
 function reportStatus(report?: any) {
-  return String(report?.status || report?.reviewStatus || "-");
+  return formatStatus(report?.status || report?.reviewStatus);
 }
 
 function reportContent(report?: any) {
@@ -67,6 +90,51 @@ function reportContent(report?: any) {
 
 function imageFindingText(analysis?: any) {
   return analysis?.findingText || analysis?.analysisText || analysis?.resultContent || analysis?.content || "-";
+}
+
+function parseJsonObject(value: unknown) {
+  if (!value) return undefined;
+  if (typeof value === "object") return value as Record<string, unknown>;
+  if (typeof value !== "string") return undefined;
+  try {
+    const parsed = JSON.parse(value);
+    return typeof parsed === "object" && parsed !== null ? parsed as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function structuredReportSummary(report?: any) {
+  const data = parseJsonObject(report?.structuredResultJson);
+  const lines = [
+    data?.summary,
+    data?.interpretation,
+    data?.clinicalRelevance,
+    data?.reviewHint
+  ]
+    .map((item) => typeof item === "string" ? item.trim() : "")
+    .filter(Boolean);
+  return Array.from(new Set(lines)).join("\n");
+}
+
+function reportDetailText(report?: any) {
+  const structured = structuredReportSummary(report);
+  return structured || reportContent(report);
+}
+
+function formatDateTime(value?: string) {
+  return value ? value.replace("T", " ") : "-";
+}
+
+function historyRows(rows: any[], type: "report" | "image") {
+  return rows.map((row, index) => ({
+    sequence: `第 ${index + 1} 次`,
+    scenarioText: type === "report" ? formatAiScenario(row.aiScenario) : "影像分析辅助",
+    imageId: row.imageId || "-",
+    statusText: formatStatus(row.status || row.reviewStatus),
+    reviewComment: row.reviewComment || "-",
+    reviewedAt: formatDateTime(row.reviewedAt)
+  }));
 }
 
 async function loadAiEvidence(taskId: number, taskType: string) {
@@ -102,16 +170,15 @@ async function openResultDetail(row: any) {
   detailSubtitle.value = "结果明细、AI 初步报告、影像分析复核、状态变化和就诊关联证据";
   detailSummary.value = [
     { label: "任务ID", value: row.id },
-    { label: "类型", value: row.taskType },
+    { label: "类型", value: formatTaskType(row.taskType || props.mode) },
     { label: "就诊ID", value: row.visitCaseId || selectedVisitCaseId.value || workflow.visitCase?.id },
     { label: "患者", value: row.patientName || workflow.visitCase?.patientName || workflow.patient.realName },
     { label: "项目", value: row.itemName, span: 2 },
     { label: "状态", value: formatStatus(row.status), tagType: timelineType(row.status) as any },
-    { label: "最终结果ID", value: finalResult?.id },
     { label: "当前就诊", value: currentVisitLabel.value, span: 2 }
   ];
   detailTimeline.value = [
-    { title: "医嘱生成", status: "ORDER_CONFIRMED", description: `医生确认 ${row.itemName || "-"} 后生成医技任务。`, type: "info" },
+    { title: "医嘱生成", status: formatStatus("ORDER_CONFIRMED"), description: `医生确认 ${row.itemName || "-"} 后生成医技任务。`, type: "info" },
     { title: "医技执行", status: formatStatus(row.status), description: row.executionSummary || "检查/检验任务已由医技端推进。", type: timelineType(row.status) },
     { title: "结果回流", status: formatStatus(row.status), description: resultConclusion(row), type: timelineType(row.status) }
   ];
@@ -124,55 +191,46 @@ async function openResultDetail(row: any) {
       ],
       text: resultContent(row)
     },
-    {
+    ...(latestReport?.id ? [{
       title: "AI 初步报告复核",
       items: [
-        { label: "报告ID", value: latestReport?.id },
-        { label: "AI记录", value: latestReport?.aiRecordNo || latestReport?.aiRecordId },
-        { label: "场景", value: latestReport?.aiScenario },
-        { label: "状态", value: reportStatus(latestReport) },
-        { label: "复核人", value: latestReport?.reviewedByStaffId },
-        { label: "复核时间", value: latestReport?.reviewedAt },
-        { label: "复核意见", value: latestReport?.reviewComment, span: 2 },
-        { label: "结构化结果", value: latestReport?.structuredResultJson, span: 2 }
+        { label: "辅助类型", value: formatAiScenario(latestReport?.aiScenario) },
+        { label: "复核状态", value: reportStatus(latestReport), tagType: timelineType(latestReport?.status || latestReport?.reviewStatus) as any },
+        { label: "复核时间", value: formatDateTime(latestReport?.reviewedAt) },
+        { label: "复核意见", value: latestReport?.reviewComment, span: 2 }
       ],
-      text: reportContent(latestReport),
+      text: reportDetailText(latestReport),
       table: evidence.reports.length > 1 ? {
         title: "历史 AI 初步报告",
-        rows: evidence.reports,
+        rows: historyRows(evidence.reports, "report"),
         columns: [
-          { prop: "id", label: "报告ID", width: 90 },
-          { prop: "aiScenario", label: "场景" },
-          { prop: "status", label: "状态", width: 130 },
+          { prop: "sequence", label: "次数", width: 100 },
+          { prop: "scenarioText", label: "辅助类型" },
+          { prop: "statusText", label: "复核状态", width: 130 },
           { prop: "reviewComment", label: "复核意见" },
           { prop: "reviewedAt", label: "复核时间" }
         ],
         emptyText: "暂无 AI 初步报告"
       } : undefined
-    },
-    ...(props.mode === "EXAMINATION" ? [{
+    }] : []),
+    ...(props.mode === "EXAMINATION" && latestImage?.id ? [{
       title: "影像 AI 分析复核",
       items: [
-        { label: "分析ID", value: latestImage?.id },
         { label: "影像编号", value: latestImage?.imageId },
-        { label: "AI记录", value: latestImage?.aiRecordNo || latestImage?.aiRecordId },
-        { label: "状态", value: latestImage?.reviewStatus || latestImage?.status },
+        { label: "复核状态", value: formatStatus(latestImage?.reviewStatus || latestImage?.status), tagType: timelineType(latestImage?.reviewStatus || latestImage?.status) as any },
         { label: "风险等级", value: latestImage?.riskLevel },
         { label: "置信度", value: latestImage?.confidence },
-        { label: "复核人", value: latestImage?.reviewedByStaffId },
-        { label: "复核时间", value: latestImage?.reviewedAt },
-        { label: "复核意见", value: latestImage?.reviewComment, span: 2 },
-        { label: "Overlay", value: latestImage?.overlayJson, span: 2 },
-        { label: "结构化结果", value: latestImage?.structuredResultJson, span: 2 }
+        { label: "复核时间", value: formatDateTime(latestImage?.reviewedAt) },
+        { label: "复核意见", value: latestImage?.reviewComment, span: 2 }
       ],
       text: imageFindingText(latestImage),
       table: evidence.images.length > 1 ? {
         title: "历史影像 AI 分析",
-        rows: evidence.images,
+        rows: historyRows(evidence.images, "image"),
         columns: [
-          { prop: "id", label: "分析ID", width: 90 },
+          { prop: "sequence", label: "次数", width: 100 },
           { prop: "imageId", label: "影像编号" },
-          { prop: "reviewStatus", label: "状态", width: 130 },
+          { prop: "statusText", label: "复核状态", width: 130 },
           { prop: "reviewComment", label: "复核意见" },
           { prop: "reviewedAt", label: "复核时间" }
         ],
@@ -189,11 +247,11 @@ async function openResultDetail(row: any) {
     }
   ];
   detailEvidence.value = [
-    `结果查询来源：/api/medical-tech/visit-results?visitCaseId=${selectedVisitCaseId.value || workflow.visitCase?.id || "-"}`,
-    `当前筛选类型：${props.mode}`,
+    `当前就诊结果已加载：${selectedVisitCaseId.value || workflow.visitCase?.id || "-"}`,
+    `当前查看：${formatTaskType(props.mode)}结果`,
     `AI 初步报告：${evidence.reports.length ? `${evidence.reports.length} 条，最新状态 ${reportStatus(latestReport)}` : "暂无"}`,
     ...(props.mode === "EXAMINATION" ? [
-      `影像 AI 分析：${evidence.images.length ? `${evidence.images.length} 条，最新状态 ${latestImage?.reviewStatus || latestImage?.status || "-"}` : "暂无"}`
+      `影像 AI 分析：${evidence.images.length ? `${evidence.images.length} 条，最新状态 ${formatStatus(latestImage?.reviewStatus || latestImage?.status)}` : "暂无"}`
     ] : [])
   ];
   detailRaw.value = row;

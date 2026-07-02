@@ -15,6 +15,9 @@ const isLab = computed(() => props.mode === "LAB_TEST");
 const patientIdQuery = ref("");
 const patientNameQuery = ref("");
 const rawRows = computed(() => isLab.value ? workflow.labTasks : workflow.examTasks);
+const roleScopeHint = computed(() => isLab.value
+  ? "当前页面只显示已缴费的检验任务，例如血常规、C 反应蛋白、尿常规等；心电图、胸片、超声等检查项目请到检查医生端处理。"
+  : "当前页面只显示已缴费的检查任务，例如心电图、胸片、超声等；血常规、C 反应蛋白等取样化验项目属于检验，请到检验医生端处理。");
 const rows = computed(() => {
   const idQuery = patientIdQuery.value.trim().toLowerCase();
   const nameQuery = patientNameQuery.value.trim().toLowerCase();
@@ -34,6 +37,10 @@ const rows = computed(() => {
     return (!idQuery || idText.includes(idQuery)) && (!nameQuery || nameText.includes(nameQuery));
   });
 });
+const displayRows = computed(() => rows.value.map((task) => ({
+  ...task,
+  statusText: formatStatus(task.status)
+})));
 const pageTitle = computed(() => isLab.value ? "检验工作台" : "检查工作台");
 const selectedTaskId = ref<number>();
 const aiReport = ref<any>();
@@ -62,7 +69,10 @@ const form = reactive({
   modifiedFindingText: "",
   modifiedOverlayJson: ""
 });
-const selectedTask = computed(() => rows.value.find((task) => task.id === selectedTaskId.value) || rows.value[0]);
+const selectedTask = computed(() => {
+  if (!selectedTaskId.value) return undefined;
+  return rows.value.find((task) => task.id === selectedTaskId.value);
+});
 const canCollectSample = computed(() => isLab.value && selectedTask.value?.status === "CREATED");
 const canAccept = computed(() => Boolean(selectedTask.value)
   && (isLab.value ? selectedTask.value?.status === "SAMPLE_COLLECTED" : selectedTask.value?.status === "CREATED"));
@@ -78,6 +88,7 @@ const aiEvidenceReviewResolved = computed(() => aiReportReviewResolved.value && 
 const canSubmitFinal = computed(() => selectedTask.value?.status === "COMPLETED"
   && form.resultContent.trim().length > 0 && form.conclusion.trim().length > 0
   && aiEvidenceReviewResolved.value);
+const selectedTaskActionHint = computed(() => selectedTask.value ? taskActionHint(selectedTask.value) : "请先在列表中点击“选择”，再执行后续操作。");
 
 function formatStatus(status?: string) {
   const map: Record<string, string> = {
@@ -90,10 +101,84 @@ function formatStatus(status?: string) {
     FINAL_RESULT_CONFIRMED: "结果已确认",
     REPORTED: "报告已出",
     ADOPTED: "已采纳",
-    MODIFIED: "修改采纳",
+    MODIFIED: "已修改采纳",
+    MODIFIED_ADOPTED: "已修改采纳",
     REJECTED: "已拒绝"
   };
-  return map[status || ""] || status || "-";
+  return map[String(status || "").toUpperCase()] || status || "-";
+}
+
+function formatTaskType(type?: string) {
+  const map: Record<string, string> = {
+    LAB_TEST: "检验",
+    EXAMINATION: "检查",
+    TREATMENT: "处置"
+  };
+  return map[String(type || "").toUpperCase()] || type || "-";
+}
+
+function formatAiScenario(scenario?: string) {
+  const map: Record<string, string> = {
+    LAB_REPORT_ASSIST: "检验报告辅助",
+    EXAMINATION_REPORT_ASSIST: "检查报告辅助",
+    IMAGE_ANALYSIS_ASSIST: "影像分析辅助"
+  };
+  return map[String(scenario || "").toUpperCase()] || "AI 辅助";
+}
+
+function parseJsonObject(value: unknown) {
+  if (!value) return undefined;
+  if (typeof value === "object") return value as Record<string, unknown>;
+  if (typeof value !== "string") return undefined;
+  try {
+    const parsed = JSON.parse(value);
+    return typeof parsed === "object" && parsed !== null ? parsed as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function structuredReportSummary(report: any) {
+  const data = parseJsonObject(report?.structuredResultJson);
+  const lines = [
+    data?.summary,
+    data?.interpretation,
+    data?.clinicalRelevance,
+    data?.reviewHint
+  ]
+    .map((item) => typeof item === "string" ? item.trim() : "")
+    .filter(Boolean);
+  return Array.from(new Set(lines)).join("\n");
+}
+
+function reportDetailText(report: any) {
+  const structured = structuredReportSummary(report);
+  return structured || reportDraftText(report);
+}
+
+function formatDateTime(value?: string) {
+  return value ? value.replace("T", " ") : "-";
+}
+
+function historyRows(rows: any[], type: "report" | "image") {
+  return rows.map((row, index) => ({
+    sequence: `第 ${index + 1} 次`,
+    statusText: formatStatus(row.status || row.reviewStatus),
+    reviewComment: row.reviewComment || "-",
+    reviewedAt: formatDateTime(row.reviewedAt),
+    scenarioText: type === "report" ? formatAiScenario(row.aiScenario) : "影像分析辅助"
+  }));
+}
+
+function taskActionHint(task: MedicalTask) {
+  const status = String(task.status || "").toUpperCase();
+  if (isLab.value && status === "CREATED") return "下一步请点击“标本采集”。";
+  if ((!isLab.value && status === "CREATED") || (isLab.value && status === "SAMPLE_COLLECTED")) return "下一步请点击“接收任务”。";
+  if (status === "ACCEPTED") return "下一步请点击“开始执行”。";
+  if (status === "IN_PROGRESS") return "填写执行摘要后点击“完成执行状态”。";
+  if (status === "COMPLETED") return "可生成 AI 初步报告并人工复核，或直接填写最终结果和结论后回流。";
+  if (["FINAL_RESULT", "FINAL_RESULT_CONFIRMED"].includes(status)) return "该任务结果已回流，可点击“详情”查看证据。";
+  return "请根据任务状态继续处理。";
 }
 
 function timelineType(status?: string): EvidenceTimelineItem["type"] {
@@ -127,7 +212,7 @@ function taskTimeline(task: MedicalTask): EvidenceTimelineItem[] {
   const steps: EvidenceTimelineItem[] = [
     {
       title: "任务创建",
-      status: "CREATED",
+      status: formatStatus("CREATED"),
       description: `就诊 ID ${task.visitCaseId}，项目 ${task.itemName}。`,
       type: "info"
     }
@@ -149,7 +234,7 @@ function taskTimeline(task: MedicalTask): EvidenceTimelineItem[] {
     },
     ...(task.finalResult ? [{
       title: "最终结果保存",
-      status: "FINAL_RESULT_CONFIRMED",
+      status: formatStatus("FINAL_RESULT_CONFIRMED"),
       description: task.finalResult.conclusion || task.finalResult.resultContent || "最终结果已保存并回流医生端。",
       type: "success" as const
     }] : [])
@@ -167,9 +252,8 @@ async function openTaskDetail(row: MedicalTask) {
     subtitle: "任务执行、AI 辅助、人工复核和最终结果证据",
     summary: [
       { label: "任务ID", value: row.id },
-      { label: "任务类型", value: row.taskType || props.mode },
+      { label: "任务类型", value: formatTaskType(row.taskType || props.mode) },
       { label: "就诊ID", value: row.visitCaseId },
-      { label: "患者ID", value: row.patientId },
       { label: "患者", value: row.patientName },
       { label: "项目", value: row.itemName, span: 2 },
       { label: "状态", value: formatStatus(row.status), tagType: timelineType(row.status) as any }
@@ -180,66 +264,56 @@ async function openTaskDetail(row: MedicalTask) {
         title: "执行与最终结果",
         items: [
           { label: "执行摘要", value: row.executionSummary, span: 2 },
-          { label: "最终结果ID", value: result?.id },
           { label: "结论", value: result?.conclusion, span: 2 }
         ],
         text: result?.resultContent || form.resultContent
       },
-      {
+      ...(aiReport.value?.id ? [{
         title: "AI 报告复核证据",
         items: [
-          { label: "报告ID", value: aiReport.value?.id },
-          { label: "AI记录", value: aiReport.value?.aiRecordNo || aiReport.value?.aiRecordId },
-          { label: "场景", value: aiReport.value?.aiScenario },
-          { label: "状态", value: aiReport.value?.status || aiReport.value?.reviewStatus },
-          { label: "复核人", value: aiReport.value?.reviewedByStaffId },
-          { label: "复核时间", value: aiReport.value?.reviewedAt },
-          { label: "复核意见", value: aiReport.value?.reviewComment || form.reportReviewComment, span: 2 },
-          { label: "结构化结果", value: aiReport.value?.structuredResultJson, span: 2 }
+          { label: "辅助类型", value: formatAiScenario(aiReport.value?.aiScenario) },
+          { label: "复核状态", value: formatStatus(aiReport.value?.status || aiReport.value?.reviewStatus), tagType: timelineType(aiReport.value?.status || aiReport.value?.reviewStatus) as any },
+          { label: "复核时间", value: formatDateTime(aiReport.value?.reviewedAt) },
+          { label: "复核意见", value: aiReport.value?.reviewComment || form.reportReviewComment, span: 2 }
         ],
-        text: reportDraftText(aiReport.value),
+        text: reportDetailText(aiReport.value),
         table: aiReportHistory.value.length > 1 ? {
           title: "历史 AI 初步报告",
-          rows: aiReportHistory.value,
+          rows: historyRows(aiReportHistory.value, "report"),
           columns: [
-            { prop: "id", label: "报告ID", width: 90 },
-            { prop: "aiScenario", label: "场景" },
-            { prop: "status", label: "状态", width: 130 },
+            { prop: "sequence", label: "次数", width: 100 },
+            { prop: "scenarioText", label: "辅助类型" },
+            { prop: "statusText", label: "复核状态", width: 130 },
             { prop: "reviewComment", label: "复核意见" },
             { prop: "reviewedAt", label: "复核时间" }
           ],
           emptyText: "暂无 AI 初步报告"
         } : undefined
-      },
-      {
+      }] : []),
+      ...(!isLab.value && imageAnalysis.value?.id ? [{
         title: "影像分析复核证据",
         items: [
-          { label: "分析ID", value: imageAnalysis.value?.id },
           { label: "影像编号", value: imageAnalysis.value?.imageId || form.imageId },
-          { label: "AI记录", value: imageAnalysis.value?.aiRecordNo || imageAnalysis.value?.aiRecordId },
-          { label: "状态", value: imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status },
+          { label: "复核状态", value: formatStatus(imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status), tagType: timelineType(imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status) as any },
           { label: "风险等级", value: imageAnalysis.value?.riskLevel },
           { label: "置信度", value: imageAnalysis.value?.confidence },
-          { label: "复核人", value: imageAnalysis.value?.reviewedByStaffId },
-          { label: "复核时间", value: imageAnalysis.value?.reviewedAt },
+          { label: "复核时间", value: formatDateTime(imageAnalysis.value?.reviewedAt) },
           { label: "复核意见", value: imageAnalysis.value?.reviewComment || form.imageReviewComment, span: 2 },
-          { label: "影像结论", value: imageFindingText(imageAnalysis.value), span: 2 },
-          { label: "Overlay", value: imageAnalysis.value?.overlayJson || form.modifiedOverlayJson, span: 2 },
-          { label: "结构化结果", value: imageAnalysis.value?.structuredResultJson, span: 2 }
+          { label: "影像结论", value: imageFindingText(imageAnalysis.value), span: 2 }
         ],
         table: imageAnalysisHistory.value.length > 1 ? {
           title: "历史影像 AI 分析",
-          rows: imageAnalysisHistory.value,
+          rows: historyRows(imageAnalysisHistory.value, "image"),
           columns: [
-            { prop: "id", label: "分析ID", width: 90 },
+            { prop: "sequence", label: "次数", width: 100 },
             { prop: "imageId", label: "影像编号" },
-            { prop: "reviewStatus", label: "状态", width: 130 },
+            { prop: "statusText", label: "复核状态", width: 130 },
             { prop: "reviewComment", label: "复核意见" },
             { prop: "reviewedAt", label: "复核时间" }
           ],
           emptyText: "暂无影像 AI 分析"
         } : undefined
-      }
+      }] : [])
     ],
     evidence: reviewEvidence.value,
     raw: row
@@ -253,6 +327,7 @@ function selectTask(row: MedicalTask) {
   aiReportHistory.value = [];
   imageAnalysisHistory.value = [];
   reviewEvidence.value = [];
+  ElMessage.success(`已选择任务 ${row.id} / ${row.itemName}。${taskActionHint(row)}`);
 }
 
 function pushReviewEvidence(message: string) {
@@ -295,16 +370,18 @@ async function loadAiEvidenceForTask(task: MedicalTask) {
   imageAnalysis.value = imageAnalysisHistory.value[0] || imageAnalysis.value;
   reviewEvidence.value = [
     ...reviewEvidence.value,
-    aiReportHistory.value.length ? `历史 AI 初步报告 ${aiReportHistory.value.length} 条，最新状态 ${aiReport.value?.status || "-"}` : "暂无历史 AI 初步报告",
+    aiReportHistory.value.length ? `历史 AI 初步报告 ${aiReportHistory.value.length} 条，最新状态 ${formatStatus(aiReport.value?.status || aiReport.value?.reviewStatus)}` : "暂无历史 AI 初步报告",
     ...(!isLab.value ? [
-      imageAnalysisHistory.value.length ? `历史影像 AI 分析 ${imageAnalysisHistory.value.length} 条，最新状态 ${imageAnalysis.value?.reviewStatus || "-"}` : "暂无历史影像 AI 分析"
+      imageAnalysisHistory.value.length ? `历史影像 AI 分析 ${imageAnalysisHistory.value.length} 条，最新状态 ${formatStatus(imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status)}` : "暂无历史影像 AI 分析"
     ] : [])
   ].slice(0, 8);
 }
 
 async function refreshCurrentTasks() {
   await workflow.refreshMedicalTechTasks(isLab.value ? "LAB_TEST" : "EXAMINATION");
-  if (!selectedTask.value && rows.value[0]) selectedTaskId.value = rows.value[0].id;
+  if (selectedTaskId.value && !rows.value.some((task) => task.id === selectedTaskId.value)) {
+    selectedTaskId.value = undefined;
+  }
 }
 
 async function runForSelected(action: () => Promise<unknown>, message: string, key = "task-action") {
@@ -389,7 +466,7 @@ async function generateAiReport() {
       executionSummary: form.executionSummary.trim()
     }), "AI 初步报告已生成，待人工复核");
     form.modifiedReportContent = reportDraftText(aiReport.value);
-    pushReviewEvidence(`AI 初步报告生成：reportId=${aiReport.value?.id || "-"}，status=${aiReport.value?.status || aiReport.value?.reviewStatus || "-"}`);
+    pushReviewEvidence(`AI 初步报告已生成，当前${formatStatus(aiReport.value?.status || aiReport.value?.reviewStatus)}`);
   } finally {
     actionInProgress.value = "";
   }
@@ -419,7 +496,7 @@ async function reviewAiReport(action: "ADOPT" | "MODIFY" | "REJECT") {
       reviewComment: form.reportReviewComment.trim()
         || (action === "REJECT" ? "人工复核拒绝，改由人工录入最终报告。" : action === "MODIFY" ? "人工修改后采纳。" : "人工复核采纳。")
     }), action === "REJECT" ? "AI 初步报告已拒绝" : "AI 初步报告已人工复核");
-    pushReviewEvidence(`报告复核：reportId=${aiReport.value?.id || "-"}，action=${action}，status=${aiReport.value?.status || aiReport.value?.reviewStatus || "-"}`);
+    pushReviewEvidence(`AI 初步报告已${formatStatus(aiReport.value?.status || aiReport.value?.reviewStatus)}。`);
   } finally {
     actionInProgress.value = "";
   }
@@ -448,7 +525,7 @@ async function generateImageAnalysis() {
     }), "AI 影像分析已生成，待人工复核");
     form.modifiedFindingText = imageFindingText(imageAnalysis.value);
     form.modifiedOverlayJson = imageAnalysis.value?.overlayJson || "";
-    pushReviewEvidence(`AI 影像分析生成：analysisId=${imageAnalysis.value?.id || "-"}，status=${imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status || "-"}`);
+    pushReviewEvidence(`AI 影像分析已生成，当前${formatStatus(imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status)}`);
   } finally {
     actionInProgress.value = "";
   }
@@ -480,7 +557,7 @@ async function reviewImageAnalysis(action: "ADOPT" | "MODIFY" | "REJECT") {
       reviewComment: form.imageReviewComment.trim()
         || (action === "REJECT" ? "人工复核拒绝，改由人工录入最终影像结论。" : action === "MODIFY" ? "人工修正影像结论后采纳。" : "影像分析人工复核采纳。")
     }), action === "REJECT" ? "影像分析已拒绝" : "影像分析已人工复核");
-    pushReviewEvidence(`影像复核：analysisId=${imageAnalysis.value?.id || "-"}，action=${action}，status=${imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status || "-"}`);
+    pushReviewEvidence(`AI 影像分析已${formatStatus(imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status)}。`);
   } finally {
     actionInProgress.value = "";
   }
@@ -500,7 +577,24 @@ async function submitFinalResult() {
 }
 
 watch(selectedTask, (task) => {
-  if (!task) return;
+  if (!task) {
+    form.executionSummary = "";
+    form.symptom = "";
+    form.imageId = "";
+    form.reportReviewComment = "";
+    form.imageReviewComment = "";
+    form.modifiedReportContent = "";
+    form.modifiedFindingText = "";
+    form.modifiedOverlayJson = "";
+    form.resultContent = "";
+    form.conclusion = "";
+    aiReport.value = undefined;
+    imageAnalysis.value = undefined;
+    aiReportHistory.value = [];
+    imageAnalysisHistory.value = [];
+    reviewEvidence.value = [];
+    return;
+  }
   form.executionSummary = task.status === "IN_PROGRESS" ? form.executionSummary : task.itemName + " 执行完成。";
   form.symptom = "";
   form.imageId = "";
@@ -516,8 +610,8 @@ watch(selectedTask, (task) => {
 onMounted(refreshCurrentTasks);
 
 watch(rows, (nextRows) => {
-  if (!selectedTask.value || !nextRows.some((task) => task.id === selectedTask.value?.id)) {
-    selectedTaskId.value = nextRows[0]?.id;
+  if (selectedTaskId.value && !nextRows.some((task) => task.id === selectedTaskId.value)) {
+    selectedTaskId.value = undefined;
   }
 });
 </script>
@@ -553,19 +647,33 @@ watch(rows, (nextRows) => {
         <el-button :icon="Select" :loading="actionInProgress === 'accept'" :disabled="Boolean(actionInProgress) || workflow.busy || !canAccept" @click="acceptTask">接收任务</el-button>
         <el-button :icon="VideoPlay" type="primary" :loading="actionInProgress === 'start'" :disabled="Boolean(actionInProgress) || workflow.busy || !canStart" @click="startTask">开始执行</el-button>
       </div>
+      <el-alert
+        class="scope-alert"
+        type="info"
+        :closable="false"
+        :title="roleScopeHint"
+      />
       <DataTable
-        :rows="rows"
+        :rows="displayRows"
+        :empty-text="`暂无${isLab ? '检验' : '检查'}任务。请确认项目类型是否匹配当前角色，并确认患者或收费员已完成缴费。`"
         :columns="[
           { prop: 'id', label: '编号', width: 90 },
           { prop: 'visitCaseId', label: '就诊ID' },
           { prop: 'patientName', label: '患者姓名' },
           { prop: 'itemName', label: '项目名称' },
-          { prop: 'status', label: '状态' }
+          { prop: 'statusText', label: '状态' }
         ]"
       >
         <el-table-column label="操作" width="260">
           <template #default="{ row }">
-            <el-button size="small" type="primary" :icon="DocumentChecked" @click="selectTask(row)">选择</el-button>
+            <el-button
+              size="small"
+              :type="row.id === selectedTask?.id ? 'success' : 'primary'"
+              :icon="DocumentChecked"
+              @click="selectTask(row)"
+            >
+              {{ row.id === selectedTask?.id ? "已选择" : "选择" }}
+            </el-button>
             <el-button size="small" plain @click="openTaskDetail(row)">详情</el-button>
           </template>
         </el-table-column>
@@ -574,9 +682,17 @@ watch(rows, (nextRows) => {
 
     <section class="surface section">
       <h2 class="section-title">结果录入</h2>
+      <el-alert
+        v-if="selectedTask"
+        class="selected-task-alert"
+        type="success"
+        :closable="false"
+        :title="`当前已选择任务 ${selectedTask.id} / ${selectedTask.patientName || '-'} / ${selectedTask.itemName} / ${formatStatus(selectedTask.status)}`"
+        :description="selectedTaskActionHint"
+      />
       <el-form label-width="120px">
         <el-form-item label="当前任务">
-          <el-input :model-value="selectedTask ? `${selectedTask.id} / ${selectedTask.itemName} / ${selectedTask.status}` : '暂无任务'" disabled />
+          <el-input :model-value="selectedTask ? `${selectedTask.id} / ${selectedTask.itemName} / ${formatStatus(selectedTask.status)}` : '请先点击列表中的“选择”'" disabled />
         </el-form-item>
         <el-form-item label="执行摘要">
           <el-input v-model="form.executionSummary" type="textarea" :rows="2" placeholder="录入真实执行摘要后完成执行状态" />
@@ -676,6 +792,10 @@ watch(rows, (nextRows) => {
 </template>
 
 <style scoped>
+.selected-task-alert {
+  margin-bottom: 14px;
+}
+
 .evidence-alert + .evidence-alert {
   margin-top: 8px;
 }

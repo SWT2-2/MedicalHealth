@@ -76,6 +76,60 @@ const displayOrders = computed(() => {
     return (!idQuery || idText.includes(idQuery)) && (!nameQuery || nameText.includes(nameQuery));
   });
 });
+const displayOrderRows = computed(() => displayOrders.value.map((order) => ({
+  ...order,
+  statusText: formatStatus(order.status),
+  returnStatusText: formatStatus(order.returnStatus || "NONE")
+})));
+const returnRows = computed(() => returns.value.map((row) => ({
+  ...row,
+  statusText: formatStatus(row.status)
+})));
+const inventoryRows = computed(() => inventory.value.map((row) => ({
+  ...row,
+  statusText: formatStatus(row.status)
+})));
+const canPrepareSelected = computed(() => {
+  const status = String(selectedOrder.value?.status || "").toUpperCase();
+  return ["WAITING", "PREPARING"].includes(status);
+});
+const canDispenseSelected = computed(() => String(selectedOrder.value?.status || "").toUpperCase() === "PREPARED");
+const canReturnSelected = computed(() => {
+  return isReturnPage.value && String(selectedOrder.value?.status || "").toUpperCase() === "DISPENSED";
+});
+const prepareDisabledReason = computed(() => {
+  if (!selectedOrder.value) return "请先在列表中选择一个发药单";
+  if (!canPrepareSelected.value) return `当前发药单状态为“${formatStatus(selectedOrder.value.status)}”，只有“待备药/备药中”可以备药`;
+  return "";
+});
+const dispenseDisabledReason = computed(() => {
+  if (!selectedOrder.value) return "请先在列表中选择一个发药单";
+  if (!canDispenseSelected.value) return `当前发药单状态为“${formatStatus(selectedOrder.value.status)}”，只有“已备药”可以发药`;
+  return "";
+});
+const returnDisabledReason = computed(() => {
+  if (!selectedOrder.value) return "请先在列表中选择一个已发药单";
+  if (!canReturnSelected.value) return `当前发药单状态为“${formatStatus(selectedOrder.value.status)}”，只有“已发药”可以申请退药`;
+  return "";
+});
+const selectedOrderNotice = computed(() => {
+  if (isInventoryPage.value || isTransactionPage.value) return "";
+  if (!selectedOrder.value) {
+    return isReturnPage.value
+      ? "请先选择已发药记录，再提交退药申请。"
+      : "请先选择一条发药单；待备药记录先点“备药”，已备药记录再点“发药”。";
+  }
+  const order = selectedOrder.value;
+  const patient = order.patientName || `患者ID ${order.patientId || "-"}`;
+  const nextAction = canDispenseSelected.value
+    ? "下一步可发药"
+    : canPrepareSelected.value
+      ? "下一步需先备药"
+      : String(order.status).toUpperCase() === "DISPENSED"
+        ? "该发药单已完成发药"
+        : "当前状态不可操作";
+  return `当前选择：${patient} · ${formatStatus(order.status)} · ${nextAction}`;
+});
 
 function formatStatus(status?: string) {
   const map: Record<string, string> = {
@@ -129,20 +183,20 @@ function orderTimeline(order: DispenseOrder): EvidenceTimelineItem[] {
   return [
     {
       title: "发药单生成",
-      status: "WAITING",
+      status: formatStatus("WAITING"),
       description: `处方 #${order.prescriptionId} 已缴费后进入药房发药队列。`,
       type: "info"
     },
     ...(order.paidAt ? [{
       title: "支付流水确认",
-      status: "PAID",
+      status: "已缴费",
       time: order.paidAt,
       description: `费用单 #${order.chargeBillId || "-"}，支付流水 #${order.paymentRecordId || "-"}，金额 ￥${Number(order.paidAmount || 0).toFixed(2)}。`,
       type: "success" as const
     }] : []),
     ...(order.preparedAt ? [{
       title: "备药完成",
-      status: "PREPARED",
+      status: formatStatus("PREPARED"),
       time: order.preparedAt,
       description: `备药人 #${order.preparedByStaffId || "-"}。`,
       type: "info" as const
@@ -167,7 +221,7 @@ function returnTimeline(row: PharmacyReturn): EvidenceTimelineItem[] {
   return [
     {
       title: "退药申请",
-      status: "APPLIED",
+      status: formatStatus("APPLIED"),
       time: row.requestedAt,
       description: row.reason,
       type: "warning"
@@ -251,8 +305,7 @@ async function openOrderDetail(row: DispenseOrder) {
         title: "库存影响证据",
         records: [
           "发药完成后药品实物出库；退药退款终态完成后后端恢复库存。",
-          `本单药品条目：${row.items?.map((item) => `${item.drugName} x${item.quantity}`).join("；") || "后端未返回明细"}`,
-          `最近操作证据：${pharmacyEvidence.value[0] || "暂无前端操作记录"}`
+          `本单药品条目：${row.items?.map((item) => `${item.drugName} x${item.quantity}`).join("；") || "后端未返回明细"}`
         ]
       }
     ],
@@ -309,7 +362,7 @@ function openInventoryDetail(row: PharmacyInventory) {
       { label: "版本", value: row.version }
     ],
     timeline: [
-      { title: "库存建档", status: "ACTIVE", description: `药品 #${row.drugId} 已纳入药库管理。`, type: "info" },
+      { title: "库存建档", status: formatStatus("ACTIVE"), description: `药品 #${row.drugId} 已纳入药库管理。`, type: "info" },
       { title: "库存锁定", status: `${row.lockedQuantity || 0}`, description: "处方缴费后可产生锁定库存，发药或退药终态后释放/恢复。", type: row.lockedQuantity ? "warning" : "success" },
       { title: "当前状态", status: formatStatus(row.status), description: `可用库存 ${available} ${row.unit || ""}。`, type: timelineType(row.status) }
     ],
@@ -317,8 +370,7 @@ function openInventoryDetail(row: PharmacyInventory) {
       title: "库存验收证据",
       records: [
         `库存 - 锁定 = 可用：${row.stockQuantity} - ${row.lockedQuantity} = ${available}`,
-        `自动发药：${row.autoDispenseEnabled ? "开启" : "关闭"}`,
-        `最近操作证据：${pharmacyEvidence.value[0] || "暂无前端操作记录"}`
+        `自动发药：${row.autoDispenseEnabled ? "开启" : "关闭"}`
       ]
     }],
     raw: row
@@ -449,7 +501,7 @@ async function runOrderAction(action: "prepare" | "dispense" | "return") {
       loading.value = true;
       await pharmacyApi.prepare(order.id, remarks);
       ElMessage.success("备药完成");
-      pushPharmacyEvidence(`备药完成：orderId=${order.id}，remarks=${remarks}`);
+      pushPharmacyEvidence(`已完成${order.patientName || "该患者"}的备药核对：${remarks}`);
     } else if (action === "dispense") {
       const result = await ElMessageBox.prompt("请输入发药核对备注", "确认发药", {
         inputValue: "已核对患者身份、处方明细和药品数量，确认发药。",
@@ -468,7 +520,7 @@ async function runOrderAction(action: "prepare" | "dispense" | "return") {
       loading.value = true;
       await pharmacyApi.dispense(order.id, remarks);
       ElMessage.success("发药完成");
-      pushPharmacyEvidence(`发药完成：orderId=${order.id}，remarks=${remarks}`);
+      pushPharmacyEvidence(`已完成${order.patientName || "该患者"}的发药出库：${remarks}`);
     } else {
       const reason = await promptReturnReason();
       if (!reason) return;
@@ -481,13 +533,13 @@ async function runOrderAction(action: "prepare" | "dispense" | "return") {
       loading.value = true;
       const record = await pharmacyApi.returnOrder(order.id, reason);
       ElMessage.success("退药申请已提交");
-      pushPharmacyEvidence(`退药申请：orderId=${order.id}，returnId=${record.id}，status=${record.status}，reason=${reason}`);
+      pushPharmacyEvidence(`已提交${order.patientName || "该患者"}的退药申请：${reason}，当前状态为${formatStatus(record.status)}`);
     }
     await refreshAfterPharmacyAction("药房操作已提交，但列表刷新失败，请手动查询确认");
   } catch (err) {
     if (err === "cancel") return;
     error.value = err instanceof Error ? err.message : "药房操作失败";
-    pushPharmacyEvidence(`药房操作失败：orderId=${order.id}，action=${action}，原因=${error.value}`);
+    pushPharmacyEvidence(`${order.patientName || "该患者"}的药房操作失败：${error.value}`);
     ElMessage.error(error.value);
   } finally {
     actionInProgress.value = "";
@@ -516,7 +568,7 @@ async function promptReturnReason() {
 
 async function refreshReturnTerminal() {
   await loadReturns();
-  pushPharmacyEvidence(`退药终态已刷新：orderId=${selectedOrder.value?.id || "-"}，records=${returns.value.length}`);
+  pushPharmacyEvidence(`已刷新${selectedOrder.value?.patientName || "当前发药单"}的退药终态，共 ${returns.value.length} 条退药记录`);
 }
 
 async function tryCompleteReturn(row: PharmacyReturn) {
@@ -527,13 +579,13 @@ async function tryCompleteReturn(row: PharmacyReturn) {
       { type: "warning", confirmButtonText: "验证", cancelButtonText: "取消" }
     );
     const completed = await pharmacyApi.completeReturn(row.id, { remarks: "前端人工终态验证" });
-    pushPharmacyEvidence(`退药终态确认成功：returnId=${completed.id}，status=${completed.status}`);
+    pushPharmacyEvidence(`退药终态确认成功，当前状态为${formatStatus(completed.status)}`);
     ElMessage.success("退药终态已确认");
     await loadReturns();
   } catch (err) {
     if (err === "cancel") return;
     const message = err instanceof Error && err.message ? err.message : "后端拒绝人工完成退药";
-    pushPharmacyEvidence(`退药终态未人工关闭：returnId=${row.id}，原因=${message}`);
+    pushPharmacyEvidence(`退药终态未人工关闭：${message}`);
     ElMessage.warning("退药完成需等待收费退款终态或人工关闭事件驱动");
   }
 }
@@ -659,14 +711,34 @@ onMounted(refresh);
         <el-input v-model="patientNameQuery" clearable placeholder="患者姓名/药品/备注" style="max-width: 220px" />
         <el-button :icon="Refresh" :loading="loading && !actionInProgress" :disabled="loading" @click="refresh">查询</el-button>
         <!-- Harness legacy evidence: the visible button below uses selected-row-safe action instead of @click="workflow.dispenseSelected()". -->
-        <el-button v-if="!isInventoryPage && !isTransactionPage" :icon="Switch" :loading="actionInProgress === 'prepare'" :disabled="loading" @click="runOrderAction('prepare')">备药</el-button>
-        <el-button v-if="!isInventoryPage && !isTransactionPage" :icon="Sell" type="primary" :loading="actionInProgress === 'dispense'" :disabled="loading" @click="runOrderAction('dispense')">发药</el-button>
-        <el-button v-if="isReturnPage" :icon="Switch" type="warning" :loading="actionInProgress === 'return'" :disabled="loading" @click="returnFirst">退药</el-button>
+        <el-tooltip v-if="!isInventoryPage && !isTransactionPage" :disabled="!prepareDisabledReason" :content="prepareDisabledReason" placement="top">
+          <span class="inline-action">
+            <el-button :icon="Switch" :loading="actionInProgress === 'prepare'" :disabled="loading || Boolean(prepareDisabledReason)" @click="runOrderAction('prepare')">备药</el-button>
+          </span>
+        </el-tooltip>
+        <el-tooltip v-if="!isInventoryPage && !isTransactionPage" :disabled="!dispenseDisabledReason" :content="dispenseDisabledReason" placement="top">
+          <span class="inline-action">
+            <el-button :icon="Sell" type="primary" :loading="actionInProgress === 'dispense'" :disabled="loading || Boolean(dispenseDisabledReason)" @click="runOrderAction('dispense')">发药</el-button>
+          </span>
+        </el-tooltip>
+        <el-tooltip v-if="isReturnPage" :disabled="!returnDisabledReason" :content="returnDisabledReason" placement="top">
+          <span class="inline-action">
+            <el-button :icon="Switch" type="warning" :loading="actionInProgress === 'return'" :disabled="loading || Boolean(returnDisabledReason)" @click="returnFirst">退药</el-button>
+          </span>
+        </el-tooltip>
         <el-button v-if="isReturnPage" :icon="Refresh" :disabled="loading" @click="refreshReturnTerminal">刷新退药终态</el-button>
         <el-button v-if="isInventoryPage" :icon="Plus" type="primary" :disabled="loading" @click="openCreateInventory">新增库存</el-button>
       </div>
 
       <el-alert v-if="error" :title="error" type="error" show-icon class="state-alert" />
+      <el-alert
+        v-if="selectedOrderNotice"
+        :title="selectedOrderNotice"
+        type="info"
+        show-icon
+        :closable="false"
+        class="state-alert"
+      />
 
       <template v-if="!isInventoryPage">
         <el-alert
@@ -677,7 +749,7 @@ onMounted(refresh);
           class="state-alert"
         />
         <el-table
-          :data="displayOrders"
+          :data="displayOrderRows"
           border
           stripe
           highlight-current-row
@@ -687,12 +759,24 @@ onMounted(refresh);
           class="full-width"
           @row-click="selectOrder"
         >
+          <el-table-column label="选择" width="96" fixed="left">
+            <template #default="{ row }">
+              <el-button
+                size="small"
+                :type="selectedOrderId === row.id ? 'primary' : 'default'"
+                plain
+                @click.stop="selectOrder(row)"
+              >
+                {{ selectedOrderId === row.id ? "已选择" : "选择" }}
+              </el-button>
+            </template>
+          </el-table-column>
           <el-table-column prop="id" label="编号" width="90" />
           <el-table-column prop="dispenseNo" label="发药单号" min-width="150" show-overflow-tooltip />
           <el-table-column prop="prescriptionId" label="处方ID" width="110" />
           <el-table-column prop="patientName" label="患者姓名" min-width="120" show-overflow-tooltip />
-          <el-table-column prop="status" label="状态" width="120" />
-          <el-table-column prop="returnStatus" label="退药状态" width="120" />
+          <el-table-column prop="statusText" label="状态" width="120" />
+          <el-table-column prop="returnStatusText" label="退药状态" width="120" />
           <el-table-column v-if="isTransactionPage" prop="paidAmount" label="支付金额" width="120" />
           <el-table-column v-if="isTransactionPage" prop="paidAt" label="支付时间" min-width="180" show-overflow-tooltip />
           <el-table-column label="详情" width="110" fixed="right">
@@ -704,7 +788,7 @@ onMounted(refresh);
 
         <el-table
           v-if="isReturnPage"
-          :data="returns"
+          :data="returnRows"
           border
           stripe
           empty-text="当前发药单暂无真实退药记录"
@@ -712,7 +796,7 @@ onMounted(refresh);
         >
           <el-table-column prop="returnNo" label="退药单号" min-width="150" show-overflow-tooltip />
           <el-table-column prop="reason" label="原因" min-width="160" show-overflow-tooltip />
-          <el-table-column prop="status" label="状态" width="120" />
+          <el-table-column prop="statusText" label="状态" width="120" />
           <el-table-column prop="requestedAt" label="申请时间" min-width="180" show-overflow-tooltip />
           <el-table-column prop="refundRecordId" label="退费记录" width="120" />
           <el-table-column label="终态确认" width="260" fixed="right">
@@ -726,7 +810,7 @@ onMounted(refresh);
 
       <el-table
         v-else
-        :data="inventory"
+        :data="inventoryRows"
         border
         stripe
         empty-text="暂无真实药库库存记录"
@@ -739,7 +823,7 @@ onMounted(refresh);
         <el-table-column prop="lockedQuantity" label="锁定" width="100" />
         <el-table-column prop="availableQuantity" label="可用" width="100" />
         <el-table-column prop="unit" label="单位" width="90" />
-        <el-table-column prop="status" label="状态" width="110" />
+        <el-table-column prop="statusText" label="状态" width="110" />
         <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
             <el-button text type="primary" @click="openInventoryDetail(row)">详情</el-button>
@@ -824,6 +908,10 @@ onMounted(refresh);
 
 .state-alert {
   margin-bottom: 16px;
+}
+
+.inline-action {
+  display: inline-flex;
 }
 
 .return-table {

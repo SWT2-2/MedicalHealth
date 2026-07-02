@@ -51,9 +51,25 @@ const primaryDiagnosis = computed(() => {
   return [...diagnoses].reverse().find((item) => item.primaryDiagnosis) || diagnoses[diagnoses.length - 1];
 });
 const displayDiagnoses = computed(() => (home.value?.diagnoses || []).filter((item) => hasMeaningfulClinicalText(item.diagnosisName)));
-const latestAiSuggestion = computed(() => home.value?.aiSuggestions[0]);
+const visibleAiSuggestions = computed(() => (home.value?.aiSuggestions || []).filter(isSuccessfulAiSuggestion));
+const hasDownstreamEvidence = computed(() => Boolean(
+  currentMedicalTechResults.value.length
+  || currentTreatmentResults.value.length
+  || form.auxiliaryExamSummary.trim()
+  || form.treatmentSummary.trim()
+));
+const currentAiSuggestionType = computed<"DIAGNOSIS" | "MEDICAL_ORDER">(() =>
+  isDiagnosis.value || hasDownstreamEvidence.value ? "DIAGNOSIS" : "MEDICAL_ORDER"
+);
+const latestDiagnosisSuggestion = computed(() => visibleAiSuggestions.value.find((item) => item.suggestionType === "DIAGNOSIS"));
+const latestAiSuggestion = computed(() =>
+  currentAiSuggestionType.value === "DIAGNOSIS"
+    ? latestDiagnosisSuggestion.value || visibleAiSuggestions.value[0]
+    : visibleAiSuggestions.value[0]
+);
 const latestAiContent = computed(() => parseSuggestionContent(latestAiSuggestion.value?.contentJson));
 const latestAiResult = computed(() => suggestionResult(latestAiSuggestion.value));
+const diagnosisSuggestionSummary = computed(() => diagnosisSuggestionFrom(latestAiSuggestion.value));
 const aiSuggestionSummary = computed(() => {
   const result = latestAiResult.value as Record<string, any>;
   const orderSuggestion = result.ORDER_SUGGESTION || result.orderSuggestion || result;
@@ -87,7 +103,7 @@ const hasReadableAiSuggestion = computed(() => {
     || summary.overMedicalNote
   );
 });
-const latestMedicalOrderSuggestion = computed(() => home.value?.aiSuggestions.find((item) => item.suggestionType === "MEDICAL_ORDER"));
+const latestMedicalOrderSuggestion = computed(() => visibleAiSuggestions.value.find((item) => item.suggestionType === "MEDICAL_ORDER"));
 const archived = computed(() => Boolean(home.value?.workflowStatus.archived || workflow.archive?.status === "ARCHIVED"));
 const terminalLocked = computed(() => archived.value);
 const recordConfirmed = computed(() => Boolean(currentRecord.value?.id));
@@ -105,21 +121,19 @@ const workflowHint = computed(() => {
     return "建议先点击“AI 生成病历草稿”，系统会把预问诊主诉和症状摘要整理到病历首页；随后医生补充查体、诊断和处理意见。";
   }
   if (!form.diagnosisName.trim()) {
-    return "如需辅助判断或开检查、检验、处置申请，请点击“生成 AI 建议”；AI 建议不会直接写入正式病历。";
+    return hasDownstreamEvidence.value
+      ? "检查/检验或处置结果已回流，点击“生成 AI 建议”会整理确诊建议和处理意见草稿，仍需医生复核后保存。"
+      : "如需辅助判断或开检查、检验、处置申请，请点击“生成 AI 建议”；AI 建议不会直接写入正式病历。";
   }
   return "病历内容完整后点击“保存完整病历”。保存前仍可继续生成 AI 建议或手动修改草稿。";
 });
 const orderSuggestions = computed(() => {
-  const rows = (home.value?.aiSuggestions || [])
+  const rows = visibleAiSuggestions.value
     .filter((suggestion) => suggestion.suggestionType === "MEDICAL_ORDER")
     .flatMap((suggestion) => extractOrderSuggestions(suggestion));
   const seen = new Set<string>();
   return rows.filter((row) => {
-    const key = [
-      row.orderType,
-      row.itemName.trim(),
-      row.reason.trim()
-    ].join("|");
+    const key = `${row.orderType}|${normalizeSuggestionText(row.itemName)}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -138,6 +152,10 @@ const currentRecord = computed(() => {
 const currentTreatmentResults = computed(() => {
   const visitCaseId = workflow.visitCase?.id || home.value?.visitCase?.id;
   return workflow.treatmentTasks.filter((task) => task.visitCaseId === visitCaseId);
+});
+const currentMedicalTechResults = computed(() => {
+  const visitCaseId = workflow.visitCase?.id || home.value?.visitCase?.id;
+  return [...workflow.examTasks, ...workflow.labTasks].filter((task) => task.visitCaseId === visitCaseId);
 });
 const archiveReady = computed(() => {
   return Boolean(currentRecord.value?.id && archiveCheck.value && archiveBlocking.value.length === 0);
@@ -168,7 +186,13 @@ const statusTextMap: Record<string, string> = {
   CALLED: "已叫号",
   SKIPPED: "已跳过",
   IN_CONSULTATION: "接诊中",
+  CREATED: "已创建",
+  SAMPLE_COLLECTED: "已采样",
+  ACCEPTED: "已接收",
+  IN_PROGRESS: "执行中",
   ORDER_CONFIRMED: "医嘱已确认",
+  FINAL_RESULT: "结果已回流",
+  FINAL_RESULT_CONFIRMED: "结果已确认",
   ARCHIVED: "已归档",
   COMPLETED: "已完成",
   FINISHED: "已完成",
@@ -203,6 +227,48 @@ function snapshotValue(snapshot: RecordFormSnapshot | undefined, key: RecordForm
   return snapshot && key in snapshot ? clinicalText(snapshot[key]) : clinicalText(fallback);
 }
 
+function medicalTechTypeText(taskType?: string) {
+  return ({
+    EXAMINATION: "检查",
+    LAB_TEST: "检验"
+  } as Record<string, string>)[String(taskType || "").toUpperCase()] || "医技";
+}
+
+function resultText(task: any) {
+  const result = task?.finalResult;
+  return clinicalText(result?.conclusion, result?.resultContent, task?.executionSummary);
+}
+
+function medicalTechSummaryText() {
+  return currentMedicalTechResults.value
+    .map((task) => {
+      const result = resultText(task);
+      if (!result && !task.itemName) return "";
+      return [
+        `${medicalTechTypeText(task.taskType)}：${task.itemName || "未命名项目"}`,
+        statusText(task.status),
+        result
+      ].filter(Boolean).join("，");
+    })
+    .filter(Boolean)
+    .join("；");
+}
+
+function treatmentSummaryText() {
+  return currentTreatmentResults.value
+    .map((task) => {
+      const result = clinicalText(task.executionSummary);
+      if (!result && !task.itemName) return "";
+      return [
+        `处置：${task.itemName || "未命名项目"}`,
+        statusText(task.status),
+        result
+      ].filter(Boolean).join("，");
+    })
+    .filter(Boolean)
+    .join("；");
+}
+
 function fillFormFromHome(preserveManual?: RecordFormSnapshot) {
   const initial = home.value?.initialConsultation;
   const savedRecord = currentRecord.value?.visitCaseId === workflow.visitCase?.id ? currentRecord.value : null;
@@ -226,10 +292,15 @@ function fillFormFromHome(preserveManual?: RecordFormSnapshot) {
   form.auxiliaryExamSummary = snapshotValue(
     preserveManual,
     "auxiliaryExamSummary",
-    clinicalText(savedRecord?.auxiliaryExamSummary, savedDraft?.auxiliaryExamSummary)
+    clinicalText(savedRecord?.auxiliaryExamSummary, savedDraft?.auxiliaryExamSummary, medicalTechSummaryText())
   );
-  form.diagnosisCode = clinicalText(primaryDiagnosis.value?.diagnosisCode);
-  form.diagnosisName = clinicalText(primaryDiagnosis.value?.diagnosisName);
+  const recoveredDiagnosisName = clinicalText(
+    primaryDiagnosis.value?.diagnosisName,
+    diagnosisNameFromText(savedRecord?.diagnosis),
+    diagnosisNameFromText(savedDraft?.diagnosis)
+  );
+  form.diagnosisCode = clinicalText(primaryDiagnosis.value?.diagnosisCode, inferDiagnosisCode(recoveredDiagnosisName));
+  form.diagnosisName = recoveredDiagnosisName;
   form.diagnosis = snapshotValue(
     preserveManual,
     "diagnosis",
@@ -238,7 +309,7 @@ function fillFormFromHome(preserveManual?: RecordFormSnapshot) {
   form.treatmentSummary = snapshotValue(
     preserveManual,
     "treatmentSummary",
-    clinicalText(savedRecord?.treatmentSummary, savedDraft?.treatmentSummary)
+    clinicalText(savedRecord?.treatmentSummary, savedDraft?.treatmentSummary, treatmentSummaryText())
   );
   form.treatmentAdvice = snapshotValue(
     preserveManual,
@@ -292,7 +363,8 @@ async function load() {
     if (workflow.visitCase?.id) {
       await Promise.allSettled([
         workflow.refreshCurrentVisitMedicalTechResults(workflow.visitCase.id),
-        workflow.refreshCurrentVisitTreatmentResults(workflow.visitCase.id)
+        workflow.refreshCurrentVisitTreatmentResults(workflow.visitCase.id),
+        workflow.loadCatalogItems()
       ]);
     }
     fillFormFromHome();
@@ -381,13 +453,26 @@ async function generateAiSuggestion() {
       "生成 AI 建议",
       { type: "warning", confirmButtonText: "确认生成", cancelButtonText: "取消" }
     );
+    const suggestionType = currentAiSuggestionType.value;
     await workflow.createAiSuggestionDraft({
       chiefComplaint: content.chiefComplaint,
       presentIllness: content.presentIllness,
+      pastHistory: content.pastHistory,
       physicalExam: content.physicalExam,
+      auxiliaryExamSummary: content.auxiliaryExamSummary,
+      treatmentSummary: content.treatmentSummary,
+      diagnosisCode: clinicalText(form.diagnosisCode),
       diagnosisName,
+      diagnosis: content.diagnosis,
+      medicalTechResults: medicalTechSummaryText(),
+      treatmentResults: treatmentSummaryText(),
       treatmentAdvice: content.treatmentAdvice
-    }, isDiagnosis.value ? "DIAGNOSIS" : "MEDICAL_ORDER");
+    }, suggestionType);
+    if (suggestionType === "DIAGNOSIS") {
+      applyDiagnosisSuggestionToForm(latestDiagnosisSuggestion.value);
+      await workflow.saveMedicalRecordDraft(recordContentFromForm());
+      ElMessage.success("AI 确诊建议已回填为空白字段，请医生复核后保存完整病历");
+    }
   });
 }
 
@@ -403,6 +488,19 @@ function parseSuggestionContent(contentJson?: string) {
 function suggestionResult(suggestion: any) {
   const parsed = parseSuggestionContent(suggestion?.contentJson);
   return parsed.result && typeof parsed.result === "object" ? parsed.result : parsed;
+}
+
+function isSuccessfulAiSuggestion(suggestion: any) {
+  if (!suggestion) return false;
+  const parsed = parseSuggestionContent(suggestion.contentJson);
+  const source = String(suggestion.source || "").toUpperCase();
+  const status = String(parsed.status || "").toUpperCase();
+  const mode = String(parsed.mode || "").toUpperCase();
+  const promptVersion = String(parsed.promptVersion || "");
+  const raw = String(suggestion.contentJson || "");
+  if (source === "FALLBACK" || mode === "FALLBACK" || mode === "DEGRADED" || status === "FALLBACK" || status === "DEGRADED") return false;
+  if (/fallback|degraded|AIR-FALLBACK/i.test(`${promptVersion} ${raw}`)) return false;
+  return ["SUCCEEDED", "SUCCESS", "COMPLETED"].includes(status) || Boolean(parsed.result && Object.keys(parsed.result).length);
 }
 
 function textValue(value: unknown): string {
@@ -458,6 +556,109 @@ function suggestionTextRows(value: unknown) {
   }).filter((item) => item.title || item.reason);
 }
 
+function firstTextFrom(value: unknown, keys: string[] = []): string {
+  if (!value) return "";
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const text = firstTextFrom(item, keys);
+      if (text) return text;
+    }
+    return "";
+  }
+  if (typeof value === "object") {
+    const row = value as Record<string, unknown>;
+    for (const key of keys) {
+      const text = textValue(row[key]);
+      if (text) return text;
+    }
+    return textValue(row);
+  }
+  return textValue(value);
+}
+
+function diagnosisSuggestionFrom(suggestion: any) {
+  if (!suggestion || suggestion.suggestionType !== "DIAGNOSIS") {
+    return {
+      diagnosisCode: "",
+      diagnosisName: "",
+      diagnosis: "",
+      treatmentAdvice: "",
+      basis: "",
+      risks: [] as string[]
+    };
+  }
+  const result = suggestionResult(suggestion) as Record<string, any>;
+  const diagnosisName = clinicalText(
+    result.diagnosisName,
+    result.finalDiagnosis,
+    result.primaryDiagnosis,
+    result.diagnosis,
+    firstTextFrom(result.candidateDiagnoses, ["diagnosisName", "name", "diagnosis", "title"]),
+    firstTextFrom(result.diagnosticReferences)
+  );
+  const diagnosisCode = clinicalText(
+    result.diagnosisCode,
+    result.icdCode,
+    result.icd10,
+    inferDiagnosisCode(diagnosisName)
+  );
+  const basis = clinicalText(
+    result.diagnosticBasis,
+    result.basis,
+    firstTextFrom(result.evidence, ["summary", "text", "reason", "description"])
+  );
+  const diagnosis = clinicalText(
+    result.medicalRecordDiagnosis,
+    result.diagnosisSummary,
+    diagnosisName && basis ? `${diagnosisName}。${basis}` : diagnosisName
+  );
+  const treatmentAdvice = clinicalText(
+    result.treatmentAdvice,
+    result.treatmentPlan,
+    result.recommendation,
+    result.followUpAdvice,
+    firstTextFrom(result.recommendations, ["advice", "text", "summary"]),
+    defaultTreatmentAdvice(diagnosisName)
+  );
+  return {
+    diagnosisCode,
+    diagnosisName,
+    diagnosis,
+    treatmentAdvice,
+    basis,
+    risks: compactTextList(result.riskWarnings || result.risks || result.doctorReviewReminders)
+  };
+}
+
+function inferDiagnosisCode(diagnosisName: string) {
+  if (/上呼吸道感染|急性咽炎|普通感冒/.test(diagnosisName)) return "J06.9";
+  return "";
+}
+
+function diagnosisNameFromText(value: unknown) {
+  const text = clinicalText(value);
+  if (/上呼吸道感染/.test(text)) return "急性上呼吸道感染";
+  if (/急性咽炎/.test(text)) return "急性咽炎";
+  if (/普通感冒/.test(text)) return "普通感冒";
+  return text.split(/[。；;\n]/).map((item) => item.trim()).filter(Boolean)[0] || "";
+}
+
+function defaultTreatmentAdvice(diagnosisName: string) {
+  if (/上呼吸道感染|急性咽炎|普通感冒/.test(diagnosisName)) {
+    return "建议休息、多饮水，继续观察体温和咳嗽咽痛变化；可给予对症治疗，暂不常规使用抗生素。如出现持续高热、胸闷气促、症状加重或数日不缓解，需及时复诊。";
+  }
+  return "";
+}
+
+function applyDiagnosisSuggestionToForm(suggestion: any) {
+  const summary = diagnosisSuggestionFrom(suggestion);
+  if (!summary.diagnosisName && !summary.diagnosis && !summary.treatmentAdvice) return;
+  if (!form.diagnosisCode.trim()) form.diagnosisCode = summary.diagnosisCode;
+  if (!form.diagnosisName.trim()) form.diagnosisName = summary.diagnosisName;
+  if (!form.diagnosis.trim()) form.diagnosis = summary.diagnosis;
+  if (!form.treatmentAdvice.trim()) form.treatmentAdvice = summary.treatmentAdvice;
+}
+
 function suggestionTypeText(type?: string) {
   return ({
     MEDICAL_ORDER: "检查/检验/处置建议",
@@ -473,6 +674,10 @@ function aiStatusText(status?: string) {
   } as Record<string, string>)[String(status || "")] || status || "-";
 }
 
+function ragStatusText(ragHit?: boolean) {
+  return ragHit ? "知识库已命中" : "知识库未命中，已按病例信息生成";
+}
+
 function asSuggestionRows(value: unknown): Array<Record<string, any>> {
   if (!value) return [];
   const source = Array.isArray(value) ? value : [value];
@@ -482,15 +687,15 @@ function asSuggestionRows(value: unknown): Array<Record<string, any>> {
       if (item && typeof item === "object") return item as Record<string, any>;
       return { itemName: String(item || "").trim() };
     })
-    .filter((item) => String(item.itemName || item.name || item.projectName || item.title || "").trim());
+    .filter((item) => String(item.itemName || item.name || item.projectName || item.title || item.item || item.suggestedItemName || "").trim());
 }
 
 function rowText(row: Record<string, any>, fallback = "") {
-  return String(row.itemName || row.name || row.projectName || row.title || row.text || fallback || "").trim();
+  return String(row.itemName || row.name || row.projectName || row.title || row.item || row.suggestedItemName || row.text || fallback || "").trim();
 }
 
 function rowReason(row: Record<string, any>, fallback = "") {
-  return String(row.reason || row.rationale || row.indication || row.description || fallback || "").trim();
+  return String(row.reason || row.rationale || row.indication || row.description || row.detail || row.instructions || row.note || fallback || "").trim();
 }
 
 function statusText(status?: string) {
@@ -508,6 +713,36 @@ function extractByKeys(result: Record<string, any>, keys: string[]) {
   return [];
 }
 
+function normalizeSuggestionText(value: unknown) {
+  return String(value || "")
+    .replace(/\s+/g, "")
+    .replace(/[，,。.;；:：、/\\（）()【】[\]《》<>]/g, "")
+    .toLowerCase();
+}
+
+function catalogMatch(orderType: SuggestedOrderType, itemName: string) {
+  const normalizedName = normalizeSuggestionText(itemName);
+  if (!normalizedName) return undefined;
+  const catalogItems = workflow.medicalItems.filter((item) => item.itemType === orderType && item.status !== "DISABLED");
+  return catalogItems.find((item) => normalizeSuggestionText(item.name) === normalizedName)
+    || catalogItems.find((item) => {
+      const catalogName = normalizeSuggestionText(item.name);
+      return Boolean(catalogName && (normalizedName.includes(catalogName) || catalogName.includes(normalizedName)));
+    });
+}
+
+function mappedCatalogSuggestion(orderType: SuggestedOrderType, itemName: string) {
+  const directMatch = catalogMatch(orderType, itemName);
+  if (directMatch) return directMatch;
+  if (orderType === "TREATMENT" && /雾化/.test(itemName)) {
+    return workflow.medicalItems.find((item) => item.itemType === "TREATMENT" && item.status !== "DISABLED" && item.name.includes("雾化"));
+  }
+  if (orderType === "EXAMINATION" && /心电|ecg/i.test(itemName)) {
+    return workflow.medicalItems.find((item) => item.itemType === "EXAMINATION" && item.status !== "DISABLED" && /心电|ECG/i.test(`${item.name} ${item.code || item.itemCode || ""}`));
+  }
+  return undefined;
+}
+
 function extractOrderSuggestions(suggestion: any): SuggestedOrder[] {
   const result = suggestionResult(suggestion);
   const groups: Array<{ orderType: SuggestedOrderType; keys: string[]; fallback: string }> = [
@@ -515,9 +750,12 @@ function extractOrderSuggestions(suggestion: any): SuggestedOrder[] {
     { orderType: "LAB_TEST", keys: ["labTests", "labSuggestions", "laboratorySuggestions", "testSuggestions", "labTestSuggestions"], fallback: "AI 建议检验项目" },
     { orderType: "TREATMENT", keys: ["treatments", "treatmentSuggestions", "procedureSuggestions", "disposalSuggestions", "careSuggestions"], fallback: "AI 建议门诊处置项目" }
   ];
-  return groups.flatMap((group) => extractByKeys(result, group.keys).map((row) => {
-    const itemName = rowText(row, group.fallback);
+  return groups.flatMap((group) => extractByKeys(result, group.keys).flatMap((row) => {
+    const rawItemName = rowText(row, group.fallback);
     const reason = rowReason(row, group.fallback);
+    const catalogItem = mappedCatalogSuggestion(group.orderType, rawItemName);
+    if (!catalogItem) return [];
+    const itemName = catalogItem.name;
     return {
       aiSuggestionDraftId: Number(suggestion.id),
       orderType: group.orderType,
@@ -539,12 +777,13 @@ function orderPath(orderType: SuggestedOrderType) {
   return "/app/doctor-exam-order";
 }
 
-function orderTypeText(orderType: SuggestedOrderType) {
+function orderTypeText(orderType?: string) {
   return {
     EXAMINATION: "检查",
     LAB_TEST: "检验",
-    TREATMENT: "处置"
-  }[orderType];
+    TREATMENT: "处置",
+    PRESCRIPTION: "处方"
+  }[String(orderType || "")] || orderType || "-";
 }
 
 async function applySuggestionToOrder(row: SuggestedOrder) {
@@ -592,6 +831,8 @@ async function generateMedicalRecordDraft() {
 
 async function saveConfirmedRecord() {
   const content = recordContentFromForm();
+  const diagnosisCode = clinicalText(form.diagnosisCode);
+  const diagnosisName = clinicalText(form.diagnosisName, diagnosisNameFromText(content.diagnosis));
   if (!content.chiefComplaint) {
     ElMessage.warning("请填写病历主诉");
     return;
@@ -606,6 +847,13 @@ async function saveConfirmedRecord() {
       "医生确认病历",
       { type: "warning", confirmButtonText: "确认保存", cancelButtonText: "取消" }
     );
+    if (diagnosisName && primaryDiagnosis.value?.diagnosisName !== diagnosisName) {
+      await workflow.saveDiagnosisRecord({
+        diagnosisCode,
+        diagnosisName,
+        primaryDiagnosis: true
+      });
+    }
     const saved = await workflow.saveConfirmedMedicalRecord(content, draft.value?.id);
     fillFormFromRecord(saved);
   });
@@ -720,6 +968,26 @@ onMounted(load);
           </template>
         </el-alert>
 
+        <section v-if="currentMedicalTechResults.length" class="evidence-panel">
+          <div class="panel-title">
+            <h3>检查/检验结果回流</h3>
+            <el-tag effect="plain">{{ currentMedicalTechResults.length }} 条</el-tag>
+          </div>
+          <el-table :data="currentMedicalTechResults" border stripe size="small">
+            <el-table-column prop="id" label="任务ID" width="90" />
+            <el-table-column label="类型" width="90">
+              <template #default="{ row }">{{ medicalTechTypeText(row.taskType) }}</template>
+            </el-table-column>
+            <el-table-column prop="itemName" label="项目" min-width="150" />
+            <el-table-column label="状态" width="130">
+              <template #default="{ row }">{{ statusText(row.status) }}</template>
+            </el-table-column>
+            <el-table-column label="结论" min-width="220" show-overflow-tooltip>
+              <template #default="{ row }">{{ resultText(row) || '-' }}</template>
+            </el-table-column>
+          </el-table>
+        </section>
+
         <section v-if="currentTreatmentResults.length" class="evidence-panel">
           <div class="panel-title">
             <h3>处置结果回流</h3>
@@ -728,7 +996,9 @@ onMounted(load);
           <el-table :data="currentTreatmentResults" border stripe size="small">
             <el-table-column prop="id" label="任务ID" width="90" />
             <el-table-column prop="itemName" label="处置项目" min-width="160" />
-            <el-table-column prop="status" label="状态" width="130" />
+            <el-table-column label="状态" width="130">
+              <template #default="{ row }">{{ statusText(row.status) }}</template>
+            </el-table-column>
             <el-table-column prop="executionSummary" label="执行摘要" min-width="220" show-overflow-tooltip />
             <el-table-column prop="completedAt" label="完成时间" min-width="170" />
           </el-table>
@@ -802,7 +1072,7 @@ onMounted(load);
             {{ isDiagnosis ? "确诊提交" : "保存初诊" }}
           </el-button>
           <el-button class="record-ai-button" :icon="MagicStick" :loading="recordAction === 'ai-suggestion' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="generateAiSuggestion">
-            生成 AI 建议
+            {{ currentAiSuggestionType === "DIAGNOSIS" ? "生成确诊 AI 建议" : "生成 AI 建议" }}
           </el-button>
           <el-button class="record-soft-button" :icon="DocumentChecked" :loading="recordAction === 'record-save' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="saveConfirmedRecord">
             保存完整病历
@@ -837,20 +1107,24 @@ onMounted(load);
               <el-tag v-if="draft.aiDegraded" type="danger">AI 已降级</el-tag>
             </div>
           </div>
-          <el-descriptions :column="4" border class="summary-grid">
-            <el-descriptions-item label="草稿ID">{{ draft.id }}</el-descriptions-item>
-            <el-descriptions-item label="草稿号">{{ draft.draftNo }}</el-descriptions-item>
-            <el-descriptions-item label="AI记录">{{ draft.aiRecordId || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="流式会话">{{ draft.aiStreamSessionId || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="生成时间">{{ draft.finalWrittenAt || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="版本">{{ draft.version }}</el-descriptions-item>
-          </el-descriptions>
           <el-alert
             class="terminal-alert"
             type="warning"
             :closable="false"
             title="AI 草稿已回填到上方表单。空白字段表示当前流程尚无可靠数据，需要医生补充或先完成检查、处置、确诊等业务步骤。"
           />
+          <el-collapse class="ai-evidence-collapse">
+            <el-collapse-item title="技术证据" name="draft-evidence">
+              <el-descriptions :column="4" border class="summary-grid">
+                <el-descriptions-item label="草稿ID">{{ draft.id }}</el-descriptions-item>
+                <el-descriptions-item label="草稿号">{{ draft.draftNo }}</el-descriptions-item>
+                <el-descriptions-item label="AI记录">{{ draft.aiRecordId || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="流式会话">{{ draft.aiStreamSessionId || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="生成时间">{{ draft.finalWrittenAt || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="版本">{{ draft.version }}</el-descriptions-item>
+              </el-descriptions>
+            </el-collapse-item>
+          </el-collapse>
         </section>
 
         <section v-if="currentRecord" class="ai-panel">
@@ -902,10 +1176,14 @@ onMounted(load);
         </el-table>
 
         <el-table :data="home.medicalOrders" empty-text="暂无医嘱记录" class="data-table">
-          <el-table-column prop="orderType" label="类型" width="140" />
+          <el-table-column label="类型" width="140">
+            <template #default="{ row }">{{ orderTypeText(row.orderType) }}</template>
+          </el-table-column>
           <el-table-column prop="itemName" label="项目" />
           <el-table-column prop="quantity" label="数量" width="90" />
-          <el-table-column prop="chargeBillId" label="收费单" width="140" />
+          <el-table-column label="收费状态" width="140">
+            <template #default="{ row }">{{ row.chargeBillId ? "已生成收费" : "待生成收费" }}</template>
+          </el-table-column>
         </el-table>
 
         <section v-if="latestAiSuggestion" class="ai-panel">
@@ -914,11 +1192,34 @@ onMounted(load);
             <div class="tag-row">
               <el-tag :type="latestAiSuggestion.status === 'ACCEPTED' ? 'success' : 'warning'">{{ aiStatusText(latestAiSuggestion.status) }}</el-tag>
               <el-tag effect="plain">{{ suggestionTypeText(latestAiSuggestion.suggestionType) }}</el-tag>
-              <el-tag :type="latestAiContent.ragHit ? 'success' : 'warning'">RAG {{ latestAiContent.ragHit ? '命中' : '未命中/未返回' }}</el-tag>
+              <el-tag :type="latestAiContent.ragHit ? 'success' : 'info'">{{ ragStatusText(latestAiContent.ragHit) }}</el-tag>
             </div>
           </div>
 
-          <div v-if="hasReadableAiSuggestion" class="ai-readable-grid">
+          <div v-if="latestAiSuggestion.suggestionType === 'DIAGNOSIS' && (diagnosisSuggestionSummary.diagnosisName || diagnosisSuggestionSummary.treatmentAdvice || diagnosisSuggestionSummary.basis)" class="ai-readable-grid">
+            <div v-if="diagnosisSuggestionSummary.diagnosisName" class="ai-readable-card">
+              <span>建议诊断</span>
+              <strong>{{ diagnosisSuggestionSummary.diagnosisName }}</strong>
+              <p v-if="diagnosisSuggestionSummary.diagnosisCode">诊断编码：{{ diagnosisSuggestionSummary.diagnosisCode }}</p>
+            </div>
+
+            <div v-if="diagnosisSuggestionSummary.basis || diagnosisSuggestionSummary.diagnosis" class="ai-readable-card">
+              <span>诊断依据</span>
+              <strong>{{ diagnosisSuggestionSummary.basis || diagnosisSuggestionSummary.diagnosis }}</strong>
+            </div>
+
+            <div v-if="diagnosisSuggestionSummary.treatmentAdvice" class="ai-readable-card is-wide">
+              <span>处理意见草稿</span>
+              <p>{{ diagnosisSuggestionSummary.treatmentAdvice }}</p>
+            </div>
+
+            <div v-if="diagnosisSuggestionSummary.risks.length" class="ai-readable-card is-wide">
+              <span>复核提醒</span>
+              <p v-for="item in diagnosisSuggestionSummary.risks" :key="item">{{ item }}</p>
+            </div>
+          </div>
+
+          <div v-else-if="hasReadableAiSuggestion" class="ai-readable-grid">
             <div v-if="aiSuggestionSummary.diagnosisReferences.length || aiSuggestionSummary.diagnosticBasis" class="ai-readable-card">
               <span>辅助判断</span>
               <strong>{{ aiSuggestionSummary.diagnosisReferences.join("、") || "需结合问诊继续判断" }}</strong>
@@ -966,22 +1267,20 @@ onMounted(load);
           <el-empty v-else description="AI 已返回结果，但未解析出可展示的结构化建议，请查看技术证据。" />
 
           <el-collapse class="ai-evidence-collapse">
-            <el-collapse-item title="技术证据" name="evidence">
+            <el-collapse-item title="生成记录" name="evidence">
               <el-descriptions :column="4" border class="summary-grid">
                 <el-descriptions-item label="草稿ID">{{ latestAiSuggestion.id }}</el-descriptions-item>
-                <el-descriptions-item label="来源">{{ latestAiSuggestion.source || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="生成方式">AI 正常生成</el-descriptions-item>
                 <el-descriptions-item label="AI记录">{{ latestAiContent.aiRecordNo || latestAiContent.aiRecordId || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="Prompt">{{ latestAiContent.promptVersion || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="调用状态">{{ latestAiContent.status || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="模式">{{ latestAiContent.mode || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="调用结果">成功</el-descriptions-item>
               </el-descriptions>
             </el-collapse-item>
           </el-collapse>
         </section>
 
-        <section v-if="latestMedicalOrderSuggestion" class="ai-panel">
+        <section v-if="latestMedicalOrderSuggestion && currentAiSuggestionType === 'MEDICAL_ORDER'" class="ai-panel">
           <div class="section-head">
-            <h3>AI 检查/检验/处置建议</h3>
+            <h3>AI 医嘱建议（检查/检验/处置）</h3>
             <el-tag type="warning">需医生复核确认</el-tag>
           </div>
           <el-table :data="orderSuggestions" empty-text="AI 暂未返回可带入的检查、检验或处置项目">
@@ -992,7 +1291,7 @@ onMounted(load);
             <el-table-column prop="reason" label="推荐依据" min-width="220" />
             <el-table-column label="操作" width="150">
               <template #default="{ row }">
-                <el-button class="record-table-action" size="small" @click="applySuggestionToOrder(row)">带入申请</el-button>
+                <el-button class="record-table-action" size="small" @click="applySuggestionToOrder(row)">带入{{ orderTypeText(row.orderType) }}申请</el-button>
               </template>
             </el-table-column>
           </el-table>

@@ -345,7 +345,7 @@ function billTimeline(bill: ChargeBill): EvidenceTimelineItem[] {
   return [
     {
       title: "费用单创建",
-      status: "CREATED",
+      status: formatOrderStatus("CREATED"),
       time: bill.createdAt,
       description: `业务类型 ${bill.businessType || "-"}，关联业务 ${bill.businessId || bill.medicalOrderId || "-"}。`,
       type: "info"
@@ -413,7 +413,7 @@ function taskTimeline(item: any, typeName: string): EvidenceTimelineItem[] {
   return [
     {
       title: `${typeName}任务创建`,
-      status: "CREATED",
+      status: formatOrderStatus("CREATED"),
       description: `就诊 ID ${item.visitCaseId || "-"}，项目 ${item.itemName || "-"}。`,
       type: "info"
     },
@@ -425,7 +425,7 @@ function taskTimeline(item: any, typeName: string): EvidenceTimelineItem[] {
     },
     ...(item.finalResult ? [{
       title: "结果回流",
-      status: "FINAL_RESULT_CONFIRMED",
+      status: formatOrderStatus("FINAL_RESULT_CONFIRMED"),
       description: item.finalResult.conclusion || item.finalResult.resultContent || "最终结果已回流医生端和患者端。",
       type: "success" as const
     }] : [])
@@ -469,13 +469,13 @@ function dispenseTimeline(item: DispenseOrder): EvidenceTimelineItem[] {
   return [
     {
       title: "发药单生成",
-      status: "CREATED",
+      status: formatOrderStatus("CREATED"),
       description: `关联处方 #${item.prescriptionId}，费用单 #${item.chargeBillId || "-"}。`,
       type: "info"
     },
     ...(item.paidAt ? [{
       title: "支付流水确认",
-      status: "PAID",
+      status: formatPaymentStatus("PAID"),
       time: item.paidAt,
       description: `支付流水 #${item.paymentRecordId || "-"}，金额 ￥${Number(item.paidAmount || 0).toFixed(2)}。`,
       type: "success" as const
@@ -529,7 +529,6 @@ function openTaskDetail(item: any, typeName: string) {
         title: "执行与结果明细",
         items: [
           { label: "执行摘要", value: item.executionSummary, span: 2 },
-          { label: "最终结果ID", value: item.finalResult?.id },
           { label: "结论", value: item.finalResult?.conclusion, span: 2 }
         ],
         text: item.finalResult?.resultContent

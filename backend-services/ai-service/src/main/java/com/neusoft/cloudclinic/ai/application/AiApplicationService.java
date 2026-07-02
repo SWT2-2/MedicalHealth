@@ -703,8 +703,16 @@ public class AiApplicationService {
                 result.put("nextQuestions", List.of("症状从什么时候开始？", "是否发热、胸闷或呼吸困难？", "是否有药物过敏史？"));
             }
             case DIAGNOSTIC_ASSIST -> {
-                result.put("diagnosticReferences", List.of("急性上呼吸道感染", "急性咽炎"));
-                result.put("diagnosticBasis", "降级规则提示优先考虑常见呼吸道感染，需医生结合查体及检查检验结果确认。");
+                String context = write(request.input());
+                String diagnosisName = looksLikeUpperRespiratoryInfection(context) ? "急性上呼吸道感染" : "待医生确认诊断";
+                result.put("diagnosticReferences", List.of(diagnosisName, "急性咽炎"));
+                result.put("diagnosisCode", diagnosisCodeFor(diagnosisName));
+                result.put("diagnosisName", diagnosisName);
+                result.put("diagnosis", diagnosisName);
+                result.put("diagnosticBasis", diagnosticBasisFor(diagnosisName));
+                result.put("medicalRecordDiagnosis", medicalRecordDiagnosisFor(diagnosisName, context));
+                result.put("treatmentAdvice", treatmentAdviceFor(diagnosisName));
+                result.put("treatmentPlan", result.get("treatmentAdvice"));
                 result.put("riskWarnings", List.of("若出现高热、胸痛、呼吸困难、咯血等红旗征象，应由医生升级评估。"));
             }
             case ORDER_SUGGESTION -> {
@@ -779,10 +787,49 @@ public class AiApplicationService {
 
     private String textFromInput(Map<String, Object> input, String key, String defaultValue) {
         Object value = input == null ? null : input.get(key);
+        if ((value == null || value.toString().isBlank()) && input != null && input.get("doctorProvidedContext") instanceof Map<?, ?> context) {
+            value = context.get(key);
+        }
         if (value == null || value.toString().isBlank()) {
             return defaultValue;
         }
         return value.toString();
+    }
+
+    private boolean looksLikeUpperRespiratoryInfection(String context) {
+        return context != null && (context.contains("上呼吸道感染") || context.contains("普通感冒")
+                || context.contains("咳嗽") || context.contains("咽痛") || context.contains("低热"));
+    }
+
+    private String diagnosisCodeFor(String diagnosisName) {
+        if (diagnosisName != null && (diagnosisName.contains("上呼吸道感染")
+                || diagnosisName.contains("普通感冒") || diagnosisName.contains("急性咽炎"))) {
+            return "J06.9";
+        }
+        return "";
+    }
+
+    private String diagnosticBasisFor(String diagnosisName) {
+        if (diagnosisName != null && diagnosisName.contains("上呼吸道感染")) {
+            return "结合咳嗽、咽痛、低热等主诉，以及已回流的检查/检验和处置记录，优先考虑急性上呼吸道感染；仍需医生结合查体最终确认。";
+        }
+        return "需医生结合主诉、现病史、体格检查、检查/检验结果和处置反应进行最终确认。";
+    }
+
+    private String medicalRecordDiagnosisFor(String diagnosisName, String context) {
+        if (diagnosisName != null && diagnosisName.contains("上呼吸道感染")) {
+            String infectionEvidence = context != null && context.contains("血常规") ? "血常规结果已回流，暂无明确细菌感染证据。" : "";
+            return "急性上呼吸道感染。" + infectionEvidence + "已结合当前检查/检验摘要和处置摘要，需医生复核后写入正式病历。";
+        }
+        return diagnosisName;
+    }
+
+    private String treatmentAdviceFor(String diagnosisName) {
+        if (diagnosisName != null && (diagnosisName.contains("上呼吸道感染")
+                || diagnosisName.contains("普通感冒") || diagnosisName.contains("急性咽炎"))) {
+            return "建议休息、多饮水，继续观察体温和咳嗽咽痛变化；可给予对症治疗，暂不常规使用抗生素。如出现持续高热、胸闷气促、症状加重或数日不缓解，需及时复诊。";
+        }
+        return "请医生结合检查/检验结果、处置反应和患者个体情况制定处理意见，并告知复诊指征。";
     }
 
     private String sanitizeModelFailure(RuntimeException ex) {

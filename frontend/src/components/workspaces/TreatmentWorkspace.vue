@@ -57,14 +57,31 @@ const filteredTasks = computed(() => {
     return (!idQuery || idText.includes(idQuery)) && (!nameQuery || nameText.includes(nameQuery));
   });
 });
-const selectedTask = computed(() => filteredTasks.value.find((task) => task.id === selectedTaskId.value) || filteredTasks.value[0]);
+const displayRows = computed(() => filteredTasks.value.map((task) => ({
+  ...task,
+  statusText: formatStatus(task.status)
+})));
+const selectedTask = computed(() => {
+  if (!selectedTaskId.value) return undefined;
+  return filteredTasks.value.find((task) => task.id === selectedTaskId.value);
+});
+const hasSavedExecutionRecord = computed(() => executionRecords.value.some((record) =>
+  record.taskId === selectedTask.value?.id && record.recordStatus === "CONFIRMED"
+));
+const displayExecutionRecords = computed(() => executionRecords.value.map((record) => ({
+  ...record,
+  recordStatusText: formatRecordStatus(record.recordStatus)
+})));
 const canAccept = computed(() => selectedTask.value?.status === "CREATED");
 const canStart = computed(() => selectedTask.value?.status === "ACCEPTED");
 const canRecord = computed(() => selectedTask.value?.status === "IN_PROGRESS"
   && form.executionContent.trim().length > 0);
 const canComplete = computed(() => selectedTask.value?.status === "IN_PROGRESS"
-  && form.executionSummary.trim().length > 0);
-const canManualClose = computed(() => selectedTask.value?.status === "IN_PROGRESS" || selectedTask.value?.status === "COMPLETED");
+  && form.executionSummary.trim().length > 0
+  && hasSavedExecutionRecord.value);
+const canManualClose = computed(() => (selectedTask.value?.status === "IN_PROGRESS" || selectedTask.value?.status === "COMPLETED")
+  && form.reviewResolution.trim().length > 0
+  && form.reviewReason.trim().length > 0);
 
 function formatStatus(status?: string) {
   const map: Record<string, string> = {
@@ -80,12 +97,32 @@ function formatStatus(status?: string) {
   return map[status || ""] || status || "-";
 }
 
+function formatRecordStatus(status?: string) {
+  const map: Record<string, string> = {
+    CONFIRMED: "已确认",
+    VOIDED: "已作废",
+    CORRECTED: "已纠错"
+  };
+  return map[status || ""] || status || "-";
+}
+
 function timelineType(status?: string): EvidenceTimelineItem["type"] {
   const normalized = String(status || "").toUpperCase();
   if (["COMPLETED", "CONFIRMED", "CORRECTED"].includes(normalized)) return "success";
   if (["CREATED", "ACCEPTED", "IN_PROGRESS", "MANUAL_CLOSED"].includes(normalized)) return "warning";
   if (["FAILED", "REJECTED", "VOIDED", "CANCELLED"].includes(normalized)) return "danger";
   return "info";
+}
+
+function taskActionHint(task?: TreatmentTask) {
+  if (!task) return "请先在列表中点击“选择”，再执行接收、开始、保存和完成。";
+  if (task.status === "CREATED") return "下一步请点击“接收任务”。";
+  if (task.status === "ACCEPTED") return "下一步请点击“开始处置”。";
+  if (task.status === "IN_PROGRESS" && !hasSavedExecutionRecord.value) return "下一步请填写处置内容并点击“保存执行记录”。";
+  if (task.status === "IN_PROGRESS") return "下一步请填写完成摘要并点击“完成处置并回流”。";
+  if (task.status === "COMPLETED") return "处置已完成，结果已回流医生端和患者端。";
+  if (task.status === "MANUAL_CLOSED") return "该任务已人工关闭，可在详情中查看复核记录。";
+  return "该状态下没有可继续执行的标准处置动作。";
 }
 
 function openEvidenceDetail(options: {
@@ -157,12 +194,12 @@ async function openTaskDetail(row: TreatmentTask) {
         title: "执行记录明细",
         table: {
           title: "执行记录明细",
-          rows: executionRecords.value,
+          rows: displayExecutionRecords.value,
           columns: [
             { prop: "id", label: "记录ID", width: 90 },
             { prop: "executionContent", label: "处置内容" },
             { prop: "materialsUsed", label: "材料" },
-            { prop: "recordStatus", label: "状态", width: 110 },
+            { prop: "recordStatusText", label: "状态", width: 110 },
             { prop: "correctionReason", label: "纠错原因" },
             { prop: "createdAt", label: "记录时间" }
           ],
@@ -203,6 +240,7 @@ function selectTask(row: TreatmentTask) {
   selectedTaskId.value = row.id;
   loadRecords();
   loadManualReviews();
+  ElMessage.success(`已选择处置任务 ${row.id} / ${row.itemName}。${taskActionHint(row)}`);
 }
 
 function pushTreatmentEvidence(message: string) {
@@ -228,7 +266,9 @@ async function confirmOrCancel(message: string, title: string, options: Record<s
 
 async function refreshTasks() {
   await workflow.refreshTreatmentTasks();
-  if (!selectedTask.value && filteredTasks.value[0]) selectedTaskId.value = filteredTasks.value[0].id;
+  if (selectedTaskId.value && !filteredTasks.value.some((task) => task.id === selectedTaskId.value)) {
+    selectedTaskId.value = undefined;
+  }
 }
 
 async function runForSelected(action: () => Promise<unknown>, message: string, key = "task-action") {
@@ -243,6 +283,7 @@ async function runForSelected(action: () => Promise<unknown>, message: string, k
     try {
       await refreshTasks();
       await loadRecords();
+      await loadManualReviews();
     } catch (error) {
       const detail = error instanceof Error && error.message ? `：${error.message}` : "";
       ElMessage.warning(`处置动作已提交，但任务列表刷新失败，请手动查询确认${detail}`);
@@ -381,7 +422,21 @@ async function resolveManualReview() {
 }
 
 watch(selectedTask, (task) => {
-  if (!task) return;
+  if (!task) {
+    form.executionContent = "";
+    form.materialsUsed = "";
+    form.executionSummary = "";
+    form.correctionContent = "";
+    form.correctionMaterials = "";
+    form.correctionReason = "";
+    form.reviewResolution = "";
+    form.reviewReason = "";
+    form.financialReference = "";
+    form.allowArchive = true;
+    executionRecords.value = [];
+    manualReviews.value = [];
+    return;
+  }
   form.executionContent = "";
   form.materialsUsed = "";
   form.executionSummary = task.executionSummary || "";
@@ -395,8 +450,8 @@ watch(selectedTask, (task) => {
 }, { immediate: true });
 
 watch(filteredTasks, (nextTasks) => {
-  if (!selectedTask.value || !nextTasks.some((task) => task.id === selectedTask.value?.id)) {
-    selectedTaskId.value = nextTasks[0]?.id;
+  if (selectedTaskId.value && !nextTasks.some((task) => task.id === selectedTaskId.value)) {
+    selectedTaskId.value = undefined;
   }
 });
 
@@ -405,6 +460,25 @@ onMounted(refreshTasks);
 
 <template>
   <div class="page">
+    <section class="metrics">
+      <div class="metric">
+        <span class="muted">当前任务</span>
+        <strong>{{ filteredTasks.length }}</strong>
+      </div>
+      <div class="metric">
+        <span class="muted">已选择</span>
+        <strong>{{ selectedTask?.id || '-' }}</strong>
+      </div>
+      <div class="metric">
+        <span class="muted">处置状态</span>
+        <strong>{{ selectedTask ? formatStatus(selectedTask.status) : '待选择' }}</strong>
+      </div>
+      <div class="metric">
+        <span class="muted">执行记录</span>
+        <strong>{{ selectedTask ? executionRecords.length : 0 }}</strong>
+      </div>
+    </section>
+
     <section class="surface section">
       <div class="toolbar">
         <h2 class="section-title">{{ title }}</h2>
@@ -414,19 +488,34 @@ onMounted(refreshTasks);
         <el-button :icon="Select" :loading="actionInProgress === 'accept'" :disabled="Boolean(actionInProgress) || workflow.busy || !canAccept" @click="acceptTask">接收任务</el-button>
         <el-button :icon="VideoPlay" type="primary" :loading="actionInProgress === 'start'" :disabled="Boolean(actionInProgress) || workflow.busy || !canStart" @click="startTask">开始处置</el-button>
       </div>
+      <el-alert
+        class="scope-alert"
+        type="info"
+        :closable="false"
+        :title="selectedTask ? `当前已选择处置任务 ${selectedTask.id} / ${selectedTask.patientName || '-'} / ${selectedTask.itemName} / ${formatStatus(selectedTask.status)}` : '请先在列表中点击“选择”，再执行接收、开始、保存执行记录和完成回流。'"
+        :description="taskActionHint(selectedTask)"
+      />
       <DataTable
-        :rows="filteredTasks"
+        :rows="displayRows"
+        empty-text="暂无处置任务。请确认门诊医生已提交处置申请，且患者或收费员已完成对应费用缴费。"
         :columns="[
           { prop: 'id', label: '编号', width: 90 },
           { prop: 'visitCaseId', label: '就诊ID' },
           { prop: 'patientName', label: '患者姓名' },
           { prop: 'itemName', label: '处置项目' },
-          { prop: 'status', label: '状态' }
+          { prop: 'statusText', label: '状态' }
         ]"
       >
         <el-table-column label="操作" width="250">
           <template #default="{ row }">
-            <el-button size="small" type="primary" :icon="DocumentChecked" @click="selectTask(row)">选择</el-button>
+            <el-button
+              size="small"
+              :type="row.id === selectedTask?.id ? 'success' : 'primary'"
+              :icon="DocumentChecked"
+              @click="selectTask(row)"
+            >
+              {{ row.id === selectedTask?.id ? "已选择" : "选择" }}
+            </el-button>
             <el-button size="small" plain @click="openTaskDetail(row)">详情</el-button>
           </template>
         </el-table-column>
@@ -434,21 +523,29 @@ onMounted(refreshTasks);
     </section>
     <section class="surface section">
       <h2 class="section-title">处置记录</h2>
+      <el-alert
+        v-if="selectedTask"
+        class="selected-task-alert"
+        type="success"
+        :closable="false"
+        :title="`当前任务 ${selectedTask.id} / ${selectedTask.patientName || '-'} / ${selectedTask.itemName}`"
+        :description="taskActionHint(selectedTask)"
+      />
       <el-form label-width="120px">
         <el-form-item label="当前任务">
-          <el-input :model-value="selectedTask ? `${selectedTask.id} / ${selectedTask.itemName} / ${selectedTask.status}` : '暂无任务'" disabled />
+          <el-input :model-value="selectedTask ? `${selectedTask.id} / ${selectedTask.itemName} / ${formatStatus(selectedTask.status)}` : '请先点击列表中的“选择”'" disabled />
         </el-form-item>
         <el-form-item label="处置内容">
-          <el-input v-model="form.executionContent" type="textarea" :rows="3" placeholder="录入本次真实处置记录" />
+          <el-input v-model="form.executionContent" type="textarea" :rows="3" :disabled="!selectedTask || selectedTask.status !== 'IN_PROGRESS'" placeholder="开始处置后录入本次真实处置记录" />
         </el-form-item>
         <el-form-item label="材料使用">
-          <el-input v-model="form.materialsUsed" placeholder="录入本次实际材料使用" />
+          <el-input v-model="form.materialsUsed" :disabled="!selectedTask || selectedTask.status !== 'IN_PROGRESS'" placeholder="开始处置后录入本次实际材料使用" />
         </el-form-item>
         <el-form-item>
           <el-button :loading="actionInProgress === 'record'" :disabled="Boolean(actionInProgress) || workflow.busy || !canRecord" @click="saveRecord">保存执行记录</el-button>
         </el-form-item>
         <el-form-item label="完成摘要">
-          <el-input v-model="form.executionSummary" type="textarea" :rows="2" placeholder="完成处置前填写人工确认摘要" />
+          <el-input v-model="form.executionSummary" type="textarea" :rows="2" :disabled="!selectedTask || selectedTask.status !== 'IN_PROGRESS'" placeholder="保存执行记录后填写完成摘要" />
         </el-form-item>
         <el-form-item>
           <el-button type="success" :loading="actionInProgress === 'complete'" :disabled="Boolean(actionInProgress) || workflow.busy || !canComplete" @click="completeTask">完成处置并回流</el-button>
@@ -481,12 +578,12 @@ onMounted(refreshTasks);
         </el-form-item>
       </el-form>
       <DataTable
-        :rows="executionRecords"
+        :rows="displayExecutionRecords"
         :columns="[
           { prop: 'id', label: '记录ID', width: 90 },
           { prop: 'executionContent', label: '处置内容' },
           { prop: 'materialsUsed', label: '材料' },
-          { prop: 'recordStatus', label: '状态' }
+          { prop: 'recordStatusText', label: '状态' }
         ]"
       >
         <el-table-column label="纠错" width="120">

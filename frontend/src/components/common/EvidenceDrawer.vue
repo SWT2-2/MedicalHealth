@@ -11,6 +11,7 @@ interface EvidenceDrawerProps {
   sections?: EvidenceSection[];
   evidence?: string[];
   raw?: unknown;
+  showRaw?: boolean;
 }
 
 const props = withDefaults(defineProps<EvidenceDrawerProps>(), {
@@ -20,7 +21,8 @@ const props = withDefaults(defineProps<EvidenceDrawerProps>(), {
   timeline: () => [],
   sections: () => [],
   evidence: () => [],
-  raw: undefined
+  raw: undefined,
+  showRaw: false
 });
 
 const emit = defineEmits<{ "update:modelValue": [value: boolean] }>();
@@ -153,7 +155,7 @@ function hasSectionContent(section: EvidenceSection) {
         </el-table>
       </section>
 
-      <section v-if="raw" class="evidence-block">
+      <section v-if="showRaw && raw" class="evidence-block">
         <h3>原始回显</h3>
         <pre class="evidence-pre">{{ stringify(raw) }}</pre>
       </section>

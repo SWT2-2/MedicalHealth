@@ -5,6 +5,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.Lob;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
 
@@ -24,7 +25,8 @@ public class PrescriptionAiReviewRecord extends BaseEntity {
     private String medicationSuggestions;
     @Column(name = "interaction_warnings", length = 2000)
     private String interactionWarnings;
-    @Column(name = "raw_result", length = 4000)
+    @Lob
+    @Column(name = "raw_result", columnDefinition = "LONGTEXT")
     private String rawResult;
     @Column(name = "reviewed_at", nullable = false)
     private LocalDateTime reviewedAt;

@@ -198,6 +198,82 @@ function clinicalText(...values: unknown[]): string {
   return "";
 }
 
+function taskStatusText(status?: string) {
+  const map: Record<string, string> = {
+    CREATED: "已创建",
+    SAMPLE_COLLECTED: "已采样",
+    ACCEPTED: "已接收",
+    IN_PROGRESS: "执行中",
+    COMPLETED: "执行完成",
+    FINAL_RESULT: "结果已回流",
+    FINAL_RESULT_CONFIRMED: "结果已确认",
+    REPORTED: "报告已出",
+    FINISHED: "已完成"
+  };
+  return map[String(status || "").toUpperCase()] || status || "";
+}
+
+function medicalTechTypeText(taskType?: string) {
+  const map: Record<string, string> = {
+    EXAMINATION: "检查",
+    LAB_TEST: "检验"
+  };
+  return map[String(taskType || "").toUpperCase()] || "医技";
+}
+
+function medicalTechResultSummary(tasks: MedicalTask[]) {
+  return tasks
+    .map((task) => {
+      const result = task.finalResult;
+      const content = clinicalText(result?.conclusion, result?.resultContent, task.executionSummary);
+      if (!content && !task.itemName) return "";
+      return [
+        `${medicalTechTypeText(task.taskType)}：${task.itemName || "未命名项目"}`,
+        taskStatusText(task.status),
+        content
+      ].filter(Boolean).join("，");
+    })
+    .filter(Boolean)
+    .join("；");
+}
+
+function treatmentResultSummary(tasks: TreatmentTask[]) {
+  return tasks
+    .map((task) => {
+      const content = clinicalText(task.executionSummary);
+      if (!content && !task.itemName) return "";
+      return [
+        `处置：${task.itemName || "未命名项目"}`,
+        taskStatusText(task.status),
+        content
+      ].filter(Boolean).join("，");
+    })
+    .filter(Boolean)
+    .join("；");
+}
+
+function isTimeoutError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error || "");
+  return /timeout|ECONNABORTED|exceeded/i.test(message);
+}
+
+function isSuccessfulAiSuggestionDraft(draft: any, suggestionType?: "DIAGNOSIS" | "MEDICAL_ORDER") {
+  if (!draft || (suggestionType && draft.suggestionType !== suggestionType)) return false;
+  const parsed = tryParseJsonObject(draft.contentJson) || {};
+  const source = String(draft.source || "").toUpperCase();
+  const status = String(parsed.status || "").toUpperCase();
+  const mode = String(parsed.mode || "").toUpperCase();
+  const promptVersion = String(parsed.promptVersion || "");
+  const raw = String(draft.contentJson || "");
+  if (source === "FALLBACK" || mode === "FALLBACK" || mode === "DEGRADED" || status === "FALLBACK" || status === "DEGRADED") {
+    return false;
+  }
+  if (/fallback|degraded|AIR-FALLBACK/i.test(`${promptVersion} ${raw}`)) {
+    return false;
+  }
+  return ["SUCCEEDED", "SUCCESS", "COMPLETED"].includes(status) || Boolean(parsed.result && Object.keys(parsed.result).length);
+}
+
 function registrationFromTicket(ticket: QueueTicket, fallback?: Partial<RegistrationRecord>): RegistrationRecord | undefined {
   const registrationId = Number(ticket.registrationId || fallback?.id || 0);
   if (!registrationId) return undefined;
@@ -1123,11 +1199,27 @@ export const useWorkflowStore = defineStore("workflow", {
     async createAiSuggestionDraft(content: Record<string, any>, suggestionType: "DIAGNOSIS" | "MEDICAL_ORDER" = "DIAGNOSIS") {
       if (!this.visitCase) await this.loadVisitCase();
       const id = this.visitCase!.id;
-      await this.run(() => outpatientApi.aiSuggestion(id, {
-        suggestionType,
-        contentJson: JSON.stringify(content),
-        source: "WEB"
-      }), "AI 建议已生成");
+      const previousDraftId = this.recordHome?.aiSuggestions
+        ?.find((item) => isSuccessfulAiSuggestionDraft(item, suggestionType))?.id;
+      try {
+        await this.run(() => outpatientApi.aiSuggestion(id, {
+          suggestionType,
+          contentJson: JSON.stringify(content),
+          source: "WEB"
+        }), "AI 建议已生成");
+      } catch (error) {
+        if (!isTimeoutError(error)) throw error;
+        for (const waitMs of [1000, 2000, 3000, 5000]) {
+          await delay(waitMs);
+          const home = await this.loadMedicalRecordHome(id);
+          const latestDraft = home?.aiSuggestions?.find((item) => isSuccessfulAiSuggestionDraft(item, suggestionType));
+          if (latestDraft?.id && latestDraft.id !== previousDraftId) {
+            ElMessage.success("AI 建议已生成，页面已自动恢复最新草稿");
+            return;
+          }
+        }
+        throw new Error("AI 建议生成耗时较长，请稍后点击刷新；如果已生成，页面会显示最新 AI 建议。");
+      }
       await this.loadMedicalRecordHome(id);
     },
     async loadCatalogItems() {
@@ -1481,6 +1573,8 @@ export const useWorkflowStore = defineStore("workflow", {
         return result?.conclusion || result?.resultContent || task.executionSummary;
       });
       const hasTreatmentResults = currentTreatmentTasks.some((task) => task.executionSummary);
+      const auxiliaryExamSummary = medicalTechResultSummary([...currentExamTasks, ...currentLabTasks]);
+      const treatmentSummary = treatmentResultSummary(currentTreatmentTasks);
       const meaningfulDiagnoses = (home?.diagnoses || [])
         .map((item) => clinicalText(item.diagnosisName))
         .filter(Boolean);
@@ -1494,19 +1588,8 @@ export const useWorkflowStore = defineStore("workflow", {
         ),
         pastHistory: clinicalText(home?.patientSummary.preConsultationMedicalHistory, this.patientPreConsultation?.medicalHistory),
         physicalExam: clinicalText(home?.initialConsultation?.physicalExam),
-        auxiliaryExamSummary: hasExamOrLabResults ? [...currentExamTasks, ...currentLabTasks]
-          .map((task) => {
-            const result = task.finalResult;
-            return [
-              task.taskType || "医技",
-              task.itemName,
-              task.status,
-              result?.conclusion || result?.resultContent || task.executionSummary || ""
-            ].filter(Boolean).join(":");
-          }).join("；") : "",
-        treatmentSummary: hasTreatmentResults ? currentTreatmentTasks
-          .map((task) => [task.itemName, task.status, task.executionSummary || ""].filter(Boolean).join(":"))
-          .join("；") : "",
+        auxiliaryExamSummary: hasExamOrLabResults ? auxiliaryExamSummary : "",
+        treatmentSummary: hasTreatmentResults ? treatmentSummary : "",
         diagnosis: meaningfulDiagnoses.join("；"),
         treatmentAdvice: [
           currentPrescriptions.length

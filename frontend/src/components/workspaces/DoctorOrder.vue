@@ -15,6 +15,9 @@ const route = useRoute();
 const billsVisible = ref(false);
 const submittingOrder = ref(false);
 const title = computed(() => props.orderType === "EXAMINATION" ? "检查申请" : props.orderType === "LAB_TEST" ? "检验申请" : "处置申请");
+const executionRoleText = computed(() => props.orderType === "EXAMINATION" ? "检查医生" : props.orderType === "LAB_TEST" ? "检验医生" : "处置人员");
+const executionQueueText = computed(() => props.orderType === "EXAMINATION" ? "检查申请队列" : props.orderType === "LAB_TEST" ? "检验申请队列" : "处置申请队列");
+const postPaymentHint = computed(() => `${title.value}提交后会先生成待缴费收费单；患者端或收费员端缴费完成后，任务才会进入${executionRoleText.value}的${executionQueueText.value}。未缴费前执行端搜不到。`);
 const items = computed(() => workflow.medicalItems.filter((item) => item.itemType === props.orderType));
 const form = reactive({
   itemId: undefined as number | undefined,
@@ -171,7 +174,7 @@ async function submitOrder() {
       doctorReviewConclusion: form.doctorReviewConclusion.trim()
     });
     if (order?.chargeBillId) {
-      ElMessage.success(`已生成收费单 ${order.chargeBillId}`);
+      ElMessage.success(`已生成收费单 ${order.chargeBillId}，缴费后进入${executionRoleText.value}${executionQueueText.value}`);
     }
     resetForm();
     billsVisible.value = true;
@@ -221,6 +224,12 @@ async function viewPendingBills() {
         <el-button :icon="CirclePlus" type="primary" :loading="submittingOrder || workflow.busy" :disabled="submittingOrder || workflow.busy" @click="submitOrder">新增项目并提交</el-button>
         <el-button :icon="Money" type="success" :loading="workflow.busy" @click="viewPendingBills">查看待缴费</el-button>
       </div>
+      <el-alert
+        class="mt-12"
+        type="info"
+        :closable="false"
+        :title="postPaymentHint"
+      />
       <el-alert
         v-if="!canQueryBills"
         class="mt-12"
@@ -322,7 +331,7 @@ async function viewPendingBills() {
             type="warning"
             :closable="false"
             title="收费明细查询未就绪"
-            description="当前医生账号没有收费单查询权限；已提交医嘱返回收费单号，患者端或收费员端可继续完成缴费。"
+            :description="`当前医生账号没有收费单查询权限；已提交医嘱返回收费单号，患者端或收费员端可继续完成缴费。缴费后进入${executionRoleText}${executionQueueText}。`"
           />
           <DataTable
             :rows="unpaidBills"

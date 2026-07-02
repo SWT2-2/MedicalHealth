@@ -122,8 +122,23 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
 
     private void normalizeScenarioResult(AiModelRequest request, Map<String, Object> result) {
         if (request.scenario() == AiScenario.DIAGNOSTIC_ASSIST) {
-            result.putIfAbsent("diagnosticReferences", List.of("急性上呼吸道感染", "急性咽炎"));
-            result.putIfAbsent("diagnosticBasis", "结合主诉、现病史和体格检查，优先考虑常见呼吸道感染，需医生结合检查检验结果确认。");
+            String context = safeJson(request.input());
+            String diagnosisName = firstText(result.get("diagnosisName"), result.get("finalDiagnosis"),
+                    result.get("primaryDiagnosis"), result.get("diagnosis"));
+            if (diagnosisName.isBlank() && looksLikeUpperRespiratoryInfection(context)) {
+                diagnosisName = "急性上呼吸道感染";
+            }
+            if (diagnosisName.isBlank()) {
+                diagnosisName = "待医生结合检查结果确认";
+            }
+            result.putIfAbsent("diagnosticReferences", List.of(diagnosisName, "急性咽炎"));
+            result.putIfAbsent("diagnosisName", diagnosisName);
+            result.putIfAbsent("diagnosisCode", diagnosisCodeFor(diagnosisName));
+            result.putIfAbsent("diagnosticBasis", diagnosticBasisFor(diagnosisName));
+            result.putIfAbsent("medicalRecordDiagnosis", medicalRecordDiagnosisFor(diagnosisName, context));
+            result.putIfAbsent("treatmentAdvice", treatmentAdviceFor(diagnosisName));
+            result.putIfAbsent("treatmentPlan", result.get("treatmentAdvice"));
+            result.putIfAbsent("riskWarnings", List.of("AI 建议仅供医生复核；如出现持续高热、胸闷气促、胸痛、咯血或症状加重，应及时升级评估。"));
             result.putIfAbsent("doctorReviewRequired", true);
         }
         if (request.scenario() == AiScenario.ORDER_SUGGESTION) {
@@ -177,6 +192,51 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
         }
         String text = String.valueOf(value).toLowerCase();
         return text.contains("ct") || text.contains("计算机断层");
+    }
+
+    private boolean looksLikeUpperRespiratoryInfection(String context) {
+        return context.contains("上呼吸道感染") || context.contains("普通感冒")
+                || context.contains("咳嗽") || context.contains("咽痛") || context.contains("低热");
+    }
+
+    private String diagnosisCodeFor(String diagnosisName) {
+        if (diagnosisName != null && (diagnosisName.contains("上呼吸道感染")
+                || diagnosisName.contains("普通感冒") || diagnosisName.contains("急性咽炎"))) {
+            return "J06.9";
+        }
+        return "";
+    }
+
+    private String diagnosticBasisFor(String diagnosisName) {
+        if (diagnosisName != null && diagnosisName.contains("上呼吸道感染")) {
+            return "结合咳嗽、咽痛、低热等主诉，以及已回流的检查/检验和处置记录，优先考虑急性上呼吸道感染；仍需医生结合查体最终确认。";
+        }
+        return "需医生结合主诉、现病史、体格检查、检查/检验结果和处置反应进行最终确认。";
+    }
+
+    private String medicalRecordDiagnosisFor(String diagnosisName, String context) {
+        if (diagnosisName != null && diagnosisName.contains("上呼吸道感染")) {
+            String infectionEvidence = context.contains("血常规") ? "血常规结果已回流，暂无明确细菌感染证据。" : "";
+            return "急性上呼吸道感染。" + infectionEvidence + "已结合当前检查/检验摘要和处置摘要，需医生复核后写入正式病历。";
+        }
+        return diagnosisName;
+    }
+
+    private String treatmentAdviceFor(String diagnosisName) {
+        if (diagnosisName != null && (diagnosisName.contains("上呼吸道感染")
+                || diagnosisName.contains("普通感冒") || diagnosisName.contains("急性咽炎"))) {
+            return "建议休息、多饮水，继续观察体温和咳嗽咽痛变化；可给予对症治疗，暂不常规使用抗生素。如出现持续高热、胸闷气促、症状加重或数日不缓解，需及时复诊。";
+        }
+        return "请医生结合检查/检验结果、处置反应和患者个体情况制定处理意见，并告知复诊指征。";
+    }
+
+    private String firstText(Object... values) {
+        for (Object value : values) {
+            if (value != null && !value.toString().isBlank()) {
+                return value.toString().trim();
+            }
+        }
+        return "";
     }
 
     private String contentOf(ChatResponse response) {

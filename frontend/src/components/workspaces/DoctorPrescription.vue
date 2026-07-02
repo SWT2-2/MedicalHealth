@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute } from "vue-router";
 import { CirclePlus, Delete, DocumentChecked, MagicStick, Money, Refresh, Remove } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import dayjs from "dayjs";
 import { catalogApi } from "../../api/services";
 import { useAuthStore } from "../../stores/auth";
 import { useWorkflowStore } from "../../stores/workflow";
@@ -31,6 +32,7 @@ const selectedTemplate = ref<PrescriptionTemplateCatalogItem>();
 const selectedPrescriptionId = ref<number>();
 const templateLoading = ref(false);
 const historyLoading = ref(false);
+const hasPrescriptionItems = computed(() => prescriptionItems.length > 0);
 const draftTotal = computed(() => prescriptionItems.reduce((sum, item) => {
   return sum + Number(item.quantity || 0) * Number(item.unitPrice || 0);
 }, 0));
@@ -50,8 +52,16 @@ const initialConsultationText = computed(() => {
   return [initial.chiefComplaint, initial.presentIllness, initial.physicalExam].filter(Boolean).join("；") || "-";
 });
 const resultSummaryRows = computed(() => [
-  ...(currentContext.value.examResults || []).map((item: any) => ({ ...item, resultType: "检查" })),
-  ...(currentContext.value.labResults || []).map((item: any) => ({ ...item, resultType: "检验" }))
+  ...(currentContext.value.examResults || []).map((item: any) => ({
+    ...item,
+    resultType: "检查",
+    statusText: medicalTechStatusText(item.status || item.reviewStatus)
+  })),
+  ...(currentContext.value.labResults || []).map((item: any) => ({
+    ...item,
+    resultType: "检验",
+    statusText: medicalTechStatusText(item.status || item.reviewStatus)
+  }))
 ]);
 const templateOptions = computed(() => templates.value.filter((item) => item.status === "ENABLED"));
 const selectedTemplateItemRows = computed(() => selectedTemplate.value?.items || []);
@@ -71,6 +81,10 @@ const prescriptionBills = computed(() => workflow.bills.filter((bill) => {
   return sameBusinessType && samePatient && samePrescription;
 }));
 const unpaidPrescriptionBills = computed(() => prescriptionBills.value.filter((bill) => bill.status === "UNPAID"));
+const unpaidPrescriptionBillRows = computed(() => unpaidPrescriptionBills.value.map((bill) => ({
+  ...bill,
+  statusText: billStatusText(bill.status)
+})));
 const canWithdrawPrescription = computed(() => {
   const prescription = workflow.prescription;
   if (!prescription) return false;
@@ -78,11 +92,32 @@ const canWithdrawPrescription = computed(() => {
   return prescription.status === "CONFIRMED"
     && paymentStatus !== "PAID";
 });
+const createDisabledReason = computed(() => {
+  if (!canManagePrescription.value) return "当前账号没有门诊处方操作权限";
+  if (!workflow.visitCase?.id || !workflow.patient.patientId) return "请先接诊或选择患者";
+  if (!hasPrescriptionItems.value) return "请先点击“带入模板”或选择药品新增处方明细";
+  return "";
+});
+const reviewDisabledReason = computed(() => {
+  if (!workflow.prescription?.id) return "请先点击“开立处方”，生成处方草稿后才能进行 AI 辅助审核";
+  return "";
+});
+const confirmDisabledReason = computed(() => {
+  if (!workflow.prescription?.id) return "请先开立处方";
+  if (!review.value?.id) return "请先点击“AI 辅助审核”，医生阅读审核意见后才能确认处方";
+  return "";
+});
+const actionBusy = computed(() => Boolean(prescriptionAction.value) || workflow.busy);
 
 async function restoreRouteVisitContext() {
   const visitCaseId = Number(route.query.visitCaseId || 0);
   if (visitCaseId && workflow.visitCase?.id !== visitCaseId) {
     await workflow.loadVisitCaseById(visitCaseId);
+  } else if (!workflow.visitCase?.id) {
+    await workflow.restoreActiveDoctorVisit({ appointmentDate: dayjs().format("YYYY-MM-DD") });
+  }
+  if (workflow.visitCase?.id) {
+    await workflow.loadMedicalRecordHome(workflow.visitCase.id);
   }
 }
 
@@ -226,7 +261,7 @@ async function applyTemplateToDraft() {
       { type: "warning", confirmButtonText: "确认带入", cancelButtonText: "取消" }
     );
     prescriptionItems.splice(0, prescriptionItems.length, ...items.map(toPrescriptionItemFromTemplate));
-    pushPrescriptionEvidence(`模板带入：templateId=${selectedTemplate.value?.id}，items=${items.length}，仍需AI审核和医生确认`);
+    pushPrescriptionEvidence(`已将“${selectedTemplate.value?.name || "处方模板"}”带入草稿，共 ${items.length} 种药品，仍需 AI 审核和医生确认`);
     ElMessage.success("模板已带入处方草稿");
   } catch (error) {
     if (error === "cancel") return;
@@ -287,7 +322,7 @@ async function saveDraftAsPersonalTemplate() {
     templates.value = [saved, ...templates.value.filter((item) => item.id !== saved.id)];
     selectedTemplateId.value = saved.id;
     selectedTemplate.value = saved;
-    pushPrescriptionEvidence(`个人模板保存：templateId=${saved.id}，scope=${saved.scope}，items=${saved.items?.length || prescriptionItems.length}`);
+    pushPrescriptionEvidence(`个人模板“${saved.name}”已保存，共 ${saved.items?.length || prescriptionItems.length} 种药品`);
     ElMessage.success("个人处方模板已保存");
   } catch (error) {
     if (error === "cancel") return;
@@ -307,7 +342,13 @@ async function refreshPrescriptionHistory() {
         ? { visitCaseId: workflow.visitCase.id }
         : { patientId: workflow.patient.patientId }
     );
-    selectedPrescriptionId.value = workflow.prescription?.id || history[0]?.id;
+    const activePrescription = workflow.prescription?.id
+      ? history.find((item) => item.id === workflow.prescription?.id) || workflow.prescription
+      : history[0];
+    selectedPrescriptionId.value = activePrescription?.id;
+    if (activePrescription) {
+      await selectPrescription(activePrescription);
+    }
   } catch (error) {
     const message = error instanceof Error && error.message ? error.message : "历史处方加载失败";
     ElMessage.warning(message);
@@ -370,7 +411,7 @@ async function createPrescription() {
     prescriptionAction.value = "create";
     const prescription = await workflow.createPrescription(prescriptionItems, { templateId: selectedTemplateId.value });
     selectedPrescriptionId.value = prescription.id;
-    pushPrescriptionEvidence(`处方开立：prescriptionId=${prescription.id}，templateId=${selectedTemplateId.value || "-"}，items=${prescription.items?.length || prescriptionItems.length}，amount=${prescription.totalAmount || draftTotal.value}`);
+    pushPrescriptionEvidence(`处方草稿已开立，共 ${prescription.items?.length || prescriptionItems.length} 种药品，预计金额 ${Number(prescription.totalAmount || draftTotal.value || 0).toFixed(2)} 元`);
     await refreshPrescriptionHistory();
   } catch (error) {
     if (error === "cancel") return;
@@ -399,7 +440,7 @@ async function generateReview() {
     );
     prescriptionAction.value = "review";
     const result = await workflow.generatePrescriptionAiReview();
-    pushPrescriptionEvidence(`AI 审核生成：reviewId=${result.id || "-"}，risk=${result.riskLevel || "-"}，status=${result.reviewStatus || "-"}`);
+    pushPrescriptionEvidence(`AI 辅助审核已生成：${riskText(result.riskLevel)}，${reviewStatusText(result.reviewStatus)}`);
     reviewVisible.value = true;
     await refreshPrescriptionHistory();
   } catch (error) {
@@ -445,7 +486,7 @@ async function confirmPrescription() {
     if (prescription?.chargeBillId) {
       ElMessage.success(`已生成处方收费单 ${prescription.chargeBillId}`);
     }
-    pushPrescriptionEvidence(`处方确认：prescriptionId=${prescription.id}，billId=${prescription.chargeBillId || "-"}，risk=${currentReview.riskLevel || "-"}`);
+    pushPrescriptionEvidence(`处方已确认${prescription.chargeBillId ? `，已生成收费单 ${prescription.chargeBillId}` : ""}，AI 风险为${riskText(currentReview.riskLevel)}`);
     billsVisible.value = true;
     await refreshPrescriptionHistory();
   } catch (error) {
@@ -511,6 +552,74 @@ function riskTagType(risk?: string) {
   return "success";
 }
 
+function riskText(risk?: string) {
+  return ({
+    LOW: "低风险",
+    MEDIUM: "中风险",
+    HIGH: "高风险",
+    CRITICAL: "极高风险"
+  } as Record<string, string>)[String(risk || "").toUpperCase()] || risk || "-";
+}
+
+function templateScopeText(scope?: string) {
+  return ({
+    PUBLIC: "公共模板",
+    DEPARTMENT: "科室模板",
+    DOCTOR: "个人模板"
+  } as Record<string, string>)[String(scope || "").toUpperCase()] || "处方模板";
+}
+
+function prescriptionStatusText(status?: string) {
+  return ({
+    DRAFT: "草稿",
+    REVIEWED: "已审核",
+    CONFIRMED: "已确认",
+    PAID: "已缴费",
+    DISPENSED: "已发药",
+    WITHDRAWN: "已撤回",
+    CANCELLED: "已取消"
+  } as Record<string, string>)[String(status || "").toUpperCase()] || status || "-";
+}
+
+function reviewStatusText(status?: string) {
+  return ({
+    PENDING: "待审核",
+    COMPLETED: "已生成",
+    CONFIRMED: "已确认",
+    FAILED: "失败",
+    READY_FOR_CONFIRM: "待医生确认",
+    CONFIRMED_BOUND: "已绑定确认",
+    SUPERSEDED: "已被新审核替代"
+  } as Record<string, string>)[String(status || "").toUpperCase()] || status || "-";
+}
+
+function medicalTechStatusText(status?: string) {
+  return ({
+    DRAFT: "草稿",
+    SUBMITTED: "已提交",
+    PAID: "已缴费",
+    ACCEPTED: "已受理",
+    SAMPLE_COLLECTED: "已采样",
+    IN_PROGRESS: "执行中",
+    COMPLETED: "已完成",
+    FINAL_RESULT: "结果已出",
+    FINAL_RESULT_CONFIRMED: "结果已确认",
+    REPORTED: "已报告",
+    CANCELLED: "已取消"
+  } as Record<string, string>)[String(status || "").toUpperCase()] || status || "-";
+}
+
+function billStatusText(status?: string) {
+  return ({
+    UNPAID: "待缴费",
+    PAID: "已缴费",
+    SETTLED: "已结算",
+    CANCELLED: "已取消",
+    REFUNDED: "已退费",
+    PARTIAL_REFUNDED: "部分退费"
+  } as Record<string, string>)[String(status || "").toUpperCase()] || status || "-";
+}
+
 async function withdrawPrescription() {
   if (!ensureDoctorContext()) return;
   if (!workflow.prescription?.id) {
@@ -526,7 +635,7 @@ async function withdrawPrescription() {
       cancelButtonText: "取消"
     });
     const prescription = await workflow.withdrawPrescription(result.value.trim());
-    pushPrescriptionEvidence(`处方撤回：prescriptionId=${prescription.id}，status=${prescription.status}，compensation=${prescription.compensationStatus || "-"}`);
+    pushPrescriptionEvidence(`处方已撤回，当前状态：${prescriptionStatusText(prescription.status)}`);
     await refreshPrescriptionHistory();
   } catch (error) {
     if (error === "cancel") return;
@@ -585,7 +694,7 @@ async function viewPrescriptionBills() {
       >
         <el-table-column prop="resultType" label="类型" width="90" />
         <el-table-column prop="itemName" label="项目" min-width="150" />
-        <el-table-column prop="status" label="状态" width="120" />
+        <el-table-column prop="statusText" label="状态" width="120" />
         <el-table-column prop="resultContent" label="结果明细" min-width="220" show-overflow-tooltip />
         <el-table-column prop="conclusion" label="结论" min-width="220" show-overflow-tooltip />
       </el-table>
@@ -593,15 +702,33 @@ async function viewPrescriptionBills() {
 
     <section class="surface section">
       <div class="toolbar">
-        <h2 class="section-title">开设处方</h2>
+        <h2 class="section-title">开立处方</h2>
         <el-tag type="success">处方金额 {{ Number(total || 0).toFixed(2) }} 元</el-tag>
-        <el-button :icon="Refresh" :loading="workflow.busy" @click="workflow.loadCatalogItems()">搜索药品</el-button>
-        <el-button :icon="CirclePlus" type="primary" :loading="prescriptionAction === 'create' || workflow.busy" :disabled="Boolean(prescriptionAction) || workflow.busy" @click="createPrescription">开立处方</el-button>
-        <el-button :icon="MagicStick" type="warning" :loading="prescriptionAction === 'review' || workflow.busy" :disabled="Boolean(prescriptionAction) || workflow.busy" @click="generateReview">生成 AI 审核意见</el-button>
-        <el-button :icon="DocumentChecked" type="primary" :loading="prescriptionAction === 'confirm' || workflow.busy" :disabled="Boolean(prescriptionAction) || workflow.busy" @click="confirmPrescription">医生确认处方</el-button>
+        <el-button :icon="Refresh" :loading="workflow.busy" @click="workflow.loadCatalogItems()">刷新药品</el-button>
+        <el-tooltip :disabled="!createDisabledReason" :content="createDisabledReason" placement="top">
+          <span class="inline-action">
+            <el-button :icon="CirclePlus" type="primary" :loading="prescriptionAction === 'create' || workflow.busy" :disabled="actionBusy || Boolean(createDisabledReason)" @click="createPrescription">1 开立处方</el-button>
+          </span>
+        </el-tooltip>
+        <el-tooltip :disabled="!reviewDisabledReason" :content="reviewDisabledReason" placement="top">
+          <span class="inline-action">
+            <el-button :icon="MagicStick" type="warning" :loading="prescriptionAction === 'review' || workflow.busy" :disabled="actionBusy || Boolean(reviewDisabledReason)" @click="generateReview">2 AI 辅助审核</el-button>
+          </span>
+        </el-tooltip>
+        <el-tooltip :disabled="!confirmDisabledReason" :content="confirmDisabledReason" placement="top">
+          <span class="inline-action">
+            <el-button :icon="DocumentChecked" type="primary" :loading="prescriptionAction === 'confirm' || workflow.busy" :disabled="actionBusy || Boolean(confirmDisabledReason)" @click="confirmPrescription">3 医生确认处方</el-button>
+          </span>
+        </el-tooltip>
         <el-button :icon="Remove" type="danger" plain :disabled="!canWithdrawPrescription" :loading="workflow.busy" @click="withdrawPrescription">撤回纠错</el-button>
-        <el-button :icon="Money" type="success" :loading="workflow.busy" @click="viewPrescriptionBills">查看待缴费</el-button>
+        <el-button :icon="Money" type="success" :loading="workflow.busy" @click="viewPrescriptionBills">4 查看待缴费</el-button>
       </div>
+      <el-alert
+        class="mt-12"
+        type="info"
+        :closable="false"
+        title="处方流程：先带入模板或新增药品，再开立处方，随后进行 AI 辅助审核，最后由医生确认并生成待缴费记录。"
+      />
       <el-alert
         v-if="!canManagePrescription"
         class="mt-12"
@@ -632,11 +759,11 @@ async function viewPrescriptionBills() {
               <el-option
                 v-for="item in templateOptions"
                 :key="item.id"
-                :label="`${item.name}（${item.scope}）`"
+                :label="`${item.name}（${templateScopeText(item.scope)}）`"
                 :value="item.id"
               >
                 <span>{{ item.name }}</span>
-                <span class="option-meta">{{ item.scope }} {{ item.templateCode }}</span>
+                <span class="option-meta">{{ templateScopeText(item.scope) }}</span>
               </el-option>
             </el-select>
             <el-button :icon="Refresh" :loading="templateLoading" @click="loadPrescriptionTemplates">刷新模板</el-button>
@@ -646,9 +773,9 @@ async function viewPrescriptionBills() {
         </el-form-item>
         <el-form-item v-if="selectedTemplate" label="模板说明">
           <div class="template-summary">
-            <el-tag>{{ selectedTemplate.scope }}</el-tag>
+            <el-tag>{{ templateScopeText(selectedTemplate.scope) }}</el-tag>
             <span>{{ selectedTemplate.description || '暂无说明' }}</span>
-            <span class="muted">模板ID {{ selectedTemplate.id }} · 明细 {{ selectedTemplate.items?.length || 0 }} 条</span>
+            <span class="muted">模板药品 {{ selectedTemplate.items?.length || 0 }} 种</span>
           </div>
         </el-form-item>
         <el-form-item label="选择药品">
@@ -684,6 +811,13 @@ async function viewPrescriptionBills() {
         <el-table-column prop="days" label="疗程" width="90" />
         <el-table-column prop="quantity" label="数量" width="90" />
       </el-table>
+      <el-alert
+        v-if="selectedTemplateItemRows.length && !hasPrescriptionItems"
+        class="mt-12"
+        type="warning"
+        :closable="false"
+        title="上方表格只是模板预览，点击“带入模板”后药品才会进入下方处方明细。"
+      />
       <el-table :data="prescriptionItems" border stripe empty-text="暂无处方明细，请先选择药品新增">
         <el-table-column label="药品" min-width="170">
           <template #default="{ row }">
@@ -749,12 +883,20 @@ async function viewPrescriptionBills() {
       <h2 class="section-title">处方状态</h2>
       <el-descriptions :column="4" border>
         <el-descriptions-item label="处方ID">{{ workflow.prescription.id }}</el-descriptions-item>
-        <el-descriptions-item label="状态">{{ workflow.prescription.status }}</el-descriptions-item>
-        <el-descriptions-item label="模板ID">{{ workflow.prescription.templateId || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ prescriptionStatusText(workflow.prescription.status) }}</el-descriptions-item>
+        <el-descriptions-item label="来源模板">{{ selectedTemplate?.name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="收费单">{{ workflow.prescription.chargeBillId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="操作">
-          <el-button size="small" :icon="MagicStick" :loading="prescriptionAction === 'review' || workflow.busy" :disabled="Boolean(prescriptionAction) || workflow.busy" @click="generateReview">AI 审核</el-button>
-          <el-button size="small" :icon="DocumentChecked" type="primary" :loading="prescriptionAction === 'confirm' || workflow.busy" :disabled="Boolean(prescriptionAction) || workflow.busy" @click="confirmPrescription">医生确认</el-button>
+          <el-tooltip :disabled="!reviewDisabledReason" :content="reviewDisabledReason" placement="top">
+            <span class="inline-action">
+              <el-button size="small" :icon="MagicStick" :loading="prescriptionAction === 'review' || workflow.busy" :disabled="actionBusy || Boolean(reviewDisabledReason)" @click="generateReview">AI 辅助审核</el-button>
+            </span>
+          </el-tooltip>
+          <el-tooltip :disabled="!confirmDisabledReason" :content="confirmDisabledReason" placement="top">
+            <span class="inline-action">
+              <el-button size="small" :icon="DocumentChecked" type="primary" :loading="prescriptionAction === 'confirm' || workflow.busy" :disabled="actionBusy || Boolean(confirmDisabledReason)" @click="confirmPrescription">医生确认</el-button>
+            </span>
+          </el-tooltip>
           <el-button size="small" :icon="Remove" type="danger" plain :disabled="!canWithdrawPrescription" :loading="workflow.busy" @click="withdrawPrescription">撤回</el-button>
           <el-button size="small" plain :disabled="!review" @click="reviewVisible = true">审核详情</el-button>
         </el-descriptions-item>
@@ -765,7 +907,7 @@ async function viewPrescriptionBills() {
         type="warning"
         :closable="false"
         title="AI 审核意见仅供医生确认前参考"
-        :description="`${review.riskLevel || '-'}：${review.medicationSuggestions || ''} ${review.interactionWarnings || ''}`"
+        :description="`${riskText(review.riskLevel)}：${review.medicationSuggestions || ''} ${review.interactionWarnings || ''}`"
       />
       <el-alert
         v-if="review && ['HIGH', 'CRITICAL'].includes(String(review.riskLevel || '').toUpperCase())"
@@ -795,14 +937,16 @@ async function viewPrescriptionBills() {
         <el-table-column prop="id" label="处方ID" width="100" />
         <el-table-column prop="prescriptionNo" label="处方号" min-width="170" show-overflow-tooltip />
         <el-table-column prop="diagnosisSummary" label="诊断" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="status" label="状态" width="120" />
+        <el-table-column label="状态" width="120">
+          <template #default="{ row }">{{ prescriptionStatusText(row.status) }}</template>
+        </el-table-column>
         <el-table-column label="AI风险" width="120">
           <template #default="{ row }">
-            <el-tag :type="riskTagType(row.aiReview?.riskLevel)">{{ row.aiReview?.riskLevel || '-' }}</el-tag>
+            <el-tag :type="riskTagType(row.aiReview?.riskLevel)">{{ riskText(row.aiReview?.riskLevel) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="审核状态" width="150">
-          <template #default="{ row }">{{ row.aiReview?.reviewStatus || '-' }}</template>
+          <template #default="{ row }">{{ reviewStatusText(row.aiReview?.reviewStatus) }}</template>
         </el-table-column>
         <el-table-column label="检测项" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">{{ reviewChecks(row.aiReview).join('；') || row.aiReview?.interactionWarnings || '-' }}</template>
@@ -833,9 +977,9 @@ async function viewPrescriptionBills() {
           <h2 class="section-title">审核结论</h2>
           <el-descriptions v-if="review" :column="2" border>
             <el-descriptions-item label="审核记录">{{ review.id }}</el-descriptions-item>
-            <el-descriptions-item label="状态">{{ review.reviewStatus }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ reviewStatusText(review.reviewStatus) }}</el-descriptions-item>
             <el-descriptions-item label="风险等级">
-              <el-tag :type="riskTagType(review.riskLevel)">{{ review.riskLevel || '-' }}</el-tag>
+              <el-tag :type="riskTagType(review.riskLevel)">{{ riskText(review.riskLevel) }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="审核时间">{{ review.reviewedAt || '-' }}</el-descriptions-item>
             <el-descriptions-item label="用药建议" :span="2">{{ review.medicationSuggestions || '-' }}</el-descriptions-item>
@@ -891,9 +1035,9 @@ async function viewPrescriptionBills() {
           <h2 class="section-title">处方状态</h2>
           <el-descriptions v-if="workflow.prescription" :column="4" border>
             <el-descriptions-item label="处方ID">{{ workflow.prescription.id }}</el-descriptions-item>
-            <el-descriptions-item label="状态">{{ workflow.prescription.status }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ prescriptionStatusText(workflow.prescription.status) }}</el-descriptions-item>
             <el-descriptions-item label="收费单">{{ workflow.prescription.chargeBillId || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="AI审核">{{ review?.reviewStatus || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="AI审核">{{ reviewStatusText(review?.reviewStatus) }}</el-descriptions-item>
           </el-descriptions>
           <el-empty v-else description="暂无处方" />
         </section>
@@ -909,14 +1053,14 @@ async function viewPrescriptionBills() {
             description="当前医生账号没有收费单查询权限；处方已返回收费单号，患者端或收费员端可继续完成缴费。"
           />
           <DataTable
-            :rows="unpaidPrescriptionBills"
+            :rows="unpaidPrescriptionBillRows"
             empty-text="暂无可直接读取的处方待缴费明细"
             :columns="[
               { prop: 'id', label: '收费单', width: 100 },
               { prop: 'billNo', label: '单据号' },
               { prop: 'itemName', label: '项目' },
               { prop: 'totalAmount', label: '金额', width: 100 },
-              { prop: 'status', label: '状态', width: 100 }
+              { prop: 'statusText', label: '状态', width: 100 }
             ]"
           />
         </section>
@@ -946,6 +1090,10 @@ async function viewPrescriptionBills() {
 
 .medicine-select {
   flex: 1;
+}
+
+.inline-action {
+  display: inline-flex;
 }
 
 .option-meta {

@@ -577,7 +577,8 @@ export const outpatientApi = {
       method: "POST",
       url: `/api/outpatient/visit-cases/${visitCaseId}/ai-suggestions`,
       headers: { "Idempotency-Key": idempotency("outpatient-ai-suggestion") },
-      data
+      data,
+      timeout: 90000
     });
   },
   order(visitCaseId: number, data: any) {
