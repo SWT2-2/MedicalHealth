@@ -44,6 +44,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -154,6 +155,7 @@ public class OutpatientApplicationService {
                 .orElse(null);
         List<DiagnosisResponse> diagnoses = diagnosisRepository.findByVisitCaseIdOrderByIdAsc(visitCaseId).stream()
                 .map(this::toDiagnosisResponse)
+                .filter(diagnosis -> diagnosis.diagnosisName() != null)
                 .toList();
         List<MedicalOrderResponse> orders = medicalOrderRepository.findByVisitCaseIdOrderByIdAsc(visitCaseId).stream()
                 .map(this::toMedicalOrderResponse)
@@ -193,12 +195,16 @@ public class OutpatientApplicationService {
             SaveInitialConsultationRequest request) {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseWriteAccess(currentUser, visitCase);
+        String chiefComplaint = clinicalText(request.chiefComplaint());
+        if (chiefComplaint == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "chief complaint is required");
+        }
         InitialConsultationRecord record = initialRepository.findByVisitCaseId(visitCaseId)
                 .orElseGet(InitialConsultationRecord::new);
         record.setVisitCaseId(visitCaseId);
-        record.setChiefComplaint(request.chiefComplaint());
-        record.setPresentIllness(request.presentIllness());
-        record.setPhysicalExam(request.physicalExam());
+        record.setChiefComplaint(chiefComplaint);
+        record.setPresentIllness(clinicalText(request.presentIllness()));
+        record.setPhysicalExam(clinicalText(request.physicalExam()));
         initialRepository.save(record);
         return toInitialResponse(record);
     }
@@ -208,10 +214,14 @@ public class OutpatientApplicationService {
             SaveDiagnosisRequest request) {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseWriteAccess(currentUser, visitCase);
+        String diagnosisName = clinicalText(request.diagnosisName());
+        if (diagnosisName == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "diagnosis name is required");
+        }
         DiagnosisRecord record = new DiagnosisRecord();
         record.setVisitCaseId(visitCaseId);
-        record.setDiagnosisCode(request.diagnosisCode());
-        record.setDiagnosisName(request.diagnosisName());
+        record.setDiagnosisCode(clinicalText(request.diagnosisCode()));
+        record.setDiagnosisName(diagnosisName);
         record.setPrimaryDiagnosis(request.primaryDiagnosis());
         record.setDoctorStaffId(currentUser == null ? null : currentUser.getStaffId());
         diagnosisRepository.save(record);
@@ -281,8 +291,12 @@ public class OutpatientApplicationService {
     private Map<String, Object> aiSuggestionInput(VisitCase visitCase, CreateAiSuggestionDraftRequest request) {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("visitCase", toVisitCaseResponse(visitCase));
-        input.put("initialConsultation", initialRepository.findByVisitCaseId(visitCase.getId()).orElse(null));
-        input.put("diagnoses", diagnosisRepository.findByVisitCaseIdOrderByIdAsc(visitCase.getId()));
+        input.put("initialConsultation", initialRepository.findByVisitCaseId(visitCase.getId())
+                .map(this::toInitialResponse).orElse(null));
+        input.put("diagnoses", diagnosisRepository.findByVisitCaseIdOrderByIdAsc(visitCase.getId()).stream()
+                .map(this::toDiagnosisResponse)
+                .filter(diagnosis -> diagnosis.diagnosisName() != null)
+                .toList());
         input.put("doctorProvidedContext", request.contentJson());
         return input;
     }
@@ -632,19 +646,41 @@ public class OutpatientApplicationService {
         long unlinkedOrders = orders.stream()
                 .filter(order -> order.chargeBillId() == null)
                 .count();
-        return new MedicalRecordHomeStatusResponse(initial != null, !diagnoses.isEmpty(), !orders.isEmpty(),
+        return new MedicalRecordHomeStatusResponse(initial != null && initial.chiefComplaint() != null,
+                !diagnoses.isEmpty(), !orders.isEmpty(),
                 visitCase.getStatus() == VisitCaseStatus.COMPLETED, visitCase.getChargeBillId() != null,
                 !orders.isEmpty() && unlinkedOrders == 0, visitCase.getChargeBillId(), (int) unlinkedOrders);
     }
 
     private InitialConsultationResponse toInitialResponse(InitialConsultationRecord record) {
-        return new InitialConsultationResponse(record.getId(), record.getVisitCaseId(), record.getChiefComplaint(),
-                record.getPresentIllness(), record.getPhysicalExam(), record.getVersion());
+        return new InitialConsultationResponse(record.getId(), record.getVisitCaseId(), clinicalText(record.getChiefComplaint()),
+                clinicalText(record.getPresentIllness()), clinicalText(record.getPhysicalExam()), record.getVersion());
     }
 
     private DiagnosisResponse toDiagnosisResponse(DiagnosisRecord record) {
-        return new DiagnosisResponse(record.getId(), record.getVisitCaseId(), record.getDiagnosisCode(),
-                record.getDiagnosisName(), record.isPrimaryDiagnosis(), record.getDoctorStaffId(), record.getVersion());
+        return new DiagnosisResponse(record.getId(), record.getVisitCaseId(), clinicalText(record.getDiagnosisCode()),
+                clinicalText(record.getDiagnosisName()), record.isPrimaryDiagnosis(), record.getDoctorStaffId(), record.getVersion());
+    }
+
+    private String clinicalText(String value) {
+        String text = value == null ? null : value.trim();
+        return text == null || text.isEmpty() || isMeaninglessClinicalText(text) ? null : text;
+    }
+
+    private boolean isMeaninglessClinicalText(String value) {
+        String normalized = value.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+        String[] parts = normalized.split("[；;,，、]+");
+        boolean hasPart = false;
+        for (String part : parts) {
+            if (part.isBlank()) {
+                continue;
+            }
+            hasPart = true;
+            if (!part.equals("test") && !part.matches("persist-test-\\d+")) {
+                return false;
+            }
+        }
+        return hasPart;
     }
 
     private AiSuggestionDraftResponse toAiSuggestionResponse(AiSuggestionDraft draft) {

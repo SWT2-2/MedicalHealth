@@ -46,6 +46,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -160,19 +161,40 @@ public class MedicalRecordApplicationService {
             return Map.of();
         }
         Map<String, Object> values = new LinkedHashMap<>();
-        values.put("chiefComplaint", blankToEmpty(content.chiefComplaint()));
-        values.put("presentIllness", blankToEmpty(content.presentIllness()));
-        values.put("pastHistory", blankToEmpty(content.pastHistory()));
-        values.put("physicalExam", blankToEmpty(content.physicalExam()));
-        values.put("auxiliaryExamSummary", blankToEmpty(content.auxiliaryExamSummary()));
-        values.put("treatmentSummary", blankToEmpty(content.treatmentSummary()));
-        values.put("diagnosis", blankToEmpty(content.diagnosis()));
-        values.put("treatmentAdvice", blankToEmpty(content.treatmentAdvice()));
+        values.put("chiefComplaint", blankToEmpty(clinicalText(content.chiefComplaint())));
+        values.put("presentIllness", blankToEmpty(clinicalText(content.presentIllness())));
+        values.put("pastHistory", blankToEmpty(clinicalText(content.pastHistory())));
+        values.put("physicalExam", blankToEmpty(clinicalText(content.physicalExam())));
+        values.put("auxiliaryExamSummary", blankToEmpty(clinicalText(content.auxiliaryExamSummary())));
+        values.put("treatmentSummary", blankToEmpty(clinicalText(content.treatmentSummary())));
+        values.put("diagnosis", blankToEmpty(clinicalText(content.diagnosis())));
+        values.put("treatmentAdvice", blankToEmpty(clinicalText(content.treatmentAdvice())));
         return values;
     }
 
     private String blankToEmpty(String value) {
         return value == null ? "" : value;
+    }
+
+    private String clinicalText(String value) {
+        String text = trim(value);
+        return text == null || isMeaninglessClinicalText(text) ? null : text;
+    }
+
+    private boolean isMeaninglessClinicalText(String value) {
+        String normalized = value.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+        String[] parts = normalized.split("[；;,，、]+");
+        boolean hasPart = false;
+        for (String part : parts) {
+            if (part.isBlank()) {
+                continue;
+            }
+            hasPart = true;
+            if (!part.equals("test") && !part.matches("persist-test-\\d+")) {
+                return false;
+            }
+        }
+        return hasPart;
     }
 
     private Map<String, Object> medicalRecordInput(GenerateMedicalRecordRequest request) {
@@ -183,7 +205,7 @@ public class MedicalRecordApplicationService {
         input.put("doctorStaffId", request.doctorStaffId());
         input.put("departmentId", request.departmentId());
         input.put("sourceSnapshot", request.sourceSnapshot());
-        input.put("doctorProvidedContent", request.content());
+        input.put("doctorProvidedContent", contentToMap(request.content()));
         return input;
     }
 
@@ -790,10 +812,11 @@ public class MedicalRecordApplicationService {
     private String stringValue(Map<String, Object> values, String key, String fallback) {
         Object value = values.get(key);
         if (value == null) {
-            return fallback;
+            return clinicalText(fallback);
         }
         String text = value.toString();
-        return text.isBlank() ? fallback : text;
+        String cleaned = clinicalText(text);
+        return cleaned == null ? clinicalText(fallback) : cleaned;
     }
 
     private String writeMap(Map<String, Object> value) {
@@ -831,28 +854,28 @@ public class MedicalRecordApplicationService {
         if (content == null) {
             return;
         }
-        target.setChiefComplaint(content.chiefComplaint());
-        target.setPresentIllness(content.presentIllness());
-        target.setPastHistory(content.pastHistory());
-        target.setPhysicalExam(content.physicalExam());
-        target.setAuxiliaryExamSummary(content.auxiliaryExamSummary());
-        target.setTreatmentSummary(content.treatmentSummary());
-        target.setDiagnosis(content.diagnosis());
-        target.setTreatmentAdvice(content.treatmentAdvice());
+        target.setChiefComplaint(clinicalText(content.chiefComplaint()));
+        target.setPresentIllness(clinicalText(content.presentIllness()));
+        target.setPastHistory(clinicalText(content.pastHistory()));
+        target.setPhysicalExam(clinicalText(content.physicalExam()));
+        target.setAuxiliaryExamSummary(clinicalText(content.auxiliaryExamSummary()));
+        target.setTreatmentSummary(clinicalText(content.treatmentSummary()));
+        target.setDiagnosis(clinicalText(content.diagnosis()));
+        target.setTreatmentAdvice(clinicalText(content.treatmentAdvice()));
     }
 
     private void copyContent(MedicalRecordContentRequest content, MedicalRecord target) {
         if (content == null) {
             return;
         }
-        target.setChiefComplaint(content.chiefComplaint());
-        target.setPresentIllness(content.presentIllness());
-        target.setPastHistory(content.pastHistory());
-        target.setPhysicalExam(content.physicalExam());
-        target.setAuxiliaryExamSummary(content.auxiliaryExamSummary());
-        target.setTreatmentSummary(content.treatmentSummary());
-        target.setDiagnosis(content.diagnosis());
-        target.setTreatmentAdvice(content.treatmentAdvice());
+        target.setChiefComplaint(clinicalText(content.chiefComplaint()));
+        target.setPresentIllness(clinicalText(content.presentIllness()));
+        target.setPastHistory(clinicalText(content.pastHistory()));
+        target.setPhysicalExam(clinicalText(content.physicalExam()));
+        target.setAuxiliaryExamSummary(clinicalText(content.auxiliaryExamSummary()));
+        target.setTreatmentSummary(clinicalText(content.treatmentSummary()));
+        target.setDiagnosis(clinicalText(content.diagnosis()));
+        target.setTreatmentAdvice(clinicalText(content.treatmentAdvice()));
     }
 
     private void publishCaseArchived(CaseArchive archive, MedicalRecord record) {
@@ -927,18 +950,18 @@ public class MedicalRecordApplicationService {
     private MedicalRecordDraftResponse toDraftResponse(MedicalRecordDraft draft) {
         return new MedicalRecordDraftResponse(draft.getId(), draft.getDraftNo(), draft.getVisitCaseId(),
                 draft.getPatientId(), draft.getDoctorStaffId(), draft.getDepartmentId(), draft.getAiRecordId(),
-                draft.getAiStreamSessionId(), draft.getStatus(), draft.getChiefComplaint(), draft.getPresentIllness(),
-                draft.getPastHistory(), draft.getPhysicalExam(), draft.getAuxiliaryExamSummary(),
-                draft.getTreatmentSummary(), draft.getDiagnosis(), draft.getTreatmentAdvice(), draft.getRagHit(),
+                draft.getAiStreamSessionId(), draft.getStatus(), clinicalText(draft.getChiefComplaint()), clinicalText(draft.getPresentIllness()),
+                clinicalText(draft.getPastHistory()), clinicalText(draft.getPhysicalExam()), clinicalText(draft.getAuxiliaryExamSummary()),
+                clinicalText(draft.getTreatmentSummary()), clinicalText(draft.getDiagnosis()), clinicalText(draft.getTreatmentAdvice()), draft.getRagHit(),
                 draft.getAiDegraded(), draft.getFinalWrittenAt(), draft.getVersion());
     }
 
     private MedicalRecordResponse toRecordResponse(MedicalRecord record) {
         return new MedicalRecordResponse(record.getId(), record.getRecordNo(), record.getDraftId(),
                 record.getVisitCaseId(), record.getPatientId(), record.getPatientName(), record.getDoctorStaffId(),
-                record.getDepartmentId(), record.getStatus(), record.getChiefComplaint(), record.getPresentIllness(),
-                record.getPastHistory(), record.getPhysicalExam(), record.getAuxiliaryExamSummary(),
-                record.getTreatmentSummary(), record.getDiagnosis(), record.getTreatmentAdvice(), record.getConfirmedByStaffId(),
+                record.getDepartmentId(), record.getStatus(), clinicalText(record.getChiefComplaint()), clinicalText(record.getPresentIllness()),
+                clinicalText(record.getPastHistory()), clinicalText(record.getPhysicalExam()), clinicalText(record.getAuxiliaryExamSummary()),
+                clinicalText(record.getTreatmentSummary()), clinicalText(record.getDiagnosis()), clinicalText(record.getTreatmentAdvice()), record.getConfirmedByStaffId(),
                 record.getConfirmedAt(), record.getVersion());
     }
 

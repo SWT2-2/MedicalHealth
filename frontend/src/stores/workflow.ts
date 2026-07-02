@@ -177,6 +177,27 @@ function isDispensedStatus(status?: string) {
   return normalized === "DISPENSED" || normalized === "COMPLETED";
 }
 
+function isMeaninglessClinicalText(value: unknown): boolean {
+  if (value == null) return false;
+  const text = String(value).trim();
+  if (!text) return false;
+  const normalized = text.replace(/\s+/g, "").toLowerCase();
+  const parts = normalized.split(/[；;,，、]+/).filter(Boolean);
+  if (!parts.length) return false;
+  return parts.every((part) => part === "test" || /^persist-test-\d+$/.test(part));
+}
+
+function hasMeaningfulClinicalText(value: unknown): boolean {
+  return Boolean(value && String(value).trim() && !isMeaninglessClinicalText(value));
+}
+
+function clinicalText(...values: unknown[]): string {
+  for (const value of values) {
+    if (hasMeaningfulClinicalText(value)) return String(value).trim();
+  }
+  return "";
+}
+
 function registrationFromTicket(ticket: QueueTicket, fallback?: Partial<RegistrationRecord>): RegistrationRecord | undefined {
   const registrationId = Number(ticket.registrationId || fallback?.id || 0);
   if (!registrationId) return undefined;
@@ -1460,15 +1481,19 @@ export const useWorkflowStore = defineStore("workflow", {
         return result?.conclusion || result?.resultContent || task.executionSummary;
       });
       const hasTreatmentResults = currentTreatmentTasks.some((task) => task.executionSummary);
+      const meaningfulDiagnoses = (home?.diagnoses || [])
+        .map((item) => clinicalText(item.diagnosisName))
+        .filter(Boolean);
       const content = {
-        chiefComplaint: home?.initialConsultation?.chiefComplaint || home?.patientSummary.preConsultationChiefComplaint || "",
-        presentIllness: home?.initialConsultation?.presentIllness
-          || home?.patientSummary.preConsultationSymptomDescription
-          || home?.patientSummary.preConsultationSummary
-          || home?.patientSummary.preConsultationTriageSummary
-          || "",
-        pastHistory: home?.patientSummary.preConsultationMedicalHistory || this.patientPreConsultation?.medicalHistory || "",
-        physicalExam: home?.initialConsultation?.physicalExam || "",
+        chiefComplaint: clinicalText(home?.initialConsultation?.chiefComplaint, home?.patientSummary.preConsultationChiefComplaint),
+        presentIllness: clinicalText(
+          home?.initialConsultation?.presentIllness,
+          home?.patientSummary.preConsultationSymptomDescription,
+          home?.patientSummary.preConsultationSummary,
+          home?.patientSummary.preConsultationTriageSummary
+        ),
+        pastHistory: clinicalText(home?.patientSummary.preConsultationMedicalHistory, this.patientPreConsultation?.medicalHistory),
+        physicalExam: clinicalText(home?.initialConsultation?.physicalExam),
         auxiliaryExamSummary: hasExamOrLabResults ? [...currentExamTasks, ...currentLabTasks]
           .map((task) => {
             const result = task.finalResult;
@@ -1482,7 +1507,7 @@ export const useWorkflowStore = defineStore("workflow", {
         treatmentSummary: hasTreatmentResults ? currentTreatmentTasks
           .map((task) => [task.itemName, task.status, task.executionSummary || ""].filter(Boolean).join(":"))
           .join("；") : "",
-        diagnosis: home?.diagnoses.map((item) => item.diagnosisName).join("；") || "",
+        diagnosis: meaningfulDiagnoses.join("；"),
         treatmentAdvice: [
           currentPrescriptions.length
             ? `处方 ${currentPrescriptions.map((item) => item.prescriptionNo || item.id).join("、")} 已经医生确认${dispenseCompleted ? "并完成发药" : ""}。`

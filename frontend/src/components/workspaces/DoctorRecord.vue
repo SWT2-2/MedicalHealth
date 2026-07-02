@@ -47,9 +47,10 @@ const currentRecordPatient = computed(() => {
   };
 });
 const primaryDiagnosis = computed(() => {
-  const diagnoses = home.value?.diagnoses || [];
+  const diagnoses = displayDiagnoses.value;
   return [...diagnoses].reverse().find((item) => item.primaryDiagnosis) || diagnoses[diagnoses.length - 1];
 });
+const displayDiagnoses = computed(() => (home.value?.diagnoses || []).filter((item) => hasMeaningfulClinicalText(item.diagnosisName)));
 const latestAiSuggestion = computed(() => home.value?.aiSuggestions[0]);
 const latestAiContent = computed(() => parseSuggestionContent(latestAiSuggestion.value?.contentJson));
 const latestAiResult = computed(() => suggestionResult(latestAiSuggestion.value));
@@ -199,7 +200,7 @@ function snapshotForm(): RecordFormSnapshot {
 }
 
 function snapshotValue(snapshot: RecordFormSnapshot | undefined, key: RecordFormKey, fallback: string) {
-  return snapshot && key in snapshot ? snapshot[key] || "" : fallback;
+  return snapshot && key in snapshot ? clinicalText(snapshot[key]) : clinicalText(fallback);
 }
 
 function fillFormFromHome(preserveManual?: RecordFormSnapshot) {
@@ -207,61 +208,69 @@ function fillFormFromHome(preserveManual?: RecordFormSnapshot) {
   const savedRecord = currentRecord.value?.visitCaseId === workflow.visitCase?.id ? currentRecord.value : null;
   const savedDraft = draft.value?.visitCaseId === workflow.visitCase?.id ? draft.value : null;
   const summary = preConsultation.value;
-  form.chiefComplaint = initial?.chiefComplaint || savedRecord?.chiefComplaint || savedDraft?.chiefComplaint || summary?.preConsultationChiefComplaint || "";
-  form.presentIllness = initial?.presentIllness || savedRecord?.presentIllness || savedDraft?.presentIllness || summary?.preConsultationSymptomDescription || summary?.preConsultationSummary || summary?.preConsultationTriageSummary || "";
+  form.chiefComplaint = clinicalText(initial?.chiefComplaint, savedRecord?.chiefComplaint, savedDraft?.chiefComplaint, summary?.preConsultationChiefComplaint);
+  form.presentIllness = clinicalText(
+    initial?.presentIllness,
+    savedRecord?.presentIllness,
+    savedDraft?.presentIllness,
+    summary?.preConsultationSymptomDescription,
+    summary?.preConsultationSummary,
+    summary?.preConsultationTriageSummary
+  );
   form.pastHistory = snapshotValue(
     preserveManual,
     "pastHistory",
-    savedRecord?.pastHistory || savedDraft?.pastHistory || summary?.preConsultationMedicalHistory || workflow.patientPreConsultation?.medicalHistory || ""
+    clinicalText(savedRecord?.pastHistory, savedDraft?.pastHistory, summary?.preConsultationMedicalHistory, workflow.patientPreConsultation?.medicalHistory)
   );
-  form.physicalExam = initial?.physicalExam || savedRecord?.physicalExam || savedDraft?.physicalExam || "";
+  form.physicalExam = clinicalText(initial?.physicalExam, savedRecord?.physicalExam, savedDraft?.physicalExam);
   form.auxiliaryExamSummary = snapshotValue(
     preserveManual,
     "auxiliaryExamSummary",
-    savedRecord?.auxiliaryExamSummary || savedDraft?.auxiliaryExamSummary || ""
+    clinicalText(savedRecord?.auxiliaryExamSummary, savedDraft?.auxiliaryExamSummary)
   );
-  form.diagnosisCode = primaryDiagnosis.value?.diagnosisCode || "";
-  form.diagnosisName = primaryDiagnosis.value?.diagnosisName || "";
+  form.diagnosisCode = clinicalText(primaryDiagnosis.value?.diagnosisCode);
+  form.diagnosisName = clinicalText(primaryDiagnosis.value?.diagnosisName);
   form.diagnosis = snapshotValue(
     preserveManual,
     "diagnosis",
-    savedRecord?.diagnosis || savedDraft?.diagnosis || primaryDiagnosis.value?.diagnosisName || ""
+    clinicalText(savedRecord?.diagnosis, savedDraft?.diagnosis, primaryDiagnosis.value?.diagnosisName)
   );
   form.treatmentSummary = snapshotValue(
     preserveManual,
     "treatmentSummary",
-    savedRecord?.treatmentSummary || savedDraft?.treatmentSummary || ""
+    clinicalText(savedRecord?.treatmentSummary, savedDraft?.treatmentSummary)
   );
   form.treatmentAdvice = snapshotValue(
     preserveManual,
     "treatmentAdvice",
-    savedRecord?.treatmentAdvice || savedDraft?.treatmentAdvice || ""
+    clinicalText(savedRecord?.treatmentAdvice, savedDraft?.treatmentAdvice)
   );
 }
 
 function fillFormFromRecord(record: any) {
   if (!record) return;
-  form.chiefComplaint = record.chiefComplaint || form.chiefComplaint || "";
-  form.presentIllness = record.presentIllness || form.presentIllness || "";
-  form.pastHistory = record.pastHistory || form.pastHistory || "";
-  form.physicalExam = record.physicalExam || form.physicalExam || "";
-  form.auxiliaryExamSummary = record.auxiliaryExamSummary || form.auxiliaryExamSummary || "";
-  form.diagnosis = record.diagnosis || form.diagnosisName || "";
-  form.diagnosisName = record.diagnosis || form.diagnosisName || "";
-  form.treatmentSummary = record.treatmentSummary || form.treatmentSummary || "";
-  form.treatmentAdvice = record.treatmentAdvice || form.treatmentAdvice || "";
+  const diagnosis = clinicalText(record.diagnosis);
+  form.chiefComplaint = clinicalText(record.chiefComplaint, form.chiefComplaint);
+  form.presentIllness = clinicalText(record.presentIllness, form.presentIllness);
+  form.pastHistory = clinicalText(record.pastHistory, form.pastHistory);
+  form.physicalExam = clinicalText(record.physicalExam, form.physicalExam);
+  form.auxiliaryExamSummary = clinicalText(record.auxiliaryExamSummary, form.auxiliaryExamSummary);
+  form.diagnosis = diagnosis || clinicalText(form.diagnosis, form.diagnosisName);
+  form.diagnosisName = diagnosis || clinicalText(form.diagnosisName);
+  form.treatmentSummary = clinicalText(record.treatmentSummary, form.treatmentSummary);
+  form.treatmentAdvice = clinicalText(record.treatmentAdvice, form.treatmentAdvice);
 }
 
 function recordContentFromForm() {
   return {
-    chiefComplaint: form.chiefComplaint.trim(),
-    presentIllness: form.presentIllness.trim(),
-    pastHistory: form.pastHistory.trim(),
-    physicalExam: form.physicalExam.trim(),
-    auxiliaryExamSummary: form.auxiliaryExamSummary.trim(),
-    treatmentSummary: form.treatmentSummary.trim(),
-    diagnosis: (form.diagnosis || form.diagnosisName).trim(),
-    treatmentAdvice: form.treatmentAdvice.trim()
+    chiefComplaint: clinicalText(form.chiefComplaint),
+    presentIllness: clinicalText(form.presentIllness),
+    pastHistory: clinicalText(form.pastHistory),
+    physicalExam: clinicalText(form.physicalExam),
+    auxiliaryExamSummary: clinicalText(form.auxiliaryExamSummary),
+    treatmentSummary: clinicalText(form.treatmentSummary),
+    diagnosis: clinicalText(form.diagnosis, form.diagnosisName),
+    treatmentAdvice: clinicalText(form.treatmentAdvice)
   };
 }
 
@@ -317,11 +326,14 @@ async function withRecordAction<T>(key: string, action: () => Promise<T>): Promi
 }
 
 async function save() {
-  if (!isDiagnosis.value && !form.chiefComplaint.trim()) {
+  const content = recordContentFromForm();
+  const diagnosisCode = clinicalText(form.diagnosisCode);
+  const diagnosisName = clinicalText(form.diagnosisName);
+  if (!isDiagnosis.value && !content.chiefComplaint) {
     ElMessage.warning("请填写主诉");
     return;
   }
-  if (isDiagnosis.value && !form.diagnosisName.trim()) {
+  if (isDiagnosis.value && !diagnosisName) {
     ElMessage.warning("请填写诊断结果");
     return;
   }
@@ -329,26 +341,26 @@ async function save() {
     const manualSnapshot = snapshotForm();
     await ElMessageBox.confirm(
       isDiagnosis.value
-        ? `确认提交诊断？\n诊断：${form.diagnosisName.trim()}`
-        : `确认保存初诊与诊断信息？\n主诉：${form.chiefComplaint.trim()}\n\n页面中已填写的完整病历内容会继续保留，确认无误后可点击“保存完整病历”。`,
+        ? `确认提交诊断？\n诊断：${diagnosisName}`
+        : `确认保存初诊与诊断信息？\n主诉：${content.chiefComplaint}\n\n页面中已填写的完整病历内容会继续保留，确认无误后可点击“保存完整病历”。`,
       isDiagnosis.value ? "确认诊断提交" : "确认保存初诊",
       { type: "warning", confirmButtonText: "确认提交", cancelButtonText: "取消" }
     );
     if (!isDiagnosis.value) {
       await workflow.saveInitialRecord({
-        chiefComplaint: form.chiefComplaint.trim(),
-        presentIllness: form.presentIllness.trim(),
-        physicalExam: form.physicalExam.trim()
+        chiefComplaint: content.chiefComplaint,
+        presentIllness: content.presentIllness,
+        physicalExam: content.physicalExam
       });
     }
-    if (form.diagnosisName.trim()) {
+    if (diagnosisName) {
       await workflow.saveDiagnosisRecord({
-        diagnosisCode: form.diagnosisCode.trim(),
-        diagnosisName: form.diagnosisName.trim(),
+        diagnosisCode,
+        diagnosisName,
         primaryDiagnosis: true
       });
     }
-    await workflow.saveMedicalRecordDraft(recordContentFromForm());
+    await workflow.saveMedicalRecordDraft(content);
     fillFormFromHome(manualSnapshot);
     if (!isDiagnosis.value) {
       ElMessage.info("初诊与诊断信息已保存，完整病历内容已暂存。刷新页面后仍会保留，确认无误后请点击“保存完整病历”。");
@@ -357,7 +369,9 @@ async function save() {
 }
 
 async function generateAiSuggestion() {
-  if (!form.chiefComplaint.trim() && !form.diagnosisName.trim()) {
+  const content = recordContentFromForm();
+  const diagnosisName = clinicalText(form.diagnosisName, content.diagnosis);
+  if (!content.chiefComplaint && !diagnosisName) {
     ElMessage.warning("请先填写主诉或诊断上下文");
     return;
   }
@@ -368,11 +382,11 @@ async function generateAiSuggestion() {
       { type: "warning", confirmButtonText: "确认生成", cancelButtonText: "取消" }
     );
     await workflow.createAiSuggestionDraft({
-      chiefComplaint: form.chiefComplaint,
-      presentIllness: form.presentIllness,
-      physicalExam: form.physicalExam,
-      diagnosisName: form.diagnosisName,
-      treatmentAdvice: form.treatmentAdvice
+      chiefComplaint: content.chiefComplaint,
+      presentIllness: content.presentIllness,
+      physicalExam: content.physicalExam,
+      diagnosisName,
+      treatmentAdvice: content.treatmentAdvice
     }, isDiagnosis.value ? "DIAGNOSIS" : "MEDICAL_ORDER");
   });
 }
@@ -399,6 +413,27 @@ function textValue(value: unknown): string {
     return textValue(row.itemName || row.name || row.title || row.reason || row.summary || row.text || JSON.stringify(value));
   }
   return String(value).trim();
+}
+
+function isMeaninglessClinicalText(value: unknown): boolean {
+  if (value == null) return false;
+  const text = String(value).trim();
+  if (!text) return false;
+  const normalized = text.replace(/\s+/g, "").toLowerCase();
+  const parts = normalized.split(/[；;,，、]+/).filter(Boolean);
+  if (!parts.length) return false;
+  return parts.every((part) => part === "test" || /^persist-test-\d+$/.test(part));
+}
+
+function hasMeaningfulClinicalText(value: unknown): boolean {
+  return Boolean(value && String(value).trim() && !isMeaninglessClinicalText(value));
+}
+
+function clinicalText(...values: unknown[]): string {
+  for (const value of values) {
+    if (hasMeaningfulClinicalText(value)) return String(value).trim();
+  }
+  return "";
 }
 
 function compactTextList(value: unknown): string[] {
@@ -440,7 +475,7 @@ function aiStatusText(status?: string) {
 
 function asSuggestionRows(value: unknown): Array<Record<string, any>> {
   if (!value) return [];
-  const source = Array.isArray(value) ? value : String(value).split(/[，,；;、\n]/);
+  const source = Array.isArray(value) ? value : [value];
   return source
     .map((item) => {
       if (typeof item === "string") return { itemName: item.trim() };
@@ -502,6 +537,14 @@ function orderPath(orderType: SuggestedOrderType) {
   if (orderType === "LAB_TEST") return "/app/doctor-lab-order";
   if (orderType === "TREATMENT") return "/app/doctor-treatment-order";
   return "/app/doctor-exam-order";
+}
+
+function orderTypeText(orderType: SuggestedOrderType) {
+  return {
+    EXAMINATION: "检查",
+    LAB_TEST: "检验",
+    TREATMENT: "处置"
+  }[orderType];
 }
 
 async function applySuggestionToOrder(row: SuggestedOrder) {
@@ -655,7 +698,7 @@ onMounted(load);
         <el-descriptions-item label="状态">{{ statusText(home.visitCase.status) }}</el-descriptions-item>
         <el-descriptions-item label="挂号收费">{{ home.workflowStatus.registrationFeeLinked ? "已关联" : "未关联" }}</el-descriptions-item>
         <el-descriptions-item label="医嘱收费">{{ home.workflowStatus.orderChargeLinked ? "已关联" : "待关联" }}</el-descriptions-item>
-        <el-descriptions-item label="诊断数">{{ home.diagnoses.length }}</el-descriptions-item>
+        <el-descriptions-item label="诊断数">{{ displayDiagnoses.length }}</el-descriptions-item>
         <el-descriptions-item label="医嘱数">{{ home.medicalOrders.length }}</el-descriptions-item>
         </el-descriptions>
 
@@ -752,11 +795,11 @@ onMounted(load);
         </el-form>
 
         <div class="toolbar record-action-bar">
-          <el-button class="record-primary-button" :icon="DocumentChecked" :loading="recordAction === 'save' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="save">
-            {{ isDiagnosis ? "确诊提交" : "保存初诊" }}
-          </el-button>
           <el-button class="record-ai-button" :icon="MagicStick" :loading="recordAction === 'record-draft' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="generateMedicalRecordDraft">
             AI 生成病历草稿
+          </el-button>
+          <el-button class="record-primary-button" :icon="DocumentChecked" :loading="recordAction === 'save' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="save">
+            {{ isDiagnosis ? "确诊提交" : "保存初诊" }}
           </el-button>
           <el-button class="record-ai-button" :icon="MagicStick" :loading="recordAction === 'ai-suggestion' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="generateAiSuggestion">
             生成 AI 建议
@@ -850,7 +893,7 @@ onMounted(load);
           </div>
         </section>
 
-        <el-table :data="home.diagnoses" empty-text="暂无诊断记录">
+        <el-table :data="displayDiagnoses" empty-text="暂无有效诊断记录">
           <el-table-column prop="diagnosisCode" label="编码" width="140" />
           <el-table-column prop="diagnosisName" label="诊断" />
           <el-table-column prop="primaryDiagnosis" label="主诊断" width="100">
@@ -942,7 +985,9 @@ onMounted(load);
             <el-tag type="warning">需医生复核确认</el-tag>
           </div>
           <el-table :data="orderSuggestions" empty-text="AI 暂未返回可带入的检查、检验或处置项目">
-            <el-table-column prop="orderType" label="类别" width="130" />
+            <el-table-column label="类别" width="130">
+              <template #default="{ row }">{{ orderTypeText(row.orderType) }}</template>
+            </el-table-column>
             <el-table-column prop="itemName" label="建议项目" min-width="180" />
             <el-table-column prop="reason" label="推荐依据" min-width="220" />
             <el-table-column label="操作" width="150">
