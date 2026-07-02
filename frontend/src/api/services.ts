@@ -879,6 +879,21 @@ export const medicalRecordApi = {
       data
     });
   },
+  saveDraft(data: any) {
+    return request<any>({
+      method: "POST",
+      url: "/api/medical-record/draft/save",
+      headers: { "Idempotency-Key": idempotency("medical-record-draft-save") },
+      data
+    });
+  },
+  currentDraft(visitCaseId: number) {
+    return request<any>({
+      method: "GET",
+      url: "/api/medical-record/draft/current",
+      params: { visitCaseId }
+    });
+  },
   save(data: any) {
     return request<any>({
       method: "POST",

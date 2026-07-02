@@ -32,6 +32,7 @@ import com.neusoft.cloudclinic.medicalrecord.dto.GenerateMedicalRecordRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordContentRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordDraftResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordResponse;
+import com.neusoft.cloudclinic.medicalrecord.dto.SaveMedicalRecordDraftRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.SaveMedicalRecordRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.UpdateArchiveReadinessRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.VisitCaseSnapshot;
@@ -197,6 +198,56 @@ public class MedicalRecordApplicationService {
         draft.setFinalWrittenAt(LocalDateTime.now());
         copyContent(request.content(), draft);
         return toDraftResponse(draft);
+    }
+
+    @Transactional
+    public MedicalRecordDraftResponse saveManualDraft(CurrentUserInfo currentUser, SaveMedicalRecordDraftRequest request,
+            String idempotencyKey) {
+        return idempotencyService.execute(idempotencyKey, "MEDICAL_RECORD_DRAFT_SAVE",
+                "visit:" + request.visitCaseId() + ":operator:" + idempotencyPrincipal(currentUser),
+                new SaveDraftIdempotencyRequest(idempotencyPrincipal(currentUser), request), MedicalRecordDraftResponse.class,
+                () -> doSaveManualDraft(currentUser, request));
+    }
+
+    private MedicalRecordDraftResponse doSaveManualDraft(CurrentUserInfo currentUser,
+            SaveMedicalRecordDraftRequest request) {
+        Long doctorStaffId = requireMedicalRecordWriteAccess(currentUser, request.doctorStaffId());
+        VisitCaseSnapshot visitCase = requireMatchingVisitCase(request.visitCaseId(), request.patientId(), doctorStaffId,
+                request.departmentId());
+        MedicalRecordDraft draft = draftRepository.findTopByVisitCaseIdOrderByIdDesc(request.visitCaseId())
+                .filter(existing -> !MedicalRecordDraftStatus.CONFIRMED.equals(existing.getStatus()))
+                .orElseGet(MedicalRecordDraft::new);
+        if (draft.getId() == null) {
+            draft.setDraftNo("MRD" + UUID.randomUUID().toString().replace("-", "").substring(0, 21));
+        }
+        draft.setVisitCaseId(request.visitCaseId());
+        draft.setPatientId(request.patientId());
+        draft.setDoctorStaffId(doctorStaffId);
+        draft.setDepartmentId(visitCase.departmentId());
+        draft.setAiRecordId(null);
+        draft.setAiStreamSessionId(null);
+        draft.setSourceSnapshot(writeMap(Map.of("source", "DOCTOR_MANUAL_SAVE")));
+        draft.setRagHit(false);
+        draft.setAiDegraded(false);
+        draft.setStatus(MedicalRecordDraftStatus.READY);
+        copyContent(request.content(), draft);
+        draft.setFinalWrittenAt(LocalDateTime.now());
+        draftRepository.save(draft);
+        return toDraftResponse(draft);
+    }
+
+    @Transactional(readOnly = true)
+    public MedicalRecordDraftResponse currentDraft(CurrentUserInfo currentUser, Long visitCaseId) {
+        VisitCaseSnapshot visitCase = outpatientServiceClient.getVisitCase(visitCaseId,
+                "medical-record-current-draft-" + visitCaseId);
+        if (visitCase == null || visitCase.id() == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "visit case not found");
+        }
+        requireMedicalRecordWriteAccess(currentUser, visitCase.doctorStaffId());
+        return draftRepository.findTopByVisitCaseIdOrderByIdDesc(visitCaseId)
+                .filter(draft -> !MedicalRecordDraftStatus.CONFIRMED.equals(draft.getStatus()))
+                .map(this::toDraftResponse)
+                .orElse(null);
     }
 
     @Transactional
@@ -704,10 +755,10 @@ public class MedicalRecordApplicationService {
                 stringValue(result, "presentIllness", request.finalText()),
                 stringValue(result, "pastHistory", null),
                 stringValue(result, "physicalExam", null),
-                stringValue(result, "auxiliaryExamSummary", null),
+                stringValueAny(result, null, "auxiliaryExamSummary", "examSummary", "labSummary", "examAndLabSummary"),
                 stringValue(result, "treatmentSummary", null),
                 stringValue(result, "diagnosis", null),
-                stringValue(result, "treatmentAdvice", null));
+                stringValueAny(result, null, "treatmentAdvice", "treatmentPlan", "doctorAdvice", "medicalAdvice"));
     }
 
     private MedicalRecordContentRequest contentFromAiResult(Map<String, Object> result,
@@ -718,10 +769,22 @@ public class MedicalRecordApplicationService {
                 stringValue(values, "presentIllness", fallback == null ? null : fallback.presentIllness()),
                 stringValue(values, "pastHistory", fallback == null ? null : fallback.pastHistory()),
                 stringValue(values, "physicalExam", fallback == null ? null : fallback.physicalExam()),
-                stringValue(values, "auxiliaryExamSummary", fallback == null ? null : fallback.auxiliaryExamSummary()),
+                stringValueAny(values, fallback == null ? null : fallback.auxiliaryExamSummary(),
+                        "auxiliaryExamSummary", "examSummary", "labSummary", "examAndLabSummary"),
                 stringValue(values, "treatmentSummary", fallback == null ? null : fallback.treatmentSummary()),
                 stringValue(values, "diagnosis", fallback == null ? null : fallback.diagnosis()),
-                stringValue(values, "treatmentAdvice", fallback == null ? null : fallback.treatmentAdvice()));
+                stringValueAny(values, fallback == null ? null : fallback.treatmentAdvice(),
+                        "treatmentAdvice", "treatmentPlan", "doctorAdvice", "medicalAdvice"));
+    }
+
+    private String stringValueAny(Map<String, Object> values, String fallback, String... keys) {
+        for (String key : keys) {
+            String value = stringValue(values, key, null);
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return fallback;
     }
 
     private String stringValue(Map<String, Object> values, String key, String fallback) {
@@ -887,6 +950,9 @@ public class MedicalRecordApplicationService {
     }
 
     private record SaveIdempotencyRequest(String operator, SaveMedicalRecordRequest request) {
+    }
+
+    private record SaveDraftIdempotencyRequest(String operator, SaveMedicalRecordDraftRequest request) {
     }
 
     private record ArchiveIdempotencyRequest(String operator, ArchiveCaseRequest request) {

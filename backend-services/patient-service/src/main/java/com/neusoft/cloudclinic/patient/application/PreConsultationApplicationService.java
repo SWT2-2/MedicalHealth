@@ -561,7 +561,8 @@ public class PreConsultationApplicationService {
                 .map(PatientProfile::getRealName)
                 .orElse(null);
         return new InternalDoctorInitialSummaryResponse(session.getId(), session.getPatientId(), patientName,
-                session.getChiefComplaint(), session.getConversationSummary(), session.getConversationSummary(),
-                session.getRagHitSummary(), session.getUrgency(), session.getUpdatedAt());
+                session.getChiefComplaint(), session.getSymptomDescription(), session.getMedicalHistory(),
+                session.getConversationSummary(), session.getConversationSummary(), session.getRagHitSummary(),
+                session.getUrgency(), session.getUpdatedAt());
     }
 }

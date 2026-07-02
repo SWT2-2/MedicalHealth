@@ -1074,6 +1074,7 @@ export const useWorkflowStore = defineStore("workflow", {
         realName: this.recordHome.patientSummary.patientName || this.recordHome.visitCase.patientName || this.patient.realName,
         recordNo: `P${this.recordHome.visitCase.patientId}`
       };
+      this.medicalRecordDraft = await medicalRecordApi.currentDraft(id).catch(() => this.medicalRecordDraft);
       return this.recordHome;
     },
     async saveInitialRecord(data?: { chiefComplaint: string; presentIllness?: string; physicalExam?: string }) {
@@ -1454,12 +1455,21 @@ export const useWorkflowStore = defineStore("workflow", {
           paidAmount: bill.paidAmount
         }))
       };
+      const hasExamOrLabResults = [...currentExamTasks, ...currentLabTasks].some((task) => {
+        const result = task.finalResult;
+        return result?.conclusion || result?.resultContent || task.executionSummary;
+      });
+      const hasTreatmentResults = currentTreatmentTasks.some((task) => task.executionSummary);
       const content = {
         chiefComplaint: home?.initialConsultation?.chiefComplaint || home?.patientSummary.preConsultationChiefComplaint || "",
-        presentIllness: home?.initialConsultation?.presentIllness || home?.patientSummary.preConsultationSummary || "",
-        pastHistory: this.patientPreConsultation?.medicalHistory || "",
+        presentIllness: home?.initialConsultation?.presentIllness
+          || home?.patientSummary.preConsultationSymptomDescription
+          || home?.patientSummary.preConsultationSummary
+          || home?.patientSummary.preConsultationTriageSummary
+          || "",
+        pastHistory: home?.patientSummary.preConsultationMedicalHistory || this.patientPreConsultation?.medicalHistory || "",
         physicalExam: home?.initialConsultation?.physicalExam || "",
-        auxiliaryExamSummary: [...currentExamTasks, ...currentLabTasks]
+        auxiliaryExamSummary: hasExamOrLabResults ? [...currentExamTasks, ...currentLabTasks]
           .map((task) => {
             const result = task.finalResult;
             return [
@@ -1468,10 +1478,10 @@ export const useWorkflowStore = defineStore("workflow", {
               task.status,
               result?.conclusion || result?.resultContent || task.executionSummary || ""
             ].filter(Boolean).join(":");
-          }).join("；"),
-        treatmentSummary: currentTreatmentTasks
+          }).join("；") : "",
+        treatmentSummary: hasTreatmentResults ? currentTreatmentTasks
           .map((task) => [task.itemName, task.status, task.executionSummary || ""].filter(Boolean).join(":"))
-          .join("；"),
+          .join("；") : "",
         diagnosis: home?.diagnoses.map((item) => item.diagnosisName).join("；") || "",
         treatmentAdvice: [
           currentPrescriptions.length
@@ -1509,6 +1519,19 @@ export const useWorkflowStore = defineStore("workflow", {
         aiDegraded: context.checklist.aiDegraded,
         content: context.content
       }), "AI 病历草稿已生成");
+      this.medicalRecordDraft = draft;
+      return draft;
+    },
+    async saveMedicalRecordDraft(content: Record<string, any>) {
+      if (!this.visitCase) await this.loadVisitCase();
+      const draft = await medicalRecordApi.saveDraft({
+        visitCaseId: this.visitCase!.id,
+        patientId: this.patient.patientId,
+        patientName: this.patient.realName,
+        doctorStaffId: this.visitCase!.doctorStaffId,
+        departmentId: this.visitCase!.departmentId,
+        content
+      });
       this.medicalRecordDraft = draft;
       return draft;
     },

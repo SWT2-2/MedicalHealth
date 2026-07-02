@@ -112,6 +112,8 @@ public class PatientServiceClient {
         return new PatientSummaryResponse(id, name,
                 data.path("sessionId").canConvertToLong() ? data.path("sessionId").asLong() : null,
                 text(data, "chiefComplaint"),
+                text(data, "symptomDescription"),
+                text(data, "medicalHistory"),
                 text(data, "conversationSummary"),
                 text(data, "triageSummary"),
                 text(data, "ragHitSummary"),

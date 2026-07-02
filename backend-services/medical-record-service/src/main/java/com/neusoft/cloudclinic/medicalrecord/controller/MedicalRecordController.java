@@ -10,6 +10,7 @@ import com.neusoft.cloudclinic.medicalrecord.dto.CaseArchiveResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.GenerateMedicalRecordRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordDraftResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordResponse;
+import com.neusoft.cloudclinic.medicalrecord.dto.SaveMedicalRecordDraftRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.SaveMedicalRecordRequest;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -35,6 +36,19 @@ public class MedicalRecordController {
     public Result<MedicalRecordDraftResponse> generate(@CurrentUser CurrentUserInfo currentUser,
             @Valid @RequestBody GenerateMedicalRecordRequest request) {
         return Result.success(medicalRecordApplicationService.generateDraft(currentUser, request));
+    }
+
+    @PostMapping({"/api/medical-records/drafts/current", "/api/medical-record/draft/save"})
+    public Result<MedicalRecordDraftResponse> saveDraft(@CurrentUser CurrentUserInfo currentUser,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody SaveMedicalRecordDraftRequest request) {
+        return Result.success(medicalRecordApplicationService.saveManualDraft(currentUser, request, idempotencyKey));
+    }
+
+    @GetMapping({"/api/medical-records/drafts/current", "/api/medical-record/draft/current"})
+    public Result<MedicalRecordDraftResponse> currentDraft(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam Long visitCaseId) {
+        return Result.success(medicalRecordApplicationService.currentDraft(currentUser, visitCaseId));
     }
 
     @PostMapping({"/api/medical-records", "/api/medical-record/save"})

@@ -725,15 +725,17 @@ public class AiApplicationService {
                 result.put("treatmentAdvice", "处方内容必须由医生最终确认后才能进入支付和发药流程。");
             }
             case MEDICAL_RECORD_DRAFT -> {
-                result.put("chiefComplaint", textFromInput(request.input(), "chiefComplaint", "待医生补充主诉"));
-                result.put("presentIllness", "AI 病历生成暂不可用，请医生根据预问诊、初诊、检查检验、处置和处方信息整理现病史。");
-                result.put("pastHistory", textFromInput(request.input(), "pastHistory", "待医生核对既往史"));
-                result.put("physicalExam", textFromInput(request.input(), "physicalExam", "待医生补充体格检查"));
-                result.put("examSummary", "待医生汇总检查结果。");
-                result.put("labSummary", "待医生汇总检验结果。");
-                result.put("treatmentSummary", "待医生汇总处置记录。");
-                result.put("diagnosis", textFromInput(request.input(), "diagnosis", "待医生确认诊断"));
-                result.put("treatmentPlan", "待医生确认治疗意见。");
+                result.put("chiefComplaint", textFromInput(request.input(), "chiefComplaint", ""));
+                result.put("presentIllness", textFromInput(request.input(), "presentIllness", ""));
+                result.put("pastHistory", textFromInput(request.input(), "pastHistory", ""));
+                result.put("physicalExam", textFromInput(request.input(), "physicalExam", ""));
+                result.put("auxiliaryExamSummary", textFromInput(request.input(), "auxiliaryExamSummary", ""));
+                result.put("examSummary", textFromInput(request.input(), "auxiliaryExamSummary", ""));
+                result.put("labSummary", textFromInput(request.input(), "auxiliaryExamSummary", ""));
+                result.put("treatmentSummary", textFromInput(request.input(), "treatmentSummary", ""));
+                result.put("diagnosis", textFromInput(request.input(), "diagnosis", ""));
+                result.put("treatmentAdvice", textFromInput(request.input(), "treatmentAdvice", ""));
+                result.put("treatmentPlan", textFromInput(request.input(), "treatmentAdvice", ""));
                 result.put("doctorConfirmationRequired", true);
             }
             case EXAMINATION_REPORT_ASSIST -> {

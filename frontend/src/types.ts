@@ -613,6 +613,8 @@ export interface PatientSummaryResponse {
   patientName?: string
   preConsultationSessionId?: number
   preConsultationChiefComplaint?: string
+  preConsultationSymptomDescription?: string
+  preConsultationMedicalHistory?: string
   preConsultationSummary?: string
   preConsultationTriageSummary?: string
   preConsultationRagHitSummary?: string
