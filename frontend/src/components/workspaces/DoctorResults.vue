@@ -327,7 +327,7 @@ onMounted(load);
           <el-option
             v-for="item in visitOptions"
             :key="item.visitCaseId"
-            :label="`${item.visitNo || `就诊 #${item.visitCaseId}`} / ${item.patientName || '-'} / ${item.status || '-'}`"
+            :label="`${item.visitNo || `就诊 #${item.visitCaseId}`} / ${item.patientName || '-'} / ${formatStatus(item.status)}`"
             :value="item.visitCaseId"
           />
         </el-select>
@@ -335,8 +335,9 @@ onMounted(load);
         <el-button :icon="Refresh" type="primary" :loading="loading" @click="load">查看结果</el-button>
       </div>
       <el-table v-loading="loading" :data="filteredResults" border stripe empty-text="暂无结果" class="full-width">
-        <el-table-column prop="id" label="任务ID" width="90" />
-        <el-table-column prop="taskType" label="类型" width="130" />
+        <el-table-column label="类型" width="130">
+          <template #default="{ row }">{{ formatTaskType(row.taskType) }}</template>
+        </el-table-column>
         <el-table-column prop="itemName" label="项目名称" min-width="160" />
         <el-table-column label="结果" min-width="220">
           <template #default="{ row }">{{ resultContent(row) }}</template>
@@ -344,7 +345,9 @@ onMounted(load);
         <el-table-column label="结论" min-width="180">
           <template #default="{ row }">{{ resultConclusion(row) }}</template>
         </el-table-column>
-        <el-table-column prop="status" label="状态" width="150" />
+        <el-table-column label="状态" width="150">
+          <template #default="{ row }">{{ formatStatus(row.status) }}</template>
+        </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
           <template #default="{ row }">
             <el-button size="small" plain @click="openResultDetail(row)">详情</el-button>

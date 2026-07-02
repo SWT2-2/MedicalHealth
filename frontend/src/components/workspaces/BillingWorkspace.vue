@@ -43,7 +43,7 @@ const query = reactive<{
 }>({
   patientId: undefined,
   patientKeyword: "",
-  status: isRefund.value ? "PAID" : undefined,
+  status: undefined,
   businessType: undefined,
   dateRange: []
 });
@@ -74,10 +74,39 @@ const filteredBills = computed(() => {
 });
 
 const total = computed(() => filteredBills.value.reduce((sum, bill) => sum + billAmount(bill), 0));
-const visibleUnpaidBills = computed(() => filteredBills.value.filter((bill) => bill.status === "UNPAID"));
-const visibleBillIds = computed(() => new Set(filteredBills.value.map((bill) => bill.id)));
+const displayBills = computed(() => {
+  if (!isRefund.value) return filteredBills.value;
+  return filteredBills.value.filter((bill) => {
+    const status = String(bill.status || "").toUpperCase();
+    return ["PAID", "REFUNDING", "REFUNDED"].includes(status) || Number(bill.refundedAmount || 0) > 0;
+  });
+});
+const displayTotal = computed(() => displayBills.value.reduce((sum, bill) => sum + billAmount(bill), 0));
+const paidDisplayTotal = computed(() => displayBills.value.reduce((sum, bill) => sum + Number(bill.paidAmount || 0), 0));
+const refundedDisplayTotal = computed(() => displayBills.value.reduce((sum, bill) => sum + Number(bill.refundedAmount || 0), 0));
+const visibleUnpaidBills = computed(() => displayBills.value.filter((bill) => bill.status === "UNPAID"));
+const visibleBillIds = computed(() => new Set(displayBills.value.map((bill) => bill.id)));
 const filteredRefundRecords = computed(() => refundRecords.value.filter((record) => visibleBillIds.value.has(record.chargeBillId)));
 const filteredInvoices = computed(() => latestInvoices.value.filter((invoice) => visibleBillIds.value.has(invoice.chargeBillId)));
+const pendingRefundRecords = computed(() => filteredRefundRecords.value.filter((record) => ["APPLIED", "PROCESSING"].includes(record.status)));
+const pageSummaryTitle = computed(() => {
+  if (isRefund.value) return "退费复核";
+  if (isCancel.value) return "窗口退号";
+  if (isRecords.value) return "费用记录";
+  return "收费结算";
+});
+const pageSummaryText = computed(() => {
+  if (isRefund.value) return "处理已收费项目、药房退药协同退款和异常退款关闭。";
+  if (isCancel.value) return "核对挂号状态，处理未支付退号或已支付退号退款协同。";
+  if (isRecords.value) return "查询费用、发票、退费和日结记录。";
+  return "核对患者费用，完成单笔缴费或批量结算。";
+});
+const primaryActionText = computed(() => {
+  if (isRefund.value) return "申请退费";
+  if (isCancel.value) return "退号";
+  if (isRecords.value) return "搜索";
+  return "收费结算";
+});
 const hasScopedBillQuery = computed(() => Boolean(
   query.patientId
   || query.patientKeyword.trim()
@@ -96,7 +125,7 @@ const billingContextHint = computed(() => {
     query.patientId ? `患者ID ${query.patientId}` : "",
     query.patientKeyword.trim() ? `关键字 ${query.patientKeyword.trim()}` : "",
     query.status ? `状态 ${paymentStatusText(query.status)}` : "",
-    query.businessType ? `类型 ${query.businessType}` : ""
+    query.businessType ? `类型 ${businessTypeText(query.businessType)}` : ""
   ].filter(Boolean);
   return conditions.length
     ? `当前为费用记录查询视图，已按 ${conditions.join("、")} 筛选，未锁定单一患者档案。`
@@ -127,6 +156,45 @@ function paymentStatusText(status?: string) {
   return map[status || ""] || status || "-";
 }
 
+function businessTypeText(type?: string) {
+  const map: Record<string, string> = {
+    REGISTRATION: "挂号",
+    EXAMINATION: "检查",
+    LAB_TEST: "检验",
+    TREATMENT: "处置",
+    PRESCRIPTION: "处方"
+  };
+  return map[String(type || "").toUpperCase()] || type || "-";
+}
+
+function invoiceStatusText(status?: string) {
+  const map: Record<string, string> = {
+    ISSUED: "已开具",
+    REPRINTED: "已重打",
+    CANCELLED: "已作废"
+  };
+  return map[String(status || "").toUpperCase()] || status || "-";
+}
+
+function settlementStatusText(status?: string) {
+  const map: Record<string, string> = {
+    CREATED: "已生成",
+    CONFIRMED: "已确认",
+    LOCKED: "已锁定",
+    EXPORTED: "已导出"
+  };
+  return map[String(status || "").toUpperCase()] || status || "-";
+}
+
+function formatCurrency(value: unknown) {
+  return `￥${Number(value || 0).toFixed(2)}`;
+}
+
+function compactBillNo(value?: string) {
+  if (!value) return "-";
+  return value.length > 14 ? `${value.slice(0, 10)}...${value.slice(-4)}` : value;
+}
+
 function timelineType(status?: string): EvidenceTimelineItem["type"] {
   const normalized = String(status || "").toUpperCase();
   if (["PAID", "SETTLED", "REFUNDED", "SUCCEEDED", "ISSUED", "CONFIRMED"].includes(normalized)) return "success";
@@ -134,6 +202,10 @@ function timelineType(status?: string): EvidenceTimelineItem["type"] {
   if (["FAILED", "REJECTED", "CANCELLED"].includes(normalized)) return "danger";
   if (["MANUAL_CLOSED"].includes(normalized)) return "warning";
   return "info";
+}
+
+function tagType(status?: string) {
+  return timelineType(status) as "success" | "warning" | "danger" | "info";
 }
 
 function openEvidenceDetail(options: {
@@ -160,9 +232,9 @@ function billTimeline(row: ChargeBill): EvidenceTimelineItem[] {
   return [
     {
       title: "费用单创建",
-      status: "CREATED",
+      status: "已创建",
       time: row.createdAt,
-      description: `业务类型 ${row.businessType || "-"}，项目 ${row.itemName || "-"}。`,
+      description: `业务类型 ${businessTypeText(row.businessType)}，项目 ${row.itemName || "-"}。`,
       type: "info"
     },
     {
@@ -180,7 +252,7 @@ function billTimeline(row: ChargeBill): EvidenceTimelineItem[] {
     }] : []),
     ...(latestInvoices.value.some((invoice) => invoice.chargeBillId === row.id) ? [{
       title: "发票开具",
-      status: "ISSUED",
+      status: "已开具",
       description: `发票 ${latestInvoices.value.filter((invoice) => invoice.chargeBillId === row.id).map((invoice) => invoice.invoiceNo).join("、")}。`,
       type: "success" as const
     }] : [])
@@ -198,7 +270,7 @@ function openBillDetail(row: ChargeBill) {
       { label: "账单ID", value: row.id },
       { label: "账单号", value: row.billNo },
       { label: "患者ID", value: row.patientId },
-      { label: "业务类型", value: row.businessType },
+      { label: "业务类型", value: businessTypeText(row.businessType) },
       { label: "业务ID", value: row.businessId || row.medicalOrderId || row.registrationId },
       { label: "项目", value: row.itemName, span: 2 },
       { label: "科室", value: row.departmentName },
@@ -268,7 +340,7 @@ function openRefundDetail(row: RefundRecord) {
       { label: "退费单号", value: row.refundNo },
       { label: "账单ID", value: row.chargeBillId },
       { label: "支付流水", value: row.paymentRecordId },
-      { label: "业务类型", value: row.businessType },
+      { label: "业务类型", value: businessTypeText(row.businessType) },
       { label: "业务ID", value: row.businessId },
       { label: "患者ID", value: row.patientId },
       { label: "金额", value: `￥${Number(row.amount || 0).toFixed(2)}` },
@@ -279,7 +351,7 @@ function openRefundDetail(row: RefundRecord) {
       { label: "人工关闭原因", value: row.manualCloseReason, span: 2 }
     ],
     timeline: [
-      { title: "退费申请", status: "APPLIED", time: row.appliedAt, description: row.reason || "窗口或业务端提交退费。", type: "warning" },
+      { title: "退费申请", status: "已申请", time: row.appliedAt, description: row.reason || "窗口或业务端提交退费。", type: "warning" },
       { title: "退费复核", status: refundStatusText(row.status), time: row.processedAt, description: row.rejectReason || row.manualCloseReason || "等待收费员复核或退款渠道回调。", type: timelineType(row.status) },
       ...(row.closedAt ? [{ title: "人工关闭", status: "MANUAL_CLOSED", time: row.closedAt, description: row.manualCloseReason || "线下核销后关闭。", type: "warning" as const }] : [])
     ],
@@ -317,13 +389,13 @@ function openInvoiceDetail(row: InvoiceRecord) {
       { label: "发票号", value: row.invoiceNo },
       { label: "账单ID", value: row.chargeBillId },
       { label: "金额", value: `￥${Number(row.invoiceAmount || 0).toFixed(2)}` },
-      { label: "状态", value: row.status, tagType: timelineType(row.status) as any },
+      { label: "状态", value: invoiceStatusText(row.status), tagType: timelineType(row.status) as any },
       { label: "打印次数", value: row.printedCount },
       { label: "开票时间", value: row.issuedAt },
       { label: "最近打印", value: row.lastPrintedAt }
     ],
     timeline: [
-      { title: "发票开具", status: row.status, time: row.issuedAt, description: `来源费用单 ${bill?.billNo || row.chargeBillId}。`, type: timelineType(row.status) },
+      { title: "发票开具", status: invoiceStatusText(row.status), time: row.issuedAt, description: `来源费用单 ${bill?.billNo || row.chargeBillId}。`, type: timelineType(row.status) },
       { title: "发票重打", status: String(row.printedCount || 0), time: row.lastPrintedAt, description: `累计打印 ${row.printedCount || 0} 次。`, type: row.printedCount > 1 ? "warning" : "info" }
     ],
     sections: [{
@@ -354,14 +426,14 @@ function openSettlementDetail(row: SettlementRecord) {
       { label: "收费笔数", value: row.paymentCount },
       { label: "退费笔数", value: row.refundCount },
       { label: "发票数", value: row.invoiceCount },
-      { label: "状态", value: row.status, tagType: timelineType(row.status) as any },
+      { label: "状态", value: settlementStatusText(row.status), tagType: timelineType(row.status) as any },
       { label: "调整金额", value: row.adjustmentAmount },
       { label: "调整原因", value: row.adjustmentReason, span: 2 }
     ],
     timeline: [
-      { title: "日结生成", status: "CREATED", description: `统计日期 ${row.settlementDate}。`, type: "info" },
-      { title: "日结确认", status: row.status, time: row.confirmedAt, description: `确认人 ${row.confirmedBy || "-"}。`, type: timelineType(row.status) },
-      ...(row.exportedAt ? [{ title: "日结导出", status: row.exportFormat || "EXPORTED", time: row.exportedAt, description: `导出次数 ${row.exportCount || 0}。`, type: "info" as const }] : [])
+      { title: "日结生成", status: "已生成", description: `统计日期 ${row.settlementDate}。`, type: "info" },
+      { title: "日结确认", status: settlementStatusText(row.status), time: row.confirmedAt, description: `确认人 ${row.confirmedBy || "-"}。`, type: timelineType(row.status) },
+      ...(row.exportedAt ? [{ title: "日结导出", status: row.exportFormat ? settlementStatusText(row.exportFormat) : "已导出", time: row.exportedAt, description: `导出次数 ${row.exportCount || 0}。`, type: "info" as const }] : [])
     ],
     sections: [{
       title: "汇总口径",
@@ -786,17 +858,43 @@ onMounted(refresh);
 
 <template>
   <div :class="['page', { 'doctor-glass-page': isReadOnly }]">
-    <section class="surface section">
-      <div class="toolbar">
-        <el-input-number v-model="query.patientId" :min="1" placeholder="患者ID" style="max-width: 180px" />
-        <el-select v-model="query.status" clearable placeholder="状态" popper-class="doctor-glass-popper" style="max-width: 160px">
+    <section class="surface section billing-hero">
+      <div>
+        <p class="billing-eyebrow">{{ pageSummaryTitle }}</p>
+        <h2 class="section-title">{{ pageSummaryTitle }}</h2>
+        <p class="billing-subtitle">{{ pageSummaryText }}</p>
+      </div>
+      <div class="billing-metrics">
+        <div>
+          <span>当前项目</span>
+          <strong>{{ displayBills.length }}</strong>
+        </div>
+        <div>
+          <span>应收合计</span>
+          <strong>{{ formatCurrency(displayTotal) }}</strong>
+        </div>
+        <div>
+          <span>已收合计</span>
+          <strong>{{ formatCurrency(paidDisplayTotal) }}</strong>
+        </div>
+        <div v-if="isRefund">
+          <span>待复核退费</span>
+          <strong>{{ pendingRefundRecords.length }}</strong>
+        </div>
+      </div>
+    </section>
+
+    <section class="surface section billing-filter-panel">
+      <div class="billing-filter-grid">
+        <el-input-number v-model="query.patientId" :min="1" placeholder="患者ID" controls-position="right" />
+        <el-select v-model="query.status" clearable placeholder="全部状态" popper-class="doctor-glass-popper">
           <el-option label="待收费" value="UNPAID" />
           <el-option label="已收费" value="PAID" />
           <el-option label="退费中" value="REFUNDING" />
           <el-option label="已退费" value="REFUNDED" />
           <el-option label="已取消" value="CANCELLED" />
         </el-select>
-        <el-select v-model="query.businessType" clearable placeholder="类型" popper-class="doctor-glass-popper" style="max-width: 180px">
+        <el-select v-model="query.businessType" clearable placeholder="全部类型" popper-class="doctor-glass-popper">
           <el-option label="挂号" value="REGISTRATION" />
           <el-option label="检查" value="EXAMINATION" />
           <el-option label="检验" value="LAB_TEST" />
@@ -804,11 +902,13 @@ onMounted(refresh);
           <el-option label="处方" value="PRESCRIPTION" />
         </el-select>
         <el-date-picker v-model="query.dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" popper-class="doctor-glass-popper" />
-        <el-input v-model="query.patientKeyword" clearable placeholder="姓名/账单/项目关键字" style="max-width: 220px" />
+        <el-input v-model="query.patientKeyword" clearable placeholder="姓名、账单号、项目名称" />
+      </div>
+      <div class="billing-actions">
         <el-button :icon="Refresh" :loading="workflow.busy && !billingAction" :disabled="Boolean(billingAction)" @click="refresh">搜索</el-button>
-        <el-button v-if="!isReadOnly && isCancel" :icon="Money" type="warning" :loading="billingAction.startsWith('cancel-')" :disabled="Boolean(billingAction) || workflow.busy" @click="cancelRegistration()">退号</el-button>
-        <el-button v-else-if="!isReadOnly && isRefund" :icon="Money" type="warning" :loading="billingAction.startsWith('refund-')" :disabled="Boolean(billingAction) || workflow.busy" @click="refundBill()">申请退费</el-button>
-        <el-button v-else-if="!isReadOnly" :icon="Wallet" type="primary" :loading="billingAction === 'settle-all'" :disabled="Boolean(billingAction) || workflow.busy" @click="settleAll">收费结算</el-button>
+        <el-button v-if="!isReadOnly && isCancel" :icon="Money" type="warning" :loading="billingAction.startsWith('cancel-')" :disabled="Boolean(billingAction) || workflow.busy" @click="cancelRegistration()">{{ primaryActionText }}</el-button>
+        <el-button v-else-if="!isReadOnly && isRefund" :icon="Money" type="warning" :loading="billingAction.startsWith('refund-')" :disabled="Boolean(billingAction) || workflow.busy" @click="refundBill()">{{ primaryActionText }}</el-button>
+        <el-button v-else-if="!isReadOnly && !isRecords" :icon="Wallet" type="primary" :loading="billingAction === 'settle-all'" :disabled="Boolean(billingAction) || workflow.busy" @click="settleAll">{{ primaryActionText }}</el-button>
         <el-button v-if="!isReadOnly" :icon="Printer" :loading="billingAction === 'invoice'" :disabled="Boolean(billingAction) || workflow.busy" @click="issueInvoice()">发票</el-button>
         <el-button v-if="!isReadOnly && isRecords" :icon="Coin" :loading="billingAction === 'daily-settlement'" :disabled="Boolean(billingAction) || workflow.busy" @click="createDailySettlement">日结</el-button>
       </div>
@@ -844,37 +944,64 @@ onMounted(refresh);
     </section>
 
     <section class="surface section">
-      <div class="toolbar">
+      <div class="section-head">
         <h2 class="section-title">费用项目</h2>
-        <el-tag type="success">项目金额 {{ total.toFixed(2) }} 元</el-tag>
+        <div class="billing-tag-row">
+          <el-tag type="success">项目金额 {{ formatCurrency(displayTotal) }}</el-tag>
+          <el-tag v-if="isRefund && refundedDisplayTotal > 0" type="warning">已退 {{ formatCurrency(refundedDisplayTotal) }}</el-tag>
+        </div>
       </div>
-      <DataTable
-        :rows="filteredBills"
-        :columns="[
-          { prop: 'id', label: '编号', width: 90 },
-          { prop: 'billNo', label: '账单号' },
-          { prop: 'patientId', label: '患者ID', width: 90 },
-          { prop: 'businessType', label: '类型' },
-          { prop: 'itemName', label: '项目' },
-          { prop: 'departmentName', label: '科室' },
-          { prop: 'totalAmount', label: '金额' },
-          { prop: 'paidAmount', label: '已收' },
-          { prop: 'refundedAmount', label: '已退' },
-          { prop: 'status', label: '状态' },
-          { prop: 'createdAt', label: '开立时间' }
-        ]"
-      >
-        <el-table-column label="操作" width="330" fixed="right">
+      <el-table :data="displayBills" empty-text="暂无费用项目" class="billing-table" stripe>
+        <el-table-column label="账单" min-width="190" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-button size="small" plain @click="openBillDetail(row)">详情</el-button>
-            <el-button v-if="!isReadOnly && row.status === 'UNPAID'" size="small" type="primary" :icon="Coin" :loading="billingAction === `pay-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="paySingleBill(row)">缴费</el-button>
-            <el-button v-if="!isReadOnly && row.status === 'PAID'" size="small" type="warning" :icon="Money" :loading="billingAction === `refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="refundBill(row)">申请退费</el-button>
-            <el-button v-if="!isReadOnly && (row.status === 'PAID' || row.status === 'REFUNDED')" size="small" :icon="Printer" :loading="billingAction === `invoice-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="issueInvoice(row)">开票</el-button>
-            <el-button v-if="!isReadOnly && (row.status === 'PAID' || row.status === 'REFUNDED')" size="small" :icon="Printer" :loading="billingAction === `reprint-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="reprintInvoice(row)">重打</el-button>
-            <el-button v-if="!isReadOnly && row.businessType === 'REGISTRATION' && row.status !== 'CANCELLED' && row.status !== 'REFUNDED'" size="small" type="danger" :loading="billingAction === `cancel-${row.registrationId || row.businessId}`" :disabled="Boolean(billingAction) || workflow.busy" @click="cancelRegistration(row)">退号</el-button>
+            <div class="bill-main">
+              <strong>#{{ row.id }}</strong>
+              <span>{{ compactBillNo(row.billNo) }}</span>
+            </div>
+            <p class="bill-sub">患者 ID {{ row.patientId }}</p>
           </template>
         </el-table-column>
-      </DataTable>
+        <el-table-column label="类型 / 状态" width="160">
+          <template #default="{ row }">
+            <div class="tag-stack">
+              <el-tag effect="plain">{{ businessTypeText(row.businessType) }}</el-tag>
+              <el-tag :type="tagType(row.status)">{{ paymentStatusText(row.status) }}</el-tag>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="项目" min-width="210" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div class="bill-main">
+              <strong>{{ row.itemName || '-' }}</strong>
+              <span>{{ row.departmentName || '未标注科室' }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="金额" width="180">
+          <template #default="{ row }">
+            <div class="amount-stack">
+              <strong>{{ formatCurrency(billAmount(row)) }}</strong>
+              <span>已收 {{ formatCurrency(row.paidAmount) }}</span>
+              <span v-if="Number(row.refundedAmount || 0) > 0">已退 {{ formatCurrency(row.refundedAmount) }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="开立时间" min-width="170" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.createdAt || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="245" fixed="right">
+          <template #default="{ row }">
+            <div class="bill-actions-cell">
+              <el-button size="small" plain @click="openBillDetail(row)">详情</el-button>
+              <el-button v-if="!isReadOnly && row.status === 'UNPAID'" size="small" type="primary" :icon="Coin" :loading="billingAction === `pay-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="paySingleBill(row)">缴费</el-button>
+              <el-button v-if="!isReadOnly && row.status === 'PAID'" size="small" type="warning" :icon="Money" :loading="billingAction === `refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="refundBill(row)">申请退费</el-button>
+              <el-button v-if="!isReadOnly && row.status === 'REFUNDING'" size="small" type="warning" plain disabled>待复核</el-button>
+              <el-button v-if="!isReadOnly && (row.status === 'PAID' || row.status === 'REFUNDED')" size="small" :icon="Printer" :loading="billingAction === `invoice-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="issueInvoice(row)">开票</el-button>
+              <el-button v-if="!isReadOnly && row.businessType === 'REGISTRATION' && row.status !== 'CANCELLED' && row.status !== 'REFUNDED'" size="small" type="danger" :loading="billingAction === `cancel-${row.registrationId || row.businessId}`" :disabled="Boolean(billingAction) || workflow.busy" @click="cancelRegistration(row)">退号</el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
     </section>
 
     <section v-if="filteredRefundRecords.length" class="surface section">
@@ -920,7 +1047,7 @@ onMounted(refresh);
           { prop: 'invoiceNo', label: '发票号' },
           { prop: 'chargeBillId', label: '账单ID', width: 100 },
           { prop: 'invoiceAmount', label: '金额', width: 100 },
-          { prop: 'status', label: '状态', width: 100 },
+          { prop: 'status', label: '状态', width: 100, formatter: (_row, _column, value) => invoiceStatusText(value) },
           { prop: 'printedCount', label: '打印次数', width: 100 },
           { prop: 'issuedAt', label: '开票时间' }
         ]"
@@ -946,7 +1073,7 @@ onMounted(refresh);
           { prop: 'paymentCount', label: '收费笔数' },
           { prop: 'refundCount', label: '退费笔数' },
           { prop: 'invoiceCount', label: '发票数' },
-          { prop: 'status', label: '状态' },
+          { prop: 'status', label: '状态', formatter: (_row, _column, value) => settlementStatusText(value) },
           { prop: 'confirmedAt', label: '确认时间' }
         ]"
       >
@@ -972,7 +1099,142 @@ onMounted(refresh);
 </template>
 
 <style scoped>
+.section-head,
+.billing-hero,
+.billing-actions,
+.billing-tag-row {
+  align-items: center;
+  display: flex;
+}
+
+.section-head,
+.billing-hero {
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.billing-hero {
+  background:
+    linear-gradient(120deg, rgba(255, 255, 255, 0.96), rgba(248, 251, 255, 0.9)),
+    radial-gradient(circle at 92% 18%, rgba(0, 122, 255, 0.08), transparent 34%);
+}
+
+.billing-eyebrow {
+  margin: 0 0 6px;
+  color: #168267;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.billing-subtitle {
+  margin: 8px 0 0;
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.billing-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(118px, 1fr));
+  gap: 10px;
+  min-width: min(620px, 100%);
+}
+
+.billing-metrics > div {
+  padding: 13px 14px;
+  border: 1px solid rgba(229, 234, 242, 0.9);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.74);
+}
+
+.billing-metrics span,
+.bill-sub,
+.amount-stack span {
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.billing-metrics strong {
+  display: block;
+  margin-top: 5px;
+  color: #1f2937;
+  font-size: 18px;
+}
+
+.billing-filter-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.billing-filter-grid {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.8fr) minmax(140px, 0.8fr) minmax(140px, 0.8fr) minmax(260px, 1.4fr) minmax(220px, 1.2fr);
+  gap: 12px;
+}
+
+.billing-filter-grid :deep(.el-input),
+.billing-filter-grid :deep(.el-input-number),
+.billing-filter-grid :deep(.el-select),
+.billing-filter-grid :deep(.el-date-editor) {
+  width: 100%;
+}
+
+.billing-actions,
+.billing-tag-row,
+.bill-actions-cell {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.billing-actions :deep(.el-button),
+.bill-actions-cell :deep(.el-button) {
+  margin-left: 0;
+}
+
+.billing-table {
+  margin-top: 14px;
+}
+
+.bill-main,
+.amount-stack,
+.tag-stack {
+  display: grid;
+  gap: 5px;
+}
+
+.bill-main strong,
+.amount-stack strong {
+  color: #1f2937;
+  font-size: 14px;
+}
+
+.bill-main span {
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.bill-sub {
+  margin: 5px 0 0;
+}
+
 .evidence-alert + .evidence-alert {
   margin-top: 8px;
+}
+
+@media (max-width: 1200px) {
+  .billing-hero {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .billing-filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .billing-filter-grid,
+  .billing-metrics {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

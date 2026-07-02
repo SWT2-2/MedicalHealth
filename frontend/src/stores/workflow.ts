@@ -213,6 +213,19 @@ function taskStatusText(status?: string) {
   return map[String(status || "").toUpperCase()] || status || "";
 }
 
+function dispenseStatusText(status?: string) {
+  const map: Record<string, string> = {
+    WAITING: "待备药",
+    PREPARING: "备药中",
+    PREPARED: "已备药",
+    DISPENSED: "已发药",
+    RETURN_REQUESTED: "退药申请中",
+    RETURNED: "已退药",
+    CANCELLED: "已取消"
+  };
+  return map[String(status || "").toUpperCase()] || status || "";
+}
+
 function medicalTechTypeText(taskType?: string) {
   const map: Record<string, string> = {
     EXAMINATION: "检查",
@@ -1596,7 +1609,7 @@ export const useWorkflowStore = defineStore("workflow", {
             ? `处方 ${currentPrescriptions.map((item) => item.prescriptionNo || item.id).join("、")} 已经医生确认${dispenseCompleted ? "并完成发药" : ""}。`
             : "",
           currentDispenseOrders.length
-            ? `发药单 ${currentDispenseOrders.map((item) => item.dispenseNo || item.id).join("、")} 状态：${currentDispenseOrders.map((item) => item.status).join("、")}。`
+            ? `发药单 ${currentDispenseOrders.map((item) => item.dispenseNo || item.id).join("、")} 状态：${currentDispenseOrders.map((item) => dispenseStatusText(item.status)).join("、")}。`
             : ""
         ].filter(Boolean).join(" ")
       };

@@ -116,6 +116,33 @@ function applyCatalogItem(itemId?: number) {
   form.note = item.sampleRequirement || item.treatmentInstruction || "";
 }
 
+function orderTypeText(type?: string) {
+  return {
+    EXAMINATION: "检查",
+    LAB_TEST: "检验",
+    TREATMENT: "处置"
+  }[String(type || "").toUpperCase()] || type || "-";
+}
+
+function itemStatusText(status?: string) {
+  return {
+    ENABLED: "启用",
+    DISABLED: "停用",
+    ACTIVE: "启用"
+  }[String(status || "").toUpperCase()] || status || "-";
+}
+
+function billStatusText(status?: string) {
+  return {
+    UNPAID: "待缴费",
+    PAID: "已缴费",
+    SETTLED: "已结算",
+    REFUNDING: "退费中",
+    REFUNDED: "已退费",
+    CANCELLED: "已取消"
+  }[String(status || "").toUpperCase()] || status || "-";
+}
+
 function buildInstructions() {
   return [
     form.purpose && `目的要求：${form.purpose}`,
@@ -242,12 +269,12 @@ async function viewPendingBills() {
         :columns="[
           { prop: 'itemCode', label: '编码', width: 110 },
           { prop: 'name', label: '项目名称' },
-          { prop: 'itemType', label: '费用分类' },
+          { prop: 'itemType', label: '费用分类', formatter: (_row, _column, value) => orderTypeText(value) },
           { prop: 'bodyPart', label: '默认部位' },
           { prop: 'sampleRequirement', label: '标本要求' },
           { prop: 'executionDepartmentName', label: '执行科室' },
           { prop: 'price', label: '单价' },
-          { prop: 'status', label: '状态' }
+          { prop: 'status', label: '状态', formatter: (_row, _column, value) => itemStatusText(value) }
         ]"
       />
       <el-form label-width="110px" class="order-form">
@@ -341,7 +368,7 @@ async function viewPendingBills() {
               { prop: 'billNo', label: '单据号' },
               { prop: 'itemName', label: '项目' },
               { prop: 'totalAmount', label: '金额', width: 100 },
-              { prop: 'status', label: '状态', width: 100 }
+              { prop: 'status', label: '状态', width: 100, formatter: (_row, _column, value) => billStatusText(value) }
             ]"
           />
         </section>

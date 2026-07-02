@@ -1,7 +1,7 @@
 <script setup lang="ts">
 defineProps<{
   rows: any[];
-  columns: Array<{ prop: string; label: string; width?: number }>;
+  columns: Array<{ prop: string; label: string; width?: number; formatter?: (row: any, column: any, value: any) => string }>;
   emptyText?: string;
 }>();
 </script>
@@ -14,6 +14,7 @@ defineProps<{
       :prop="column.prop"
       :label="column.label"
       :width="column.width"
+      :formatter="column.formatter"
       show-overflow-tooltip
     />
     <slot />

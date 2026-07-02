@@ -58,6 +58,9 @@ const hasDownstreamEvidence = computed(() => Boolean(
   || form.auxiliaryExamSummary.trim()
   || form.treatmentSummary.trim()
 ));
+const pendingMedicalTechResults = computed(() => currentMedicalTechResults.value.filter((task) => !isTerminalClinicalTaskStatus(task.status)));
+const pendingTreatmentResults = computed(() => currentTreatmentResults.value.filter((task) => !isTerminalClinicalTaskStatus(task.status)));
+const hasPendingDownstreamResults = computed(() => Boolean(pendingMedicalTechResults.value.length || pendingTreatmentResults.value.length));
 const currentAiSuggestionType = computed<"DIAGNOSIS" | "MEDICAL_ORDER">(() =>
   isDiagnosis.value || hasDownstreamEvidence.value ? "DIAGNOSIS" : "MEDICAL_ORDER"
 );
@@ -117,6 +120,13 @@ const hasPreConsultationEvidence = computed(() => Boolean(
   || preConsultation.value?.preConsultationTriageSummary
 ));
 const workflowHint = computed(() => {
+  if (pendingMedicalTechResults.value.length) {
+    return `还有 ${pendingMedicalTechResults.value.length} 个检查/检验项目未完成或未确认结果，请先完成结果回流后再保存完整病历。`;
+  }
+  if (pendingTreatmentResults.value.length) {
+    const names = pendingTreatmentResults.value.map((item) => item.itemName || "未命名处置").join("、");
+    return `还有处置项目未完成：${names}。请先到处置人员页面完成处置并刷新，再保存完整病历。`;
+  }
   if (!form.chiefComplaint.trim() && hasPreConsultationEvidence.value) {
     return "建议先点击“AI 生成病历草稿”，系统会把预问诊主诉和症状摘要整理到病历首页；随后医生补充查体、诊断和处理意见。";
   }
@@ -166,6 +176,12 @@ const archiveDisabledReason = computed(() => {
   if (archiveBlocking.value.length > 0) return "存在归档阻断项，请处理后重新检查";
   return "";
 });
+const saveConfirmedDisabledReason = computed(() => {
+  if (recordEditLocked.value) return recordConfirmed.value ? "正式病历已保存，不能重复保存" : "病案已归档，不能继续编辑";
+  if (pendingMedicalTechResults.value.length) return "仍有检查/检验项目未完成或未确认结果";
+  if (pendingTreatmentResults.value.length) return "仍有处置项目未完成";
+  return "";
+});
 const recordFields = [
   { key: "chiefComplaint", label: "主诉", rows: 2 },
   { key: "presentIllness", label: "现病史", rows: 3 },
@@ -187,6 +203,11 @@ const statusTextMap: Record<string, string> = {
   SKIPPED: "已跳过",
   IN_CONSULTATION: "接诊中",
   CREATED: "已创建",
+  READY: "已生成",
+  DRAFT: "待复核",
+  CONFIRMED: "已确认",
+  CHECKED: "检查通过",
+  PENDING: "待处理",
   SAMPLE_COLLECTED: "已采样",
   ACCEPTED: "已接收",
   IN_PROGRESS: "执行中",
@@ -196,6 +217,7 @@ const statusTextMap: Record<string, string> = {
   ARCHIVED: "已归档",
   COMPLETED: "已完成",
   FINISHED: "已完成",
+  DISPENSED: "已发药",
   CANCELLED: "已取消"
 };
 const urgencyTextMap: Record<string, string> = {
@@ -237,6 +259,11 @@ function medicalTechTypeText(taskType?: string) {
 function resultText(task: any) {
   const result = task?.finalResult;
   return clinicalText(result?.conclusion, result?.resultContent, task?.executionSummary);
+}
+
+function isTerminalClinicalTaskStatus(status?: string) {
+  const normalized = String(status || "").toUpperCase();
+  return ["COMPLETED", "FINISHED", "REPORTED", "FINAL_RESULT", "FINAL_RESULT_CONFIRMED", "DONE"].some((item) => normalized.includes(item));
 }
 
 function medicalTechSummaryText() {
@@ -316,6 +343,7 @@ function fillFormFromHome(preserveManual?: RecordFormSnapshot) {
     "treatmentAdvice",
     clinicalText(savedRecord?.treatmentAdvice, savedDraft?.treatmentAdvice)
   );
+  applyDiagnosisSuggestionToForm(latestDiagnosisSuggestion.value);
 }
 
 function fillFormFromRecord(record: any) {
@@ -651,6 +679,7 @@ function defaultTreatmentAdvice(diagnosisName: string) {
 }
 
 function applyDiagnosisSuggestionToForm(suggestion: any) {
+  if (recordEditLocked.value) return;
   const summary = diagnosisSuggestionFrom(suggestion);
   if (!summary.diagnosisName && !summary.diagnosis && !summary.treatmentAdvice) return;
   if (!form.diagnosisCode.trim()) form.diagnosisCode = summary.diagnosisCode;
@@ -675,7 +704,44 @@ function aiStatusText(status?: string) {
 }
 
 function ragStatusText(ragHit?: boolean) {
-  return ragHit ? "知识库已命中" : "知识库未命中，已按病例信息生成";
+  if (ragHit === true) return "已参考知识库";
+  if (ragHit === false) return "按病例信息生成";
+  return "按当前病例生成";
+}
+
+function ragTagType(ragHit?: boolean) {
+  if (ragHit === true) return "success";
+  if (ragHit === false) return "info";
+  return "info";
+}
+
+function preConsultationRagText(value?: string) {
+  const normalized = String(value || "").trim().toUpperCase();
+  if (!normalized) return "未提供";
+  if (normalized === "RAG_HIT") return "已参考知识库";
+  if (normalized === "RAG_MISS" || normalized === "RAG_MISSED") return "未命中知识库，已按问诊信息整理";
+  if (normalized === "RAG_UNAVAILABLE") return "知识库暂不可用，已按问诊信息整理";
+  return value || "未提供";
+}
+
+function draftStatusText(status?: string) {
+  return ({
+    READY: "草稿已生成",
+    DRAFT: "生成中",
+    CONFIRMED: "已确认",
+    FAILED: "生成失败"
+  } as Record<string, string>)[String(status || "").toUpperCase()] || statusText(status);
+}
+
+function archiveStatusText(status?: string) {
+  return ({
+    READY: "可归档",
+    CHECKED: "检查通过",
+    ARCHIVED: "已归档",
+    BLOCKED: "存在阻断项",
+    WARNING: "有提示项",
+    DRAFT: "待检查"
+  } as Record<string, string>)[String(status || "").toUpperCase()] || statusText(status);
 }
 
 function asSuggestionRows(value: unknown): Array<Record<string, any>> {
@@ -959,11 +1025,11 @@ onMounted(load);
         >
           <template #default>
             <el-descriptions :column="2" border class="full-width">
-              <el-descriptions-item label="预问诊ID">{{ preConsultation.preConsultationSessionId }}</el-descriptions-item>
+              <el-descriptions-item label="预问诊状态">已完成</el-descriptions-item>
               <el-descriptions-item label="紧急程度">{{ urgencyText(preConsultation.preConsultationUrgency) }}</el-descriptions-item>
               <el-descriptions-item label="患者主诉" :span="2">{{ preConsultation.preConsultationChiefComplaint || '-' }}</el-descriptions-item>
               <el-descriptions-item label="分诊摘要" :span="2">{{ preConsultation.preConsultationTriageSummary || preConsultation.preConsultationSummary || '-' }}</el-descriptions-item>
-              <el-descriptions-item label="RAG 依据" :span="2">{{ preConsultation.preConsultationRagHitSummary || '-' }}</el-descriptions-item>
+              <el-descriptions-item label="知识库参考" :span="2">{{ preConsultationRagText(preConsultation.preConsultationRagHitSummary) }}</el-descriptions-item>
             </el-descriptions>
           </template>
         </el-alert>
@@ -974,7 +1040,6 @@ onMounted(load);
             <el-tag effect="plain">{{ currentMedicalTechResults.length }} 条</el-tag>
           </div>
           <el-table :data="currentMedicalTechResults" border stripe size="small">
-            <el-table-column prop="id" label="任务ID" width="90" />
             <el-table-column label="类型" width="90">
               <template #default="{ row }">{{ medicalTechTypeText(row.taskType) }}</template>
             </el-table-column>
@@ -994,7 +1059,6 @@ onMounted(load);
             <el-tag effect="plain">{{ currentTreatmentResults.length }} 条</el-tag>
           </div>
           <el-table :data="currentTreatmentResults" border stripe size="small">
-            <el-table-column prop="id" label="任务ID" width="90" />
             <el-table-column prop="itemName" label="处置项目" min-width="160" />
             <el-table-column label="状态" width="130">
               <template #default="{ row }">{{ statusText(row.status) }}</template>
@@ -1074,9 +1138,19 @@ onMounted(load);
           <el-button class="record-ai-button" :icon="MagicStick" :loading="recordAction === 'ai-suggestion' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="generateAiSuggestion">
             {{ currentAiSuggestionType === "DIAGNOSIS" ? "生成确诊 AI 建议" : "生成 AI 建议" }}
           </el-button>
-          <el-button class="record-soft-button" :icon="DocumentChecked" :loading="recordAction === 'record-save' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="saveConfirmedRecord">
-            保存完整病历
-          </el-button>
+          <el-tooltip :disabled="!saveConfirmedDisabledReason" :content="saveConfirmedDisabledReason" placement="top">
+            <span class="inline-action">
+              <el-button
+                class="record-soft-button"
+                :icon="DocumentChecked"
+                :loading="recordAction === 'record-save' || workflow.busy"
+                :disabled="operationDisabled || Boolean(saveConfirmedDisabledReason)"
+                @click="saveConfirmedRecord"
+              >
+                保存完整病历
+              </el-button>
+            </span>
+          </el-tooltip>
           <el-button class="record-soft-button" :icon="Search" :loading="recordAction === 'archive-check' || workflow.busy" :disabled="operationDisabled" @click="checkArchive">
             归档材料检查
           </el-button>
@@ -1102,8 +1176,8 @@ onMounted(load);
           <div class="section-head">
             <h3>AI 病历草稿</h3>
             <div class="tag-row">
-              <el-tag :type="draft.status === 'READY' ? 'success' : 'warning'">{{ draft.status }}</el-tag>
-              <el-tag :type="draft.ragHit ? 'success' : 'warning'">RAG {{ draft.ragHit ? '命中' : '未命中' }}</el-tag>
+              <el-tag :type="draft.status === 'READY' ? 'success' : 'warning'">{{ draftStatusText(draft.status) }}</el-tag>
+              <el-tag :type="draft.ragHit ? 'success' : 'info'">{{ ragStatusText(draft.ragHit) }}</el-tag>
               <el-tag v-if="draft.aiDegraded" type="danger">AI 已降级</el-tag>
             </div>
           </div>
@@ -1133,12 +1207,9 @@ onMounted(load);
             <el-button size="small" plain @click="openRecord(currentRecord)">查看详情</el-button>
           </div>
           <el-descriptions :column="4" border class="summary-grid">
-            <el-descriptions-item label="病历ID">{{ currentRecord.id }}</el-descriptions-item>
             <el-descriptions-item label="病历号">{{ currentRecord.recordNo }}</el-descriptions-item>
-            <el-descriptions-item label="状态">{{ currentRecord.status }}</el-descriptions-item>
-            <el-descriptions-item label="确认医生">{{ currentRecord.confirmedByStaffId || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ statusText(currentRecord.status) }}</el-descriptions-item>
             <el-descriptions-item label="确认时间">{{ currentRecord.confirmedAt || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="关联草稿">{{ currentRecord.draftId || '-' }}</el-descriptions-item>
             <el-descriptions-item label="诊断" :span="2">{{ currentRecord.diagnosis || '-' }}</el-descriptions-item>
           </el-descriptions>
         </section>
@@ -1146,12 +1217,10 @@ onMounted(load);
         <section v-if="archiveCheck" class="ai-panel">
           <div class="section-head">
             <h3>归档材料检查</h3>
-            <el-tag :type="archiveCheck.status === 'ARCHIVED' ? 'success' : archiveBlocking.length ? 'danger' : 'warning'">{{ archiveCheck.status }}</el-tag>
+            <el-tag :type="archiveCheck.status === 'ARCHIVED' ? 'success' : archiveBlocking.length ? 'danger' : 'warning'">{{ archiveStatusText(archiveCheck.status) }}</el-tag>
           </div>
           <el-descriptions :column="4" border class="summary-grid">
-            <el-descriptions-item label="归档ID">{{ archiveCheck.id }}</el-descriptions-item>
             <el-descriptions-item label="归档号">{{ archiveCheck.archiveNo }}</el-descriptions-item>
-            <el-descriptions-item label="病历ID">{{ archiveCheck.medicalRecordId || '-' }}</el-descriptions-item>
             <el-descriptions-item label="阻断项">{{ archiveBlocking.length }}</el-descriptions-item>
             <el-descriptions-item label="警告项">{{ archiveWarnings.length }}</el-descriptions-item>
             <el-descriptions-item label="归档时间">{{ archiveCheck.archivedAt || '-' }}</el-descriptions-item>
@@ -1192,7 +1261,7 @@ onMounted(load);
             <div class="tag-row">
               <el-tag :type="latestAiSuggestion.status === 'ACCEPTED' ? 'success' : 'warning'">{{ aiStatusText(latestAiSuggestion.status) }}</el-tag>
               <el-tag effect="plain">{{ suggestionTypeText(latestAiSuggestion.suggestionType) }}</el-tag>
-              <el-tag :type="latestAiContent.ragHit ? 'success' : 'info'">{{ ragStatusText(latestAiContent.ragHit) }}</el-tag>
+              <el-tag :type="ragTagType(latestAiContent.ragHit)">{{ ragStatusText(latestAiContent.ragHit) }}</el-tag>
             </div>
           </div>
 
@@ -1310,8 +1379,9 @@ onMounted(load);
       <el-table :data="workflow.medicalRecords" empty-text="暂无正式病历">
         <el-table-column prop="recordNo" label="病历号" min-width="170" />
         <el-table-column prop="patientName" label="患者" width="140" />
-        <el-table-column prop="visitCaseId" label="就诊ID" width="110" />
-        <el-table-column prop="status" label="状态" width="110" />
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">{{ statusText(row.status) }}</template>
+        </el-table-column>
         <el-table-column prop="chiefComplaint" label="主诉" min-width="180" />
         <el-table-column prop="diagnosis" label="诊断" min-width="180" />
         <el-table-column label="操作" width="110">
@@ -1325,9 +1395,9 @@ onMounted(load);
     <section v-if="workflow.archive" class="surface section">
       <h2 class="section-title">归档结果</h2>
       <el-descriptions :column="4" border>
-        <el-descriptions-item label="病历ID">{{ workflow.record?.id }}</el-descriptions-item>
-        <el-descriptions-item label="归档ID">{{ workflow.archive.id }}</el-descriptions-item>
-        <el-descriptions-item label="状态">{{ workflow.archive.status }}</el-descriptions-item>
+        <el-descriptions-item label="病历号">{{ workflow.record?.recordNo || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="归档号">{{ workflow.archive.archiveNo || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ archiveStatusText(workflow.archive.status) }}</el-descriptions-item>
         <el-descriptions-item label="就诊号">{{ workflow.visitCase?.visitNo }}</el-descriptions-item>
       </el-descriptions>
     </section>
@@ -1335,15 +1405,10 @@ onMounted(load);
     <el-drawer v-model="recordDetailVisible" size="64%" title="电子病历详情">
       <div v-if="selectedRecord" class="record-detail">
         <el-descriptions :column="3" border>
-          <el-descriptions-item label="病历ID">{{ selectedRecord.id }}</el-descriptions-item>
           <el-descriptions-item label="病历号">{{ selectedRecord.recordNo }}</el-descriptions-item>
-          <el-descriptions-item label="状态">{{ selectedRecord.status }}</el-descriptions-item>
-          <el-descriptions-item label="患者ID">{{ selectedRecord.patientId }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ statusText(selectedRecord.status) }}</el-descriptions-item>
           <el-descriptions-item label="患者">{{ selectedRecord.patientName }}</el-descriptions-item>
-          <el-descriptions-item label="就诊ID">{{ selectedRecord.visitCaseId }}</el-descriptions-item>
-          <el-descriptions-item label="确认医生">{{ selectedRecord.confirmedByStaffId || '-' }}</el-descriptions-item>
           <el-descriptions-item label="确认时间">{{ selectedRecord.confirmedAt || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="版本">{{ selectedRecord.version }}</el-descriptions-item>
         </el-descriptions>
         <el-descriptions :column="1" border class="summary-grid">
           <el-descriptions-item v-for="field in recordFields" :key="field.key" :label="field.label">

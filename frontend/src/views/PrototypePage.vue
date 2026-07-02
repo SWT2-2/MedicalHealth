@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent } from "vue";
 import { useRoute } from "vue-router";
 import { Grid } from "@element-plus/icons-vue";
-import { findMenu } from "../config/menu";
+import { findMenu, roleOptions } from "../config/menu";
 
 const PatientPortal = defineAsyncComponent(() => import("../components/workspaces/PatientPortal.vue"));
 const CashierRegistration = defineAsyncComponent(() => import("../components/workspaces/CashierRegistration.vue"));
@@ -21,11 +21,15 @@ const OpsWorkspace = defineAsyncComponent(() => import("../components/workspaces
 
 const route = useRoute();
 const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-register")));
+const menuRoleLabel = computed(() => roleOptions.find((item) => item.code === menu.value.role)?.label || menu.value.role);
 const workspaceProps = computed(() => {
   if (menu.value.kind === "doctor-order") {
     return { orderType: menu.value.orderType || "EXAMINATION" };
   }
-  if (menu.value.kind === "doctor-results" || menu.value.kind === "tech-workspace" || menu.value.kind === "cashier-billing" || menu.value.kind === "pharmacy-workspace" || menu.value.kind === "treatment-workspace" || menu.value.kind === "catalog-workspace" || menu.value.kind === "ai-workspace") {
+  if (menu.value.kind === "cashier-billing") {
+    return { mode: menu.value.key, pageKey: menu.value.key };
+  }
+  if (menu.value.kind === "doctor-results" || menu.value.kind === "tech-workspace" || menu.value.kind === "pharmacy-workspace" || menu.value.kind === "treatment-workspace" || menu.value.kind === "catalog-workspace" || menu.value.kind === "ai-workspace") {
     return { mode: menu.value.serviceMode || "EXAMINATION", pageKey: menu.value.key };
   }
   if (menu.value.kind === "doctor-queue" || menu.value.kind === "doctor-record") {
@@ -82,7 +86,7 @@ const workspaceComponent = computed(() => {
         </div>
         <div>
           <h1>{{ menu.title }}</h1>
-          <p class="muted">{{ menu.group }} · {{ menu.role }}</p>
+          <p class="muted">{{ menu.group }} · {{ menuRoleLabel }}</p>
         </div>
       </div>
     </section>

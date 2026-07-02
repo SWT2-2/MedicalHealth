@@ -171,7 +171,7 @@ async function saveProfile() {
         <div class="p-dynamic-island" aria-hidden="true"></div>
         <header class="p-phone-native-header">
           <div class="p-phone-title-row">
-            <span class="p-phone-eyebrow">AI Outpatient</span>
+            <span class="p-phone-eyebrow">智能门诊</span>
             <h1>{{ route.meta.title || "患者门户" }}</h1>
           </div>
           <div class="p-status-controls" aria-label="患者端快捷操作">
@@ -319,7 +319,7 @@ async function saveProfile() {
           <el-button :icon="Fold" circle @click="collapsed = !collapsed" />
           <div>
             <strong>{{ route.meta.title || "工作台" }}</strong>
-            <div class="muted topbar-subtitle">{{ auth.roleLabel }} · 网关 {{ auth.apiBaseUrl }}</div>
+            <div class="muted topbar-subtitle">当前岗位：{{ auth.roleLabel }}</div>
           </div>
         </div>
         <div class="toolbar">
