@@ -136,14 +136,19 @@ function rankSchedule(item: ScheduleItem, triage: any) {
   );
   const doctorMatched = doctorNames.some((name) => item.doctorName.includes(name) || name.includes(item.doctorName));
   const doctorProfileMatched = doctorProfileIds.includes(Number(item.doctorProfileId));
-  const demoDoctorMatched = Number(item.doctorProfileId) === 101;
-  if (doctorProfileMatched && demoDoctorMatched) return -1;
   if (doctorProfileMatched) return 0;
-  if (departmentMatched && demoDoctorMatched) return 1;
   if (departmentMatched && doctorMatched) return 0;
   if (departmentMatched) return 2;
   if (doctorMatched) return 3;
   return 4;
+}
+
+function compareSchedules(left: ScheduleItem, right: ScheduleItem, triage: any) {
+  const rankDelta = rankSchedule(left, triage) - rankSchedule(right, triage);
+  if (rankDelta !== 0) return rankDelta;
+  const dateDelta = `${left.scheduleDate}-${left.timeSlot}`.localeCompare(`${right.scheduleDate}-${right.timeSlot}`);
+  if (dateDelta !== 0) return dateDelta;
+  return String(left.doctorName || "").localeCompare(String(right.doctorName || ""), "zh-Hans-CN");
 }
 
 function withRecommendationReason(item: ScheduleItem, triage: any): ScheduleItem {
@@ -741,40 +746,44 @@ export const useWorkflowStore = defineStore("workflow", {
     async loadSchedules(useRecommendation = true, doctorProfileId?: number) {
       const startDate = dayjs().format("YYYY-MM-DD");
       const endDate = dayjs().add(6, "day").format("YYYY-MM-DD");
+      const recommendedDepartmentId = Number(this.triage?.departmentId || this.triage?.recommendedDepartmentId || 0);
       const recommendedDoctor = useRecommendation
-        ? this.triage?.recommendedDoctors?.find((item: any) => Number(item.doctorProfileId) === 101 && item.canRegister !== false)
-          || this.triage?.recommendedDoctors?.find((item: any) => item.canRegister !== false)
+        ? this.triage?.recommendedDoctors?.find((item: any) => item.canRegister !== false)
           || this.triage?.recommendedDoctors?.[0]
         : undefined;
       const params: Record<string, any> = { startDate, endDate };
       if (doctorProfileId) {
         params.doctorProfileId = doctorProfileId;
+      } else if (useRecommendation && recommendedDepartmentId) {
+        params.departmentId = recommendedDepartmentId;
       } else if (recommendedDoctor?.doctorProfileId) {
         params.doctorProfileId = recommendedDoctor.doctorProfileId;
       }
       const schedules = await this.run(() => catalogApi.schedules(params));
       this.schedules = schedules
         .map((item) => withRecommendationReason(item, this.triage))
-        .sort((left, right) => rankSchedule(left, this.triage) - rankSchedule(right, this.triage));
-      const shouldFallback = (doctorProfileId || recommendedDoctor?.doctorProfileId)
+        .sort((left, right) => compareSchedules(left, right, this.triage));
+      const shouldFallback = (doctorProfileId || recommendedDepartmentId || recommendedDoctor?.doctorProfileId)
         && !this.schedules.some((item) => item.remainingQuota > 0 && item.status === "OPEN");
       if (shouldFallback) {
         const fallbackParams: Record<string, any> = { startDate, endDate };
-        const departmentId = Number(this.triage?.departmentId || this.triage?.recommendedDepartmentId || 0);
+        const departmentId = recommendedDepartmentId;
         if (departmentId) fallbackParams.departmentId = departmentId;
         const fallbackSchedules = await this.run(() => catalogApi.schedules(fallbackParams));
         this.schedules = fallbackSchedules
           .map((item) => withRecommendationReason(item, this.triage))
-          .sort((left, right) => rankSchedule(left, this.triage) - rankSchedule(right, this.triage));
+          .sort((left, right) => compareSchedules(left, right, this.triage));
         if (!this.schedules.some((item) => item.remainingQuota > 0 && item.status === "OPEN")) {
           const allSchedules = await this.run(() => catalogApi.schedules({ startDate, endDate }));
           this.schedules = allSchedules
             .map((item) => withRecommendationReason(item, this.triage))
-            .sort((left, right) => rankSchedule(left, this.triage) - rankSchedule(right, this.triage));
+            .sort((left, right) => compareSchedules(left, right, this.triage));
           this.triageFallbackNotice = "推荐医生和科室当前没有可挂号号源，已展示全院近七日可用排班。";
         } else {
           this.triageFallbackNotice = "该推荐医生当前没有可挂号号源，已展示推荐科室的其他可用排班。";
         }
+      } else {
+        this.triageFallbackNotice = "";
       }
       if (this.selectedSchedule && !this.schedules.some((item) => item.scheduleId === this.selectedSchedule?.scheduleId)) {
         this.selectedSchedule = undefined;

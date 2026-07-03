@@ -210,6 +210,17 @@ function dialogResourceName() {
   return form.name || form.templateCode || "未命名模板";
 }
 
+function dialogDescription() {
+  const map: Record<typeof dialogKind.value, string> = {
+    department: "维护科室编码、类型、位置和启停状态，作为挂号、排班与医嘱流转的组织基础。",
+    medicine: "维护药品通用名、规格、价格和状态，供处方模板、处方开立和药房库存共同引用。",
+    medicalItem: "维护检查、检验、处置项目及执行科室，保证医嘱申请与医技执行口径一致。",
+    staff: "维护员工岗位、所属科室、登录账号和角色，确保各岗位只进入授权业务页面。",
+    template: "维护常用处方模板和药品明细，医生开方时可直接复用并由药事审核兜底。"
+  };
+  return map[dialogKind.value];
+}
+
 function pickPayload(keys: string[]) {
   return keys.reduce<Record<string, any>>((payload, key) => {
     if (form[key] !== undefined) payload[key] = form[key];
@@ -1063,8 +1074,15 @@ onMounted(load);
       </el-table>
     </section>
 
-    <el-dialog v-model="dialogVisible" :title="editingId ? '编辑' : '新增'" width="720px">
-      <el-form label-width="120px" :model="form">
+    <el-dialog v-model="dialogVisible" class="admin-form-dialog admin-resource-dialog" width="780px" align-center>
+      <template #header>
+        <div class="admin-dialog-head">
+          <span>{{ pageMeta.kicker }}</span>
+          <h3>{{ editingId ? "编辑" : "新增" }}{{ dialogKindLabel() }}</h3>
+          <p>{{ dialogDescription() }}</p>
+        </div>
+      </template>
+      <el-form class="admin-dialog-form" label-width="120px" :model="form">
         <template v-if="dialogKind === 'department'">
           <el-form-item label="编码"><el-input v-model="form.code" /></el-form-item>
           <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
@@ -1105,8 +1123,16 @@ onMounted(load);
           <el-form-item label="范围"><el-select v-model="form.scope"><el-option label="公共" value="PUBLIC" /><el-option label="科室" value="DEPARTMENT" /><el-option label="医生" value="DOCTOR" /></el-select></el-form-item>
           <el-form-item label="科室"><el-select v-model="form.departmentId" clearable><el-option v-for="item in departmentOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
           <el-form-item label="说明"><el-input v-model="form.description" type="textarea" /></el-form-item>
-          <el-form-item label="药品明细">
-            <el-table :data="form.items" size="small">
+          <el-form-item label="药品明细" class="admin-form-wide">
+            <div class="admin-inline-table">
+              <div class="inline-table-head">
+                <div>
+                  <strong>药品明细</strong>
+                  <span>维护医生端可复用的模板药品、剂量和疗程</span>
+                </div>
+                <el-button class="compact-add" :icon="Plus" @click="form.items.push({ medicineId: undefined, medicineName: '', quantity: 1, unit: '盒', days: 3 })">添加药品</el-button>
+              </div>
+              <el-table :data="form.items" size="small">
               <el-table-column label="药品" min-width="180">
                 <template #default="{ row }">
                   <el-select
@@ -1127,20 +1153,29 @@ onMounted(load);
               <el-table-column label="剂量"><template #default="{ row }"><el-input v-model="row.dosage" /></template></el-table-column>
               <el-table-column label="频次"><template #default="{ row }"><el-input v-model="row.frequency" /></template></el-table-column>
               <el-table-column label="天数" width="120"><template #default="{ row }"><el-input-number v-model="row.days" :min="1" /></template></el-table-column>
-            </el-table>
-            <el-button class="mt-12" :icon="Plus" @click="form.items.push({ medicineId: undefined, medicineName: '', quantity: 1, unit: '盒', days: 3 })">添加药品</el-button>
+              </el-table>
+            </div>
           </el-form-item>
         </template>
       </el-form>
       <template #footer>
+        <div class="admin-dialog-footer">
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button v-if="dialogKind === 'staff' && editingId && form.authAccountId" :loading="actionLoading.startsWith('bind-')" @click="bindRoles(form as StaffCatalogItem)">仅更新账号角色</el-button>
         <el-button type="primary" :loading="actionLoading === 'submit'" @click="submitForm">提交</el-button>
+        </div>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="scheduleDialogVisible" :title="editingScheduleId ? '编辑正式排班' : '新增正式排班'" width="640px">
-      <el-form label-width="110px" :model="scheduleForm">
+    <el-dialog v-model="scheduleDialogVisible" class="admin-form-dialog admin-resource-dialog" width="700px" align-center>
+      <template #header>
+        <div class="admin-dialog-head">
+          <span>正式排班</span>
+          <h3>{{ editingScheduleId ? "编辑正式排班" : "新增正式排班" }}</h3>
+          <p>维护医生、科室、时段、号源和挂号费，患者端挂号列表会按开放排班展示。</p>
+        </div>
+      </template>
+      <el-form class="admin-dialog-form" label-width="110px" :model="scheduleForm">
         <el-form-item label="医生">
           <el-select v-model="scheduleForm.doctorProfileId" filterable placeholder="请选择可挂号医生" @change="scheduleDoctorChanged">
             <el-option v-for="item in doctorOptions" :key="item.value" :label="item.label" :value="item.value" />
@@ -1180,12 +1215,21 @@ onMounted(load);
         </el-form-item>
       </el-form>
       <template #footer>
+        <div class="admin-dialog-footer">
         <el-button @click="scheduleDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="actionLoading === 'submit-schedule'" @click="submitSchedule">提交</el-button>
+        </div>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="rolePermissionDialogVisible" :title="`配置权限 - ${rolePermissionForm.roleName}`" width="760px">
+    <el-dialog v-model="rolePermissionDialogVisible" class="admin-form-dialog admin-permission-dialog" width="820px" align-center>
+      <template #header>
+        <div class="admin-dialog-head">
+          <span>权限治理</span>
+          <h3>配置权限 · {{ rolePermissionForm.roleName }}</h3>
+          <p>调整菜单和动作权限后会写入 auth-service，并影响已绑定该角色的工作人员账号。</p>
+        </div>
+      </template>
       <el-alert title="权限变更会写入 auth-service，并在刷新角色字典后才提示成功。" type="warning" show-icon class="mb-12" />
       <el-checkbox-group v-model="rolePermissionForm.permissionCodes" class="permission-grid">
         <el-checkbox v-for="item in permissions" :key="item.permissionCode" :label="item.permissionName || item.permissionCode" :value="item.permissionCode">
@@ -1194,8 +1238,10 @@ onMounted(load);
         </el-checkbox>
       </el-checkbox-group>
       <template #footer>
+        <div class="admin-dialog-footer">
         <el-button @click="rolePermissionDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="actionLoading.startsWith('permissions-')" @click="saveRolePermissions">保存权限</el-button>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -1335,6 +1381,194 @@ onMounted(load);
   box-shadow: 0 0 0 1px rgba(217, 229, 238, 0.95) inset;
 }
 
+:global(.admin-form-dialog) {
+  --dialog-line: rgba(212, 225, 236, 0.86);
+  --dialog-soft: #f6f9fb;
+  overflow: hidden;
+  border: 1px solid var(--dialog-line);
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 26px 80px rgba(22, 45, 68, 0.18);
+}
+
+:global(.admin-form-dialog .el-dialog__header) {
+  margin: 0;
+  padding: 0;
+}
+
+:global(.admin-form-dialog .el-dialog__headerbtn) {
+  top: 18px;
+  right: 18px;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+}
+
+:global(.admin-form-dialog .el-dialog__headerbtn:hover) {
+  background: rgba(15, 46, 71, 0.06);
+}
+
+:global(.admin-dialog-head) {
+  padding: 22px 28px 18px;
+  border-bottom: 1px solid var(--dialog-line);
+  background:
+    linear-gradient(180deg, rgba(247, 250, 252, 0.98), rgba(255, 255, 255, 0.98));
+}
+
+:global(.admin-dialog-head span) {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid rgba(29, 115, 109, 0.16);
+  border-radius: 999px;
+  background: rgba(238, 248, 246, 0.9);
+  color: #22756e;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+:global(.admin-dialog-head h3) {
+  margin: 12px 0 6px;
+  color: #1e2d3d;
+  font-size: 22px;
+  font-weight: 850;
+  line-height: 1.25;
+}
+
+:global(.admin-dialog-head p) {
+  max-width: 640px;
+  margin: 0;
+  color: #6a7888;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+:global(.admin-form-dialog .el-dialog__body) {
+  max-height: min(68vh, 720px);
+  overflow: auto;
+  padding: 22px 28px 8px;
+  background: #ffffff;
+}
+
+:global(.admin-form-dialog .el-dialog__footer) {
+  padding: 16px 28px 20px;
+  border-top: 1px solid var(--dialog-line);
+  background: linear-gradient(180deg, #ffffff, #f8fbfd);
+}
+
+:global(.admin-dialog-footer) {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+:global(.admin-form-dialog .el-form-item) {
+  margin-bottom: 16px;
+}
+
+:global(.admin-form-dialog .el-form-item__label) {
+  color: #526273;
+  font-weight: 750;
+}
+
+:global(.admin-form-dialog .el-input__wrapper),
+:global(.admin-form-dialog .el-select__wrapper),
+:global(.admin-form-dialog .el-textarea__inner),
+:global(.admin-form-dialog .el-input-number .el-input__wrapper) {
+  min-height: 42px;
+  border-radius: 9px;
+  background: #fbfdfe;
+  box-shadow: 0 0 0 1px rgba(205, 220, 232, 0.9) inset;
+}
+
+:global(.admin-form-dialog .el-input__wrapper:hover),
+:global(.admin-form-dialog .el-select__wrapper:hover),
+:global(.admin-form-dialog .el-textarea__inner:hover) {
+  box-shadow: 0 0 0 1px rgba(121, 154, 180, 0.8) inset;
+}
+
+:global(.admin-form-dialog .el-input__wrapper.is-focus),
+:global(.admin-form-dialog .el-select__wrapper.is-focused),
+:global(.admin-form-dialog .el-textarea__inner:focus) {
+  background: #ffffff;
+  box-shadow:
+    0 0 0 1px #2f8ab2 inset,
+    0 0 0 3px rgba(47, 138, 178, 0.12);
+}
+
+:global(.admin-form-dialog .el-button) {
+  min-height: 38px;
+  border-radius: 999px;
+  font-weight: 760;
+}
+
+:global(.admin-form-dialog .el-button--primary) {
+  border-color: #1e7fa8;
+  background: #1e7fa8;
+}
+
+:global(.admin-form-dialog .el-button--primary:hover) {
+  border-color: #176a8e;
+  background: #176a8e;
+}
+
+:global(.admin-inline-table) {
+  overflow: hidden;
+  width: 100%;
+  border: 1px solid rgba(205, 220, 232, 0.9);
+  border-radius: 12px;
+  background: #fbfdfe;
+}
+
+:global(.inline-table-head) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 14px;
+  border-bottom: 1px solid rgba(214, 226, 236, 0.9);
+  background: #f5f9fb;
+}
+
+:global(.inline-table-head strong),
+:global(.inline-table-head span) {
+  display: block;
+}
+
+:global(.inline-table-head strong) {
+  color: #24384a;
+  font-size: 14px;
+}
+
+:global(.inline-table-head span) {
+  margin-top: 2px;
+  color: #718092;
+  font-size: 12px;
+}
+
+:global(.admin-inline-table .el-table) {
+  border: 0;
+  border-radius: 0;
+}
+
+:global(.admin-inline-table .el-table__inner-wrapper::before) {
+  display: none;
+}
+
+:global(.admin-inline-table .el-table th.el-table__cell) {
+  background: #fbfdfe;
+}
+
+:global(.admin-inline-table .compact-add) {
+  flex-shrink: 0;
+  background: #ffffff;
+}
+
+:global(.admin-permission-dialog .el-alert) {
+  border-radius: 10px;
+}
+
 .mb-12 { margin-bottom: 12px; }
 .mt-12 { margin-top: 12px; }
 .permission-grid {
@@ -1343,6 +1577,43 @@ onMounted(load);
   gap: 8px 16px;
   max-height: 420px;
   overflow: auto;
+}
+
+:global(.admin-permission-dialog .permission-grid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+  max-height: 440px;
+  overflow: auto;
+  padding: 4px;
+}
+
+:global(.admin-permission-dialog .permission-grid .el-checkbox) {
+  align-items: flex-start;
+  height: auto;
+  margin: 0;
+  padding: 11px 12px;
+  border: 1px solid rgba(211, 224, 235, 0.92);
+  border-radius: 10px;
+  background: #fbfdfe;
+  white-space: normal;
+}
+
+:global(.admin-permission-dialog .permission-grid .el-checkbox.is-checked) {
+  border-color: rgba(30, 127, 168, 0.45);
+  background: rgba(235, 247, 252, 0.96);
+}
+
+:global(.admin-permission-dialog .permission-grid .el-checkbox__label) {
+  display: grid;
+  gap: 2px;
+  color: #25384a;
+  line-height: 1.35;
+}
+
+:global(.admin-permission-dialog .permission-grid .muted) {
+  color: #718092;
+  font-size: 12px;
 }
 .permission-grid :deep(.el-checkbox) {
   align-items: flex-start;
