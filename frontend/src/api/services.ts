@@ -146,6 +146,31 @@ export const patientApi = {
       headers: withBearer(token)
     });
   },
+  search(keyword: string) {
+    return request<any[]>({
+      method: "GET",
+      url: "/api/patient/profile/search",
+      params: { keyword }
+    });
+  },
+  createWindowProfile(patient: PatientDraft) {
+    return request<any>({
+      method: "POST",
+      url: "/api/patient/profile/window",
+      headers: { "Idempotency-Key": idempotency("patient-window-profile") },
+      data: {
+        realName: patient.realName,
+        phone: patient.phone,
+        gender: patient.gender,
+        birthDate: patient.birthDate,
+        idDocumentType: patient.idDocumentType,
+        idDocumentNo: patient.idDocumentNo,
+        address: patient.address,
+        emergencyContactName: "家属",
+        emergencyContactPhone: "13924000002"
+      }
+    });
+  },
   updateProfile(token: string | undefined, data: any) {
     return request<any>({
       method: "PUT",

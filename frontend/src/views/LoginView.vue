@@ -266,8 +266,8 @@ onMounted(() => { refreshCaptcha(); });
                     <transition name="fade-slide" mode="out-in">
                       <section v-if="currentAuthStage === 'patient-login'" key="patient-login" class="stage-pane">
                         <div class="field-card">
-                          <el-form-item label="用户名/邮箱">
-                            <el-input v-model="loginForm.account" :prefix-icon="Phone" placeholder="请输入用户名/邮箱" autocomplete="username" />
+                          <el-form-item label="手机号">
+                            <el-input v-model="loginForm.account" :prefix-icon="Phone" placeholder="请输入患者手机号" autocomplete="username" />
                           </el-form-item>
                           <el-form-item label="密码">
                             <el-input v-model="loginForm.password" :prefix-icon="Lock" type="password" show-password placeholder="请输入密码" autocomplete="current-password" />

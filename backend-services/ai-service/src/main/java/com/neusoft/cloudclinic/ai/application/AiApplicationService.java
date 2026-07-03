@@ -819,7 +819,7 @@ public class AiApplicationService {
     private String medicalRecordDiagnosisFor(String diagnosisName, String context) {
         if (diagnosisName != null && diagnosisName.contains("上呼吸道感染")) {
             String infectionEvidence = context != null && context.contains("血常规") ? "血常规结果已回流，暂无明确细菌感染证据。" : "";
-            return "急性上呼吸道感染。" + infectionEvidence + "已结合当前检查/检验摘要和处置摘要，需医生复核后写入正式病历。";
+            return "急性上呼吸道感染。" + infectionEvidence + "建议结合当前检查/检验摘要、处置摘要和病程变化继续随访。";
         }
         return diagnosisName;
     }

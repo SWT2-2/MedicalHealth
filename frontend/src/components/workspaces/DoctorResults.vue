@@ -28,10 +28,21 @@ const aiReportsByTask = ref<Record<number, any[]>>({});
 const imageAnalysesByTask = ref<Record<number, any[]>>({});
 const title = computed(() => props.mode === "LAB_TEST" ? "检验结果" : "检查结果");
 const filteredResults = computed(() => results.value.filter((item) => item.taskType === props.mode));
+const selectedVisitOverview = computed(() => visitOptions.value.find((item) => item.visitCaseId === selectedVisitCaseId.value));
+const currentPatientName = computed(() => workflow.visitCase?.patientName || selectedVisitOverview.value?.patientName || workflow.patient.realName || "当前患者");
+const displayPatientName = computed(() => friendlyPatientName(currentPatientName.value));
+const currentVisitStatus = computed(() => formatStatus(selectedVisitOverview.value?.status || workflow.visitCase?.status));
 const currentVisitLabel = computed(() => {
-  const visit = workflow.visitCase;
-  if (!visit) return "未选择就诊";
-  return `${visit.visitNo || `就诊 #${visit.id}`} / ${visit.patientName || workflow.patient.realName || "-"}`;
+  if (!workflow.visitCase && !selectedVisitOverview.value) return "未选择就诊";
+  return `${displayPatientName.value} · ${currentVisitStatus.value}`;
+});
+const resultCountText = computed(() => `${filteredResults.value.length} 条${title.value}`);
+const confirmedCount = computed(() => filteredResults.value.filter((item) => String(item.status || "").toUpperCase().includes("CONFIRMED")).length);
+const latestResult = computed(() => filteredResults.value[0]);
+const resultSummaryText = computed(() => {
+  if (!filteredResults.value.length) return "暂无已回流结果";
+  const latest = latestResult.value;
+  return `${latest?.itemName || "最近项目"} · ${formatStatus(latest?.status)}`;
 });
 
 function resultContent(row: any) {
@@ -124,6 +135,34 @@ function reportDetailText(report?: any) {
 
 function formatDateTime(value?: string) {
   return value ? value.replace("T", " ") : "-";
+}
+
+function friendlyPatientName(name?: string) {
+  const value = String(name || "").trim();
+  if (/^(分支患者|现场患者)\d{6,}$/.test(value)) return "当前患者";
+  return value || "当前患者";
+}
+
+function visitOptionLabel(item: any) {
+  const patient = friendlyPatientName(item.patientName || currentPatientName.value);
+  const status = formatStatus(item.status);
+  return `${patient} · ${status}`;
+}
+
+function visitOptionMeta(item: any) {
+  if (item.departmentName || item.doctorName) {
+    return [item.departmentName, item.doctorName].filter(Boolean).join(" · ");
+  }
+  return "本次门诊";
+}
+
+function statusClass(status?: string) {
+  const normalized = String(status || "").toUpperCase();
+  if (["FINAL_RESULT_CONFIRMED", "REPORTED", "ARCHIVED"].includes(normalized)) return "is-success";
+  if (["COMPLETED", "FINAL_RESULT"].includes(normalized)) return "is-primary";
+  if (["CREATED", "SAMPLE_COLLECTED", "ACCEPTED", "IN_PROGRESS"].includes(normalized)) return "is-warning";
+  if (["FAILED", "REJECTED", "CANCELLED"].includes(normalized)) return "is-danger";
+  return "is-muted";
 }
 
 function historyRows(rows: any[], type: "report" | "image") {
@@ -314,43 +353,85 @@ onMounted(load);
       <PatientSummary />
     </section>
     <section class="surface section">
-      <div class="toolbar">
-        <h2 class="section-title">{{ title }}</h2>
-        <el-select
-          v-model="selectedVisitCaseId"
-          placeholder="选择就诊记录"
-          filterable
-          popper-class="doctor-glass-popper"
-          style="max-width: 320px"
-          @change="applyVisit(Number(selectedVisitCaseId))"
-        >
-          <el-option
-            v-for="item in visitOptions"
-            :key="item.visitCaseId"
-            :label="`${item.visitNo || `就诊 #${item.visitCaseId}`} / ${item.patientName || '-'} / ${formatStatus(item.status)}`"
-            :value="item.visitCaseId"
-          />
-        </el-select>
-        <el-tag effect="plain">{{ currentVisitLabel }}</el-tag>
-        <el-button :icon="Refresh" type="primary" :loading="loading" @click="load">查看结果</el-button>
+      <div class="results-command">
+        <div class="results-copy">
+          <span class="command-kicker">医技结果回流</span>
+          <h2 class="section-title">{{ title }}</h2>
+          <p>查看当前患者已完成的{{ title }}，确认结论后继续完善诊断和病历归档。</p>
+        </div>
+        <div class="results-actions">
+          <div class="visit-select-wrap">
+            <span>就诊记录</span>
+            <el-select
+              v-model="selectedVisitCaseId"
+              placeholder="选择就诊记录"
+              filterable
+              popper-class="doctor-glass-popper"
+              @change="applyVisit(Number(selectedVisitCaseId))"
+            >
+              <el-option
+                v-for="item in visitOptions"
+                :key="item.visitCaseId"
+                :label="visitOptionLabel(item)"
+                :value="item.visitCaseId"
+              >
+                <div class="visit-option">
+                  <strong>{{ visitOptionLabel(item) }}</strong>
+                  <span>{{ visitOptionMeta(item) }}</span>
+                </div>
+              </el-option>
+            </el-select>
+          </div>
+          <el-button :icon="Refresh" type="primary" :loading="loading" @click="load">刷新结果</el-button>
+        </div>
       </div>
-      <el-table v-loading="loading" :data="filteredResults" border stripe empty-text="暂无结果" class="full-width">
-        <el-table-column label="类型" width="130">
-          <template #default="{ row }">{{ formatTaskType(row.taskType) }}</template>
+
+      <div class="result-overview">
+        <div class="overview-item">
+          <span>当前就诊</span>
+          <strong>{{ currentVisitLabel }}</strong>
+        </div>
+        <div class="overview-item">
+          <span>结果数量</span>
+          <strong>{{ resultCountText }}</strong>
+        </div>
+        <div class="overview-item">
+          <span>已确认</span>
+          <strong>{{ confirmedCount }} 条</strong>
+        </div>
+        <div class="overview-item">
+          <span>最近回流</span>
+          <strong>{{ resultSummaryText }}</strong>
+        </div>
+      </div>
+
+      <el-table v-loading="loading" :data="filteredResults" empty-text="暂无结果" class="full-width results-table">
+        <el-table-column label="项目" min-width="220">
+          <template #default="{ row }">
+            <div class="result-item-cell">
+              <strong>{{ row.itemName || "-" }}</strong>
+              <span>{{ formatTaskType(row.taskType) }}</span>
+            </div>
+          </template>
         </el-table-column>
-        <el-table-column prop="itemName" label="项目名称" min-width="160" />
-        <el-table-column label="结果" min-width="220">
-          <template #default="{ row }">{{ resultContent(row) }}</template>
+        <el-table-column label="结果摘要" min-width="300">
+          <template #default="{ row }">
+            <div class="result-text">{{ resultContent(row) }}</div>
+          </template>
         </el-table-column>
-        <el-table-column label="结论" min-width="180">
-          <template #default="{ row }">{{ resultConclusion(row) }}</template>
+        <el-table-column label="结论" min-width="220">
+          <template #default="{ row }">
+            <div class="conclusion-cell">{{ resultConclusion(row) }}</div>
+          </template>
         </el-table-column>
         <el-table-column label="状态" width="150">
-          <template #default="{ row }">{{ formatStatus(row.status) }}</template>
+          <template #default="{ row }">
+            <span :class="['status-pill', statusClass(row.status)]">{{ formatStatus(row.status) }}</span>
+          </template>
         </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" plain @click="openResultDetail(row)">详情</el-button>
+            <el-button class="detail-button" size="small" plain @click="openResultDetail(row)">详情</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -368,3 +449,213 @@ onMounted(load);
     />
   </div>
 </template>
+
+<style scoped>
+.results-command {
+  align-items: flex-start;
+  display: flex;
+  gap: 18px;
+  justify-content: space-between;
+}
+
+.results-copy {
+  max-width: 520px;
+}
+
+.results-copy p {
+  color: #6e6e73;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.6;
+  margin: 6px 0 0;
+}
+
+.command-kicker {
+  color: #0a84ff;
+  display: block;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  margin-bottom: 4px;
+}
+
+.results-actions {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: flex-end;
+}
+
+.visit-select-wrap {
+  display: grid;
+  gap: 7px;
+  min-width: 300px;
+}
+
+.visit-select-wrap > span {
+  color: #86868b;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.visit-select-wrap :deep(.el-select) {
+  width: 100%;
+}
+
+.visit-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.3;
+}
+
+.visit-option strong {
+  color: #1d1d1f;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.visit-option span {
+  color: #86868b;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.result-overview {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
+  margin: 18px 0;
+}
+
+.overview-item {
+  background:
+    linear-gradient(180deg, rgba(248, 250, 252, 0.92), rgba(255, 255, 255, 0.96));
+  border: 1px solid rgba(15, 23, 42, 0.055);
+  border-radius: 16px;
+  min-width: 0;
+  padding: 14px 16px;
+}
+
+.overview-item span {
+  color: #86868b;
+  display: block;
+  font-size: 12px;
+  font-weight: 800;
+  margin-bottom: 6px;
+}
+
+.overview-item strong {
+  color: #1d1d1f;
+  display: block;
+  font-size: 14px;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.results-table {
+  margin-top: 4px;
+}
+
+.results-table :deep(.el-table__cell) {
+  padding: 14px 0;
+}
+
+.result-item-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.result-item-cell strong,
+.conclusion-cell {
+  color: #1d1d1f;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.result-item-cell span {
+  color: #6e6e73;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.result-text {
+  color: #3a3a3c;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.55;
+}
+
+.status-pill {
+  border-radius: 999px;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 7px 10px;
+  white-space: nowrap;
+}
+
+.status-pill.is-success {
+  background: rgba(52, 199, 89, 0.13);
+  color: #248a3d;
+}
+
+.status-pill.is-primary {
+  background: rgba(10, 132, 255, 0.12);
+  color: #0a66c2;
+}
+
+.status-pill.is-warning {
+  background: rgba(255, 149, 0, 0.13);
+  color: #a15c00;
+}
+
+.status-pill.is-danger {
+  background: rgba(255, 59, 48, 0.1);
+  color: #b42318;
+}
+
+.status-pill.is-muted {
+  background: rgba(142, 142, 147, 0.13);
+  color: #6e6e73;
+}
+
+.detail-button {
+  min-width: 70px;
+}
+
+@media (max-width: 1100px) {
+  .results-command {
+    flex-direction: column;
+  }
+
+  .results-actions {
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .visit-select-wrap {
+    min-width: min(100%, 360px);
+  }
+
+  .result-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .results-actions,
+  .visit-select-wrap {
+    width: 100%;
+  }
+
+  .result-overview {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

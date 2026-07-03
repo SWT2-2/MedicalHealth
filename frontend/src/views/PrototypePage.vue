@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent } from "vue";
 import { useRoute } from "vue-router";
-import { Grid } from "@element-plus/icons-vue";
-import { findMenu, roleOptions } from "../config/menu";
+import { findMenu } from "../config/menu";
 
 const PatientPortal = defineAsyncComponent(() => import("../components/workspaces/PatientPortal.vue"));
 const CashierRegistration = defineAsyncComponent(() => import("../components/workspaces/CashierRegistration.vue"));
@@ -21,7 +20,6 @@ const OpsWorkspace = defineAsyncComponent(() => import("../components/workspaces
 
 const route = useRoute();
 const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-register")));
-const menuRoleLabel = computed(() => roleOptions.find((item) => item.code === menu.value.role)?.label || menu.value.role);
 const workspaceProps = computed(() => {
   if (menu.value.kind === "doctor-order") {
     return { orderType: menu.value.orderType || "EXAMINATION" };
@@ -79,69 +77,6 @@ const workspaceComponent = computed(() => {
 
 <template>
   <div class="page">
-    <section v-if="menu.kind !== 'patient-portal'" class="page-head surface">
-      <div class="page-head-left">
-        <div class="page-icon">
-          <el-icon><Grid /></el-icon>
-        </div>
-        <div>
-          <h1>{{ menu.title }}</h1>
-          <p class="muted">{{ menu.group }} · {{ menuRoleLabel }}</p>
-        </div>
-      </div>
-    </section>
-
     <component :is="workspaceComponent" :key="menu.key" v-bind="workspaceProps" />
   </div>
 </template>
-
-<style scoped>
-.page-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px;
-  overflow: hidden;
-  position: relative;
-}
-
-.page-head::after {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto auto;
-  width: 260px;
-  height: 120px;
-  background: radial-gradient(circle, rgba(47, 155, 124, 0.12), transparent 68%);
-  pointer-events: none;
-}
-
-.page-head-left {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-}
-
-.page-icon {
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 46px;
-  height: 46px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #e4f5f5, #edf7ff);
-  color: var(--brand);
-  box-shadow: 0 10px 22px rgba(31, 122, 168, 0.12);
-}
-
-.page-head h1 {
-  margin: 0 0 4px;
-  font-size: 23px;
-  letter-spacing: 0;
-}
-
-.page-head p {
-  margin: 0;
-}
-</style>

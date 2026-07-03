@@ -15,6 +15,7 @@ import com.neusoft.cloudclinic.patient.dto.PatientProfileResponse;
 import com.neusoft.cloudclinic.patient.dto.PatientProfileUpdateRequest;
 import com.neusoft.cloudclinic.patient.dto.PatientRegisterRequest;
 import com.neusoft.cloudclinic.patient.dto.PatientRegisterResponse;
+import com.neusoft.cloudclinic.patient.dto.PatientWindowProfileRequest;
 import com.neusoft.cloudclinic.patient.dto.RecentPreConsultationHint;
 import com.neusoft.cloudclinic.patient.infrastructure.auth.AuthServiceClient;
 import com.neusoft.cloudclinic.patient.repository.PatientProfileRepository;
@@ -25,8 +26,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 @Service
 public class PatientApplicationService {
@@ -101,6 +104,62 @@ public class PatientApplicationService {
         return toProfileResponse(loadCurrentProfile(currentUser));
     }
 
+    @Transactional(readOnly = true)
+    public List<PatientProfileResponse> searchProfiles(CurrentUserInfo currentUser, String keyword) {
+        requireStaffPatientLookup(currentUser);
+        String trimmed = keyword == null ? "" : keyword.trim();
+        if (trimmed.length() < 2) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "请输入至少 2 个字符用于检索患者");
+        }
+        return patientProfileRepository
+                .findTop10ByRealNameContainingIgnoreCaseOrPhoneContainingOrPatientNoContainingOrderByUpdatedAtDesc(
+                        trimmed, trimmed, trimmed)
+                .stream()
+                .map(this::toProfileResponse)
+                .toList();
+    }
+
+    @Transactional
+    public PatientProfileResponse createWindowProfile(CurrentUserInfo currentUser, PatientWindowProfileRequest request) {
+        requireStaffPatientLookup(currentUser);
+        String normalizedIdDocumentNo = requireCurrentSupportedIdDocument(request.idDocumentType(),
+                request.idDocumentNo(), true);
+        PatientProfile existingByPhone = patientProfileRepository.findByPhone(request.phone()).orElse(null);
+        if (existingByPhone != null) {
+            return toProfileResponse(existingByPhone);
+        }
+        PatientProfile existingByDocument = patientProfileRepository
+                .findByIdDocumentTypeAndIdDocumentNo(request.idDocumentType(), normalizedIdDocumentNo)
+                .orElse(null);
+        if (existingByDocument != null) {
+            return toProfileResponse(existingByDocument);
+        }
+        PatientProfile profile = new PatientProfile();
+        profile.setPatientNo(generatePatientNo());
+        profile.setRealName(request.realName());
+        profile.setPhone(request.phone());
+        profile.setGender(request.gender());
+        profile.setBirthDate(request.birthDate());
+        profile.setIdDocumentType(request.idDocumentType());
+        profile.setIdDocumentNo(normalizedIdDocumentNo);
+        profile.setAddress(request.address());
+        profile.setEmergencyContactName(request.emergencyContactName() == null || request.emergencyContactName().isBlank()
+                ? "家属" : request.emergencyContactName());
+        profile.setEmergencyContactPhone(request.emergencyContactPhone() == null || request.emergencyContactPhone().isBlank()
+                ? "13924000002" : request.emergencyContactPhone());
+        profile.setStatus(PatientStatus.ACTIVE);
+        profile.setProfileStatus(resolveProfileStatus(profile));
+        profile.setAccountBindingStatus(AccountBindingStatus.UNBOUND);
+        PatientProfile saved = patientProfileRepository.save(profile);
+        outboxEventPublisher.publish("PatientWindowProfileCreated", "PatientProfile", saved.getId(),
+                saved.getVersion(), "patient.window-profile-created", payload(
+                        "patientId", saved.getId(),
+                        "patientNo", saved.getPatientNo(),
+                        "phone", saved.getPhone(),
+                        "accountBindingStatus", saved.getAccountBindingStatus().name()));
+        return toProfileResponse(saved);
+    }
+
     @Transactional
     public PatientProfileResponse updateProfile(CurrentUserInfo currentUser, PatientProfileUpdateRequest request) {
         PatientProfile profile = loadCurrentProfile(currentUser);
@@ -155,6 +214,17 @@ public class PatientApplicationService {
         }
         return patientProfileRepository.findById(currentUser.getPatientId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    }
+
+    private void requireStaffPatientLookup(CurrentUserInfo currentUser) {
+        if (currentUser == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        Set<String> allowedRoles = Set.of("CASHIER", "DOCTOR", "EXAM_DOCTOR", "LAB_DOCTOR", "PHARMACY",
+                "TREATMENT", "ADMIN", "ROOT");
+        if (!allowedRoles.contains(currentUser.getActiveRole())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "当前角色不能检索患者档案");
+        }
     }
 
     PatientProfileResponse toProfileResponse(PatientProfile profile) {

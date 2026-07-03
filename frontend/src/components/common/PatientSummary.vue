@@ -24,7 +24,7 @@ const genderText = computed(() => summary.value.gender === "MALE" ? "男" : summ
 const metaText = computed(() => {
   if (!hasPatient.value) return props.emptyMeta;
   const record = summary.value.recordNo || "未生成病历号";
-  const patient = summary.value.patientId ? `患者ID ${summary.value.patientId}` : "未建档";
+  const patient = summary.value.patientId ? "已建档" : "未建档";
   return `${record} · ${patient}`;
 });
 </script>

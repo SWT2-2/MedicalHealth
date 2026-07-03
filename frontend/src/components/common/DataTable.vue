@@ -3,11 +3,12 @@ defineProps<{
   rows: any[];
   columns: Array<{ prop: string; label: string; width?: number; formatter?: (row: any, column: any, value: any) => string }>;
   emptyText?: string;
+  maxHeight?: number | string;
 }>();
 </script>
 
 <template>
-  <el-table :data="rows" :empty-text="emptyText || '暂无数据'" class="full-width">
+  <el-table :data="rows" :empty-text="emptyText || '暂无数据'" :max-height="maxHeight" class="full-width">
     <el-table-column
       v-for="column in columns"
       :key="column.prop"

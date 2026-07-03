@@ -18,7 +18,6 @@ import { useAuthStore } from "../../stores/auth";
 import { useNotificationStore } from "../../stores/notification";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { ChargeBill, DispenseOrder, PrescriptionRecord, ScheduleItem } from "../../types";
-import EvidenceDrawer from "../common/EvidenceDrawer.vue";
 import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
 
 const auth = useAuthStore();
@@ -64,9 +63,8 @@ const triageStatusText = computed(() => formatAiStatus(
 const streamStatusText = computed(() => formatAiStatus(workflow.patientStreamStatus, Boolean(streamText.value)));
 const triageEvidenceText = computed(() => {
   const parts = [
-    workflow.triage?.promptVersion ? `Prompt ${workflow.triage.promptVersion}` : "",
-    workflow.triage?.aiRecordId ? `AI记录 #${workflow.triage.aiRecordId}` : "",
-    workflow.triageStreamSessionNo ? `流式会话 ${workflow.triageStreamSessionNo}` : ""
+    workflow.triage ? "AI 分诊建议已生成，需由医生最终确认" : "",
+    workflow.triageStreamSessionNo ? "流式就诊说明已生成" : ""
   ].filter(Boolean);
   return parts.join(" · ");
 });
@@ -81,6 +79,13 @@ const hasCareTasks = computed(() => Boolean(
   || workflow.labTasks.length
   || workflow.treatmentTasks.length
 ));
+const careTaskCount = computed(() => (
+  workflow.prescriptions.length
+  + workflow.dispenseOrders.length
+  + workflow.examTasks.length
+  + workflow.labTasks.length
+  + workflow.treatmentTasks.length
+));
 
 const selectedScheduleText = computed(() => {
   const schedule = workflow.selectedSchedule;
@@ -89,6 +94,17 @@ const selectedScheduleText = computed(() => {
 });
 
 const currentRegistration = computed(() => workflow.registration || workflow.registrations[0]);
+const currentRegistrationStatus = computed(() => String(currentRegistration.value?.status || "").toUpperCase());
+const currentRegistrationText = computed(() => {
+  const item = currentRegistration.value;
+  if (!item) return "";
+  return [
+    `${item.departmentName || "门诊"} · ${item.doctorName || "医生"}`,
+    [item.appointmentDate, formatTimeSlot(item.timeSlot)].filter(Boolean).join(" "),
+    registrationStatusText(item),
+    formatPaymentStatus(item.paymentStatus)
+  ].filter(Boolean).join(" · ");
+});
 const currentQueueTicketId = computed(() => currentRegistration.value?.queueTicketId);
 const currentQueueTicket = computed(() => workflow.queue.find((item) => Number(item.id) === currentQueueTicketId.value));
 const TERMINAL_REGISTRATION_STATUSES = new Set(["COMPLETED", "CANCELLED", "DONE", "ARCHIVED"]);
@@ -104,6 +120,7 @@ const nextStepTitle = computed(() => {
   const status = String(currentRegistration.value?.status || "").toUpperCase();
   if (completedRegistrationStatuses.has(status) || hasArchivedRecord.value) return "就诊已完成";
   if (status === "CANCELLED") return "挂号已取消";
+  if (status === "IN_CONSULTATION") return "医生接诊中";
   if (unpaidBills.value.length) return "完成缴费";
   return currentQueueTicketId.value ? "查看候诊状态" : "等待系统生成候诊号";
 });
@@ -116,8 +133,9 @@ const nextStepDescription = computed(() => {
     return "挂号、候诊、诊疗、发药和病历归档已闭环，可在诊疗/病历标签查看详情。";
   }
   if (status === "CANCELLED") return "该挂号已取消，可重新选择排班并挂号。";
+  if (status === "IN_CONSULTATION") return "医生已接诊，请按医生指引完成诊疗、检查检验、处置或取药。";
   if (unpaidBills.value.length) return "缴费后系统会尝试生成候诊队列。";
-  if (ticket) return `当前候诊票 ${ticket}，请留意叫号。`;
+  if (ticket) return `当前候诊序号 ${ticket}，请留意叫号。`;
   return "缴费已完成，请等待候诊队列刷新。";
 });
 
@@ -132,28 +150,34 @@ const portalActions = computed(() => [
   {
     key: "register",
     label: "挂号",
-    caption: workflow.registration || workflow.registrations.length ? "已选择号源" : "推荐医生",
+    caption: workflow.registration || workflow.registrations.length
+      ? registrationStatusText(currentRegistration.value)
+      : (workflow.selectedSchedule ? "已选择号源" : "推荐医生"),
     icon: Tickets,
     done: Boolean(workflow.registration || workflow.registrations.length)
   },
   {
     key: "queue",
     label: "候诊",
-    caption: currentQueueTicketId.value ? `候诊 #${currentQueueTicketId.value}` : "叫号状态",
+    caption: currentQueueTicketId.value
+      ? (formatOrderStatus(currentQueueTicket.value?.status || currentRegistrationStatus.value) || "已生成候诊号")
+      : "叫号状态",
     icon: Calendar,
     done: Boolean(currentQueueTicketId.value)
   },
   {
     key: "billing",
     label: "缴费",
-    caption: unpaidBills.value.length ? `${unpaidBills.value.length} 笔待支付` : "费用状态",
+    caption: unpaidBills.value.length
+      ? `${unpaidBills.value.length} 笔待支付`
+      : (workflow.bills.length ? "费用已处理" : "暂无费用"),
     icon: Wallet,
     done: workflow.bills.length > 0 && unpaidBills.value.length === 0
   },
   {
     key: "medicine",
     label: "诊疗",
-    caption: hasCareTasks.value ? "医嘱已同步" : "检查处方",
+    caption: hasCareTasks.value ? `${careTaskCount.value} 项记录` : "暂无医嘱",
     icon: FirstAidKit,
     done: hasCareTasks.value
   },
@@ -202,10 +226,58 @@ function invoiceSummary(bill: ChargeBill) {
 function billCardSubtitle(bill: ChargeBill) {
   const parts = [
     bill.departmentName,
-    bill.createdAt ? `生成时间 ${bill.createdAt}` : "",
+    bill.createdAt ? `生成时间 ${formatDateTime(bill.createdAt)}` : "",
     bill.visitCaseId ? "已关联本次就诊" : ""
   ].filter(Boolean);
   return parts.join(" · ") || "线上门诊费用";
+}
+
+function formatDateTime(value?: string | number | Date) {
+  if (!value) return "";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value).replace("T", " ").slice(0, 16);
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatDate(value?: string | number | Date) {
+  if (!value) return "";
+  const text = formatDateTime(value);
+  return text ? text.slice(0, 10) : "";
+}
+
+function sanitizePatientText(value?: string) {
+  if (!value) return "";
+  const map: Record<string, string> = {
+    LAB_TEST: "检验",
+    EXAMINATION: "检查",
+    TREATMENT: "处置",
+    PRESCRIPTION: "处方",
+    FINAL_RESULT_CONFIRMED: "结果已确认",
+    FINAL_RESULT: "结果已回流",
+    COMPLETED: "已完成",
+    PAID: "已支付",
+    ARCHIVED: "已归档",
+    REGISTRATION: "挂号",
+    BILLING: "收费",
+    PAYMENT: "缴费",
+    PHARMACY: "药房",
+    MEDICAL_RECORD: "病历",
+    MEDICAL_TECH: "检查检验",
+    OUTPATIENT: "门诊"
+  };
+  const localized = Object.entries(map).reduce(
+    (text, [key, label]) => text.replace(new RegExp(`\\b${key}\\b`, "g"), label),
+    value
+  );
+  return localized
+    .replace(/\s*(MR|RX|VIS|DP|PR|RF|PAY)[A-Za-z0-9-]+/g, "")
+    .replace(/任务\s*#\d+/g, "任务")
+    .replace(/发药单\s*#\d+/g, "发药记录")
+    .replace(/费用单\s*#\d+/g, "费用记录")
+    .replace(/:+/g, "：")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 function formatTimeSlot(slot?: string) {
@@ -238,6 +310,10 @@ function formatPaymentStatus(status?: string) {
   return map[status || ""] || status || "待支付";
 }
 
+function isSystemNo(value?: string) {
+  return /^(MR|RX|VIS|DP|PR|RF|PAY)[A-Za-z0-9-]+$/i.test(String(value || ""));
+}
+
 function formatOrderStatus(status?: string) {
   const map: Record<string, string> = {
     CREATED: "已创建",
@@ -262,6 +338,7 @@ function formatOrderStatus(status?: string) {
     FINAL_RESULT_CONFIRMED: "结果已确认",
     CANCELLED: "已取消",
     CONFIRMED: "已确认",
+    CONFIRMED_BOUND: "已完成审核",
     ORDER_CONFIRMED: "医嘱已确认",
     IN_CONSULTATION: "接诊中",
     TRIAGE_COMPLETED: "分诊已完成",
@@ -278,9 +355,21 @@ function formatOrderStatus(status?: string) {
     FAILED: "失败",
     MANUAL_CLOSED: "人工关闭",
     ARCHIVED: "已归档",
+    NONE: "无",
     SAVED: "已保存"
   };
   return map[status || ""] || status || "";
+}
+
+function formatRiskLevel(status?: string) {
+  const map: Record<string, string> = {
+    LOW: "低风险",
+    MEDIUM: "中风险",
+    HIGH: "高风险",
+    CRITICAL: "高危",
+    UNKNOWN: "待评估"
+  };
+  return map[String(status || "").toUpperCase()] || status || "";
 }
 
 function formatDispenseStatus(status?: string) {
@@ -338,6 +427,31 @@ function openEvidenceDetail(options: {
   detailEvidence.value = options.evidence || [];
   detailRaw.value = options.raw;
   detailVisible.value = true;
+}
+
+function closeEvidenceDetail() {
+  detailVisible.value = false;
+}
+
+function isEmptyDetailValue(value: unknown) {
+  return value === undefined || value === null || value === "";
+}
+
+function stringifyDetailValue(value: unknown) {
+  if (isEmptyDetailValue(value)) return "-";
+  if (typeof value === "boolean") return value ? "是" : "否";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "-";
+  if (typeof value === "object") return JSON.stringify(value, null, 2);
+  return String(value);
+}
+
+function hasSectionContent(section: EvidenceSection) {
+  return Boolean(
+    section.items?.length
+    || section.records?.length
+    || section.table
+    || !isEmptyDetailValue(section.text)
+  );
 }
 
 function billTimeline(bill: ChargeBill): EvidenceTimelineItem[] {
@@ -414,7 +528,7 @@ function taskTimeline(item: any, typeName: string): EvidenceTimelineItem[] {
     {
       title: `${typeName}任务创建`,
       status: formatOrderStatus("CREATED"),
-      description: `就诊 ID ${item.visitCaseId || "-"}，项目 ${item.itemName || "-"}。`,
+      description: `医生已开立${typeName}项目：${item.itemName || "待确认项目"}。`,
       type: "info"
     },
     {
@@ -438,28 +552,28 @@ function prescriptionTimeline(item: PrescriptionRecord): EvidenceTimelineItem[] 
     {
       title: "处方开立",
       status: formatOrderStatus(item.status) || item.status,
-      description: `处方 ${item.prescriptionNo || item.id}，总金额 ￥${Number(item.totalAmount || 0).toFixed(2)}。`,
+      description: `医生已确认处方，总金额 ￥${Number(item.totalAmount || 0).toFixed(2)}。`,
       type: timelineType(item.status)
     },
     ...(item.aiReview ? [{
       title: "AI 药事审核",
-      status: item.aiReview.reviewStatus,
-      time: item.aiReview.reviewedAt || item.aiReview.boundAt,
+      status: formatOrderStatus(item.aiReview.reviewStatus) || item.aiReview.reviewStatus,
+      time: formatDateTime(item.aiReview.reviewedAt || item.aiReview.boundAt),
       description: item.aiReview.medicationSuggestions || item.aiReview.interactionWarnings || "AI 审核记录已绑定。",
       type: timelineType(item.aiReview.reviewStatus)
     }] : []),
     ...(item.chargeBillId ? [{
       title: "费用关联",
       status: formatPaymentStatus(paymentStatus),
-      time: item.payment?.paidAt,
-      description: `费用单 #${item.chargeBillId}，已付 ￥${Number(item.payment?.paidAmount || 0).toFixed(2)}。`,
+      time: formatDateTime(item.payment?.paidAt),
+      description: `处方费用已同步，已付 ￥${Number(item.payment?.paidAmount || 0).toFixed(2)}。`,
       type: timelineType(paymentStatus)
     }] : []),
     ...(item.payment?.refundStatus && item.payment.refundStatus !== "NONE" ? [{
       title: "退费回写",
       status: formatOrderStatus(item.payment.refundStatus) || item.payment.refundStatus,
-      time: item.payment.refundedAt,
-      description: `退费单 #${item.payment.refundRecordId || "-"}，已退 ￥${Number(item.payment.refundedAmount || 0).toFixed(2)}。`,
+      time: formatDateTime(item.payment.refundedAt),
+      description: `处方退费状态已同步，已退 ￥${Number(item.payment.refundedAmount || 0).toFixed(2)}。`,
       type: timelineType(item.payment.refundStatus)
     }] : [])
   ];
@@ -468,29 +582,29 @@ function prescriptionTimeline(item: PrescriptionRecord): EvidenceTimelineItem[] 
 function dispenseTimeline(item: DispenseOrder): EvidenceTimelineItem[] {
   return [
     {
-      title: "发药单生成",
+      title: "取药任务生成",
       status: formatOrderStatus("CREATED"),
-      description: `关联处方 #${item.prescriptionId}，费用单 #${item.chargeBillId || "-"}。`,
+      description: "药房已接收到处方取药任务。",
       type: "info"
     },
     ...(item.paidAt ? [{
-      title: "支付流水确认",
+      title: "支付确认",
       status: formatPaymentStatus("PAID"),
-      time: item.paidAt,
-      description: `支付流水 #${item.paymentRecordId || "-"}，金额 ￥${Number(item.paidAmount || 0).toFixed(2)}。`,
+      time: formatDateTime(item.paidAt),
+      description: `处方费用已支付，金额 ￥${Number(item.paidAmount || 0).toFixed(2)}。`,
       type: "success" as const
     }] : []),
     ...(item.preparedAt ? [{
       title: "药房备药",
-      status: "PREPARED",
-      time: item.preparedAt,
-      description: `备药人 #${item.preparedByStaffId || "-"}。`,
+      status: formatOrderStatus("PREPARED"),
+      time: formatDateTime(item.preparedAt),
+      description: "药房已完成备药。",
       type: "info" as const
     }] : []),
     {
       title: "发药状态",
       status: formatOrderStatus(item.status) || item.status,
-      time: item.dispensedAt,
+      time: formatDateTime(item.dispensedAt),
       description: item.remarks || "药房发药状态已同步。",
       type: timelineType(item.status)
     },
@@ -514,11 +628,9 @@ function closeBillDetail() {
 
 function openTaskDetail(item: any, typeName: string) {
   openEvidenceDetail({
-    title: `${typeName}任务 #${item.id}`,
+    title: `${typeName}详情`,
     subtitle: "任务详情、执行摘要和结果回流证据",
     summary: [
-      { label: "任务ID", value: item.id },
-      { label: "就诊ID", value: item.visitCaseId },
       { label: "患者", value: item.patientName || workflow.patient.realName },
       { label: "项目", value: item.itemName, span: 2 },
       { label: "状态", value: formatOrderStatus(item.status) || item.status, tagType: timelineType(item.status) as any }
@@ -539,19 +651,27 @@ function openTaskDetail(item: any, typeName: string) {
 }
 
 function openPrescriptionDetail(item: PrescriptionRecord) {
+  const statusText = formatOrderStatus(item.status) || item.status;
+  const paymentText = prescriptionPaymentText(item);
+  const summary: EvidenceDetailItem[] = [
+    { label: "状态", value: statusText, tagType: timelineType(item.status) as any },
+    ...(paymentText && paymentText !== statusText ? [{ label: "支付状态", value: paymentText, tagType: prescriptionPaymentTag(item) as any }] : []),
+    { label: "总金额", value: `￥${Number(item.totalAmount || 0).toFixed(2)}` },
+    { label: "撤回原因", value: item.withdrawReason, span: 2 },
+    { label: "人工覆盖原因", value: item.manualOverrideReason, span: 2 }
+  ];
+  const aiEvidenceItems: EvidenceDetailItem[] = [
+    { label: "风险等级", value: formatRiskLevel(item.aiReview?.riskLevel) },
+    { label: "相互作用", value: item.aiReview?.interactionWarnings, span: 2 },
+    { label: "用药建议", value: item.aiReview?.medicationSuggestions, span: 2 },
+    ...(item.payment?.refundStatus && item.payment.refundStatus !== "NONE"
+      ? [{ label: "退费状态", value: formatOrderStatus(item.payment.refundStatus) || item.payment.refundStatus, span: 2 }]
+      : [])
+  ];
   openEvidenceDetail({
-    title: `处方 #${item.id}`,
+    title: "处方详情",
     subtitle: "处方明细、药事审核、缴费和退费证据",
-    summary: [
-      { label: "处方号", value: item.prescriptionNo || item.id },
-      { label: "就诊ID", value: item.visitCaseId },
-      { label: "费用单", value: item.chargeBillId },
-      { label: "状态", value: formatOrderStatus(item.status) || item.status, tagType: timelineType(item.status) as any },
-      { label: "支付状态", value: prescriptionPaymentText(item), tagType: prescriptionPaymentTag(item) as any },
-      { label: "总金额", value: `￥${Number(item.totalAmount || 0).toFixed(2)}` },
-      { label: "撤回原因", value: item.withdrawReason, span: 2 },
-      { label: "人工覆盖原因", value: item.manualOverrideReason, span: 2 }
-    ],
+    summary,
     timeline: prescriptionTimeline(item),
     sections: [
       {
@@ -573,15 +693,7 @@ function openPrescriptionDetail(item: PrescriptionRecord) {
       },
       {
         title: "AI 与支付证据",
-        items: [
-          { label: "AI审核ID", value: item.aiReview?.id },
-          { label: "风险等级", value: item.aiReview?.riskLevel },
-          { label: "相互作用", value: item.aiReview?.interactionWarnings, span: 2 },
-          { label: "用药建议", value: item.aiReview?.medicationSuggestions, span: 2 },
-          { label: "支付流水", value: item.payment?.paymentRecordId },
-          { label: "退费单", value: item.payment?.refundRecordId },
-          { label: "退费来源事件", value: item.payment?.refundSourceEventId, span: 2 }
-        ]
+        items: aiEvidenceItems
       }
     ],
     raw: item
@@ -590,14 +702,10 @@ function openPrescriptionDetail(item: PrescriptionRecord) {
 
 function openDispenseDetail(item: DispenseOrder) {
   openEvidenceDetail({
-    title: `发药单 #${item.id}`,
+    title: "取药详情",
     subtitle: "取药、退药、退款和药品明细证据",
     summary: [
-      { label: "发药单号", value: item.dispenseNo || item.id },
-      { label: "处方ID", value: item.prescriptionId },
       { label: "患者", value: item.patientName || workflow.patient.realName },
-      { label: "费用单", value: item.chargeBillId },
-      { label: "支付流水", value: item.paymentRecordId },
       { label: "金额", value: `￥${Number(item.paidAmount || 0).toFixed(2)}` },
       { label: "发药状态", value: formatOrderStatus(item.status) || item.status, tagType: dispenseTagType(item) as any },
       { label: "退药状态", value: formatOrderStatus(item.returnStatus) || item.returnStatus || "无", tagType: dispenseTagType(item) as any }
@@ -624,52 +732,64 @@ function openDispenseDetail(item: DispenseOrder) {
   });
 }
 
+function isTerminalRecordTask(item: any, terminalStatuses: string[]) {
+  return terminalStatuses.includes(String(item?.status || "").toUpperCase());
+}
+
+function terminalTaskRecord(prefix: string, tasks: any[], fallbackName: string, terminalStatuses: string[]) {
+  const terminalTasks = tasks.filter((task) => isTerminalRecordTask(task, terminalStatuses));
+  return terminalTasks.length
+    ? `${prefix}：${terminalTasks.map((task) => `${task.itemName || fallbackName} ${formatOrderStatus(task.status) || task.status}`).join("，")}`
+    : "";
+}
+
 function openRecordDetail(item: any) {
+  const archivedRecord = String(item.status || "").toUpperCase() === "ARCHIVED";
   const sections: EvidenceSection[] = [
     {
       title: "病历正文",
       items: [
         { label: "主诉", value: item.chiefComplaint, span: 2 },
-        { label: "现病史", value: item.presentIllness || item.medicalRecordContent || item.content, span: 2 },
-        { label: "既往史", value: item.pastHistory, span: 2 },
-        { label: "体格检查", value: item.physicalExam, span: 2 },
-        { label: "诊断结论", value: item.diagnosis || item.diagnosisName, span: 2 }
+        { label: "现病史", value: sanitizePatientText(item.presentIllness || item.medicalRecordContent || item.content), span: 2 },
+        { label: "既往史", value: sanitizePatientText(item.pastHistory), span: 2 },
+        { label: "体格检查", value: sanitizePatientText(item.physicalExam), span: 2 },
+        { label: "诊断结论", value: sanitizePatientText(item.diagnosis || item.diagnosisName), span: 2 }
       ]
     },
     {
       title: "检查检验与处置摘要",
       items: [
-        { label: "辅助检查摘要", value: item.auxiliaryExamSummary, span: 2 },
-        { label: "处置/用药摘要", value: item.treatmentSummary, span: 2 },
-        { label: "治疗意见", value: item.treatmentAdvice, span: 2 }
+        { label: "辅助检查摘要", value: sanitizePatientText(item.auxiliaryExamSummary), span: 2 },
+        { label: "处置/用药摘要", value: sanitizePatientText(item.treatmentSummary), span: 2 },
+        { label: "治疗意见", value: sanitizePatientText(item.treatmentAdvice), span: 2 }
       ],
       records: [
-        workflow.examTasks.length ? `检查任务 ${workflow.examTasks.map((task) => `#${task.id} ${formatOrderStatus(task.status) || task.status}`).join("，")}` : "",
-        workflow.labTasks.length ? `检验任务 ${workflow.labTasks.map((task) => `#${task.id} ${formatOrderStatus(task.status) || task.status}`).join("，")}` : "",
-        workflow.treatmentTasks.length ? `处置任务 ${workflow.treatmentTasks.map((task) => `#${task.id} ${formatOrderStatus(task.status) || task.status}`).join("，")}` : "",
-        workflow.dispenseOrders.length ? `发药单 ${workflow.dispenseOrders.map((order) => `#${order.id} ${formatOrderStatus(order.status) || order.status}`).join("，")}` : ""
+        terminalTaskRecord("检查", workflow.examTasks, "检查项目", ["FINAL_RESULT_CONFIRMED"]),
+        terminalTaskRecord("检验", workflow.labTasks, "检验项目", ["FINAL_RESULT_CONFIRMED"]),
+        terminalTaskRecord("处置", workflow.treatmentTasks, "处置项目", ["COMPLETED"]),
+        terminalTaskRecord("取药", workflow.dispenseOrders, "发药单", ["DISPENSED", "RETURNED", "PARTIAL_RETURNED"])
       ].filter(Boolean)
     }
   ];
   openEvidenceDetail({
-    title: item.recordNo || `病历 #${item.id}`,
+    title: "电子病历详情",
     subtitle: "电子病历详情、诊断记录和归档证据",
     summary: [
-      { label: "病历ID", value: item.id },
-      { label: "病历号", value: item.recordNo },
-      { label: "就诊ID", value: item.visitCaseId },
       { label: "患者", value: item.patientName || workflow.patient.realName },
       { label: "状态", value: formatOrderStatus(item.status) || item.status, tagType: timelineType(item.status) as any },
-      { label: "版本", value: item.version },
-      { label: "医生确认", value: item.confirmedByStaffId ? `医生 #${item.confirmedByStaffId}` : "-" },
-      { label: "确认时间", value: item.confirmedAt || "-" },
-      { label: "关联草稿", value: item.draftId || "-" },
+      { label: "确认时间", value: formatDateTime(item.confirmedAt) || "-" },
       { label: "主诉", value: item.chiefComplaint, span: 2 },
       { label: "诊断", value: item.diagnosis || item.diagnosisName, span: 2 }
     ],
     timeline: [
-      { title: "AI 草稿与医生确认", status: "CONFIRMED", time: item.confirmedAt || item.createdAt, description: item.draftId ? `AI 草稿 #${item.draftId} 经医生编辑确认。` : "医生人工确认正式病历。", type: "info" },
-      { title: "病历归档", status: formatOrderStatus(item.status) || item.status, time: item.archivedAt || item.updatedAt, description: "归档后患者端可查看病案资料。", type: timelineType(item.status) }
+      { title: "医生确认", status: formatOrderStatus("CONFIRMED"), time: formatDateTime(item.confirmedAt || item.createdAt), description: item.draftId ? "AI 草稿经医生编辑确认。" : "医生人工确认正式病历。", type: "info" },
+      {
+        title: archivedRecord ? "病历归档" : "归档状态",
+        status: archivedRecord ? "已归档" : "未归档",
+        time: archivedRecord ? formatDateTime(item.archivedAt || item.updatedAt) : undefined,
+        description: archivedRecord ? "患者端已可查看归档病历。" : "正式病历已确认，待医生完成归档材料检查。",
+        type: archivedRecord ? "success" : "warning"
+      }
     ],
     sections,
     raw: item
@@ -678,25 +798,22 @@ function openRecordDetail(item: any) {
 
 function openVisitDetail(item: any) {
   openEvidenceDetail({
-    title: item.visitNo || `就诊记录 #${item.visitCaseId}`,
+    title: "就诊详情",
     subtitle: "就诊状态、医嘱数量和归档可见性证据",
     summary: [
-      { label: "就诊ID", value: item.visitCaseId },
-      { label: "就诊号", value: item.visitNo },
-      { label: "挂号单", value: item.registrationId },
       { label: "患者", value: item.patientName || workflow.patient.realName },
       { label: "科室", value: item.departmentName },
       { label: "医生", value: item.doctorName },
-      { label: "日期", value: item.appointmentDate },
+      { label: "日期", value: formatDate(item.appointmentDate) || item.appointmentDate },
       { label: "状态", value: formatOrderStatus(item.status) || item.status, tagType: timelineType(item.status) as any },
       { label: "初诊", value: item.hasInitialConsultation },
-      { label: "诊断数", value: item.diagnosisCount },
-      { label: "医嘱数", value: item.orderCount }
+      { label: "诊断记录", value: `${item.diagnosisCount || 0} 条` },
+      { label: "医嘱记录", value: `${item.orderCount || 0} 条` }
     ],
     timeline: [
-      { title: "接诊建档", status: "IN_CONSULTATION", description: `挂号单 #${item.registrationId || "-"} 进入就诊。`, type: "info" },
+      { title: "接诊建档", status: formatOrderStatus("IN_CONSULTATION"), description: "医生已接诊并建立本次就诊记录。", type: "info" },
       { title: "诊疗推进", status: formatOrderStatus(item.status) || item.status, description: `诊断 ${item.diagnosisCount || 0} 条，医嘱 ${item.orderCount || 0} 条。`, type: timelineType(item.status) },
-      ...(String(item.status).toUpperCase() === "ARCHIVED" ? [{ title: "病历归档", status: "ARCHIVED", description: "患者端已可查看归档病历。", type: "success" as const }] : [])
+      ...(String(item.status).toUpperCase() === "ARCHIVED" ? [{ title: "病历归档", status: formatOrderStatus("ARCHIVED"), description: "患者端已可查看归档病历。", type: "success" as const }] : [])
     ],
     raw: item
   });
@@ -723,6 +840,22 @@ function registrationStatusText(item: any) {
     return item.compensationAction === "CANCEL_UNPAID_CHARGE_BILL" ? "取消处理中" : "补偿处理中";
   }
   return formatOrderStatus(item.status) || item.status;
+}
+
+function visitDisplayTitle(item: any) {
+  const date = formatDate(item.appointmentDate);
+  return date ? `${date} 就诊记录` : "就诊记录";
+}
+
+function recordDisplayTitle(item: any) {
+  const recordNo = String(item.recordNo || "").trim();
+  if (recordNo && !isSystemNo(recordNo)) return recordNo;
+  return "电子病历";
+}
+
+function formatNotificationContent(content?: string) {
+  if (!content) return "暂无通知详情";
+  return sanitizePatientText(content);
 }
 
 function canCancelRegistration(item: any) {
@@ -917,7 +1050,7 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
         <div class="patient-card-glow" aria-hidden="true"></div>
         <div class="patient-pass-top">
           <div>
-            <span class="pass-label">Medical ID Wallet Pass</span>
+            <span class="pass-label">智慧云医院电子就诊卡</span>
             <strong>{{ workflow.patient.realName || "现场患者" }}</strong>
           </div>
           <el-button :icon="Refresh" circle :loading="refreshing" @click="refreshAll" />
@@ -1031,16 +1164,16 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
         <el-tab-pane label="挂号" name="register">
           <div class="tab-body">
             <div class="tab-section-head">
-              <h3>推荐挂号</h3>
-              <span class="tab-section-sub">选择合适号源后确认线上挂号</span>
+              <h3>{{ currentRegistration ? "当前挂号" : "推荐挂号" }}</h3>
+              <span class="tab-section-sub">{{ currentRegistration ? "查看本次挂号医生、时间和状态" : "选择合适号源后确认线上挂号" }}</span>
             </div>
             <div class="selected-line selected-line-highlight">
               <el-icon><Calendar /></el-icon>
-              <span>{{ selectedScheduleText }}</span>
+              <span>{{ currentRegistration ? currentRegistrationText : selectedScheduleText }}</span>
             </div>
             <div class="action-row">
               <el-button :loading="workflow.busy" :disabled="Boolean(patientAction)" @click="loadSchedules()">刷新排班</el-button>
-              <el-button type="primary" :disabled="!workflow.selectedSchedule || Boolean(patientAction) || workflow.busy" :loading="patientAction === 'registration' || workflow.busy" @click="createRegistration">
+              <el-button v-if="!currentRegistration" type="primary" :disabled="!workflow.selectedSchedule || Boolean(patientAction) || workflow.busy" :loading="patientAction === 'registration' || workflow.busy" @click="createRegistration">
                 确认线上挂号
               </el-button>
             </div>
@@ -1080,7 +1213,7 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
                     <el-tag>{{ registrationStatusText(item) }}</el-tag>
                     <el-tag :type="item.paymentStatus === 'PAID' ? 'success' : 'warning'">{{ formatPaymentStatus(item.paymentStatus) }}</el-tag>
                     <el-tag v-if="item.compensationStatus === 'PENDING'" type="warning">需刷新确认</el-tag>
-                    <el-tag v-if="item.queueTicketId" type="success">候诊票 #{{ item.queueTicketId }}</el-tag>
+                    <el-tag v-if="item.queueTicketId" type="success">候诊序号 {{ item.queueTicketId }}</el-tag>
                     <el-button
                       v-if="canCancelRegistration(item)"
                       size="small"
@@ -1159,7 +1292,7 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
             </div>
             <div class="record-list">
               <article v-for="item in workflow.examTasks" :key="`exam-${item.id}`" class="care-card">
-                <div class="care-card-head"><span class="care-badge care-badge-exam">检查</span><strong>任务 #{{ item.id }}</strong></div>
+                <div class="care-card-head"><span class="care-badge care-badge-exam">检查</span><strong>检查项目</strong></div>
                 <span class="care-item-name">{{ item.itemName }}</span>
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
@@ -1167,7 +1300,7 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
                 </div>
               </article>
               <article v-for="item in workflow.labTasks" :key="`lab-${item.id}`" class="care-card">
-                <div class="care-card-head"><span class="care-badge care-badge-lab">检验</span><strong>任务 #{{ item.id }}</strong></div>
+                <div class="care-card-head"><span class="care-badge care-badge-lab">检验</span><strong>检验项目</strong></div>
                 <span class="care-item-name">{{ item.itemName }}</span>
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
@@ -1175,7 +1308,7 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
                 </div>
               </article>
               <article v-for="item in workflow.treatmentTasks" :key="`treatment-${item.id}`" class="care-card">
-                <div class="care-card-head"><span class="care-badge care-badge-treat">处置</span><strong>任务 #{{ item.id }}</strong></div>
+                <div class="care-card-head"><span class="care-badge care-badge-treat">处置</span><strong>处置项目</strong></div>
                 <span class="care-item-name">{{ item.itemName }}</span>
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
@@ -1183,11 +1316,11 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
                 </div>
               </article>
               <article v-for="item in workflow.prescriptions" :key="`rx-${item.id}`" class="care-card">
-                <div class="care-card-head"><span class="care-badge care-badge-rx">处方</span><strong>处方 #{{ item.id }}</strong></div>
-                <span class="care-item-name">金额 ￥{{ Number(item.totalAmount || 0).toFixed(2) }}<template v-if="item.chargeBillId"> · 费用单 #{{ item.chargeBillId }}</template></span>
+                <div class="care-card-head"><span class="care-badge care-badge-rx">处方</span><strong>处方明细</strong></div>
+                <span class="care-item-name">金额 ￥{{ Number(item.totalAmount || 0).toFixed(2) }}</span>
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
-                  <el-tag :type="prescriptionPaymentTag(item)">{{ prescriptionPaymentText(item) }}</el-tag>
+                  <el-tag v-if="prescriptionPaymentText(item) !== (formatOrderStatus(item.status) || item.status)" :type="prescriptionPaymentTag(item)">{{ prescriptionPaymentText(item) }}</el-tag>
                   <el-tag v-if="item.payment?.refundStatus && item.payment.refundStatus !== 'NONE'" type="info">
                     {{ formatOrderStatus(item.payment.refundStatus) || item.payment.refundStatus }}
                   </el-tag>
@@ -1195,14 +1328,13 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
                 </div>
               </article>
               <article v-for="item in workflow.dispenseOrders" :key="`drug-${item.id}`" class="care-card">
-                <div class="care-card-head"><span class="care-badge care-badge-drug">取药</span><strong>发药单 #{{ item.id }}</strong></div>
-                <span class="care-item-name">关联处方 #{{ item.prescriptionId }}</span>
+                <div class="care-card-head"><span class="care-badge care-badge-drug">取药</span><strong>取药记录</strong></div>
+                <span class="care-item-name">药房发药状态</span>
                 <div class="record-tags">
                   <el-tag :type="dispenseTagType(item)">{{ formatDispenseStatus(item.status) || item.status }}</el-tag>
                   <el-tag v-if="item.returnStatus && item.returnStatus !== 'NONE'" :type="dispenseTagType(item)">
                     {{ formatDispenseStatus(item.returnStatus) || item.returnStatus }}
                   </el-tag>
-                  <el-tag v-if="item.chargeBillId" type="info">费用单 #{{ item.chargeBillId }}</el-tag>
                   <el-button size="small" plain @click.stop="openDispenseDetail(item)">查看详情</el-button>
                 </div>
               </article>
@@ -1215,11 +1347,11 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
           <div class="tab-body">
             <div class="tab-section-head">
               <h3>电子病历与通知</h3>
-              <span class="tab-section-sub">归档病历、就诊记录与实时消息</span>
+              <span class="tab-section-sub">正式病历、就诊记录与实时消息</span>
             </div>
             <div v-if="workflow.medicalRecords.length" class="record-list">
               <article v-for="item in workflow.medicalRecords" :key="item.id" class="care-card">
-                <div class="care-card-head"><span class="care-badge care-badge-record">病历</span><strong>{{ item.recordNo || `病历 #${item.id}` }}</strong></div>
+                <div class="care-card-head"><span class="care-badge care-badge-record">病历</span><strong>{{ recordDisplayTitle(item) }}</strong></div>
                 <span class="care-item-name">{{ item.patientName || workflow.patient.realName }}</span>
                 <div class="record-tags">
                   <el-tag :type="String(item.status).toUpperCase() === 'ARCHIVED' ? 'success' : 'warning'">
@@ -1232,7 +1364,7 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
             <el-empty v-else description="暂无电子病历" />
             <div v-if="workflow.visitOverviews.length" class="record-list">
               <article v-for="item in workflow.visitOverviews" :key="`visit-${item.visitCaseId}`" class="care-card">
-                <div class="care-card-head"><span class="care-badge care-badge-visit">就诊</span><strong>{{ item.visitNo || `就诊记录 #${item.visitCaseId}` }}</strong></div>
+                <div class="care-card-head"><span class="care-badge care-badge-visit">就诊</span><strong>{{ visitDisplayTitle(item) }}</strong></div>
                 <span class="care-item-name">{{ item.departmentName }} · {{ item.doctorName }}</span>
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
@@ -1252,7 +1384,7 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
                     {{ item.status === "UNREAD" ? "未读" : "已读" }}
                   </el-tag>
                 </div>
-                <span class="notice-content">{{ item.content || item.status }}</span>
+                <span class="notice-content">{{ formatNotificationContent(item.content || item.status) }}</span>
               </article>
             </div>
             <el-empty v-else description="暂无通知" />
@@ -1308,11 +1440,11 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
               </div>
               <div v-if="currentBillDetail.createdAt">
                 <span>生成时间</span>
-                <strong>{{ currentBillDetail.createdAt }}</strong>
+                <strong>{{ formatDateTime(currentBillDetail.createdAt) }}</strong>
               </div>
               <div v-if="currentBillDetail.paidAt">
                 <span>支付时间</span>
-                <strong>{{ currentBillDetail.paidAt }}</strong>
+                <strong>{{ formatDateTime(currentBillDetail.paidAt) }}</strong>
               </div>
             </div>
 
@@ -1330,7 +1462,7 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
                     <strong>{{ item.title }}</strong>
                     <span v-if="item.status">{{ item.status }}</span>
                     <p v-if="item.description">{{ item.description }}</p>
-                    <small v-if="item.time">{{ item.time }}</small>
+                    <small v-if="item.time">{{ formatDateTime(item.time) }}</small>
                   </div>
                 </li>
               </ol>
@@ -1340,16 +1472,94 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
       </transition>
     </Teleport>
 
-    <EvidenceDrawer
-      v-model="detailVisible"
-      :title="detailTitle"
-      :subtitle="detailSubtitle"
-      :summary="detailSummary"
-      :timeline="detailTimeline"
-      :sections="detailSections"
-      :evidence="detailEvidence"
-      :raw="detailRaw"
-    />
+    <Teleport to=".p-phone-screen">
+      <transition name="phone-detail-fade">
+        <div
+          v-if="detailVisible"
+          class="phone-detail-mask"
+          @click.self="closeEvidenceDetail"
+        >
+          <section
+            class="phone-detail-panel"
+            role="dialog"
+            aria-modal="true"
+            :aria-label="detailTitle"
+          >
+            <div class="phone-detail-grabber" aria-hidden="true"></div>
+            <header class="phone-detail-header">
+              <div>
+                <span>详情</span>
+                <h2>{{ detailTitle }}</h2>
+              </div>
+              <el-button :icon="Close" circle text aria-label="关闭详情" @click="closeEvidenceDetail" />
+            </header>
+
+            <p v-if="detailSubtitle" class="phone-detail-subtitle">{{ detailSubtitle }}</p>
+
+            <div v-if="detailSummary.length" class="phone-detail-grid phone-detail-grid-detail">
+              <div v-for="item in detailSummary" :key="item.label" :class="{ 'detail-grid-wide': item.span === 2 }">
+                <span>{{ item.label }}</span>
+                <strong v-if="!item.tagType">{{ stringifyDetailValue(item.value) }}</strong>
+                <el-tag v-else :type="item.tagType">{{ stringifyDetailValue(item.value) }}</el-tag>
+              </div>
+            </div>
+
+            <div v-if="detailTimeline.length" class="phone-detail-section">
+              <h3>状态记录</h3>
+              <ol class="phone-timeline">
+                <li v-for="item in detailTimeline" :key="`${item.title}-${item.status || ''}-${item.time || ''}`">
+                  <i :class="`timeline-dot timeline-dot-${item.type || 'info'}`"></i>
+                  <div>
+                    <strong>{{ item.title }}</strong>
+                    <span v-if="item.status">{{ item.status }}</span>
+                    <p v-if="item.description">{{ item.description }}</p>
+                    <small v-if="item.time">{{ formatDateTime(item.time) || item.time }}</small>
+                  </div>
+                </li>
+              </ol>
+            </div>
+
+            <div v-if="detailEvidence.length" class="phone-detail-section">
+              <h3>操作记录</h3>
+              <p v-for="item in detailEvidence" :key="item">{{ item }}</p>
+            </div>
+
+            <template v-for="section in detailSections.filter(hasSectionContent)" :key="section.title">
+              <div class="phone-detail-section">
+                <h3>{{ section.title }}</h3>
+                <div v-if="section.items?.length" class="phone-detail-grid phone-detail-grid-detail">
+                  <div v-for="item in section.items" :key="item.label" :class="{ 'detail-grid-wide': item.span === 2 }">
+                    <span>{{ item.label }}</span>
+                    <strong v-if="!item.tagType">{{ stringifyDetailValue(item.value) }}</strong>
+                    <el-tag v-else :type="item.tagType">{{ stringifyDetailValue(item.value) }}</el-tag>
+                  </div>
+                </div>
+                <p v-if="!isEmptyDetailValue(section.text)" class="phone-detail-text">{{ stringifyDetailValue(section.text) }}</p>
+                <p v-for="record in section.records || []" :key="record" class="phone-detail-record">{{ record }}</p>
+                <div v-if="section.table" class="phone-detail-table-wrap">
+                  <el-table
+                    :data="section.table.rows"
+                    border
+                    stripe
+                    :empty-text="section.table.emptyText || '暂无明细'"
+                    size="small"
+                  >
+                    <el-table-column
+                      v-for="column in section.table.columns"
+                      :key="column.prop"
+                      :prop="column.prop"
+                      :label="column.label"
+                      :width="column.width"
+                      show-overflow-tooltip
+                    />
+                  </el-table>
+                </div>
+              </div>
+            </template>
+          </section>
+        </div>
+      </transition>
+    </Teleport>
   </section>
 </template>
 
@@ -2365,6 +2575,30 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
   word-break: break-word;
 }
 
+.phone-detail-subtitle {
+  margin: -6px 0 12px;
+  color: #6b7280;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.phone-detail-grid-detail {
+  margin-top: 0;
+}
+
+.phone-detail-grid .detail-grid-wide {
+  grid-column: 1 / -1;
+}
+
+.phone-detail-grid :deep(.el-tag) {
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 6px;
+  border: none;
+  border-radius: 999px;
+  font-weight: 700;
+}
+
 .phone-detail-section {
   margin-top: 14px;
   padding: 14px;
@@ -2387,6 +2621,38 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
   color: #5f6368;
   font-size: 13px;
   line-height: 1.6;
+}
+
+.phone-detail-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.phone-detail-record {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f3faf8;
+  color: #0f766e !important;
+  font-weight: 700;
+}
+
+.phone-detail-record + .phone-detail-record {
+  margin-top: 8px;
+}
+
+.phone-detail-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.phone-detail-table-wrap :deep(.el-table) {
+  min-width: 100%;
+  border-radius: 12px;
+  font-size: 12px;
+}
+
+.phone-detail-table-wrap :deep(.el-table__cell) {
+  padding: 7px 0;
 }
 
 .phone-timeline {

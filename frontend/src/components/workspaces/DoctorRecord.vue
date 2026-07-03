@@ -296,6 +296,30 @@ function treatmentSummaryText() {
     .join("；");
 }
 
+function hasActiveQueue(tickets: any[]) {
+  return tickets.some((item: any) => {
+    const status = String(item.status || "").toUpperCase();
+    return ["IN_CONSULTATION", "CALLED", "WAITING", "SKIPPED"].includes(status);
+  });
+}
+
+async function restoreNearbyActiveDoctorVisit(requestedDate: string) {
+  const base = dayjs(requestedDate || dayjs().format("YYYY-MM-DD"));
+  const offsets = [
+    ...Array.from({ length: 14 }, (_, index) => -(index + 1)),
+    ...Array.from({ length: 14 }, (_, index) => index + 1)
+  ];
+  for (const offset of offsets) {
+    const candidateDate = base.add(offset, "day").format("YYYY-MM-DD");
+    await workflow.refreshQueue({ appointmentDate: candidateDate });
+    if (hasActiveQueue(workflow.queue)) {
+      await workflow.restoreActiveDoctorVisit({ appointmentDate: candidateDate });
+      return candidateDate;
+    }
+  }
+  return "";
+}
+
 function fillFormFromHome(preserveManual?: RecordFormSnapshot) {
   const initial = home.value?.initialConsultation;
   const savedRecord = currentRecord.value?.visitCaseId === workflow.visitCase?.id ? currentRecord.value : null;
@@ -383,7 +407,11 @@ async function load() {
     } else if (workflow.visitCase?.id) {
       await workflow.loadMedicalRecordHome(workflow.visitCase.id);
     } else {
-      await workflow.restoreActiveDoctorVisit({ appointmentDate: dayjs().format("YYYY-MM-DD") });
+      const requestedDate = dayjs().format("YYYY-MM-DD");
+      await workflow.restoreActiveDoctorVisit({ appointmentDate: requestedDate });
+      if (!workflow.visitCase?.id) {
+        await restoreNearbyActiveDoctorVisit(requestedDate);
+      }
       if (!workflow.visitCase?.id) {
         throw new Error("请先从患者队列接诊患者，再填写病例首页");
       }
@@ -724,6 +752,10 @@ function preConsultationRagText(value?: string) {
   return value || "未提供";
 }
 
+function visitCaseStateText(visitNo?: string) {
+  return visitNo ? "已建立" : "-";
+}
+
 function draftStatusText(status?: string) {
   return ({
     READY: "草稿已生成",
@@ -1006,7 +1038,7 @@ onMounted(load);
       />
 
         <el-descriptions v-if="home" :column="4" border class="summary-grid">
-        <el-descriptions-item label="就诊号">{{ home.visitCase.visitNo }}</el-descriptions-item>
+        <el-descriptions-item label="就诊单"><span :title="home.visitCase.visitNo">{{ visitCaseStateText(home.visitCase.visitNo) }}</span></el-descriptions-item>
         <el-descriptions-item label="科室">{{ home.visitCase.departmentName }}</el-descriptions-item>
         <el-descriptions-item label="医生">{{ home.visitCase.doctorName }}</el-descriptions-item>
         <el-descriptions-item label="状态">{{ statusText(home.visitCase.status) }}</el-descriptions-item>
@@ -1016,23 +1048,34 @@ onMounted(load);
         <el-descriptions-item label="医嘱数">{{ home.medicalOrders.length }}</el-descriptions-item>
         </el-descriptions>
 
-        <el-alert
-          v-if="preConsultation?.preConsultationSessionId"
-          class="ai-suggestion"
-          type="info"
-          :closable="false"
-          title="AI 预问诊摘要"
-        >
-          <template #default>
-            <el-descriptions :column="2" border class="full-width">
-              <el-descriptions-item label="预问诊状态">已完成</el-descriptions-item>
-              <el-descriptions-item label="紧急程度">{{ urgencyText(preConsultation.preConsultationUrgency) }}</el-descriptions-item>
-              <el-descriptions-item label="患者主诉" :span="2">{{ preConsultation.preConsultationChiefComplaint || '-' }}</el-descriptions-item>
-              <el-descriptions-item label="分诊摘要" :span="2">{{ preConsultation.preConsultationTriageSummary || preConsultation.preConsultationSummary || '-' }}</el-descriptions-item>
-              <el-descriptions-item label="知识库参考" :span="2">{{ preConsultationRagText(preConsultation.preConsultationRagHitSummary) }}</el-descriptions-item>
-            </el-descriptions>
-          </template>
-        </el-alert>
+        <section v-if="preConsultation?.preConsultationSessionId" class="preconsult-card">
+          <div class="preconsult-head">
+            <div class="preconsult-mark">AI</div>
+            <div>
+              <span>预问诊摘要</span>
+              <strong>到诊前信息已整理</strong>
+            </div>
+            <el-tag effect="plain" type="success">已完成</el-tag>
+          </div>
+          <div class="preconsult-grid">
+            <div class="preconsult-item">
+              <span>紧急程度</span>
+              <strong>{{ urgencyText(preConsultation.preConsultationUrgency) }}</strong>
+            </div>
+            <div class="preconsult-item">
+              <span>知识库参考</span>
+              <strong>{{ preConsultationRagText(preConsultation.preConsultationRagHitSummary) }}</strong>
+            </div>
+            <div class="preconsult-item is-wide">
+              <span>患者主诉</span>
+              <p>{{ preConsultation.preConsultationChiefComplaint || '-' }}</p>
+            </div>
+            <div class="preconsult-item is-wide">
+              <span>分诊摘要</span>
+              <p>{{ preConsultation.preConsultationTriageSummary || preConsultation.preConsultationSummary || '-' }}</p>
+            </div>
+          </div>
+        </section>
 
         <section v-if="currentMedicalTechResults.length" class="evidence-panel">
           <div class="panel-title">
@@ -1072,26 +1115,23 @@ onMounted(load);
 
       <template v-else>
         <section class="record-source-guide">
+          <div class="source-guide-item is-primary">
+            <strong>当前建议</strong>
+            <span>{{ workflowHint }}</span>
+          </div>
           <div class="source-guide-item">
             <strong>自动带入</strong>
-            <span>患者信息、AI 预问诊摘要、主诉、现病史会优先从预问诊和已保存初诊中带入。</span>
+            <span>患者、预问诊、主诉、现病史</span>
+          </div>
+          <div class="source-guide-item">
+            <strong>医生补充</strong>
+            <span>查体、诊断、处理意见</span>
           </div>
           <div class="source-guide-item">
             <strong>流程回流</strong>
-            <span>检查/检验摘要、处置摘要、诊断、处方和发药信息，需要先完成对应申请、缴费、执行或确诊流程。</span>
-          </div>
-          <div class="source-guide-item">
-            <strong>AI 草稿</strong>
-            <span>刚接诊建议先生成病历草稿；AI 只整理已有资料，体格检查、检查结果、处置和治疗意见没有依据时会留空。</span>
+            <span>检查、处置、费用与发药</span>
           </div>
         </section>
-
-        <el-alert
-          class="workflow-hint"
-          type="success"
-          :closable="false"
-          :title="workflowHint"
-        />
 
         <el-form label-width="110px" class="record-form">
           <template v-if="!isDiagnosis">
@@ -1431,9 +1471,163 @@ onMounted(load);
 .summary-grid,
 .record-form,
 .data-table,
-.ai-suggestion,
 .terminal-alert {
   margin-top: 16px;
+}
+
+.summary-grid {
+  overflow: hidden;
+  border-radius: 18px;
+}
+
+.summary-grid :deep(.el-descriptions__body) {
+  border-radius: 18px;
+  background: #fbfcfd;
+}
+
+.summary-grid :deep(.el-descriptions__cell) {
+  border-color: rgba(226, 232, 240, 0.68) !important;
+}
+
+.summary-grid :deep(.el-descriptions__label) {
+  background: #f6f8fa !important;
+  color: #6e7f8d;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.summary-grid :deep(.el-descriptions__content) {
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: #1d1d1f;
+  font-weight: 700;
+}
+
+.preconsult-card {
+  margin-top: 18px;
+  padding: 18px;
+  border: 1px solid rgba(226, 232, 240, 0.78);
+  border-radius: 22px;
+  background:
+    radial-gradient(circle at 92% 8%, rgba(47, 155, 124, 0.09), transparent 28%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(248, 252, 255, 0.96));
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.045);
+}
+
+.preconsult-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.preconsult-head > div:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+}
+
+.preconsult-head span,
+.preconsult-item span,
+.source-guide-item strong {
+  display: block;
+  color: #7a8792;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.preconsult-head strong {
+  display: block;
+  margin-top: 4px;
+  color: #1d1d1f;
+  font-size: 18px;
+  font-weight: 850;
+  line-height: 1.2;
+}
+
+.preconsult-mark {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 16px;
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(135deg, rgba(0, 122, 255, 0.42), rgba(48, 209, 88, 0.36), rgba(255, 159, 10, 0.28)) border-box;
+  border: 1px solid transparent;
+  color: #1f7aa8;
+  font-size: 13px;
+  font-weight: 900;
+  box-shadow: 0 10px 22px rgba(31, 122, 168, 0.08);
+}
+
+.preconsult-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.preconsult-item {
+  min-width: 0;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(245, 247, 250, 0.78);
+}
+
+.preconsult-item.is-wide {
+  grid-column: 1 / -1;
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.preconsult-item strong {
+  display: block;
+  margin-top: 7px;
+  overflow: hidden;
+  color: #1f2937;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preconsult-item p {
+  margin: 8px 0 0;
+  color: #304050;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.72;
+}
+
+.record-source-guide {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.35fr) repeat(3, minmax(150px, 0.75fr));
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.source-guide-item {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(226, 232, 240, 0.72);
+  border-radius: 18px;
+  background: #f7f9fb;
+}
+
+.source-guide-item.is-primary {
+  background:
+    linear-gradient(135deg, rgba(31, 122, 168, 0.09), rgba(47, 155, 124, 0.08)),
+    #ffffff;
+  box-shadow: 0 12px 26px rgba(31, 122, 168, 0.06);
+}
+
+.source-guide-item span {
+  display: block;
+  margin-top: 7px;
+  color: #314354;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.56;
 }
 
 .ai-panel {
@@ -1457,6 +1651,20 @@ onMounted(load);
 
 .record-action-bar {
   align-items: center;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  padding-top: 2px;
+}
+
+.record-action-bar :deep(.el-button),
+.record-action-bar .inline-action {
+  width: 100%;
+}
+
+.record-action-bar :deep(.el-button) {
+  justify-content: center;
+  padding-inline: 10px;
 }
 
 .record-action-bar :deep(.el-button),
@@ -1477,7 +1685,7 @@ onMounted(load);
 
 .record-primary-button {
   height: 46px;
-  padding: 0 24px;
+  padding: 0 18px;
   background: #1d1d1f;
   color: #ffffff;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 12px 26px rgba(29, 29, 31, 0.16);
@@ -1492,7 +1700,7 @@ onMounted(load);
 
 .record-ai-button {
   height: 44px;
-  padding: 0 20px;
+  padding: 0 16px;
   background:
     linear-gradient(#ffffff, #ffffff) padding-box,
     linear-gradient(110deg, rgba(0, 122, 255, 0.34), rgba(191, 90, 242, 0.26), rgba(255, 159, 10, 0.24), rgba(48, 209, 88, 0.24)) border-box;
@@ -1513,7 +1721,7 @@ onMounted(load);
 .record-soft-button,
 .search-bar :deep(.record-soft-button) {
   height: 44px;
-  padding: 0 18px;
+  padding: 0 14px;
   background: #f5f5f7;
   color: #1d1d1f;
   box-shadow: none;
@@ -1530,7 +1738,7 @@ onMounted(load);
 
 .record-danger-button {
   height: 44px;
-  padding: 0 18px;
+  padding: 0 14px;
   background: rgba(255, 59, 48, 0.08);
   color: #b42318;
   box-shadow: none;
@@ -1648,6 +1856,12 @@ onMounted(load);
 }
 
 @media (max-width: 900px) {
+  .preconsult-grid,
+  .record-source-guide,
+  .record-action-bar {
+    grid-template-columns: 1fr;
+  }
+
   .ai-readable-grid {
     grid-template-columns: 1fr;
   }

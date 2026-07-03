@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { Coin, Money, Printer, Refresh, Wallet } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import dayjs from "dayjs";
-import { billingApi, registrationApi } from "../../api/services";
+import { billingApi, patientApi, registrationApi } from "../../api/services";
 import { useAuthStore } from "../../stores/auth";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { ChargeBill, InvoiceRecord, PaymentRecord, RefundRecord, SettlementRecord } from "../../types";
@@ -26,6 +26,8 @@ const settlements = ref<SettlementRecord[]>([]);
 const billingAction = ref("");
 const evidence = ref<string[]>([]);
 const coordinationItems = ref<string[]>([]);
+const resolvedKeywordPatientId = ref<number | undefined>();
+const resolvedKeywordLabel = ref("");
 const detailVisible = ref(false);
 const detailTitle = ref("详情");
 const detailSubtitle = ref("");
@@ -54,9 +56,11 @@ function billAmount(bill: ChargeBill) {
 
 const filteredBills = computed(() => {
   const keyword = query.patientKeyword.trim().toLowerCase();
+  if (keyword && resolvedKeywordPatientId.value) return workflow.bills;
   if (!keyword) return workflow.bills;
   return workflow.bills.filter((bill) => {
     const haystack = [
+      bill.id,
       bill.billNo,
       bill.patientId,
       bill.businessType,
@@ -84,6 +88,8 @@ const displayBills = computed(() => {
 const displayTotal = computed(() => displayBills.value.reduce((sum, bill) => sum + billAmount(bill), 0));
 const paidDisplayTotal = computed(() => displayBills.value.reduce((sum, bill) => sum + Number(bill.paidAmount || 0), 0));
 const refundedDisplayTotal = computed(() => displayBills.value.reduce((sum, bill) => sum + Number(bill.refundedAmount || 0), 0));
+const visibleDisplayBills = computed(() => hasScopedBillQuery.value ? displayBills.value : displayBills.value.slice(0, 80));
+const visibleSettlements = computed(() => hasScopedBillQuery.value ? settlements.value : settlements.value.slice(0, 24));
 const visibleUnpaidBills = computed(() => displayBills.value.filter((bill) => bill.status === "UNPAID"));
 const visibleBillIds = computed(() => new Set(displayBills.value.map((bill) => bill.id)));
 const filteredRefundRecords = computed(() => refundRecords.value.filter((record) => visibleBillIds.value.has(record.chargeBillId)));
@@ -109,6 +115,7 @@ const primaryActionText = computed(() => {
 });
 const hasScopedBillQuery = computed(() => Boolean(
   query.patientId
+  || resolvedKeywordPatientId.value
   || query.patientKeyword.trim()
   || query.status
   || query.businessType
@@ -123,13 +130,14 @@ const billingContextHint = computed(() => {
   if (showPatientSummary.value) return "";
   const conditions = [
     query.patientId ? `患者ID ${query.patientId}` : "",
+    resolvedKeywordPatientId.value ? `患者 ${resolvedKeywordLabel.value || `#${resolvedKeywordPatientId.value}`}` : "",
     query.patientKeyword.trim() ? `关键字 ${query.patientKeyword.trim()}` : "",
     query.status ? `状态 ${paymentStatusText(query.status)}` : "",
     query.businessType ? `类型 ${businessTypeText(query.businessType)}` : ""
   ].filter(Boolean);
   return conditions.length
-    ? `当前为费用记录查询视图，已按 ${conditions.join("、")} 筛选，未锁定单一患者档案。`
-    : "当前为费用记录查询视图，未锁定单一患者档案。";
+    ? `当前为${pageSummaryTitle.value}视图，已按 ${conditions.join("、")} 筛选，未锁定单一患者档案。`
+    : `当前为${pageSummaryTitle.value}视图，未锁定单一患者档案。`;
 });
 
 function effectiveRefundedAmount(bill: ChargeBill) {
@@ -190,9 +198,25 @@ function formatCurrency(value: unknown) {
   return `￥${Number(value || 0).toFixed(2)}`;
 }
 
-function compactBillNo(value?: string) {
+function visibleBillLabel(row: ChargeBill) {
+  return `费用单 #${row.id}`;
+}
+
+function visibleBillId(value?: number) {
+  return value ? `#${value}` : "-";
+}
+
+function visibleRefundLabel(row: RefundRecord) {
+  return `退费单 #${row.id}`;
+}
+
+function visibleInvoiceLabel(row: InvoiceRecord) {
+  return row.invoiceNo ? `发票 ${row.invoiceNo}` : `发票 #${row.id}`;
+}
+
+function formatDateTime(value?: string) {
   if (!value) return "-";
-  return value.length > 14 ? `${value.slice(0, 10)}...${value.slice(-4)}` : value;
+  return String(value).replace("T", " ").slice(0, 16);
 }
 
 function timelineType(status?: string): EvidenceTimelineItem["type"] {
@@ -263,15 +287,15 @@ function openBillDetail(row: ChargeBill) {
   const relatedRefunds = refundRecords.value.filter((item) => item.chargeBillId === row.id);
   const relatedInvoices = latestInvoices.value.filter((item) => item.chargeBillId === row.id);
   const refunded = effectiveRefundedAmount(row);
+  const registrationRef = row.registrationId || (row.businessType === "REGISTRATION" ? row.businessId : undefined);
+  const orderRef = row.medicalOrderId || (row.businessType !== "REGISTRATION" ? row.businessId : undefined);
   openEvidenceDetail({
-    title: `费用单 ${row.billNo || row.id}`,
+    title: visibleBillLabel(row),
     subtitle: "收费、退费、发票和业务关联证据",
     summary: [
-      { label: "账单ID", value: row.id },
-      { label: "账单号", value: row.billNo },
-      { label: "患者ID", value: row.patientId },
+      { label: "费用单", value: `#${row.id}` },
+      { label: "患者档案", value: row.patientId ? "已关联" : "未关联" },
       { label: "业务类型", value: businessTypeText(row.businessType) },
-      { label: "业务ID", value: row.businessId || row.medicalOrderId || row.registrationId },
       { label: "项目", value: row.itemName, span: 2 },
       { label: "科室", value: row.departmentName },
       { label: "应收", value: `￥${billAmount(row).toFixed(2)}` },
@@ -320,7 +344,7 @@ function openBillDetail(row: ChargeBill) {
         title: "跨角色同步证据",
         records: [
           `收费状态会同步到患者端、医生端医嘱状态和药房/医技任务执行入口。`,
-          `关联挂号：${row.registrationId || "-"}，关联就诊：${row.visitCaseId || "-"}，关联医嘱：${row.medicalOrderId || row.businessId || "-"}`,
+          `关联挂号：${registrationRef || "-"}，关联就诊：${row.visitCaseId || "-"}，关联医嘱：${orderRef || "-"}`,
           evidence.value[0] || "暂无本页操作记录"
         ]
       }
@@ -450,12 +474,25 @@ function openSettlementDetail(row: SettlementRecord) {
 
 function queryParams() {
   return {
-    patientId: query.patientId || undefined,
+    patientId: query.patientId || resolvedKeywordPatientId.value || undefined,
     status: query.status || undefined,
     businessType: query.businessType || undefined,
     dateFrom: query.dateRange?.[0],
     dateTo: query.dateRange?.[1]
   };
+}
+
+async function resolvePatientKeyword() {
+  resolvedKeywordPatientId.value = undefined;
+  resolvedKeywordLabel.value = "";
+  const keyword = query.patientKeyword.trim();
+  if (!keyword) return;
+  const matches = await patientApi.search(keyword).catch(() => []);
+  const exact = matches.find((item: any) => item.realName === keyword || item.phone === keyword || item.patientNo === keyword);
+  const match = exact || matches[0];
+  if (!match?.patientId) return;
+  resolvedKeywordPatientId.value = Number(match.patientId);
+  resolvedKeywordLabel.value = `${match.realName || "患者"}${match.patientNo ? `（${match.patientNo}）` : ""}`;
 }
 
 async function refresh() {
@@ -465,6 +502,7 @@ async function refresh() {
     settlements.value = [];
     return;
   }
+  await resolvePatientKeyword();
   await workflow.refreshBills(props.mode === "doctor-fees", queryParams());
   await refreshBillingEvidence();
 }
@@ -857,10 +895,10 @@ onMounted(refresh);
 </script>
 
 <template>
-  <div :class="['page', { 'doctor-glass-page': isReadOnly }]">
+  <div :class="['page', isReadOnly ? 'doctor-glass-page' : 'cashier-billing-page']">
     <section class="surface section billing-hero">
       <div>
-        <p class="billing-eyebrow">{{ pageSummaryTitle }}</p>
+        <p class="billing-eyebrow">柜台业务</p>
         <h2 class="section-title">{{ pageSummaryTitle }}</h2>
         <p class="billing-subtitle">{{ pageSummaryText }}</p>
       </div>
@@ -885,8 +923,13 @@ onMounted(refresh);
     </section>
 
     <section class="surface section billing-filter-panel">
+      <div class="billing-filter-head">
+        <div>
+          <span class="filter-kicker">检索条件</span>
+          <strong>按患者、状态、类型或日期定位费用</strong>
+        </div>
+      </div>
       <div class="billing-filter-grid">
-        <el-input-number v-model="query.patientId" :min="1" placeholder="患者ID" controls-position="right" />
         <el-select v-model="query.status" clearable placeholder="全部状态" popper-class="doctor-glass-popper">
           <el-option label="待收费" value="UNPAID" />
           <el-option label="已收费" value="PAID" />
@@ -938,9 +981,12 @@ onMounted(refresh);
       <h2 class="section-title">患者信息确认</h2>
       <PatientSummary />
     </section>
-    <section v-else class="surface section">
-      <h2 class="section-title">费用查询上下文</h2>
-      <el-alert :title="billingContextHint" type="info" :closable="false" />
+    <section v-else class="surface section billing-context-section">
+      <div class="billing-context-card">
+        <span>当前视图</span>
+        <strong>{{ pageSummaryTitle }}</strong>
+        <p>{{ billingContextHint }}</p>
+      </div>
     </section>
 
     <section class="surface section">
@@ -949,19 +995,20 @@ onMounted(refresh);
         <div class="billing-tag-row">
           <el-tag type="success">项目金额 {{ formatCurrency(displayTotal) }}</el-tag>
           <el-tag v-if="isRefund && refundedDisplayTotal > 0" type="warning">已退 {{ formatCurrency(refundedDisplayTotal) }}</el-tag>
+          <el-tag v-if="displayBills.length > visibleDisplayBills.length" type="info">已显示最近 {{ visibleDisplayBills.length }} 条，请输入条件缩小范围</el-tag>
         </div>
       </div>
-      <el-table :data="displayBills" empty-text="暂无费用项目" class="billing-table" stripe>
-        <el-table-column label="账单" min-width="190" show-overflow-tooltip>
+      <el-table :data="visibleDisplayBills" empty-text="暂无费用项目" class="billing-table" stripe>
+        <el-table-column label="账单" min-width="165" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="bill-main">
-              <strong>#{{ row.id }}</strong>
-              <span>{{ compactBillNo(row.billNo) }}</span>
+              <strong>{{ visibleBillLabel(row) }}</strong>
+              <span>{{ businessTypeText(row.businessType) }}业务 · 流水已留存</span>
             </div>
-            <p class="bill-sub">患者 ID {{ row.patientId }}</p>
+            <p class="bill-sub">{{ row.patientId ? '患者档案已关联' : '未关联患者档案' }}</p>
           </template>
         </el-table-column>
-        <el-table-column label="类型 / 状态" width="160">
+        <el-table-column label="类型 / 状态" width="138">
           <template #default="{ row }">
             <div class="tag-stack">
               <el-tag effect="plain">{{ businessTypeText(row.businessType) }}</el-tag>
@@ -969,7 +1016,7 @@ onMounted(refresh);
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="项目" min-width="210" show-overflow-tooltip>
+        <el-table-column label="项目" min-width="170" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="bill-main">
               <strong>{{ row.itemName || '-' }}</strong>
@@ -977,7 +1024,7 @@ onMounted(refresh);
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="金额" width="180">
+        <el-table-column label="金额" width="140">
           <template #default="{ row }">
             <div class="amount-stack">
               <strong>{{ formatCurrency(billAmount(row)) }}</strong>
@@ -986,37 +1033,36 @@ onMounted(refresh);
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="开立时间" min-width="170" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.createdAt || '-' }}</template>
+        <el-table-column label="开立时间" width="145" show-overflow-tooltip>
+          <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="245" fixed="right">
+        <el-table-column label="操作" width="252" align="center" class-name="billing-action-column">
           <template #default="{ row }">
             <div class="bill-actions-cell">
-              <el-button size="small" plain @click="openBillDetail(row)">详情</el-button>
-              <el-button v-if="!isReadOnly && row.status === 'UNPAID'" size="small" type="primary" :icon="Coin" :loading="billingAction === `pay-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="paySingleBill(row)">缴费</el-button>
-              <el-button v-if="!isReadOnly && row.status === 'PAID'" size="small" type="warning" :icon="Money" :loading="billingAction === `refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="refundBill(row)">申请退费</el-button>
-              <el-button v-if="!isReadOnly && row.status === 'REFUNDING'" size="small" type="warning" plain disabled>待复核</el-button>
-              <el-button v-if="!isReadOnly && (row.status === 'PAID' || row.status === 'REFUNDED')" size="small" :icon="Printer" :loading="billingAction === `invoice-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="issueInvoice(row)">开票</el-button>
-              <el-button v-if="!isReadOnly && row.businessType === 'REGISTRATION' && row.status !== 'CANCELLED' && row.status !== 'REFUNDED'" size="small" type="danger" :loading="billingAction === `cancel-${row.registrationId || row.businessId}`" :disabled="Boolean(billingAction) || workflow.busy" @click="cancelRegistration(row)">退号</el-button>
+              <el-button class="bill-action bill-action-quiet" size="small" plain @click="openBillDetail(row)">详情</el-button>
+              <el-button v-if="!isReadOnly && row.status === 'UNPAID'" class="bill-action bill-action-primary" size="small" type="primary" :icon="Coin" :loading="billingAction === `pay-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="paySingleBill(row)">缴费</el-button>
+              <el-button v-if="!isReadOnly && row.status === 'PAID'" class="bill-action bill-action-warm" size="small" type="warning" :icon="Money" :loading="billingAction === `refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="refundBill(row)">申请退费</el-button>
+              <el-button v-if="!isReadOnly && row.status === 'REFUNDING'" class="bill-action bill-action-muted" size="small" type="warning" plain disabled>待复核</el-button>
+              <el-button v-if="!isReadOnly && (row.status === 'PAID' || row.status === 'REFUNDED')" class="bill-action bill-action-quiet" size="small" :icon="Printer" :loading="billingAction === `invoice-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy" @click="issueInvoice(row)">开票</el-button>
+              <el-button v-if="!isReadOnly && row.businessType === 'REGISTRATION' && row.status !== 'CANCELLED' && row.status !== 'REFUNDED'" class="bill-action bill-action-danger" size="small" type="danger" :loading="billingAction === `cancel-${row.registrationId || row.businessId}`" :disabled="Boolean(billingAction) || workflow.busy" @click="cancelRegistration(row)">退号</el-button>
             </div>
           </template>
         </el-table-column>
       </el-table>
     </section>
 
-    <section v-if="filteredRefundRecords.length" class="surface section">
+    <section v-if="isRefund && filteredRefundRecords.length" class="surface section">
       <h2 class="section-title">退费复核与异常关闭</h2>
       <DataTable
         :rows="filteredRefundRecords"
         :columns="[
-          { prop: 'id', label: '退费ID', width: 90 },
-          { prop: 'refundNo', label: '退费单号' },
-          { prop: 'chargeBillId', label: '账单ID', width: 100 },
-          { prop: 'amount', label: '金额', width: 100 },
+          { prop: 'id', label: '退费单', width: 120, formatter: (row) => visibleRefundLabel(row) },
+          { prop: 'chargeBillId', label: '费用单', width: 100, formatter: (_row, _column, value) => visibleBillId(value) },
+          { prop: 'amount', label: '金额', width: 110, formatter: (_row, _column, value) => formatCurrency(value) },
           { prop: 'reason', label: '申请原因' },
           { prop: 'rejectReason', label: '拒绝原因' },
           { prop: 'manualCloseReason', label: '关闭原因' },
-          { prop: 'appliedAt', label: '申请时间' }
+          { prop: 'appliedAt', label: '申请时间', formatter: (_row, _column, value) => formatDateTime(value) }
         ]"
       >
         <el-table-column label="状态" width="110">
@@ -1026,13 +1072,15 @@ onMounted(refresh);
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isReadOnly" label="复核/关闭" width="370" fixed="right">
+        <el-table-column v-if="!isReadOnly" label="复核/关闭" width="430" align="right" class-name="billing-action-column">
           <template #default="{ row }">
-            <el-button size="small" plain @click="openRefundDetail(row)">详情</el-button>
-            <el-button size="small" type="success" :loading="billingAction === `approve-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || !['APPLIED', 'PROCESSING'].includes(row.status)" @click="approveRefund(row)">通过</el-button>
-            <el-button size="small" type="warning" plain :loading="billingAction === `reject-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || !['APPLIED', 'PROCESSING'].includes(row.status)" @click="rejectRefund(row)">拒绝</el-button>
-            <el-button size="small" type="danger" plain :loading="billingAction === `fail-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || !['APPLIED', 'PROCESSING'].includes(row.status)" @click="simulateRefundFailure(row)">模拟失败</el-button>
-            <el-button size="small" type="primary" plain :loading="billingAction === `manual-close-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || row.status !== 'FAILED'" @click="manualCloseRefund(row)">人工关闭</el-button>
+            <div class="review-actions-cell">
+              <el-button class="bill-action bill-action-quiet" size="small" plain @click="openRefundDetail(row)">详情</el-button>
+              <el-button class="bill-action bill-action-success" size="small" type="success" :loading="billingAction === `approve-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || !['APPLIED', 'PROCESSING'].includes(row.status)" @click="approveRefund(row)">通过</el-button>
+              <el-button class="bill-action bill-action-warm-outline" size="small" type="warning" plain :loading="billingAction === `reject-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || !['APPLIED', 'PROCESSING'].includes(row.status)" @click="rejectRefund(row)">拒绝</el-button>
+              <el-button class="bill-action bill-action-danger-outline" size="small" type="danger" plain :loading="billingAction === `fail-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || !['APPLIED', 'PROCESSING'].includes(row.status)" @click="simulateRefundFailure(row)">模拟失败</el-button>
+              <el-button class="bill-action bill-action-primary-outline" size="small" type="primary" plain :loading="billingAction === `manual-close-refund-${row.id}`" :disabled="Boolean(billingAction) || workflow.busy || row.status !== 'FAILED'" @click="manualCloseRefund(row)">人工关闭</el-button>
+            </div>
           </template>
         </el-table-column>
       </DataTable>
@@ -1043,18 +1091,19 @@ onMounted(refresh);
       <DataTable
         :rows="filteredInvoices"
         :columns="[
-          { prop: 'id', label: '发票ID', width: 90 },
-          { prop: 'invoiceNo', label: '发票号' },
-          { prop: 'chargeBillId', label: '账单ID', width: 100 },
-          { prop: 'invoiceAmount', label: '金额', width: 100 },
+          { prop: 'id', label: '发票', formatter: (row) => visibleInvoiceLabel(row) },
+          { prop: 'chargeBillId', label: '费用单', width: 100, formatter: (_row, _column, value) => visibleBillId(value) },
+          { prop: 'invoiceAmount', label: '金额', width: 110, formatter: (_row, _column, value) => formatCurrency(value) },
           { prop: 'status', label: '状态', width: 100, formatter: (_row, _column, value) => invoiceStatusText(value) },
           { prop: 'printedCount', label: '打印次数', width: 100 },
-          { prop: 'issuedAt', label: '开票时间' }
+          { prop: 'issuedAt', label: '开票时间', formatter: (_row, _column, value) => formatDateTime(value) }
         ]"
       >
-        <el-table-column label="操作" width="110" fixed="right">
+        <el-table-column label="操作" width="120" align="right" class-name="billing-action-column">
           <template #default="{ row }">
-            <el-button size="small" plain @click="openInvoiceDetail(row)">详情</el-button>
+            <div class="single-action-cell">
+              <el-button class="bill-action bill-action-quiet" size="small" plain @click="openInvoiceDetail(row)">详情</el-button>
+            </div>
           </template>
         </el-table-column>
       </DataTable>
@@ -1063,23 +1112,25 @@ onMounted(refresh);
     <section v-if="isRecords && settlements.length && !hasScopedBillQuery" class="surface section">
       <h2 class="section-title">日结记录</h2>
       <DataTable
-        :rows="settlements"
+        :rows="visibleSettlements"
         :columns="[
-          { prop: 'id', label: '日结ID', width: 90 },
+          { prop: 'id', label: '日结单', width: 100, formatter: (_row, _column, value) => `#${value}` },
           { prop: 'settlementDate', label: '日期', width: 120 },
-          { prop: 'totalPaidAmount', label: '实收' },
-          { prop: 'totalRefundedAmount', label: '退费' },
-          { prop: 'totalInvoiceAmount', label: '发票金额' },
+          { prop: 'totalPaidAmount', label: '实收', formatter: (_row, _column, value) => formatCurrency(value) },
+          { prop: 'totalRefundedAmount', label: '退费', formatter: (_row, _column, value) => formatCurrency(value) },
+          { prop: 'totalInvoiceAmount', label: '发票金额', formatter: (_row, _column, value) => formatCurrency(value) },
           { prop: 'paymentCount', label: '收费笔数' },
           { prop: 'refundCount', label: '退费笔数' },
           { prop: 'invoiceCount', label: '发票数' },
           { prop: 'status', label: '状态', formatter: (_row, _column, value) => settlementStatusText(value) },
-          { prop: 'confirmedAt', label: '确认时间' }
+          { prop: 'confirmedAt', label: '确认时间', formatter: (_row, _column, value) => formatDateTime(value) }
         ]"
       >
-        <el-table-column label="操作" width="110" fixed="right">
+        <el-table-column label="操作" width="120" align="right" class-name="billing-action-column">
           <template #default="{ row }">
-            <el-button size="small" plain @click="openSettlementDetail(row)">详情</el-button>
+            <div class="single-action-cell">
+              <el-button class="bill-action bill-action-quiet" size="small" plain @click="openSettlementDetail(row)">详情</el-button>
+            </div>
           </template>
         </el-table-column>
       </DataTable>
@@ -1099,6 +1150,23 @@ onMounted(refresh);
 </template>
 
 <style scoped>
+.cashier-billing-page {
+  --cashier-ink: #1f2937;
+  --cashier-muted: #72808d;
+  --cashier-line: rgba(198, 214, 226, 0.72);
+  --cashier-blue: #0f7fb0;
+  --cashier-green: #248a3d;
+}
+
+.cashier-billing-page :deep(.surface),
+.cashier-billing-page .surface {
+  border-color: rgba(255, 255, 255, 0.94);
+  border-radius: 24px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(250, 252, 253, 0.94));
+  box-shadow: 0 14px 36px rgba(29, 49, 68, 0.055);
+}
+
 .section-head,
 .billing-hero,
 .billing-actions,
@@ -1114,61 +1182,90 @@ onMounted(refresh);
 }
 
 .billing-hero {
+  min-height: 118px;
   background:
-    linear-gradient(120deg, rgba(255, 255, 255, 0.96), rgba(248, 251, 255, 0.9)),
-    radial-gradient(circle at 92% 18%, rgba(0, 122, 255, 0.08), transparent 34%);
+    radial-gradient(circle at 86% 18%, rgba(52, 199, 89, 0.065), transparent 28%),
+    linear-gradient(120deg, rgba(255, 255, 255, 0.98), rgba(247, 251, 253, 0.93));
 }
 
 .billing-eyebrow {
   margin: 0 0 6px;
   color: #168267;
-  font-size: 13px;
-  font-weight: 800;
+  font-size: 12px;
+  font-weight: 850;
 }
 
 .billing-subtitle {
   margin: 8px 0 0;
-  color: #6b7280;
+  max-width: 560px;
+  color: var(--cashier-muted, #6b7280);
   font-size: 14px;
+  line-height: 1.7;
 }
 
 .billing-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(118px, 1fr));
+  grid-template-columns: repeat(4, minmax(116px, 1fr));
   gap: 10px;
   min-width: min(620px, 100%);
 }
 
 .billing-metrics > div {
+  min-height: 72px;
   padding: 13px 14px;
-  border: 1px solid rgba(229, 234, 242, 0.9);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.74);
+  border: 1px solid rgba(206, 220, 230, 0.74);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 10px 22px rgba(29, 49, 68, 0.035);
 }
 
 .billing-metrics span,
 .bill-sub,
 .amount-stack span {
-  color: #6b7280;
+  color: var(--cashier-muted, #6b7280);
   font-size: 12px;
 }
 
 .billing-metrics strong {
   display: block;
   margin-top: 5px;
-  color: #1f2937;
-  font-size: 18px;
+  color: var(--cashier-ink, #1f2937);
+  font-size: 19px;
+  letter-spacing: 0;
 }
 
 .billing-filter-panel {
   display: grid;
-  gap: 14px;
+  gap: 12px;
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
+.billing-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.billing-filter-head strong {
+  color: var(--cashier-ink, #1f2937);
+  font-size: 14px;
+  font-weight: 850;
+}
+
+.filter-kicker {
+  display: block;
+  margin-bottom: 4px;
+  color: #168267;
+  font-size: 12px;
+  font-weight: 850;
 }
 
 .billing-filter-grid {
   display: grid;
-  grid-template-columns: minmax(140px, 0.8fr) minmax(140px, 0.8fr) minmax(140px, 0.8fr) minmax(260px, 1.4fr) minmax(220px, 1.2fr);
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
 }
 
 .billing-filter-grid :deep(.el-input),
@@ -1178,20 +1275,99 @@ onMounted(refresh);
   width: 100%;
 }
 
+.billing-filter-grid :deep(.el-date-editor) {
+  grid-column: span 2;
+}
+
+.cashier-billing-page .billing-filter-grid :deep(.el-input__wrapper),
+.cashier-billing-page .billing-filter-grid :deep(.el-select__wrapper),
+.cashier-billing-page .billing-filter-grid :deep(.el-input-number .el-input__wrapper) {
+  min-height: 42px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 0 0 1px rgba(196, 211, 223, 0.78) inset;
+}
+
+.cashier-billing-page .billing-filter-grid :deep(.el-input__wrapper:hover),
+.cashier-billing-page .billing-filter-grid :deep(.el-select__wrapper:hover),
+.cashier-billing-page .billing-filter-grid :deep(.el-input-number .el-input__wrapper:hover) {
+  box-shadow: 0 0 0 1px rgba(10, 132, 255, 0.22) inset;
+}
+
 .billing-actions,
-.billing-tag-row,
-.bill-actions-cell {
+.billing-tag-row {
   flex-wrap: wrap;
   gap: 8px;
 }
 
 .billing-actions :deep(.el-button),
-.bill-actions-cell :deep(.el-button) {
+.bill-actions-cell :deep(.el-button),
+.review-actions-cell :deep(.el-button),
+.single-action-cell :deep(.el-button) {
   margin-left: 0;
+}
+
+.billing-actions :deep(.el-button) {
+  min-height: 40px;
+  border-radius: 12px;
+  font-weight: 800;
+}
+
+.billing-context-section {
+  padding: 0;
+}
+
+.billing-context-card {
+  border-radius: 22px;
+  background:
+    radial-gradient(circle at 100% 0%, rgba(10, 132, 255, 0.06), transparent 32%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(247, 251, 253, 0.94));
+  padding: 20px 24px;
+}
+
+.billing-context-card span {
+  color: #168267;
+  display: block;
+  font-size: 12px;
+  font-weight: 850;
+  margin-bottom: 6px;
+}
+
+.billing-context-card strong {
+  color: var(--cashier-ink, #1f2937);
+  display: block;
+  font-size: 18px;
+  font-weight: 850;
+  margin-bottom: 8px;
+}
+
+.billing-context-card p {
+  color: var(--cashier-muted, #6b7280);
+  font-size: 14px;
+  line-height: 1.7;
+  margin: 0;
 }
 
 .billing-table {
   margin-top: 14px;
+}
+
+.cashier-billing-page .billing-table {
+  overflow: hidden;
+  border: 1px solid rgba(206, 220, 230, 0.62);
+  border-radius: 18px;
+  --el-table-header-bg-color: rgba(242, 247, 250, 0.92);
+  --el-table-row-hover-bg-color: rgba(247, 251, 253, 0.92);
+  --el-table-border-color: rgba(216, 226, 235, 0.72);
+}
+
+.cashier-billing-page .billing-table :deep(th.el-table__cell) {
+  color: #7b8794;
+  font-weight: 850;
+}
+
+.cashier-billing-page .billing-table :deep(td.el-table__cell) {
+  padding: 14px 0;
 }
 
 .bill-main,
@@ -1203,7 +1379,7 @@ onMounted(refresh);
 
 .bill-main strong,
 .amount-stack strong {
-  color: #1f2937;
+  color: var(--cashier-ink, #1f2937);
   font-size: 14px;
 }
 
@@ -1214,6 +1390,131 @@ onMounted(refresh);
 
 .bill-sub {
   margin: 5px 0 0;
+}
+
+.cashier-billing-page :deep(.billing-action-column .cell) {
+  padding-right: 14px;
+  padding-left: 14px;
+}
+
+.bill-actions-cell {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(72px, max-content));
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+}
+
+.review-actions-cell {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.single-action-cell {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.bill-action {
+  min-width: 66px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border-color: rgba(190, 204, 216, 0.92);
+  background: linear-gradient(180deg, #ffffff, #f7fafc);
+  color: #425466;
+  font-size: 12px;
+  font-weight: 850;
+  letter-spacing: 0;
+  box-shadow: 0 5px 12px rgba(28, 45, 61, 0.045);
+  transition:
+    transform 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    background 0.16s ease;
+}
+
+.bill-action:hover,
+.bill-action:focus {
+  transform: translateY(-1px);
+  border-color: rgba(15, 127, 176, 0.34);
+  background: linear-gradient(180deg, #ffffff, #eef7fb);
+  color: #0f6f9c;
+  box-shadow: 0 8px 18px rgba(28, 45, 61, 0.085);
+}
+
+.bill-action :deep(.el-icon) {
+  margin-right: 4px;
+}
+
+.bill-action-primary {
+  min-width: 76px;
+  border-color: rgba(15, 127, 176, 0.62) !important;
+  background: linear-gradient(180deg, #1594c6, #0f7fb0) !important;
+  color: #fff !important;
+  box-shadow: 0 9px 18px rgba(15, 127, 176, 0.18);
+}
+
+.bill-action-success {
+  border-color: rgba(36, 138, 61, 0.52) !important;
+  background: linear-gradient(180deg, #35a759, #248a3d) !important;
+  color: #fff !important;
+  box-shadow: 0 9px 18px rgba(36, 138, 61, 0.16);
+}
+
+.bill-action-warm {
+  min-width: 92px;
+  border-color: rgba(184, 119, 30, 0.32) !important;
+  background: linear-gradient(180deg, #fffaf0, #f8ecd3) !important;
+  color: #935f18 !important;
+  box-shadow: 0 7px 16px rgba(184, 119, 30, 0.08);
+}
+
+.bill-action-danger {
+  border-color: rgba(192, 71, 71, 0.3) !important;
+  background: linear-gradient(180deg, #fffafa, #f9eeee) !important;
+  color: #a43f3f !important;
+  box-shadow: 0 7px 16px rgba(192, 71, 71, 0.08);
+}
+
+.bill-action-quiet,
+.bill-action-muted,
+.bill-action-primary-outline,
+.bill-action-warm-outline,
+.bill-action-danger-outline {
+  background: rgba(255, 255, 255, 0.82) !important;
+}
+
+.bill-action-primary-outline {
+  min-width: 82px;
+  border-color: rgba(15, 127, 176, 0.26) !important;
+  color: #0f6f9c !important;
+}
+
+.bill-action-warm-outline {
+  border-color: rgba(184, 119, 30, 0.28) !important;
+  color: #9a651b !important;
+}
+
+.bill-action-danger-outline {
+  min-width: 82px;
+  border-color: rgba(192, 71, 71, 0.28) !important;
+  color: #a63c3c !important;
+}
+
+.bill-action-muted {
+  min-width: 78px;
+  color: #8a6d2f !important;
+}
+
+.bill-action.is-disabled,
+.bill-action:disabled {
+  transform: none;
+  opacity: 0.55;
+  box-shadow: none;
 }
 
 .evidence-alert + .evidence-alert {
@@ -1235,6 +1536,10 @@ onMounted(refresh);
   .billing-filter-grid,
   .billing-metrics {
     grid-template-columns: 1fr;
+  }
+
+  .billing-filter-grid :deep(.el-date-editor) {
+    grid-column: span 1;
   }
 }
 </style>

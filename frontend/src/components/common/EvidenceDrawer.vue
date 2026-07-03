@@ -98,7 +98,7 @@ function hasSectionContent(section: EvidenceSection) {
       </section>
 
       <section v-if="evidence.length" class="evidence-block">
-        <h3>操作记录与异常证据</h3>
+        <h3>操作记录与复核证据</h3>
         <el-alert
           v-for="item in evidence"
           :key="item"

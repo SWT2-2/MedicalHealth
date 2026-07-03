@@ -252,12 +252,12 @@ function medicalTechResultSummary(tasks: MedicalTask[]) {
 
 function treatmentResultSummary(tasks: TreatmentTask[]) {
   return tasks
+    .filter((task) => String(task.status || "").toUpperCase() === "COMPLETED")
     .map((task) => {
       const content = clinicalText(task.executionSummary);
-      if (!content && !task.itemName) return "";
+      if (!content) return "";
       return [
         `处置：${task.itemName || "未命名项目"}`,
-        taskStatusText(task.status),
         content
       ].filter(Boolean).join("，");
     })

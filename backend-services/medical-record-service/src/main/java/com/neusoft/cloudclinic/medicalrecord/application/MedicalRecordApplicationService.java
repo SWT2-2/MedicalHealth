@@ -177,8 +177,23 @@ public class MedicalRecordApplicationService {
     }
 
     private String clinicalText(String value) {
-        String text = trim(value);
+        String text = sanitizeWorkflowHints(trim(value));
         return text == null || isMeaninglessClinicalText(text) ? null : text;
+    }
+
+    private String sanitizeWorkflowHints(String value) {
+        if (value == null) {
+            return null;
+        }
+        String text = value
+                .replace("已结合当前检查/检验摘要和处置摘要，需医生复核后写入正式病历。", "建议结合当前检查/检验摘要、处置摘要和病程变化继续随访。")
+                .replace("已结合当前检查/检验摘要和处置摘要，需医生复核后写入正式病历", "建议结合当前检查/检验摘要、处置摘要和病程变化继续随访")
+                .replace("需医生复核后写入正式病历。", "")
+                .replace("需医生复核后写入正式病历", "")
+                .replace("医生复核后写入正式病历。", "")
+                .replace("医生复核后写入正式病历", "")
+                .trim();
+        return text.isBlank() ? null : text;
     }
 
     private boolean isMeaninglessClinicalText(String value) {

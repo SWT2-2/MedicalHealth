@@ -14,7 +14,16 @@ const workflow = useWorkflowStore();
 const isLab = computed(() => props.mode === "LAB_TEST");
 const patientIdQuery = ref("");
 const patientNameQuery = ref("");
+const currentPage = ref(1);
+const pageSize = ref(12);
 const rawRows = computed(() => isLab.value ? workflow.labTasks : workflow.examTasks);
+const pageKind = computed<"queue" | "entry" | "result" | "management">(() => {
+  const key = props.pageKey || "";
+  if (key.includes("result")) return "result";
+  if (key.includes("entry")) return "entry";
+  if (key.includes("management")) return "management";
+  return "queue";
+});
 const roleScopeHint = computed(() => isLab.value
   ? "当前页面只显示已缴费的检验任务，例如血常规、C 反应蛋白、尿常规等；心电图、胸片、超声等检查项目请到检查医生端处理。"
   : "当前页面只显示已缴费的检查任务，例如心电图、胸片、超声等；血常规、C 反应蛋白等取样化验项目属于检验，请到检验医生端处理。");
@@ -37,11 +46,66 @@ const rows = computed(() => {
     return (!idQuery || idText.includes(idQuery)) && (!nameQuery || nameText.includes(nameQuery));
   });
 });
-const displayRows = computed(() => rows.value.map((task) => ({
+const pageRows = computed(() => {
+  if (pageKind.value === "management") return rows.value;
+  const statusesByPage: Record<"queue" | "entry" | "result" | "management", string[]> = {
+    queue: ["CREATED"],
+    entry: isLab.value ? ["SAMPLE_COLLECTED", "ACCEPTED", "IN_PROGRESS"] : ["ACCEPTED", "IN_PROGRESS"],
+    result: ["COMPLETED"],
+    management: []
+  };
+  const statuses = statusesByPage[pageKind.value];
+  return rows.value.filter((task) => statuses.includes(String(task.status || "").toUpperCase()));
+});
+const displayRows = computed(() => pageRows.value.map((task) => ({
   ...task,
   statusText: formatStatus(task.status)
 })));
+const pagedRows = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value;
+  return displayRows.value.slice(start, start + pageSize.value);
+});
 const pageTitle = computed(() => isLab.value ? "检验工作台" : "检查工作台");
+const pageTaskText = computed(() => {
+  if (pageKind.value === "queue") return "待接收申请";
+  if (pageKind.value === "entry") return "到检执行任务";
+  if (pageKind.value === "result") return "待回流结果";
+  return "全量任务";
+});
+const pageMeta = computed(() => {
+  const kind = isLab.value ? "检验" : "检查";
+  const key = props.pageKey || "";
+  if (key.includes("result")) {
+    return {
+      title: `${kind}结果录入`,
+      kicker: "结果回流",
+      description: `完成执行摘要、AI 辅助复核与最终结论保存，结果会回流医生端和患者端。`,
+      focus: "先完成执行，再保存结果"
+    };
+  }
+  if (key.includes("entry")) {
+    return {
+      title: `${kind}患者录入`,
+      kicker: "到检登记",
+      description: `核对患者身份与${kind}项目，选择任务后按状态完成接收和执行登记。`,
+      focus: "先核对患者，再处理任务"
+    };
+  }
+  if (key.includes("management")) {
+    return {
+      title: `${kind}闭环管理`,
+      kicker: "全量追踪",
+      description: `集中查看${kind}任务状态、AI 证据、最终报告与回流结果。`,
+      focus: "按状态追踪任务闭环"
+    };
+  }
+  return {
+    title: `${kind}申请处理`,
+    kicker: "申请队列",
+    description: `处理医生开立且已缴费的${kind}申请，选择任务后按流程接收和执行。`,
+    focus: "从待处理申请开始"
+  };
+});
 const selectedTaskId = ref<number>();
 const aiReport = ref<any>();
 const imageAnalysis = ref<any>();
@@ -71,7 +135,7 @@ const form = reactive({
 });
 const selectedTask = computed(() => {
   if (!selectedTaskId.value) return undefined;
-  return rows.value.find((task) => task.id === selectedTaskId.value);
+  return pageRows.value.find((task) => task.id === selectedTaskId.value);
 });
 const canCollectSample = computed(() => isLab.value && selectedTask.value?.status === "CREATED");
 const canAccept = computed(() => Boolean(selectedTask.value)
@@ -89,6 +153,52 @@ const canSubmitFinal = computed(() => selectedTask.value?.status === "COMPLETED"
   && form.resultContent.trim().length > 0 && form.conclusion.trim().length > 0
   && aiEvidenceReviewResolved.value);
 const selectedTaskActionHint = computed(() => selectedTask.value ? taskActionHint(selectedTask.value) : "请先在列表中点击“选择”，再执行后续操作。");
+const selectedTaskLabel = computed(() => selectedTask.value
+  ? `${selectedTask.value.id} / ${selectedTask.value.patientName || "-"} / ${selectedTask.value.itemName} / ${formatStatus(selectedTask.value.status)}`
+  : "请先点击列表中的“选择”");
+const statusCounts = computed(() => {
+  const list = rows.value;
+  const count = (statuses: string[]) => list.filter((task) => statuses.includes(String(task.status || "").toUpperCase())).length;
+  return {
+    pending: count(isLab.value ? ["CREATED", "SAMPLE_COLLECTED"] : ["CREATED"]),
+    running: count(["ACCEPTED", "IN_PROGRESS"]),
+    completed: count(["COMPLETED"]),
+    final: count(["FINAL_RESULT", "FINAL_RESULT_CONFIRMED", "REPORTED"])
+  };
+});
+const resultPendingCount = computed(() => rows.value.filter((task) => String(task.status || "").toUpperCase() === "COMPLETED").length);
+const showQueueActions = computed(() => pageKind.value === "queue" || pageKind.value === "management");
+const showEntryActions = computed(() => pageKind.value === "entry" || pageKind.value === "management");
+const showExecutionWorkspace = computed(() => pageKind.value === "entry" || pageKind.value === "management");
+const showResultWorkspace = computed(() => showExecutionWorkspace.value || pageKind.value === "result" || pageKind.value === "management");
+const showAiWorkspace = computed(() => pageKind.value === "result" || pageKind.value === "management");
+const showFinalWorkspace = computed(() => pageKind.value === "result" || pageKind.value === "management");
+const workspaceTitle = computed(() => {
+  if (pageKind.value === "entry") return "到检执行登记";
+  if (pageKind.value === "result") return "AI 复核与结果回流";
+  return "执行、AI 复核与结果回流";
+});
+const emptyText = computed(() => {
+  const kind = isLab.value ? "检验" : "检查";
+  if (pageKind.value === "queue") return `暂无待接收${kind}申请。已接收、执行中和已回流的任务请到其他页面查看。`;
+  if (pageKind.value === "entry") return `暂无需要到检录入或执行中的${kind}任务。请先在${kind}申请页接收任务。`;
+  if (pageKind.value === "result") return `暂无待录入结果的${kind}任务。任务完成执行后会进入这里。`;
+  return `暂无${kind}任务。请确认项目类型是否匹配当前角色，并确认患者或收费员已完成缴费。`;
+});
+const activeStep = computed(() => {
+  const status = String(selectedTask.value?.status || "").toUpperCase();
+  if (!selectedTask.value) return 0;
+  if (["FINAL_RESULT", "FINAL_RESULT_CONFIRMED", "REPORTED"].includes(status)) return 4;
+  if (status === "COMPLETED") return 3;
+  if (["ACCEPTED", "IN_PROGRESS"].includes(status)) return 2;
+  return 1;
+});
+const workflowSteps = computed(() => [
+  { index: 1, title: "选择任务", text: selectedTask.value ? `#${selectedTask.value.id}` : "未选择" },
+  { index: 2, title: isLab.value ? "采样接收" : "接收执行", text: activeStep.value >= 3 ? "已完成" : activeStep.value >= 2 ? "处理中" : "待处理" },
+  { index: 3, title: "AI 复核", text: aiReport.value || imageAnalysis.value ? "有证据" : "按需生成" },
+  { index: 4, title: "结果回流", text: activeStep.value >= 4 ? "已回流" : "待保存" }
+]);
 
 function formatStatus(status?: string) {
   const map: Record<string, string> = {
@@ -295,8 +405,8 @@ async function openTaskDetail(row: MedicalTask) {
         items: [
           { label: "影像编号", value: imageAnalysis.value?.imageId || form.imageId },
           { label: "复核状态", value: formatStatus(imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status), tagType: timelineType(imageAnalysis.value?.reviewStatus || imageAnalysis.value?.status) as any },
-          { label: "风险等级", value: imageAnalysis.value?.riskLevel },
-          { label: "置信度", value: imageAnalysis.value?.confidence },
+          { label: "风险等级", value: displayAiValue(imageAnalysis.value?.riskLevel) },
+          { label: "置信度", value: displayAiValue(imageAnalysis.value?.confidence) },
           { label: "复核时间", value: formatDateTime(imageAnalysis.value?.reviewedAt) },
           { label: "复核意见", value: imageAnalysis.value?.reviewComment || form.imageReviewComment, span: 2 },
           { label: "影像结论", value: imageFindingText(imageAnalysis.value), span: 2 }
@@ -357,6 +467,12 @@ function reportDraftText(report: any) {
 
 function imageFindingText(analysis: any) {
   return analysis?.findingText || analysis?.analysisText || analysis?.resultContent || analysis?.content || "";
+}
+
+function displayAiValue(value: unknown) {
+  const text = String(value || "").trim();
+  if (!text || ["UNKNOWN", "MODEL_UNSPECIFIED", "UNSPECIFIED", "NULL"].includes(text.toUpperCase())) return "-";
+  return text;
 }
 
 async function loadAiEvidenceForTask(task: MedicalTask) {
@@ -609,79 +725,139 @@ watch(selectedTask, (task) => {
 
 onMounted(refreshCurrentTasks);
 
-watch(rows, (nextRows) => {
+watch([patientIdQuery, patientNameQuery, () => props.pageKey], () => {
+  currentPage.value = 1;
+});
+
+watch(pageRows, (nextRows) => {
   if (selectedTaskId.value && !nextRows.some((task) => task.id === selectedTaskId.value)) {
     selectedTaskId.value = undefined;
   }
+  const maxPage = Math.max(1, Math.ceil(nextRows.length / pageSize.value));
+  if (currentPage.value > maxPage) currentPage.value = maxPage;
 });
 </script>
 
 <template>
-  <div class="page">
-    <section class="metrics">
-      <div class="metric">
-        <span class="muted">当前排队</span>
-        <strong>{{ rows.length }}</strong>
+  <div class="page tech-workspace-page">
+    <section class="tech-command surface">
+      <div class="tech-command-main">
+        <span class="tech-kicker">{{ pageMeta.kicker }}</span>
+        <h2>{{ pageMeta.title }}</h2>
+        <p>{{ pageMeta.description }}</p>
       </div>
-      <div class="metric">
-        <span class="muted">已选择任务</span>
-        <strong>{{ selectedTask?.id || '-' }}</strong>
-      </div>
-      <div class="metric">
-        <span class="muted">任务类型</span>
-        <strong>{{ isLab ? '检验' : '检查' }}</strong>
-      </div>
-      <div class="metric">
-        <span class="muted">AI 辅助</span>
-        <strong>{{ aiReport || imageAnalysis ? '待复核/已复核' : '按需生成' }}</strong>
+      <div class="tech-flow" aria-label="检查流程">
+        <div
+          v-for="step in workflowSteps"
+          :key="step.title"
+          :class="['tech-step', { 'is-active': activeStep === step.index, 'is-done': activeStep > step.index }]"
+        >
+          <span>{{ step.index }}</span>
+          <strong>{{ step.title }}</strong>
+          <small>{{ step.text }}</small>
+        </div>
       </div>
     </section>
 
-    <section class="surface section">
-      <div class="toolbar">
-        <h2 class="section-title">{{ pageTitle }}</h2>
-        <el-input v-model="patientIdQuery" clearable placeholder="患者/就诊/任务编号" style="max-width: 220px" />
-        <el-input v-model="patientNameQuery" clearable placeholder="患者姓名/项目/结论" style="max-width: 220px" />
-        <el-button :icon="Refresh" :disabled="Boolean(actionInProgress) || workflow.busy" @click="refreshCurrentTasks">查询</el-button>
-        <el-button v-if="isLab" :icon="Select" :loading="actionInProgress === 'sample'" :disabled="Boolean(actionInProgress) || workflow.busy || !canCollectSample" @click="collectSample">标本采集</el-button>
-        <el-button :icon="Select" :loading="actionInProgress === 'accept'" :disabled="Boolean(actionInProgress) || workflow.busy || !canAccept" @click="acceptTask">接收任务</el-button>
-        <el-button :icon="VideoPlay" type="primary" :loading="actionInProgress === 'start'" :disabled="Boolean(actionInProgress) || workflow.busy || !canStart" @click="startTask">开始执行</el-button>
+    <section class="tech-metrics" aria-label="任务统计">
+      <div class="tech-metric">
+        <span>{{ pageTaskText }}</span>
+        <strong>{{ displayRows.length }}</strong>
+        <small>{{ pageMeta.focus }}</small>
       </div>
-      <el-alert
-        class="scope-alert"
-        type="info"
-        :closable="false"
-        :title="roleScopeHint"
-      />
+      <div class="tech-metric">
+        <span>待接收</span>
+        <strong>{{ statusCounts.pending }}</strong>
+        <small>{{ isLab ? '待采样或待接收' : '待接收执行' }}</small>
+      </div>
+      <div class="tech-metric">
+        <span>执行中</span>
+        <strong>{{ statusCounts.running }}</strong>
+        <small>已接收或执行中</small>
+      </div>
+      <div class="tech-metric">
+        <span>待录结果</span>
+        <strong>{{ resultPendingCount }}</strong>
+        <small>执行完成待回流</small>
+      </div>
+      <div class="tech-metric">
+        <span>已回流</span>
+        <strong>{{ statusCounts.final }}</strong>
+        <small>医生端可查看</small>
+      </div>
+    </section>
+
+    <section class="surface section tech-list-panel">
+      <div class="tech-section-head">
+        <div>
+          <span class="tech-kicker">{{ pageTitle }}</span>
+          <h2 class="section-title">任务队列</h2>
+        </div>
+        <div class="tech-selected-pill" :class="{ 'is-empty': !selectedTask }">
+          <span>当前任务</span>
+          <strong>{{ selectedTask?.id || '未选择' }}</strong>
+        </div>
+      </div>
+      <div class="tech-filterbar">
+        <el-input v-model="patientIdQuery" clearable placeholder="患者/就诊/任务编号" />
+        <el-input v-model="patientNameQuery" clearable placeholder="患者姓名/项目/结论" />
+        <el-button :icon="Refresh" :disabled="Boolean(actionInProgress) || workflow.busy" @click="refreshCurrentTasks">查询</el-button>
+        <el-button v-if="isLab && showQueueActions" :icon="Select" :loading="actionInProgress === 'sample'" :disabled="Boolean(actionInProgress) || workflow.busy || !canCollectSample" @click="collectSample">标本采集</el-button>
+        <el-button v-if="showQueueActions" :icon="Select" :loading="actionInProgress === 'accept'" :disabled="Boolean(actionInProgress) || workflow.busy || !canAccept" @click="acceptTask">接收任务</el-button>
+        <el-button v-if="showEntryActions" :icon="VideoPlay" type="primary" :loading="actionInProgress === 'start'" :disabled="Boolean(actionInProgress) || workflow.busy || !canStart" @click="startTask">开始执行</el-button>
+      </div>
+      <div class="tech-scope-note">
+        {{ roleScopeHint }}
+      </div>
       <DataTable
-        :rows="displayRows"
-        :empty-text="`暂无${isLab ? '检验' : '检查'}任务。请确认项目类型是否匹配当前角色，并确认患者或收费员已完成缴费。`"
+        :rows="pagedRows"
+        :empty-text="emptyText"
+        max-height="520"
         :columns="[
           { prop: 'id', label: '编号', width: 90 },
-          { prop: 'visitCaseId', label: '就诊ID' },
+          { prop: 'visitCaseId', label: '就诊ID', width: 110 },
           { prop: 'patientName', label: '患者姓名' },
           { prop: 'itemName', label: '项目名称' },
-          { prop: 'statusText', label: '状态' }
+          { prop: 'statusText', label: '状态', width: 130 }
         ]"
       >
-        <el-table-column label="操作" width="260">
+        <el-table-column label="操作" width="190" fixed="right">
           <template #default="{ row }">
-            <el-button
-              size="small"
-              :type="row.id === selectedTask?.id ? 'success' : 'primary'"
-              :icon="DocumentChecked"
-              @click="selectTask(row)"
-            >
-              {{ row.id === selectedTask?.id ? "已选择" : "选择" }}
-            </el-button>
-            <el-button size="small" plain @click="openTaskDetail(row)">详情</el-button>
+            <div class="tech-row-actions">
+              <el-button
+                size="small"
+                :type="row.id === selectedTask?.id ? 'success' : 'primary'"
+                :icon="DocumentChecked"
+                @click="selectTask(row)"
+              >
+                {{ row.id === selectedTask?.id ? "已选择" : "选择" }}
+              </el-button>
+              <el-button size="small" plain @click="openTaskDetail(row)">详情</el-button>
+            </div>
           </template>
         </el-table-column>
       </DataTable>
+      <div class="tech-table-footer">
+        <span>共 {{ displayRows.length }} 条任务</span>
+        <el-pagination
+          v-model:current-page="currentPage"
+          v-model:page-size="pageSize"
+          background
+          layout="sizes, prev, pager, next"
+          :page-sizes="[8, 12, 20]"
+          :total="displayRows.length"
+        />
+      </div>
     </section>
 
-    <section class="surface section">
-      <h2 class="section-title">结果录入</h2>
+    <section v-if="showResultWorkspace" class="surface section tech-result-panel">
+      <div class="tech-section-head">
+        <div>
+          <span class="tech-kicker">结果工作区</span>
+          <h2 class="section-title">{{ workspaceTitle }}</h2>
+        </div>
+        <el-tag :type="selectedTask ? 'success' : 'info'" effect="light">{{ selectedTask ? formatStatus(selectedTask.status) : '未选择任务' }}</el-tag>
+      </div>
       <el-alert
         v-if="selectedTask"
         class="selected-task-alert"
@@ -690,69 +866,100 @@ watch(rows, (nextRows) => {
         :title="`当前已选择任务 ${selectedTask.id} / ${selectedTask.patientName || '-'} / ${selectedTask.itemName} / ${formatStatus(selectedTask.status)}`"
         :description="selectedTaskActionHint"
       />
-      <el-form label-width="120px">
-        <el-form-item label="当前任务">
-          <el-input :model-value="selectedTask ? `${selectedTask.id} / ${selectedTask.itemName} / ${formatStatus(selectedTask.status)}` : '请先点击列表中的“选择”'" disabled />
-        </el-form-item>
-        <el-form-item label="执行摘要">
-          <el-input v-model="form.executionSummary" type="textarea" :rows="2" placeholder="录入真实执行摘要后完成执行状态" />
-        </el-form-item>
-        <el-form-item>
-          <el-button :loading="actionInProgress === 'complete'" :disabled="Boolean(actionInProgress) || workflow.busy || !canCompleteExecution" @click="completeExecution">完成执行状态</el-button>
-        </el-form-item>
-        <el-form-item label="症状/依据">
-          <el-input v-model="form.symptom" placeholder="供 AI 辅助生成使用，不替代人工结果" />
-        </el-form-item>
-        <el-form-item label="AI 初步报告">
-          <el-button :icon="MagicStick" type="warning" :loading="actionInProgress === 'ai-report'" :disabled="Boolean(actionInProgress) || workflow.busy || !canRequestAi" @click="generateAiReport">生成初步报告</el-button>
-          <el-button :disabled="Boolean(actionInProgress) || workflow.busy || !aiReport?.id" @click="reviewAiReport('ADOPT')">采纳</el-button>
-          <el-button type="primary" plain :disabled="Boolean(actionInProgress) || workflow.busy || !aiReport?.id" @click="reviewAiReport('MODIFY')">修改采纳</el-button>
-          <el-button type="danger" plain :disabled="Boolean(actionInProgress) || workflow.busy || !aiReport?.id" @click="reviewAiReport('REJECT')">拒绝</el-button>
-        </el-form-item>
-        <el-form-item v-if="aiReport?.id" label="报告复核状态">
+      <el-form class="tech-result-form" label-position="top">
+        <div class="tech-form-grid">
+          <section v-if="showExecutionWorkspace" class="tech-form-block">
+            <div class="tech-form-block-head">
+              <strong>执行登记</strong>
+              <span>先选择任务，再推进执行状态</span>
+            </div>
+            <el-form-item label="当前任务">
+              <el-input :model-value="selectedTaskLabel" disabled />
+            </el-form-item>
+            <el-form-item label="执行摘要">
+              <el-input v-model="form.executionSummary" type="textarea" :rows="3" placeholder="录入真实执行摘要后完成执行状态" />
+            </el-form-item>
+            <el-form-item>
+              <el-button :loading="actionInProgress === 'complete'" :disabled="Boolean(actionInProgress) || workflow.busy || !canCompleteExecution" @click="completeExecution">完成执行状态</el-button>
+            </el-form-item>
+          </section>
+
+          <section v-if="showAiWorkspace" class="tech-form-block">
+            <div class="tech-form-block-head">
+              <strong>AI 辅助复核</strong>
+              <span>生成后必须人工采纳、修改采纳或拒绝</span>
+            </div>
+            <el-form-item label="症状/依据">
+              <el-input v-model="form.symptom" placeholder="供 AI 辅助生成使用，不替代人工结果" />
+            </el-form-item>
+            <el-form-item label="AI 初步报告">
+              <div class="tech-button-group">
+                <el-button :icon="MagicStick" type="warning" :loading="actionInProgress === 'ai-report'" :disabled="Boolean(actionInProgress) || workflow.busy || !canRequestAi" @click="generateAiReport">生成初步报告</el-button>
+                <el-button :disabled="Boolean(actionInProgress) || workflow.busy || !aiReport?.id" @click="reviewAiReport('ADOPT')">采纳</el-button>
+                <el-button type="primary" plain :disabled="Boolean(actionInProgress) || workflow.busy || !aiReport?.id" @click="reviewAiReport('MODIFY')">修改采纳</el-button>
+                <el-button type="danger" plain :disabled="Boolean(actionInProgress) || workflow.busy || !aiReport?.id" @click="reviewAiReport('REJECT')">拒绝</el-button>
+              </div>
+            </el-form-item>
+            <el-form-item label="AI 复核意见">
+              <el-input v-model="form.reportReviewComment" placeholder="报告复核意见" />
+            </el-form-item>
+          </section>
+        </div>
+        <el-form-item v-if="showAiWorkspace && aiReport?.id" label="报告复核状态">
           <el-descriptions :column="3" border class="full-width">
             <el-descriptions-item label="报告ID">{{ aiReport.id }}</el-descriptions-item>
-            <el-descriptions-item label="状态">{{ aiReport.status || aiReport.reviewStatus || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ formatStatus(aiReport.status || aiReport.reviewStatus) }}</el-descriptions-item>
             <el-descriptions-item label="复核意见">{{ aiReport.reviewComment || form.reportReviewComment || '-' }}</el-descriptions-item>
           </el-descriptions>
         </el-form-item>
-        <el-form-item v-if="aiReport?.id" label="修改后报告">
+        <el-form-item v-if="showAiWorkspace && aiReport?.id" label="修改后报告">
           <el-input v-model="form.modifiedReportContent" type="textarea" :rows="3" placeholder="选择“修改采纳”前填写人工修正后的报告内容" />
         </el-form-item>
-        <el-form-item v-if="!isLab" label="影像编号">
-          <el-input v-model="form.imageId" placeholder="填写真实影像附件或设备编号后再调用影像分析" />
-        </el-form-item>
-        <el-form-item v-if="!isLab" label="影像分析">
-          <el-button :icon="MagicStick" type="warning" :loading="actionInProgress === 'image-analysis'" :disabled="Boolean(actionInProgress) || workflow.busy || !canRequestAi" @click="generateImageAnalysis">生成影像分析</el-button>
-          <el-button :disabled="Boolean(actionInProgress) || workflow.busy || !imageAnalysis?.id" @click="reviewImageAnalysis('ADOPT')">采纳</el-button>
-          <el-button type="primary" plain :disabled="Boolean(actionInProgress) || workflow.busy || !imageAnalysis?.id" @click="reviewImageAnalysis('MODIFY')">修改采纳</el-button>
-          <el-button type="danger" plain :disabled="Boolean(actionInProgress) || workflow.busy || !imageAnalysis?.id" @click="reviewImageAnalysis('REJECT')">拒绝</el-button>
-        </el-form-item>
-        <el-form-item v-if="!isLab && imageAnalysis?.id" label="影像复核状态">
+        <section v-if="!isLab && showAiWorkspace" class="tech-form-block tech-form-block-wide">
+          <div class="tech-form-block-head">
+            <strong>影像分析</strong>
+            <span>影像编号来自设备或附件系统</span>
+          </div>
+          <el-form-item label="影像编号">
+            <el-input v-model="form.imageId" placeholder="填写真实影像附件或设备编号后再调用影像分析" />
+          </el-form-item>
+          <el-form-item label="影像分析">
+            <div class="tech-button-group">
+              <el-button :icon="MagicStick" type="warning" :loading="actionInProgress === 'image-analysis'" :disabled="Boolean(actionInProgress) || workflow.busy || !canRequestAi" @click="generateImageAnalysis">生成影像分析</el-button>
+              <el-button :disabled="Boolean(actionInProgress) || workflow.busy || !imageAnalysis?.id" @click="reviewImageAnalysis('ADOPT')">采纳</el-button>
+              <el-button type="primary" plain :disabled="Boolean(actionInProgress) || workflow.busy || !imageAnalysis?.id" @click="reviewImageAnalysis('MODIFY')">修改采纳</el-button>
+              <el-button type="danger" plain :disabled="Boolean(actionInProgress) || workflow.busy || !imageAnalysis?.id" @click="reviewImageAnalysis('REJECT')">拒绝</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item label="影像复核意见">
+            <el-input v-model="form.imageReviewComment" placeholder="影像复核意见" />
+          </el-form-item>
+        </section>
+        <el-form-item v-if="!isLab && showAiWorkspace && imageAnalysis?.id" label="影像复核状态">
           <el-descriptions :column="3" border class="full-width">
             <el-descriptions-item label="分析ID">{{ imageAnalysis.id }}</el-descriptions-item>
-            <el-descriptions-item label="状态">{{ imageAnalysis.reviewStatus || imageAnalysis.status || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ formatStatus(imageAnalysis.reviewStatus || imageAnalysis.status) }}</el-descriptions-item>
             <el-descriptions-item label="复核意见">{{ imageAnalysis.reviewComment || form.imageReviewComment || '-' }}</el-descriptions-item>
           </el-descriptions>
         </el-form-item>
-        <el-form-item v-if="!isLab && imageAnalysis?.id" label="修正影像结论">
+        <el-form-item v-if="!isLab && showAiWorkspace && imageAnalysis?.id" label="修正影像结论">
           <el-input v-model="form.modifiedFindingText" type="textarea" :rows="2" placeholder="选择“修改采纳”前填写人工修正后的影像结论" />
         </el-form-item>
-        <el-form-item v-if="!isLab && imageAnalysis?.id" label="Overlay 修正">
+        <el-form-item v-if="!isLab && showAiWorkspace && imageAnalysis?.id" label="Overlay 修正">
           <el-input v-model="form.modifiedOverlayJson" type="textarea" :rows="2" placeholder="可选：修正后的 overlay JSON" />
         </el-form-item>
-        <el-form-item label="AI 复核意见">
-          <el-input v-model="form.reportReviewComment" placeholder="报告复核意见" />
-        </el-form-item>
-        <el-form-item v-if="!isLab" label="影像复核意见">
-          <el-input v-model="form.imageReviewComment" placeholder="影像复核意见" />
-        </el-form-item>
-        <el-form-item label="最终结果">
-          <el-input v-model="form.resultContent" type="textarea" :rows="3" placeholder="医技人员确认后的最终结果" />
-        </el-form-item>
-        <el-form-item label="结论">
-          <el-input v-model="form.conclusion" placeholder="最终结论" />
-        </el-form-item>
+        <section v-if="showFinalWorkspace" class="tech-form-block tech-form-block-wide">
+          <div class="tech-form-block-head">
+            <strong>最终回流</strong>
+            <span>最终结果会进入医生端检查/检验摘要</span>
+          </div>
+          <el-form-item label="最终结果">
+            <el-input v-model="form.resultContent" type="textarea" :rows="3" placeholder="医技人员确认后的最终结果" />
+          </el-form-item>
+          <el-form-item label="结论">
+            <el-input v-model="form.conclusion" placeholder="最终结论" />
+          </el-form-item>
+        </section>
         <el-alert
           v-if="selectedTask?.status === 'COMPLETED' && !aiEvidenceReviewResolved"
           title="已生成 AI 初步报告或影像分析，请先完成采纳、修改采纳或拒绝复核，再保存最终结果回流。"
@@ -760,7 +967,7 @@ watch(rows, (nextRows) => {
           :closable="false"
           class="evidence-alert"
         />
-        <el-form-item>
+        <el-form-item v-if="showFinalWorkspace">
           <el-button type="success" :loading="actionInProgress === 'final'" :disabled="Boolean(actionInProgress) || workflow.busy || !canSubmitFinal" @click="submitFinalResult">保存最终结果并回流</el-button>
         </el-form-item>
       </el-form>
@@ -792,11 +999,285 @@ watch(rows, (nextRows) => {
 </template>
 
 <style scoped>
+.tech-workspace-page {
+  gap: 16px;
+}
+
+.tech-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(420px, 0.9fr);
+  gap: 18px;
+  align-items: stretch;
+  padding: 20px;
+  overflow: hidden;
+  border-radius: 8px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, rgba(244, 249, 252, 0.96) 52%, rgba(248, 252, 249, 0.95) 100%);
+}
+
+.tech-command-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 112px;
+}
+
+.tech-kicker {
+  color: #247f68;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.tech-command h2 {
+  margin: 8px 0 10px;
+  color: #1c2838;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.tech-command p {
+  max-width: 720px;
+  margin: 0;
+  color: #627184;
+  line-height: 1.7;
+}
+
+.tech-flow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tech-step {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #dce8ef;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.tech-step span {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  margin-bottom: 10px;
+  place-items: center;
+  border-radius: 50%;
+  background: #eaf1f6;
+  color: #536579;
+  font-weight: 800;
+}
+
+.tech-step strong,
+.tech-step small {
+  display: block;
+}
+
+.tech-step strong {
+  color: #263241;
+  font-size: 14px;
+}
+
+.tech-step small {
+  margin-top: 5px;
+  color: #7a8797;
+}
+
+.tech-step.is-active {
+  border-color: #2f8fb8;
+  background: #f0f8fb;
+}
+
+.tech-step.is-active span {
+  background: #2f8fb8;
+  color: #fff;
+}
+
+.tech-step.is-done span {
+  background: #2f9b7c;
+  color: #fff;
+}
+
+.tech-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.tech-metric {
+  min-height: 92px;
+  padding: 15px;
+  border: 1px solid #dce8ef;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 10px 24px rgba(22, 45, 68, 0.05);
+}
+
+.tech-metric span,
+.tech-metric small {
+  display: block;
+  color: #6b7788;
+}
+
+.tech-metric strong {
+  display: block;
+  margin: 7px 0 4px;
+  color: #1f2d3d;
+  font-size: 24px;
+}
+
+.tech-section-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+
+.tech-section-head .section-title {
+  margin: 4px 0 0;
+}
+
+.tech-selected-pill {
+  min-width: 132px;
+  padding: 9px 12px;
+  border: 1px solid #cfe6dc;
+  border-radius: 8px;
+  background: #f3fbf7;
+  text-align: right;
+}
+
+.tech-selected-pill.is-empty {
+  border-color: #dce8ef;
+  background: #f7fafc;
+}
+
+.tech-selected-pill span,
+.tech-selected-pill strong {
+  display: block;
+}
+
+.tech-selected-pill span {
+  color: #768394;
+  font-size: 12px;
+}
+
+.tech-selected-pill strong {
+  color: #233244;
+  font-size: 16px;
+}
+
+.tech-filterbar {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(180px, 260px) repeat(3, max-content);
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.tech-scope-note {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #d8e9f0;
+  border-radius: 8px;
+  background: #f5fafc;
+  color: #536579;
+  line-height: 1.6;
+}
+
+.tech-row-actions,
+.tech-button-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.tech-row-actions :deep(.el-button + .el-button),
+.tech-button-group :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.tech-table-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  padding-top: 12px;
+  color: #6b7788;
+}
+
+.tech-result-form {
+  margin-top: 12px;
+}
+
+.tech-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.tech-form-block {
+  padding: 14px;
+  border: 1px solid #dce8ef;
+  border-radius: 8px;
+  background: #fbfdfe;
+}
+
+.tech-form-block-wide {
+  margin-top: 14px;
+}
+
+.tech-form-block-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.tech-form-block-head strong {
+  color: #243243;
+}
+
+.tech-form-block-head span {
+  color: #7a8797;
+  font-size: 12px;
+}
+
 .selected-task-alert {
   margin-bottom: 14px;
 }
 
 .evidence-alert + .evidence-alert {
   margin-top: 8px;
+}
+
+@media (max-width: 1180px) {
+  .tech-command,
+  .tech-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tech-filterbar {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .tech-flow,
+  .tech-metrics,
+  .tech-filterbar {
+    grid-template-columns: 1fr;
+  }
+
+  .tech-section-head,
+  .tech-table-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tech-selected-pill {
+    text-align: left;
+  }
 }
 </style>

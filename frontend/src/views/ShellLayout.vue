@@ -324,8 +324,12 @@ async function saveProfile() {
         </div>
         <div class="toolbar">
           <el-tag v-if="auth.role === 'PATIENT'" type="success" effect="light">患者 {{ workflow.patient.realName }}</el-tag>
-          <el-badge :value="notifications.unreadCount" :hidden="notifications.unreadCount === 0" :max="99">
-            <el-button :icon="Bell" @click="openNotifications">通知</el-button>
+          <el-badge class="notification-badge" :value="notifications.unreadCount" :hidden="notifications.unreadCount === 0" :max="99">
+            <el-button class="notification-trigger" @click="openNotifications">
+              <el-icon><Bell /></el-icon>
+              <span>通知中心</span>
+              <i v-if="notifications.unreadCount" aria-hidden="true"></i>
+            </el-button>
           </el-badge>
           <el-button :icon="SwitchButton" type="danger" plain @click="logout">退出</el-button>
         </div>
@@ -581,6 +585,52 @@ async function saveProfile() {
 .topbar-subtitle {
   margin-top: 3px;
   font-size: 12px;
+}
+
+.notification-badge {
+  display: inline-flex;
+}
+
+.notification-trigger {
+  position: relative;
+  min-height: 40px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(245, 245, 247, 0.92));
+  color: #1d1d1f;
+  font-weight: 800;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.055), 0 0 0 1px rgba(15, 23, 42, 0.045) inset;
+}
+
+.notification-trigger:hover,
+.notification-trigger:focus {
+  background: #ffffff;
+  color: #007aff;
+  transform: translateY(-1px);
+  box-shadow: 0 14px 28px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(0, 122, 255, 0.12) inset;
+}
+
+.notification-trigger :deep(.el-icon) {
+  margin-right: 6px;
+}
+
+.notification-trigger i {
+  position: absolute;
+  top: 9px;
+  right: 10px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #007aff;
+  box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.1);
+}
+
+.notification-badge :deep(.el-badge__content) {
+  border: 2px solid rgba(255, 255, 255, 0.96);
+  box-shadow: 0 6px 14px rgba(255, 59, 48, 0.18);
+  font-weight: 850;
 }
 
 .main-area {
