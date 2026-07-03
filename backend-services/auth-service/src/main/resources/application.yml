@@ -22,7 +22,7 @@ cloudclinic:
   jwt:
     issuer: cloudclinic
     signing-secret: ${JWT_SIGNING_SECRET:change-me-change-me-change-me-change-me}
-    access-token-ttl-seconds: 1800
+    access-token-ttl-seconds: 43200
     refresh-token-ttl-seconds: 604800
   service-token:
     issuer: cloudclinic-service

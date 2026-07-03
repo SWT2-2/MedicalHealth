@@ -434,7 +434,7 @@ function closeEvidenceDetail() {
 }
 
 function isEmptyDetailValue(value: unknown) {
-  return value === undefined || value === null || value === "";
+  return value === undefined || value === null || String(value).trim() === "";
 }
 
 function stringifyDetailValue(value: unknown) {
@@ -443,6 +443,14 @@ function stringifyDetailValue(value: unknown) {
   if (typeof value === "number") return Number.isFinite(value) ? String(value) : "-";
   if (typeof value === "object") return JSON.stringify(value, null, 2);
   return String(value);
+}
+
+function detailItem(label: string, value: unknown, options: Partial<EvidenceDetailItem> = {}) {
+  return isEmptyDetailValue(value) ? [] : [{ label, value, ...options }];
+}
+
+function taskConclusionText(item: any) {
+  return item.finalResult?.conclusion || item.finalResult?.resultContent || item.executionSummary;
 }
 
 function hasSectionContent(section: EvidenceSection) {
@@ -641,7 +649,7 @@ function openTaskDetail(item: any, typeName: string) {
         title: "执行与结果明细",
         items: [
           { label: "执行摘要", value: item.executionSummary, span: 2 },
-          { label: "结论", value: item.finalResult?.conclusion, span: 2 }
+          { label: "结论", value: taskConclusionText(item), span: 2 }
         ],
         text: item.finalResult?.resultContent
       }
@@ -657,8 +665,8 @@ function openPrescriptionDetail(item: PrescriptionRecord) {
     { label: "状态", value: statusText, tagType: timelineType(item.status) as any },
     ...(paymentText && paymentText !== statusText ? [{ label: "支付状态", value: paymentText, tagType: prescriptionPaymentTag(item) as any }] : []),
     { label: "总金额", value: `￥${Number(item.totalAmount || 0).toFixed(2)}` },
-    { label: "撤回原因", value: item.withdrawReason, span: 2 },
-    { label: "人工覆盖原因", value: item.manualOverrideReason, span: 2 }
+    ...detailItem("撤回原因", item.withdrawReason, { span: 2 }),
+    ...detailItem("人工覆盖原因", item.manualOverrideReason, { span: 2 })
   ];
   const aiEvidenceItems: EvidenceDetailItem[] = [
     { label: "风险等级", value: formatRiskLevel(item.aiReview?.riskLevel) },

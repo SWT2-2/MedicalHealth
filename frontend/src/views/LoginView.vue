@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { Location, Lock, Phone, Refresh, UserFilled } from "@element-plus/icons-vue";
@@ -64,6 +64,17 @@ const currentSubmitText = computed(() => {
 });
 const captchaDisplayCode = computed(() => (readCaptchaCode(captcha.imageDataUri) || "F3UP").split("").join(" "));
 const MOBILE_PHONE_PATTERN = /^1[3-9]\d{9}$/;
+
+function defaultStaffAccount(role: RoleCode) {
+  return roleOptions.find((item) => item.code === role)?.username || "";
+}
+
+function applyStaffRoleAccount() {
+  if (loginScope.value !== "STAFF") return;
+  loginForm.account = defaultStaffAccount(staffRole.value);
+  loginForm.password = "";
+  loginForm.captcha = "";
+}
 
 async function refreshCaptcha() {
   captchaLoading.value = true;
@@ -190,7 +201,35 @@ async function submitLogin() {
   }
 }
 
-onMounted(() => { refreshCaptcha(); });
+watch(staffRole, () => {
+  applyStaffRoleAccount();
+});
+
+watch(loginScope, (scope) => {
+  if (scope === "STAFF") {
+    applyStaffRoleAccount();
+  } else {
+    loginForm.account = remembered.loginScope === "PATIENT" && remembered.account ? remembered.account : "";
+    loginForm.password = "";
+    loginForm.captcha = "";
+  }
+});
+
+watch(patientMode, (mode) => {
+  if (loginScope.value !== "PATIENT" || mode !== "login") return;
+  if (remembered.loginScope === "PATIENT" && remembered.account) {
+    loginForm.account = remembered.account;
+  } else if (!MOBILE_PHONE_PATTERN.test(loginForm.account.trim())) {
+    loginForm.account = "";
+  }
+  loginForm.password = "";
+  loginForm.captcha = "";
+});
+
+onMounted(() => {
+  if (loginScope.value === "STAFF" && !loginForm.account) applyStaffRoleAccount();
+  refreshCaptcha();
+});
 </script>
 
 <template>
