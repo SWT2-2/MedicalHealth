@@ -381,6 +381,7 @@ public class AuthApplicationService {
         }
 
         rolePermissionBindingRepository.deleteByRoleCode(roleCode);
+        rolePermissionBindingRepository.flush();
         for (String permissionCode : request.getPermissionCodes()) {
             RolePermissionBinding binding = new RolePermissionBinding();
             binding.setRoleCode(roleCode);

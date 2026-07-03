@@ -22,6 +22,20 @@ const drawer = ref(false);
 
 const rows = computed(() => flattenAggregate(aggregates[activeStream.value]));
 const operatorName = computed(() => authStore.username || authStore.displayName || "ADMIN");
+const streamLabel = computed(() => {
+  const map = { outbox: "Outbox", inbox: "Inbox", "dead-letters": "死信" };
+  return map[activeStream.value];
+});
+const opsMetrics = computed(() => {
+  const allRows = Object.values(aggregates).flatMap((aggregate) => flattenAggregate(aggregate));
+  const failed = allRows.filter((row) => ["FAILED", "DEAD_LETTERED", "DEGRADED", "PARTIAL_FAILED"].includes(String(row.status || row.deliveryStatus || "").toUpperCase())).length;
+  return [
+    { label: "目标服务", value: targets.value.length, note: "可治理服务" },
+    { label: "当前流", value: streamLabel.value, note: "正在查看" },
+    { label: "当前事件", value: rows.value.length, note: "列表记录" },
+    { label: "异常事件", value: failed, note: "需关注" }
+  ];
+});
 
 function flattenAggregate(aggregate: OpsAggregate | null) {
   if (!aggregate?.services) return [];
@@ -144,11 +158,30 @@ function statusType(status?: string) {
 </script>
 
 <template>
-  <div class="page" v-loading="loading">
+  <div class="page ops-page" v-loading="loading">
     <el-alert v-if="error" :title="error" type="error" show-icon class="mb-12" />
-    <section class="surface section">
-      <div class="toolbar">
-        <h2 class="section-title">运维事件</h2>
+
+    <section class="ops-command surface">
+      <div>
+        <span class="ops-kicker">事件治理</span>
+        <h2>运维事件工作台</h2>
+        <p>查看 Outbox、Inbox 和死信事件，支持重放、跳过和详情追溯，帮助管理员处理跨服务事件异常。</p>
+      </div>
+      <div class="ops-metrics" aria-label="运维统计">
+        <article v-for="metric in opsMetrics" :key="metric.label" class="ops-metric">
+          <span>{{ metric.label }}</span>
+          <strong>{{ metric.value }}</strong>
+          <small>{{ metric.note }}</small>
+        </article>
+      </div>
+    </section>
+
+    <section class="surface section ops-panel">
+      <div class="ops-section-head">
+        <div>
+          <span class="ops-kicker">事件列表</span>
+          <h2 class="section-title">运维事件</h2>
+        </div>
         <el-button :icon="Refresh" type="primary" @click="load">刷新</el-button>
       </div>
       <el-tabs v-model="activeStream">
@@ -181,24 +214,31 @@ function statusType(status?: string) {
         <el-table-column label="更新时间" width="180">
           <template #default="{ row }">{{ row.updatedAt || row.createdAt || '-' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="260" fixed="right">
+        <el-table-column label="操作" width="230" fixed="right">
           <template #default="{ row }">
-            <el-button :icon="Search" link type="primary" @click="openDetail(row)">详情</el-button>
-            <el-button :icon="VideoPlay" link type="warning" :disabled="Boolean(actionLoading) || !canCommand(row)" :loading="actionLoading === `replay-${rowId(row)}`" @click="command('replay', row)">重放</el-button>
-            <el-button :icon="Warning" link type="danger" :disabled="Boolean(actionLoading) || !canCommand(row)" :loading="actionLoading === `skip-${rowId(row)}`" @click="command('skip', row)">跳过</el-button>
+            <div class="ops-actions">
+              <el-button :icon="Search" link type="primary" @click="openDetail(row)">详情</el-button>
+              <el-button :icon="VideoPlay" link type="warning" :disabled="Boolean(actionLoading) || !canCommand(row)" :loading="actionLoading === `replay-${rowId(row)}`" @click="command('replay', row)">重放</el-button>
+              <el-button :icon="Warning" link type="danger" :disabled="Boolean(actionLoading) || !canCommand(row)" :loading="actionLoading === `skip-${rowId(row)}`" @click="command('skip', row)">跳过</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
     </section>
 
-    <section class="surface section">
-      <h2 class="section-title">目标服务</h2>
+    <section class="surface section ops-panel">
+      <div class="ops-section-head">
+        <div>
+          <span class="ops-kicker">服务范围</span>
+          <h2 class="section-title">目标服务</h2>
+        </div>
+      </div>
       <el-space wrap>
         <el-tag v-for="target in targets" :key="target">{{ target }}</el-tag>
       </el-space>
     </section>
 
-    <el-drawer v-model="drawer" title="事件详情" size="60%">
+    <el-dialog v-model="drawer" title="事件详情" width="760px" class="ops-detail-dialog">
       <el-descriptions v-if="detail" :column="2" border>
         <el-descriptions-item label="服务">{{ detail.serviceName }}</el-descriptions-item>
         <el-descriptions-item label="流">{{ detail.stream }}</el-descriptions-item>
@@ -212,11 +252,140 @@ function statusType(status?: string) {
       <el-divider />
       <h3>Payload / Raw</h3>
       <pre class="json-box">{{ JSON.stringify(detail, null, 2) }}</pre>
-    </el-drawer>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.ops-page {
+  gap: 16px;
+  color: #203243;
+}
+
+.ops-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(520px, 0.95fr);
+  gap: 18px;
+  align-items: center;
+  padding: 22px;
+  border-radius: 8px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(244, 249, 252, 0.98) 55%, rgba(252, 249, 243, 0.96));
+  box-shadow: 0 18px 40px rgba(22, 45, 68, 0.07);
+}
+
+.ops-kicker {
+  color: #27756e;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.ops-command h2 {
+  margin: 8px 0 10px;
+  color: #1f2d3d;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.ops-command p {
+  max-width: 760px;
+  margin: 0;
+  color: #667587;
+  line-height: 1.7;
+}
+
+.ops-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ops-metric {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid rgba(214, 228, 238, 0.9);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.ops-metric span,
+.ops-metric small {
+  display: block;
+  color: #6e7b8d;
+}
+
+.ops-metric strong {
+  display: block;
+  overflow: hidden;
+  margin: 7px 0 4px;
+  color: #1f2d3d;
+  font-size: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops-panel {
+  overflow: hidden;
+}
+
+.ops-section-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.ops-section-head .section-title {
+  margin: 4px 0 0;
+}
+
+.ops-actions {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.ops-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.ops-page :deep(.el-table) {
+  overflow: hidden;
+  border: 1px solid rgba(207, 224, 236, 0.86);
+  border-radius: 8px;
+  --el-table-header-bg-color: #f3f8fb;
+  --el-table-row-hover-bg-color: #f5fafc;
+  --el-table-border-color: rgba(217, 229, 238, 0.74);
+}
+
+.ops-page :deep(.el-table__inner-wrapper::before) {
+  display: none;
+}
+
+.ops-page :deep(th.el-table__cell) {
+  height: 46px;
+  color: #667788;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.ops-page :deep(td.el-table__cell) {
+  height: 54px;
+}
+
+.ops-page :deep(.el-button) {
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.ops-page :deep(.el-tabs__nav-wrap::after) {
+  height: 1px;
+  background: rgba(217, 229, 238, 0.8);
+}
+
 .mb-12 { margin-bottom: 12px; }
 .json-box {
   max-height: 520px;
@@ -225,5 +394,26 @@ function statusType(status?: string) {
   border-radius: 8px;
   background: #17212b;
   color: #eef6f8;
+}
+
+@media (max-width: 1180px) {
+  .ops-command {
+    grid-template-columns: 1fr;
+  }
+
+  .ops-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .ops-metrics {
+    grid-template-columns: 1fr;
+  }
+
+  .ops-section-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 </style>

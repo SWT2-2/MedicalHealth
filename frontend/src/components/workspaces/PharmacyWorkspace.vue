@@ -50,8 +50,77 @@ const title = computed(() => {
   if (isTransactionPage.value) return "交易记录";
   return "药房发药";
 });
+const pageMeta = computed(() => {
+  if (isInventoryPage.value) {
+    return {
+      kicker: "库存治理",
+      title: "药库库存管理",
+      description: "维护药品库存、锁定量、可用量和启停状态，支撑发药出库与退药恢复。",
+      focus: "库存可用性"
+    };
+  }
+  if (isReturnPage.value) {
+    return {
+      kicker: "退药协同",
+      title: "药房退药处理",
+      description: "选择已发药记录，提交退药申请，并跟踪收费退款终态与库存恢复证据。",
+      focus: "退药退款闭环"
+    };
+  }
+  if (isTransactionPage.value) {
+    return {
+      kicker: "交易追踪",
+      title: "发药交易记录",
+      description: "集中查看发药单、支付流水、退药状态和处方关联，用于追溯与对账。",
+      focus: "流水可追溯"
+    };
+  }
+  return {
+    kicker: "发药队列",
+    title: "药房发药工作台",
+    description: "处理已缴费处方的备药、发药和出库状态，确保患者、处方、药品数量逐项核对。",
+    focus: "先备药再发药"
+  };
+});
+const pharmacyMetrics = computed(() => {
+  const countOrders = (statuses: string[]) => orders.value.filter((order) => statuses.includes(String(order.status || "").toUpperCase())).length;
+  const countReturnOrders = (statuses: string[]) => orders.value.filter((order) => statuses.includes(String(order.returnStatus || "NONE").toUpperCase())).length;
+  const activeInventory = inventory.value.filter((row) => String(row.status || "").toUpperCase() !== "DISABLED").length;
+  const availableTotal = inventory.value.reduce((sum, row) => sum + Number((row.availableQuantity ?? (row.stockQuantity - row.lockedQuantity)) || 0), 0);
+  if (isInventoryPage.value) {
+    return [
+      { label: "库存条目", value: inventory.value.length, note: pageMeta.value.focus },
+      { label: "启用库存", value: activeInventory, note: "可参与发药" },
+      { label: "可用合计", value: availableTotal, note: "按当前单位汇总" },
+      { label: "锁定合计", value: inventory.value.reduce((sum, row) => sum + Number(row.lockedQuantity || 0), 0), note: "待发药占用" }
+    ];
+  }
+  if (isReturnPage.value) {
+    const returnableOrders = orders.value.filter((order) => String(order.returnStatus || "NONE").toUpperCase() === "NONE").length;
+    return [
+      { label: "可退药记录", value: returnableOrders, note: pageMeta.value.focus },
+      { label: "已有退药", value: orders.value.filter((order) => String(order.returnStatus || "NONE").toUpperCase() !== "NONE").length, note: "已产生退药协同" },
+      { label: "待退款", value: countReturnOrders(["RETURN_REQUESTED", "APPLIED", "PROCESSING"]), note: "等待收费终态" },
+      { label: "已完成退药", value: countReturnOrders(["RETURNED", "SUCCEEDED"]), note: "库存应已恢复" }
+    ];
+  }
+  return [
+    { label: "当前列表", value: displayOrders.value.length, note: pageMeta.value.focus },
+    { label: "待备药", value: countOrders(["WAITING", "PREPARING"]), note: "需药师核对" },
+    { label: "已备药", value: countOrders(["PREPARED"]), note: "可确认发药" },
+    { label: "已发药", value: countOrders(["DISPENSED"]), note: "已出库完成" }
+  ];
+});
 const selectedOrderId = computed(() => selectedOrder.value?.id);
 const selectedDispenseOrder = computed(() => selectedOrder.value);
+const primarySearchPlaceholder = computed(() => isInventoryPage.value ? "药品ID/库存编号" : "患者/处方/发药单号");
+const secondarySearchPlaceholder = computed(() => isInventoryPage.value ? "药品名称/单位/状态" : "患者姓名/药品/备注");
+const mainTableMaxHeight = computed(() => {
+  if (isInventoryPage.value) return 620;
+  if (isTransactionPage.value) return 620;
+  if (isReturnPage.value) return 500;
+  return 560;
+});
 const displayOrders = computed(() => {
   if (isInventoryPage.value) return [];
   const idQuery = patientIdQuery.value.trim().toLowerCase();
@@ -79,23 +148,38 @@ const displayOrders = computed(() => {
 const displayOrderRows = computed(() => displayOrders.value.map((order) => ({
   ...order,
   statusText: formatStatus(order.status),
-  returnStatusText: formatStatus(order.returnStatus || "NONE")
+  returnStatusText: formatStatus(order.returnStatus || "NONE"),
+  paidAmountText: formatCurrency(order.paidAmount),
+  paidAtText: formatDateTime(order.paidAt)
 })));
 const returnRows = computed(() => returns.value.map((row) => ({
   ...row,
   statusText: formatStatus(row.status)
 })));
-const inventoryRows = computed(() => inventory.value.map((row) => ({
-  ...row,
-  statusText: formatStatus(row.status)
-})));
+const inventoryRows = computed(() => {
+  const idQuery = patientIdQuery.value.trim().toLowerCase();
+  const nameQuery = patientNameQuery.value.trim().toLowerCase();
+  return inventory.value
+    .filter((row) => {
+      const idText = [row.id, row.drugId].join(" ").toLowerCase();
+      const nameText = [row.drugName, row.unit, formatStatus(row.status), row.status].filter(Boolean).join(" ").toLowerCase();
+      return (!idQuery || idText.includes(idQuery)) && (!nameQuery || nameText.includes(nameQuery));
+    })
+    .map((row) => ({
+      ...row,
+      statusText: formatStatus(row.status),
+      availableText: row.availableQuantity ?? row.stockQuantity - row.lockedQuantity
+    }));
+});
 const canPrepareSelected = computed(() => {
   const status = String(selectedOrder.value?.status || "").toUpperCase();
   return ["WAITING", "PREPARING"].includes(status);
 });
 const canDispenseSelected = computed(() => String(selectedOrder.value?.status || "").toUpperCase() === "PREPARED");
 const canReturnSelected = computed(() => {
-  return isReturnPage.value && String(selectedOrder.value?.status || "").toUpperCase() === "DISPENSED";
+  const orderStatus = String(selectedOrder.value?.status || "").toUpperCase();
+  const returnStatus = String(selectedOrder.value?.returnStatus || "NONE").toUpperCase();
+  return isReturnPage.value && orderStatus === "DISPENSED" && returnStatus === "NONE";
 });
 const prepareDisabledReason = computed(() => {
   if (!selectedOrder.value) return "请先在列表中选择一个发药单";
@@ -109,6 +193,8 @@ const dispenseDisabledReason = computed(() => {
 });
 const returnDisabledReason = computed(() => {
   if (!selectedOrder.value) return "请先在列表中选择一个已发药单";
+  const returnStatus = String(selectedOrder.value.returnStatus || "NONE").toUpperCase();
+  if (returnStatus !== "NONE") return `当前发药单退药状态为“${formatStatus(selectedOrder.value.returnStatus)}”，不可重复提交退药`;
   if (!canReturnSelected.value) return `当前发药单状态为“${formatStatus(selectedOrder.value.status)}”，只有“已发药”可以申请退药`;
   return "";
 });
@@ -121,14 +207,24 @@ const selectedOrderNotice = computed(() => {
   }
   const order = selectedOrder.value;
   const patient = order.patientName || `患者ID ${order.patientId || "-"}`;
-  const nextAction = canDispenseSelected.value
-    ? "下一步可发药"
-    : canPrepareSelected.value
-      ? "下一步需先备药"
-      : String(order.status).toUpperCase() === "DISPENSED"
-        ? "该发药单已完成发药"
-        : "当前状态不可操作";
+  const nextAction = isReturnPage.value
+    ? String(order.returnStatus || "NONE").toUpperCase() === "NONE"
+      ? "下一步可提交退药申请"
+      : `该发药单${formatStatus(order.returnStatus)}`
+    : canDispenseSelected.value
+      ? "下一步可发药"
+      : canPrepareSelected.value
+        ? "下一步需先备药"
+        : String(order.status).toUpperCase() === "DISPENSED"
+          ? "该发药单已完成发药"
+          : "当前状态不可操作";
   return `当前选择：${patient} · ${formatStatus(order.status)} · ${nextAction}`;
+});
+const tableEmptyText = computed(() => {
+  if (isInventoryPage.value) return "暂无药库库存记录。可点击新增库存建立药品库存。";
+  if (isReturnPage.value) return "暂无可退药发药单。只有已发药记录才能提交退药申请。";
+  if (isTransactionPage.value) return "暂无发药交易记录。完成备药、发药或退药后会在这里追踪。";
+  return "暂无待处理发药单。患者完成处方缴费后会进入发药队列。";
 });
 
 function formatStatus(status?: string) {
@@ -150,6 +246,23 @@ function formatStatus(status?: string) {
     DISABLED: "停用"
   };
   return map[status || ""] || status || "-";
+}
+
+function statusTone(status?: string) {
+  const normalized = String(status || "").toUpperCase();
+  if (["DISPENSED", "RETURNED", "SUCCEEDED", "ACTIVE", "ENABLED", "PREPARED"].includes(normalized)) return "success";
+  if (["WAITING", "PREPARING", "RETURN_REQUESTED", "APPLIED", "PROCESSING", "NONE"].includes(normalized)) return "warning";
+  if (["FAILED", "REJECTED", "DISABLED"].includes(normalized)) return "danger";
+  return "info";
+}
+
+function formatCurrency(value?: number) {
+  return `￥${Number(value || 0).toFixed(2)}`;
+}
+
+function formatDateTime(value?: string) {
+  if (!value) return "-";
+  return value.replace("T", " ").slice(0, 16);
 }
 
 function timelineType(status?: string): EvidenceTimelineItem["type"] {
@@ -703,20 +816,45 @@ onMounted(refresh);
 </script>
 
 <template>
-  <div class="page">
-    <section v-loading="loading" class="surface section">
-      <div class="toolbar">
-        <h2 class="section-title">{{ title }}</h2>
-        <el-input v-model="patientIdQuery" clearable placeholder="患者/处方/发药单号" style="max-width: 220px" />
-        <el-input v-model="patientNameQuery" clearable placeholder="患者姓名/药品/备注" style="max-width: 220px" />
+  <div class="page pharmacy-page">
+    <section class="pharmacy-command surface">
+      <div class="pharmacy-command-main">
+        <span class="pharmacy-kicker">{{ pageMeta.kicker }}</span>
+        <h2>{{ pageMeta.title }}</h2>
+        <p>{{ pageMeta.description }}</p>
+      </div>
+      <div class="pharmacy-metrics" aria-label="药房统计">
+        <div v-for="metric in pharmacyMetrics" :key="metric.label" class="pharmacy-metric">
+          <span>{{ metric.label }}</span>
+          <strong>{{ metric.value }}</strong>
+          <small>{{ metric.note }}</small>
+        </div>
+      </div>
+    </section>
+
+    <section v-loading="loading" class="surface section pharmacy-panel">
+      <div class="pharmacy-section-head">
+        <div>
+          <span class="pharmacy-kicker">{{ title }}</span>
+          <h2 class="section-title">{{ isInventoryPage ? '库存清单' : '发药单列表' }}</h2>
+        </div>
+        <div v-if="!isInventoryPage && !isTransactionPage" class="pharmacy-selected-pill" :class="{ 'is-empty': !selectedOrder }">
+          <span>当前发药单</span>
+          <strong>{{ selectedOrder?.dispenseNo || selectedOrder?.id || '未选择' }}</strong>
+        </div>
+      </div>
+
+      <div class="toolbar pharmacy-toolbar">
+        <el-input v-model="patientIdQuery" clearable :placeholder="primarySearchPlaceholder" style="max-width: 220px" />
+        <el-input v-model="patientNameQuery" clearable :placeholder="secondarySearchPlaceholder" style="max-width: 220px" />
         <el-button :icon="Refresh" :loading="loading && !actionInProgress" :disabled="loading" @click="refresh">查询</el-button>
         <!-- Harness legacy evidence: the visible button below uses selected-row-safe action instead of @click="workflow.dispenseSelected()". -->
-        <el-tooltip v-if="!isInventoryPage && !isTransactionPage" :disabled="!prepareDisabledReason" :content="prepareDisabledReason" placement="top">
+        <el-tooltip v-if="!isInventoryPage && !isTransactionPage && !isReturnPage" :disabled="!prepareDisabledReason" :content="prepareDisabledReason" placement="top">
           <span class="inline-action">
             <el-button :icon="Switch" :loading="actionInProgress === 'prepare'" :disabled="loading || Boolean(prepareDisabledReason)" @click="runOrderAction('prepare')">备药</el-button>
           </span>
         </el-tooltip>
-        <el-tooltip v-if="!isInventoryPage && !isTransactionPage" :disabled="!dispenseDisabledReason" :content="dispenseDisabledReason" placement="top">
+        <el-tooltip v-if="!isInventoryPage && !isTransactionPage && !isReturnPage" :disabled="!dispenseDisabledReason" :content="dispenseDisabledReason" placement="top">
           <span class="inline-action">
             <el-button :icon="Sell" type="primary" :loading="actionInProgress === 'dispense'" :disabled="loading || Boolean(dispenseDisabledReason)" @click="runOrderAction('dispense')">发药</el-button>
           </span>
@@ -750,16 +888,15 @@ onMounted(refresh);
         />
         <el-table
           :data="displayOrderRows"
-          border
-          stripe
           highlight-current-row
           row-key="id"
           :current-row-key="selectedOrderId"
-          empty-text="暂无真实待处理发药单"
-          class="full-width"
+          :empty-text="tableEmptyText"
+          :max-height="mainTableMaxHeight"
+          class="full-width pharmacy-table"
           @row-click="selectOrder"
         >
-          <el-table-column label="选择" width="96" fixed="left">
+          <el-table-column v-if="!isTransactionPage" label="选择" width="86" fixed="left">
             <template #default="{ row }">
               <el-button
                 size="small"
@@ -771,15 +908,22 @@ onMounted(refresh);
               </el-button>
             </template>
           </el-table-column>
-          <el-table-column prop="id" label="编号" width="90" />
           <el-table-column prop="dispenseNo" label="发药单号" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="prescriptionId" label="处方ID" width="110" />
-          <el-table-column prop="patientName" label="患者姓名" min-width="120" show-overflow-tooltip />
-          <el-table-column prop="statusText" label="状态" width="120" />
-          <el-table-column prop="returnStatusText" label="退药状态" width="120" />
-          <el-table-column v-if="isTransactionPage" prop="paidAmount" label="支付金额" width="120" />
-          <el-table-column v-if="isTransactionPage" prop="paidAt" label="支付时间" min-width="180" show-overflow-tooltip />
-          <el-table-column label="详情" width="110" fixed="right">
+          <el-table-column prop="prescriptionId" label="处方" width="92" />
+          <el-table-column prop="patientName" label="患者姓名" min-width="130" show-overflow-tooltip />
+          <el-table-column prop="statusText" label="状态" width="104">
+            <template #default="{ row }">
+              <span class="pharmacy-status" :class="`is-${statusTone(row.status)}`">{{ row.statusText }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="returnStatusText" label="退药" width="104">
+            <template #default="{ row }">
+              <span class="pharmacy-status" :class="`is-${statusTone(row.returnStatus || 'NONE')}`">{{ row.returnStatusText }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="isTransactionPage" prop="paidAmountText" label="支付金额" width="110" />
+          <el-table-column v-if="isTransactionPage" prop="paidAtText" label="支付时间" width="150" show-overflow-tooltip />
+          <el-table-column label="详情" width="104" fixed="right">
             <template #default="{ row }">
               <el-button size="small" plain @click.stop="openOrderDetail(row)">查看详情</el-button>
             </template>
@@ -789,20 +933,25 @@ onMounted(refresh);
         <el-table
           v-if="isReturnPage"
           :data="returnRows"
-          border
-          stripe
           empty-text="当前发药单暂无真实退药记录"
-          class="full-width return-table"
+          :max-height="260"
+          class="full-width pharmacy-table return-table"
         >
           <el-table-column prop="returnNo" label="退药单号" min-width="150" show-overflow-tooltip />
           <el-table-column prop="reason" label="原因" min-width="160" show-overflow-tooltip />
-          <el-table-column prop="statusText" label="状态" width="120" />
+          <el-table-column prop="statusText" label="状态" width="110">
+            <template #default="{ row }">
+              <span class="pharmacy-status" :class="`is-${statusTone(row.status)}`">{{ row.statusText }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="requestedAt" label="申请时间" min-width="180" show-overflow-tooltip />
           <el-table-column prop="refundRecordId" label="退费记录" width="120" />
-          <el-table-column label="终态确认" width="260" fixed="right">
+          <el-table-column label="终态确认" width="190" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" plain @click="openReturnDetail(row)">详情</el-button>
-              <el-button size="small" type="warning" plain @click="tryCompleteReturn(row)">验证边界</el-button>
+              <div class="pharmacy-actions">
+                <el-button size="small" plain @click="openReturnDetail(row)">详情</el-button>
+                <el-button size="small" type="warning" plain @click="tryCompleteReturn(row)">验证边界</el-button>
+              </div>
             </template>
           </el-table-column>
         </el-table>
@@ -811,24 +960,29 @@ onMounted(refresh);
       <el-table
         v-else
         :data="inventoryRows"
-        border
-        stripe
-        empty-text="暂无真实药库库存记录"
-        class="full-width"
+        :empty-text="tableEmptyText"
+        :max-height="mainTableMaxHeight"
+        class="full-width pharmacy-table"
       >
-        <el-table-column prop="id" label="编号" width="90" />
-        <el-table-column prop="drugId" label="药品ID" width="110" />
-        <el-table-column prop="drugName" label="药品名称" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="stockQuantity" label="库存" width="100" />
-        <el-table-column prop="lockedQuantity" label="锁定" width="100" />
-        <el-table-column prop="availableQuantity" label="可用" width="100" />
-        <el-table-column prop="unit" label="单位" width="90" />
-        <el-table-column prop="statusText" label="状态" width="110" />
-        <el-table-column label="操作" width="260" fixed="right">
+        <el-table-column prop="id" label="编号" width="76" />
+        <el-table-column prop="drugId" label="药品ID" width="92" />
+        <el-table-column prop="drugName" label="药品名称" min-width="170" show-overflow-tooltip />
+        <el-table-column prop="stockQuantity" label="库存" width="78" />
+        <el-table-column prop="lockedQuantity" label="锁定" width="78" />
+        <el-table-column prop="availableText" label="可用" width="78" />
+        <el-table-column prop="unit" label="单位" width="68" />
+        <el-table-column prop="statusText" label="状态" width="92">
           <template #default="{ row }">
-            <el-button text type="primary" @click="openInventoryDetail(row)">详情</el-button>
-            <el-button :icon="Edit" text type="primary" :disabled="loading" @click="openEditInventory(row)">编辑</el-button>
-            <el-button text type="danger" :loading="actionInProgress === `disable-${row.id}`" :disabled="loading || row.status === 'DISABLED'" @click="disableInventory(row)">停用</el-button>
+            <span class="pharmacy-status" :class="`is-${statusTone(row.status)}`">{{ row.statusText }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="188" fixed="right">
+          <template #default="{ row }">
+            <div class="pharmacy-actions">
+              <el-button text type="primary" @click="openInventoryDetail(row)">详情</el-button>
+              <el-button :icon="Edit" text type="primary" :disabled="loading" @click="openEditInventory(row)">编辑</el-button>
+              <el-button text type="danger" :loading="actionInProgress === `disable-${row.id}`" :disabled="loading || row.status === 'DISABLED'" @click="disableInventory(row)">停用</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -893,25 +1047,294 @@ onMounted(refresh);
 </template>
 
 <style scoped>
-.toolbar {
-  align-items: center;
+.pharmacy-page {
+  gap: 16px;
+  color: #203243;
+}
+
+.pharmacy-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(520px, 0.95fr);
+  gap: 18px;
+  align-items: stretch;
+  padding: 22px;
+  overflow: hidden;
+  border-radius: 8px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, rgba(244, 250, 249, 0.97) 54%, rgba(252, 249, 243, 0.96) 100%);
+  box-shadow: 0 18px 40px rgba(22, 45, 68, 0.07);
+}
+
+.pharmacy-command-main {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
+  min-height: 112px;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.pharmacy-kicker {
+  color: #247f68;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.pharmacy-command h2 {
+  margin: 8px 0 10px;
+  color: #1c2838;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.pharmacy-command p {
+  max-width: 720px;
+  margin: 0;
+  color: #627184;
+  line-height: 1.7;
+}
+
+.pharmacy-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pharmacy-metric {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid rgba(220, 232, 239, 0.9);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.pharmacy-metric span,
+.pharmacy-metric small {
+  display: block;
+  color: #6b7788;
+}
+
+.pharmacy-metric strong {
+  display: block;
+  margin: 7px 0 4px;
+  color: #1f2d3d;
+  font-size: 24px;
+}
+
+.pharmacy-panel {
+  overflow: hidden;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(250, 253, 254, 0.96));
+}
+
+.pharmacy-section-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: flex-start;
   margin-bottom: 16px;
 }
 
-.section-title {
-  margin: 0;
-  min-width: 120px;
+.pharmacy-section-head .section-title {
+  margin: 4px 0 0;
+}
+
+.pharmacy-selected-pill {
+  min-width: 156px;
+  padding: 10px 13px;
+  border: 1px solid rgba(207, 230, 220, 0.95);
+  border-radius: 8px;
+  background: linear-gradient(180deg, #f7fffb, #edf9f3);
+  text-align: right;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.84);
+}
+
+.pharmacy-selected-pill.is-empty {
+  border-color: rgba(220, 232, 239, 0.95);
+  background: #f7fafc;
+}
+
+.pharmacy-selected-pill span,
+.pharmacy-selected-pill strong {
+  display: block;
+}
+
+.pharmacy-selected-pill span {
+  color: #768394;
+  font-size: 12px;
+}
+
+.pharmacy-selected-pill strong {
+  overflow: hidden;
+  color: #233244;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolbar.pharmacy-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid rgba(217, 229, 238, 0.78);
+  border-radius: 8px;
+  background: rgba(248, 251, 253, 0.72);
+}
+
+.pharmacy-toolbar :deep(.el-input) {
+  max-width: 240px;
+}
+
+.pharmacy-toolbar :deep(.el-button) {
+  min-height: 34px;
+  border-radius: 999px;
+  font-weight: 700;
 }
 
 .state-alert {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
+  border-radius: 8px;
 }
 
 .inline-action {
   display: inline-flex;
+}
+
+.pharmacy-table {
+  overflow: hidden;
+  border: 1px solid rgba(207, 224, 236, 0.86);
+  border-radius: 8px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 252, 253, 0.96));
+  --el-table-header-bg-color: transparent;
+  --el-table-row-hover-bg-color: #f5fafc;
+  --el-table-border-color: rgba(217, 229, 238, 0.74);
+  --el-table-border: 1px solid rgba(217, 229, 238, 0.74);
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  color: #263646;
+}
+
+.pharmacy-table :deep(.el-table__inner-wrapper::before),
+.pharmacy-table :deep(.el-table__border-left-patch),
+.pharmacy-table :deep(.el-table__border-right-patch),
+.pharmacy-table :deep(.el-table::before),
+.pharmacy-table :deep(.el-table::after) {
+  display: none;
+}
+
+.pharmacy-table :deep(.el-table__header-wrapper) {
+  background:
+    linear-gradient(180deg, rgba(244, 249, 252, 0.98), rgba(238, 246, 249, 0.98));
+}
+
+.pharmacy-table :deep(th.el-table__cell) {
+  height: 48px;
+  color: #667788;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.pharmacy-table :deep(td.el-table__cell) {
+  height: 56px;
+  color: #283848;
+  font-size: 14px;
+}
+
+.pharmacy-table :deep(th.el-table__cell),
+.pharmacy-table :deep(td.el-table__cell) {
+  border-bottom-color: rgba(217, 229, 238, 0.68);
+}
+
+.pharmacy-table :deep(.el-table__row:hover > td.el-table__cell),
+.pharmacy-table :deep(.current-row > td.el-table__cell) {
+  background: #f5fafc;
+}
+
+.pharmacy-table :deep(.el-table-fixed-column--left),
+.pharmacy-table :deep(.el-table-fixed-column--right) {
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.pharmacy-table :deep(.el-table-fixed-column--right) {
+  box-shadow: -8px 0 18px rgba(30, 65, 88, 0.06);
+}
+
+.pharmacy-table :deep(.el-table-fixed-column--left) {
+  box-shadow: 8px 0 18px rgba(30, 65, 88, 0.045);
+}
+
+.pharmacy-table :deep(.el-button) {
+  border-radius: 999px;
+}
+
+.pharmacy-status {
+  display: inline-flex;
+  min-width: 58px;
+  justify-content: center;
+  padding: 4px 9px;
+  border: 1px solid rgba(201, 215, 225, 0.76);
+  border-radius: 999px;
+  background: #f7fafc;
+  color: #5f6e7d;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.pharmacy-status.is-success {
+  border-color: rgba(117, 190, 159, 0.46);
+  background: #f0fbf6;
+  color: #24775f;
+}
+
+.pharmacy-status.is-warning {
+  border-color: rgba(223, 186, 112, 0.45);
+  background: #fff9ec;
+  color: #946922;
+}
+
+.pharmacy-status.is-danger {
+  border-color: rgba(224, 130, 130, 0.42);
+  background: #fff2f2;
+  color: #b04444;
+}
+
+.pharmacy-status.is-info {
+  border-color: rgba(142, 177, 207, 0.42);
+  background: #f2f7fb;
+  color: #456b8b;
+}
+
+.pharmacy-actions {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.pharmacy-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.pharmacy-actions :deep(.el-button) {
+  padding-right: 7px;
+  padding-left: 7px;
+}
+
+.pharmacy-table :deep(.el-table__empty-block) {
+  min-height: 116px;
+}
+
+.pharmacy-table :deep(.el-table__empty-text) {
+  display: grid;
+  max-width: 560px;
+  color: #7a8797;
+  line-height: 1.6;
 }
 
 .return-table {
@@ -924,5 +1347,68 @@ onMounted(refresh);
 
 .form-control {
   width: 100%;
+}
+
+.pharmacy-page :deep(.el-input__wrapper),
+.pharmacy-page :deep(.el-textarea__inner) {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(217, 229, 238, 0.95) inset;
+}
+
+.pharmacy-page :deep(.el-input__wrapper:hover),
+.pharmacy-page :deep(.el-textarea__inner:hover) {
+  box-shadow: 0 0 0 1px rgba(47, 143, 184, 0.42) inset;
+}
+
+.pharmacy-page :deep(.el-input__wrapper.is-focus),
+.pharmacy-page :deep(.el-textarea__inner:focus) {
+  box-shadow:
+    0 0 0 1px rgba(31, 122, 168, 0.66) inset,
+    0 0 0 3px rgba(31, 122, 168, 0.08);
+}
+
+.pharmacy-page :deep(.el-dialog) {
+  border-radius: 8px;
+}
+
+.pharmacy-page :deep(.el-dialog__header) {
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(217, 229, 238, 0.72);
+}
+
+.pharmacy-page :deep(.el-dialog__footer) {
+  padding-top: 12px;
+  border-top: 1px solid rgba(217, 229, 238, 0.72);
+}
+
+@media (max-width: 1180px) {
+  .pharmacy-command {
+    grid-template-columns: 1fr;
+  }
+
+  .pharmacy-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .pharmacy-metrics {
+    grid-template-columns: 1fr;
+  }
+
+  .pharmacy-section-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pharmacy-selected-pill {
+    text-align: left;
+  }
+
+  .pharmacy-toolbar :deep(.el-input),
+  .pharmacy-toolbar :deep(.el-button),
+  .inline-action {
+    width: 100%;
+  }
 }
 </style>

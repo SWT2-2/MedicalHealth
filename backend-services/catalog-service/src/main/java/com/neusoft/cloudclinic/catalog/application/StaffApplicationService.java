@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @Service
@@ -84,7 +85,8 @@ public class StaffApplicationService {
         StaffProfile staff = new StaffProfile();
         apply(staff, request, department);
         staff = staffRepository.save(staff);
-        bindAccountIfNeeded(staff, request, null, traceId);
+        Long profileId = ensureDoctorProfileIfNeeded(staff, department);
+        bindAccountIfNeeded(staff, request, profileId, traceId);
         return CatalogMappingSupport.toStaffResponse(staff);
     }
 
@@ -100,7 +102,8 @@ public class StaffApplicationService {
                 });
         Department department = enabledDepartment(request.getDepartmentId());
         apply(staff, request, department);
-        bindAccountIfNeeded(staff, request, null, traceId);
+        Long profileId = ensureDoctorProfileIfNeeded(staff, department);
+        bindAccountIfNeeded(staff, request, profileId, traceId);
         return CatalogMappingSupport.toStaffResponse(staff);
     }
 
@@ -113,6 +116,7 @@ public class StaffApplicationService {
         if (staff.getAuthAccountId() != null) {
             try {
                 authServiceClient.disableAccount(staff.getAuthAccountId(), new DisableAccountCommand(reason, staff.getTenant()), traceId);
+                staff.setAccountBindingStatus(AccountBindingStatus.BOUND);
                 staff.setBindingFailureReason(null);
             } catch (BusinessException ex) {
                 if (ex.getErrorCode() == ErrorCode.DOWNSTREAM_UNAVAILABLE) {
@@ -251,6 +255,24 @@ public class StaffApplicationService {
                     : AccountBindingStatus.ACCOUNT_BIND_FAILED);
         }
         staffRepository.saveAndFlush(staff);
+    }
+
+    private Long ensureDoctorProfileIfNeeded(StaffProfile staff, Department department) {
+        if (staff.getStaffRole() != StaffRole.DOCTOR) {
+            return null;
+        }
+        DoctorProfile doctor = doctorProfileRepository.findByStaffId(staff.getId())
+                .orElseGet(() -> {
+                    DoctorProfile created = new DoctorProfile();
+                    created.setStaffId(staff.getId());
+                    created.setSpecialty(department.getName());
+                    created.setIntroduction("门诊医生，可在医生/排班页面继续完善专长、简介和挂号配置。");
+                    created.setRegistrationFee(BigDecimal.ZERO);
+                    created.setConsultationCapacity(30);
+                    created.setCanRegister(false);
+                    return doctorProfileRepository.saveAndFlush(created);
+                });
+        return doctor.getId();
     }
 
     private Department enabledDepartment(Long departmentId) {

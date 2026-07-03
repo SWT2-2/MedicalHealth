@@ -450,8 +450,8 @@ async function createRecordFromVisit(overview: any) {
   ElMessage.success("已切换到该患者，可继续填写病历首页");
 }
 
-onMounted(() => refreshAll(true));
-watch(() => props.mode, () => refreshAll(true));
+onMounted(() => refreshAll());
+watch(() => props.mode, () => refreshAll());
 </script>
 
 <template>

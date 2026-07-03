@@ -600,6 +600,7 @@ class AuthApplicationServiceTest {
 
         assertThat(response.getAffectedAccountIds()).containsExactly(1L);
         assertThat(account.getPermissionsVersion()).isEqualTo(1L);
+        verify(rolePermissionBindingRepository).flush();
         ArgumentCaptor<OutboxEvent> eventCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outboxEventRepository).save(eventCaptor.capture());
         assertPermissionChangedEvent(eventCaptor.getValue(), 1L, Set.of("DOCTOR"), 0L, 1L, "replace");

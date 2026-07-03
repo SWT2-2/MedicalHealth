@@ -9,9 +9,11 @@ import type {
   AuthPermissionDefinition,
   AuthRoleDefinition,
   DepartmentCatalogItem,
+  DoctorCatalogItem,
   MedicalCatalogItem,
   MedicineCatalogItem,
   PrescriptionTemplateCatalogItem,
+  ScheduleItem,
   ScheduleSuggestionDraft,
   StaffCatalogItem
 } from "../../types";
@@ -29,6 +31,8 @@ const medicines = ref<MedicineCatalogItem[]>([]);
 const medicalItems = ref<MedicalCatalogItem[]>([]);
 const templates = ref<PrescriptionTemplateCatalogItem[]>([]);
 const staff = ref<StaffCatalogItem[]>([]);
+const doctors = ref<DoctorCatalogItem[]>([]);
+const schedules = ref<ScheduleItem[]>([]);
 const roles = ref<AuthRoleDefinition[]>([]);
 const permissions = ref<AuthPermissionDefinition[]>([]);
 const drafts = ref<ScheduleSuggestionDraft[]>([]);
@@ -41,6 +45,13 @@ const dialogVisible = ref(false);
 const dialogKind = ref<"department" | "medicine" | "medicalItem" | "staff" | "template">("department");
 const editingId = ref<number | null>(null);
 const form = reactive<Record<string, any>>({});
+const scheduleDialogVisible = ref(false);
+const editingScheduleId = ref<number | null>(null);
+const scheduleForm = reactive<Record<string, any>>({});
+const scheduleFilters = reactive({
+  startDate: dayjs().format("YYYY-MM-DD"),
+  endDate: dayjs().add(14, "day").format("YYYY-MM-DD")
+});
 const rolePermissionDialogVisible = ref(false);
 const rolePermissionForm = reactive<{ roleCode: string; roleName: string; permissionCodes: string[] }>({
   roleCode: "",
@@ -59,11 +70,117 @@ const roleOptions = [
 ];
 
 const departmentOptions = computed(() => departments.value.map((item) => ({ label: item.name, value: item.id })));
+const doctorOptions = computed(() => doctors.value
+  .filter((item) => item.status === "ACTIVE" && item.canRegister !== false)
+  .map((item) => ({
+    label: `${item.doctorName} · ${item.departmentName || "-"}${item.title ? ` · ${item.title}` : ""}`,
+    value: item.doctorProfileId
+  })));
 const authRoleOptions = computed(() => roles.value.filter((item) => item.enabled).map((item) => ({ label: item.roleName || item.roleCode, value: item.roleCode })));
+const activeSchedules = computed(() => schedules.value.filter((item) => item.status === "OPEN"));
+const pageMeta = computed(() => {
+  const map: Record<string, { kicker: string; title: string; description: string; focus: string }> = {
+    CATALOG_MASTER: {
+      kicker: "基础治理",
+      title: "基础资料维护",
+      description: "维护科室、药品和检查检验处置项目，保证挂号、医嘱、药房和医技流程使用同一套主数据。",
+      focus: "主数据一致性"
+    },
+    CATALOG_DOCTORS: {
+      kicker: "人员排班",
+      title: "医生与排班资料",
+      description: "查看医生员工、科室归属、职称和账号绑定状态，为排班、挂号和接诊分配提供基础数据。",
+      focus: "医生资料完整"
+    },
+    CATALOG_ACCESS: {
+      kicker: "权限治理",
+      title: "权限账号与岗位管理",
+      description: "维护员工账号、岗位角色和菜单权限，让各角色只进入自己应该操作的业务页面。",
+      focus: "账号角色闭环"
+    },
+    CATALOG_TEMPLATES: {
+      kicker: "处方治理",
+      title: "处方模板管理",
+      description: "维护常用处方模板和药品明细，辅助门诊医生快速开立标准处方。",
+      focus: "模板可复用"
+    },
+    AI_SCHEDULING: {
+      kicker: "智能排班",
+      title: "AI 排班草案",
+      description: "生成、检查并应用 AI 排班草案，正式写入前保留冲突检查和人工确认。",
+      focus: "先检查再应用"
+    }
+  };
+  return map[activeMode.value] || map.CATALOG_MASTER;
+});
+const pageMetrics = computed(() => {
+  if (activeMode.value === "CATALOG_MASTER") {
+    return [
+      { label: "科室", value: departments.value.length, note: "组织架构" },
+      { label: "药品", value: medicines.value.length, note: "药品目录" },
+      { label: "项目", value: medicalItems.value.length, note: "医技/处置" },
+      { label: "当前标签", value: catalogTab.value === "departments" ? "科室" : catalogTab.value === "medicines" ? "药品" : "项目", note: pageMeta.value.focus }
+    ];
+  }
+  if (activeMode.value === "CATALOG_ACCESS") {
+    return [
+      { label: "员工", value: staff.value.length, note: "账号主体" },
+      { label: "已绑定", value: staff.value.filter((item) => item.authAccountId).length, note: "可登录账号" },
+      { label: "角色", value: roles.value.length, note: "权限角色" },
+      { label: "权限点", value: permissions.value.length, note: "菜单/动作权限" }
+    ];
+  }
+  if (activeMode.value === "CATALOG_TEMPLATES") {
+    return [
+      { label: "模板", value: templates.value.length, note: pageMeta.value.focus },
+      { label: "启用", value: templates.value.filter((item) => item.status !== "DISABLED").length, note: "可用于医生端" },
+      { label: "药品目录", value: medicines.value.length, note: "可选药品" },
+      { label: "当前模式", value: "模板", note: "处方复用" }
+    ];
+  }
+  if (activeMode.value === "AI_SCHEDULING") {
+    return [
+      { label: "医生", value: staff.value.length, note: "参与排班" },
+      { label: "草案", value: drafts.value.length, note: pageMeta.value.focus },
+      { label: "已应用", value: drafts.value.filter((item) => item.status === "APPLIED").length, note: "正式排班" },
+      { label: "冲突草案", value: conflictDraftId.value || "-", note: "最近检查" }
+    ];
+  }
+  return [
+    { label: "医生", value: doctors.value.length || staff.value.length, note: pageMeta.value.focus },
+    { label: "可挂号", value: doctors.value.filter((item) => item.canRegister !== false && item.status === "ACTIVE").length, note: "可排班医生" },
+    { label: "开放排班", value: activeSchedules.value.length, note: "患者可见" },
+    { label: "剩余号源", value: activeSchedules.value.reduce((sum, item) => sum + Number(item.remainingQuota || 0), 0), note: "可预约" }
+  ];
+});
 
 function resetForm(data: Record<string, any>) {
   Object.keys(form).forEach((key) => delete form[key]);
   Object.assign(form, data);
+}
+
+function inferredAuthRoleForStaff(data: Partial<StaffCatalogItem> & Record<string, any>) {
+  if (data.staffRole === "ADMIN") return "ADMIN";
+  if (data.staffRole === "CASHIER") return "CASHIER";
+  if (data.staffRole === "PHARMACIST") return "PHARMACY";
+  if (data.staffRole === "TREATMENT_OPERATOR") return "TREATMENT";
+  if (data.staffRole === "MEDICAL_TECHNICIAN") {
+    const text = `${data.departmentName || ""}${data.staffNo || ""}${data.name || ""}`;
+    if (text.includes("检验") || String(data.staffNo || "").startsWith("LAB")) return "LAB_DOCTOR";
+    if (text.includes("影像") || text.includes("检查") || String(data.staffNo || "").startsWith("RAD")) return "EXAM_DOCTOR";
+    return "MEDICAL_TECH";
+  }
+  return "DOCTOR";
+}
+
+function defaultStaffAuthRoles(data: Partial<StaffCatalogItem> & Record<string, any>) {
+  return [inferredAuthRoleForStaff(data)];
+}
+
+function applyStaffRoleDefaults() {
+  const inferred = defaultStaffAuthRoles(form);
+  form.roles = inferred;
+  form.defaultRole = inferred[0];
 }
 
 function normalizePage<T>(page: any): T[] {
@@ -196,6 +313,12 @@ async function load() {
       const staffPage = await catalogApi.staff(activeMode.value === "CATALOG_DOCTORS" ? { role: "DOCTOR" } : {});
       staff.value = normalizePage<StaffCatalogItem>(staffPage);
     }
+    if (activeMode.value === "CATALOG_DOCTORS") {
+      [doctors.value, schedules.value] = await Promise.all([
+        catalogApi.doctors({ startDate: scheduleFilters.startDate, endDate: scheduleFilters.endDate }),
+        catalogApi.schedules({ startDate: scheduleFilters.startDate, endDate: scheduleFilters.endDate })
+      ]);
+    }
     if (activeMode.value === "CATALOG_ACCESS") {
       [roles.value, permissions.value] = await Promise.all([authStore.adminRoles(), authStore.adminPermissions()]);
     }
@@ -244,10 +367,11 @@ function openMedicalItem(row?: MedicalCatalogItem) {
 function openStaff(row?: StaffCatalogItem) {
   dialogKind.value = "staff";
   editingId.value = row?.id || null;
+  const authRoles = defaultStaffAuthRoles(row || { staffRole: "DOCTOR" });
   resetForm(row ? {
     ...row,
-    roles: row.staffRole === "ADMIN" ? ["ADMIN"] : [],
-    defaultRole: row.staffRole === "ADMIN" ? "ADMIN" : undefined
+    roles: authRoles,
+    defaultRole: authRoles[0]
   } : {
     staffNo: "",
     name: "",
@@ -277,6 +401,92 @@ function openTemplate(row?: PrescriptionTemplateCatalogItem) {
     items: [{ medicineName: "", quantity: 1, unit: "盒", dosage: "", frequency: "", days: 3, sortOrder: 1 }]
   });
   dialogVisible.value = true;
+}
+
+function selectedScheduleDoctor() {
+  return doctors.value.find((item) => item.doctorProfileId === scheduleForm.doctorProfileId);
+}
+
+function scheduleDoctorChanged() {
+  const doctor = selectedScheduleDoctor();
+  if (!doctor) return;
+  scheduleForm.departmentId = doctor.departmentId;
+  scheduleForm.registrationFee = Number(doctor.registrationFee || scheduleForm.registrationFee || 0);
+}
+
+function openSchedule(row?: ScheduleItem) {
+  editingScheduleId.value = row?.scheduleId || null;
+  if (row) {
+    Object.keys(scheduleForm).forEach((key) => delete scheduleForm[key]);
+    Object.assign(scheduleForm, {
+      doctorProfileId: row.doctorProfileId,
+      departmentId: row.departmentId,
+      scheduleDate: row.scheduleDate,
+      timeSlot: row.timeSlot,
+      totalQuota: row.totalQuota || row.remainingQuota || 1,
+      remainingQuota: row.remainingQuota,
+      registrationFee: row.registrationFee,
+      status: row.status || "OPEN"
+    });
+  } else {
+    const doctor = doctors.value.find((item) => item.status === "ACTIVE" && item.canRegister !== false);
+    Object.keys(scheduleForm).forEach((key) => delete scheduleForm[key]);
+    Object.assign(scheduleForm, {
+      doctorProfileId: doctor?.doctorProfileId,
+      departmentId: doctor?.departmentId || departments.value[0]?.id,
+      scheduleDate: dayjs().add(1, "day").format("YYYY-MM-DD"),
+      timeSlot: "MORNING",
+      totalQuota: 8,
+      remainingQuota: 8,
+      registrationFee: Number(doctor?.registrationFee || 0),
+      status: "OPEN"
+    });
+  }
+  scheduleDialogVisible.value = true;
+}
+
+function schedulePayload() {
+  const totalQuota = Number(scheduleForm.totalQuota || 0);
+  const remainingQuota = Number(scheduleForm.remainingQuota ?? totalQuota);
+  return {
+    doctorProfileId: scheduleForm.doctorProfileId,
+    departmentId: scheduleForm.departmentId,
+    scheduleDate: scheduleForm.scheduleDate,
+    timeSlot: scheduleForm.timeSlot,
+    totalQuota,
+    remainingQuota,
+    registrationFee: Number(scheduleForm.registrationFee || 0),
+    status: scheduleForm.status || "OPEN"
+  };
+}
+
+async function submitSchedule() {
+  const doctor = selectedScheduleDoctor();
+  if (!doctor) {
+    ElMessage.error("请选择可挂号的医生档案");
+    return;
+  }
+  await runAction("submit-schedule", async () => {
+    const actionText = editingScheduleId.value ? "保存排班" : "新增排班";
+    const { value: reason } = await ElMessageBox.prompt(`请输入${actionText}原因`, actionText, {
+      inputValue: `${actionText}：${doctor.doctorName} ${scheduleForm.scheduleDate} ${displayTimeSlot(scheduleForm.timeSlot)}。`,
+      inputPattern: /\S{4,}/,
+      inputErrorMessage: "请填写至少 4 个字符的变更原因",
+      confirmButtonText: "继续确认",
+      cancelButtonText: "取消"
+    });
+    await ElMessageBox.confirm(
+      `确认${actionText}？\n医生：${doctor.doctorName}\n科室：${doctor.departmentName || "-"}\n日期：${scheduleForm.scheduleDate}\n时段：${displayTimeSlot(scheduleForm.timeSlot)}\n号源：${scheduleForm.remainingQuota}/${scheduleForm.totalQuota}\n原因：${reason.trim()}`,
+      "正式排班终态确认",
+      { type: "warning", confirmButtonText: "确认提交", cancelButtonText: "取消" }
+    );
+    const payload = schedulePayload();
+    editingScheduleId.value
+      ? await catalogApi.updateSchedule(editingScheduleId.value, payload)
+      : await catalogApi.createSchedule(payload);
+    scheduleDialogVisible.value = false;
+    await load();
+  }, editingScheduleId.value ? "排班已保存" : "排班已新增");
 }
 
 async function submitForm() {
@@ -349,7 +559,7 @@ async function bindRoles(row: StaffCatalogItem) {
     ElMessage.warning("该员工尚未绑定账号，请先在员工编辑中创建或绑定账号。");
     return;
   }
-  const roleValues = form.roles?.length ? form.roles : [row.staffRole === "ADMIN" ? "ADMIN" : "DOCTOR"];
+  const roleValues = form.roles?.length ? form.roles : defaultStaffAuthRoles(row);
   await runAction(`bind-${row.id}`, async () => {
     const { value: reason } = await ElMessageBox.prompt("请输入账号角色变更原因", "账号角色变更", {
       inputValue: `管理员调整员工 ${row.name || row.staffNo} 的账号角色。`,
@@ -508,10 +718,79 @@ async function applyDraft(draft: ScheduleSuggestionDraft) {
 }
 
 function statusTag(status?: string) {
-  if (["ENABLED", "ACTIVE", "READY", "APPLIED", "PUBLISHED"].includes(status || "")) return "success";
-  if (["DISABLED", "FAILED", "CONFLICT"].includes(status || "")) return "danger";
-  if (["DRAFT", "CREATED", "RUNNING", "CHECKED"].includes(status || "")) return "warning";
+  if (["ENABLED", "ACTIVE", "READY", "APPLIED", "PUBLISHED", "OPEN"].includes(status || "")) return "success";
+  if (["DISABLED", "INACTIVE", "FAILED", "CONFLICT", "FULL", "CANCELLED"].includes(status || "")) return "danger";
+  if (["DRAFT", "CREATED", "RUNNING", "CHECKED", "SUSPENDED"].includes(status || "")) return "warning";
   return "info";
+}
+
+function displayStatus(status?: string) {
+  const map: Record<string, string> = {
+    ENABLED: "启用",
+    ACTIVE: "启用",
+    INACTIVE: "停用",
+    READY: "就绪",
+    APPLIED: "已应用",
+    PUBLISHED: "已发布",
+    DISABLED: "停用",
+    FAILED: "失败",
+    CONFLICT: "冲突",
+    DRAFT: "草案",
+    CREATED: "已创建",
+    RUNNING: "运行中",
+    CHECKED: "已检查",
+    PARTIAL_APPLIED: "部分应用",
+    PENDING_CONFLICT_CHECK: "待冲突检查",
+    OPEN: "开放",
+    SUSPENDED: "暂停",
+    FULL: "满号",
+    CANCELLED: "取消"
+  };
+  return map[status || ""] || status || "-";
+}
+
+function displayTimeSlot(slot?: string) {
+  const map: Record<string, string> = {
+    MORNING: "上午",
+    AFTERNOON: "下午",
+    EVENING: "晚间"
+  };
+  return map[slot || ""] || slot || "-";
+}
+
+function displayDepartmentType(type?: string) {
+  const map: Record<string, string> = {
+    CLINICAL: "临床科室",
+    MEDICAL_TECH: "医技科室",
+    ADMINISTRATION: "行政管理",
+    ADMIN: "行政管理",
+    PHARMACY: "药房",
+    TREATMENT: "处置"
+  };
+  return map[type || ""] || type || "-";
+}
+
+function displayMedicalItemType(type?: string) {
+  const map: Record<string, string> = {
+    EXAMINATION: "检查",
+    LAB_TEST: "检验",
+    TREATMENT: "处置"
+  };
+  return map[type || ""] || type || "-";
+}
+
+function displayStaffRole(role?: string) {
+  const match = roleOptions.find((item) => item.value === role);
+  return match?.label || role || "-";
+}
+
+function displayBindingStatus(status?: string, accountId?: number) {
+  const map: Record<string, string> = {
+    BOUND: "已绑定",
+    UNBOUND: "未绑定",
+    FAILED: "绑定失败"
+  };
+  return map[status || ""] || (accountId ? "已绑定" : "未绑定");
 }
 
 watch(activeMode, load);
@@ -519,13 +798,31 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="page" v-loading="loading">
+  <div class="page admin-catalog-page" v-loading="loading">
     <el-alert v-if="error" :title="error" type="error" show-icon class="mb-12" />
 
-    <section v-if="activeMode === 'CATALOG_MASTER'" class="surface section">
-      <div class="toolbar">
-        <h2 class="section-title">基础资料</h2>
-        <div class="toolbar">
+    <section class="admin-command surface">
+      <div>
+        <span class="admin-kicker">{{ pageMeta.kicker }}</span>
+        <h2>{{ pageMeta.title }}</h2>
+        <p>{{ pageMeta.description }}</p>
+      </div>
+      <div class="admin-metrics" aria-label="管理端统计">
+        <article v-for="metric in pageMetrics" :key="metric.label" class="admin-metric">
+          <span>{{ metric.label }}</span>
+          <strong>{{ metric.value }}</strong>
+          <small>{{ metric.note }}</small>
+        </article>
+      </div>
+    </section>
+
+    <section v-if="activeMode === 'CATALOG_MASTER'" class="surface section admin-panel">
+      <div class="admin-section-head">
+        <div>
+          <span class="admin-kicker">主数据</span>
+          <h2 class="section-title">基础资料</h2>
+        </div>
+        <div class="toolbar admin-toolbar">
           <el-button :icon="Refresh" @click="load">刷新</el-button>
           <el-button v-if="catalogTab === 'departments'" :icon="Plus" type="primary" @click="openDepartment()">新增科室</el-button>
           <el-button v-if="catalogTab === 'medicines'" :icon="Plus" type="primary" @click="openMedicine()">新增药品</el-button>
@@ -537,10 +834,12 @@ onMounted(load);
           <el-table :data="departments" empty-text="暂无科室">
             <el-table-column prop="code" label="编码" width="120" />
             <el-table-column prop="name" label="科室名称" />
-            <el-table-column prop="departmentType" label="类型" width="130" />
+            <el-table-column prop="departmentType" label="类型" width="130">
+              <template #default="{ row }">{{ displayDepartmentType(row.departmentType) }}</template>
+            </el-table-column>
             <el-table-column prop="location" label="位置" />
             <el-table-column prop="status" label="状态" width="110">
-              <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ row.status }}</el-tag></template>
+              <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ displayStatus(row.status) }}</el-tag></template>
             </el-table-column>
             <el-table-column label="操作" width="120">
               <template #default="{ row }"><el-button :icon="Edit" link type="primary" @click="openDepartment(row)">编辑</el-button></template>
@@ -554,7 +853,7 @@ onMounted(load);
             <el-table-column prop="specification" label="规格" />
             <el-table-column prop="price" label="价格" width="100" />
             <el-table-column prop="status" label="状态" width="110">
-              <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ row.status }}</el-tag></template>
+              <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ displayStatus(row.status) }}</el-tag></template>
             </el-table-column>
             <el-table-column label="操作" width="170">
               <template #default="{ row }">
@@ -568,11 +867,13 @@ onMounted(load);
           <el-table :data="medicalItems" empty-text="暂无项目">
             <el-table-column prop="itemCode" label="编码" width="130" />
             <el-table-column prop="name" label="项目名称" />
-            <el-table-column prop="itemType" label="类型" width="130" />
+            <el-table-column prop="itemType" label="类型" width="130">
+              <template #default="{ row }">{{ displayMedicalItemType(row.itemType) }}</template>
+            </el-table-column>
             <el-table-column prop="executionDepartmentName" label="执行科室" />
             <el-table-column prop="price" label="价格" width="100" />
             <el-table-column prop="status" label="状态" width="110">
-              <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ row.status }}</el-tag></template>
+              <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ displayStatus(row.status) }}</el-tag></template>
             </el-table-column>
             <el-table-column label="操作" width="170">
               <template #default="{ row }">
@@ -585,30 +886,63 @@ onMounted(load);
       </el-tabs>
     </section>
 
-    <section v-else-if="activeMode === 'CATALOG_DOCTORS'" class="surface section">
-      <div class="toolbar">
-        <h2 class="section-title">医生/排班</h2>
-        <el-button :icon="Refresh" @click="load">刷新</el-button>
+    <section v-else-if="activeMode === 'CATALOG_DOCTORS'" class="surface section admin-panel">
+      <div class="admin-section-head">
+        <div>
+          <span class="admin-kicker">人员资料</span>
+          <h2 class="section-title">医生/排班</h2>
+        </div>
+        <div class="toolbar admin-toolbar">
+          <el-date-picker v-model="scheduleFilters.startDate" value-format="YYYY-MM-DD" type="date" placeholder="开始日期" />
+          <el-date-picker v-model="scheduleFilters.endDate" value-format="YYYY-MM-DD" type="date" placeholder="结束日期" />
+          <el-button :icon="Refresh" @click="load">刷新</el-button>
+          <el-button :icon="Plus" type="primary" :disabled="!doctorOptions.length" @click="openSchedule()">新增排班</el-button>
+        </div>
       </div>
-      <el-table :data="staff" empty-text="暂无医生员工">
+      <el-table :data="doctors" empty-text="暂无医生档案">
         <el-table-column prop="staffNo" label="工号" width="130" />
-        <el-table-column prop="name" label="姓名" />
+        <el-table-column prop="doctorName" label="姓名" />
         <el-table-column prop="departmentName" label="科室" />
         <el-table-column prop="title" label="职称" />
-        <el-table-column prop="accountBindingStatus" label="账号绑定" width="130">
-          <template #default="{ row }"><el-tag :type="row.authAccountId ? 'success' : 'warning'">{{ row.accountBindingStatus || '未绑定' }}</el-tag></template>
+        <el-table-column prop="specialty" label="专长" />
+        <el-table-column prop="registrationFee" label="挂号费" width="100" />
+        <el-table-column label="可挂号" width="100">
+          <template #default="{ row }"><el-tag :type="row.canRegister !== false && row.status === 'ACTIVE' ? 'success' : 'warning'">{{ row.canRegister !== false && row.status === 'ACTIVE' ? '可排班' : '不可排班' }}</el-tag></template>
         </el-table-column>
         <el-table-column prop="status" label="状态" width="110">
-          <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ row.status }}</el-tag></template>
+          <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ displayStatus(row.status) }}</el-tag></template>
         </el-table-column>
       </el-table>
-      <el-alert title="正式排班维护使用 catalog-service 的 /api/catalog/schedules 接口；本页显示医生事实资料，AI 排班入口在单独导航中应用正式排班。" type="info" show-icon class="mt-12" />
+      <el-divider />
+      <el-table :data="schedules" empty-text="当前日期范围暂无开放排班">
+        <el-table-column prop="scheduleDate" label="日期" width="120" />
+        <el-table-column label="时段" width="100">
+          <template #default="{ row }">{{ displayTimeSlot(row.timeSlot) }}</template>
+        </el-table-column>
+        <el-table-column prop="doctorName" label="医生" />
+        <el-table-column prop="departmentName" label="科室" />
+        <el-table-column label="号源" width="110">
+          <template #default="{ row }">{{ row.remainingQuota }}/{{ row.totalQuota || row.remainingQuota }}</template>
+        </el-table-column>
+        <el-table-column prop="registrationFee" label="挂号费" width="100" />
+        <el-table-column prop="status" label="状态" width="100">
+          <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ displayStatus(row.status) }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="操作" width="120" fixed="right">
+          <template #default="{ row }">
+            <el-button :icon="Edit" link type="primary" @click="openSchedule(row)">编辑</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </section>
 
-    <section v-else-if="activeMode === 'CATALOG_ACCESS'" class="surface section">
-      <div class="toolbar">
-        <h2 class="section-title">权限账号/岗位管理</h2>
-        <div class="toolbar">
+    <section v-else-if="activeMode === 'CATALOG_ACCESS'" class="surface section admin-panel">
+      <div class="admin-section-head">
+        <div>
+          <span class="admin-kicker">权限账号</span>
+          <h2 class="section-title">权限账号/岗位管理</h2>
+        </div>
+        <div class="toolbar admin-toolbar">
           <el-button :icon="Refresh" @click="load">刷新</el-button>
           <el-button :icon="Plus" type="primary" @click="openStaff()">新增员工/账号</el-button>
         </div>
@@ -616,23 +950,25 @@ onMounted(load);
       <el-table :data="staff" empty-text="暂无员工">
         <el-table-column prop="staffNo" label="工号" width="120" />
         <el-table-column prop="name" label="姓名" />
-        <el-table-column prop="staffRole" label="岗位" width="150" />
+        <el-table-column prop="staffRole" label="岗位" width="150">
+          <template #default="{ row }">{{ displayStaffRole(row.staffRole) }}</template>
+        </el-table-column>
         <el-table-column prop="departmentName" label="科室" />
         <el-table-column prop="authAccountId" label="账号ID" width="110" />
         <el-table-column prop="accountBindingStatus" label="绑定状态" width="150">
           <template #default="{ row }">
-            <el-tag :type="row.authAccountId ? 'success' : 'warning'">{{ row.accountBindingStatus || '未绑定' }}</el-tag>
+            <el-tag :type="row.authAccountId ? 'success' : 'warning'">{{ displayBindingStatus(row.accountBindingStatus, row.authAccountId) }}</el-tag>
             <div v-if="row.bindingFailureReason" class="muted">{{ row.bindingFailureReason }}</div>
           </template>
         </el-table-column>
         <el-table-column prop="status" label="员工状态" width="110">
-          <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ row.status }}</el-tag></template>
+          <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ displayStatus(row.status) }}</el-tag></template>
         </el-table-column>
         <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
             <el-button :icon="Edit" link type="primary" @click="openStaff(row)">编辑</el-button>
             <el-button :icon="Switch" link type="primary" :disabled="!row.authAccountId" @click="openStaff(row)">配置角色</el-button>
-            <el-button :icon="Remove" link type="danger" :disabled="row.status === 'DISABLED'" @click="disableResource('staff', row)">停用</el-button>
+            <el-button :icon="Remove" link type="danger" :disabled="row.status === 'INACTIVE'" @click="disableResource('staff', row)">停用</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -654,10 +990,13 @@ onMounted(load);
       </el-table>
     </section>
 
-    <section v-else-if="activeMode === 'CATALOG_TEMPLATES'" class="surface section">
-      <div class="toolbar">
-        <h2 class="section-title">处方模板</h2>
-        <div class="toolbar">
+    <section v-else-if="activeMode === 'CATALOG_TEMPLATES'" class="surface section admin-panel">
+      <div class="admin-section-head">
+        <div>
+          <span class="admin-kicker">处方模板</span>
+          <h2 class="section-title">处方模板</h2>
+        </div>
+        <div class="toolbar admin-toolbar">
           <el-button :icon="Refresh" @click="load">刷新</el-button>
           <el-button :icon="Plus" type="primary" @click="openTemplate()">新增模板</el-button>
         </div>
@@ -668,7 +1007,7 @@ onMounted(load);
         <el-table-column prop="scope" label="范围" width="120" />
         <el-table-column prop="departmentId" label="科室ID" width="100" />
         <el-table-column prop="status" label="状态" width="110">
-          <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ row.status }}</el-tag></template>
+          <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ displayStatus(row.status) }}</el-tag></template>
         </el-table-column>
         <el-table-column label="操作" width="260">
           <template #default="{ row }">
@@ -682,10 +1021,13 @@ onMounted(load);
       </el-table>
     </section>
 
-    <section v-else-if="activeMode === 'AI_SCHEDULING'" class="surface section">
-      <div class="toolbar">
-        <h2 class="section-title">AI 排班</h2>
-        <div class="toolbar">
+    <section v-else-if="activeMode === 'AI_SCHEDULING'" class="surface section admin-panel">
+      <div class="admin-section-head">
+        <div>
+          <span class="admin-kicker">智能排班</span>
+          <h2 class="section-title">AI 排班</h2>
+        </div>
+        <div class="toolbar admin-toolbar">
           <el-button :icon="Refresh" @click="load">刷新</el-button>
           <el-button :icon="Calendar" type="primary" :loading="actionLoading === 'generate-draft'" @click="generateDraft">生成草案</el-button>
         </div>
@@ -698,7 +1040,7 @@ onMounted(load);
         <el-table-column prop="endDate" label="结束" width="120" />
         <el-table-column label="条目" width="90"><template #default="{ row }">{{ row.items?.length || 0 }}</template></el-table-column>
         <el-table-column prop="status" label="状态" width="120">
-          <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ row.status }}</el-tag></template>
+          <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ displayStatus(row.status) }}</el-tag></template>
         </el-table-column>
         <el-table-column label="操作" width="260">
           <template #default="{ row }">
@@ -715,7 +1057,7 @@ onMounted(load);
         <el-table-column prop="timeSlot" label="时段" width="120" />
         <el-table-column prop="totalQuota" label="号源" width="90" />
         <el-table-column prop="itemStatus" label="状态" width="120">
-          <template #default="{ row }"><el-tag :type="statusTag(row.itemStatus)">{{ row.itemStatus }}</el-tag></template>
+          <template #default="{ row }"><el-tag :type="statusTag(row.itemStatus)">{{ displayStatus(row.itemStatus) }}</el-tag></template>
         </el-table-column>
         <el-table-column prop="conflictReason" label="冲突/说明" />
       </el-table>
@@ -749,7 +1091,7 @@ onMounted(load);
         <template v-else-if="dialogKind === 'staff'">
           <el-form-item label="工号"><el-input v-model="form.staffNo" /></el-form-item>
           <el-form-item label="姓名"><el-input v-model="form.name" /></el-form-item>
-          <el-form-item label="岗位"><el-select v-model="form.staffRole"><el-option v-for="item in roleOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
+          <el-form-item label="岗位"><el-select v-model="form.staffRole" @change="applyStaffRoleDefaults"><el-option v-for="item in roleOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
           <el-form-item label="科室"><el-select v-model="form.departmentId"><el-option v-for="item in departmentOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
           <el-form-item label="账号ID"><el-input-number v-model="form.authAccountId" :min="1" controls-position="right" /></el-form-item>
           <el-form-item label="新账号用户名"><el-input v-model="form.accountUsername" placeholder="后端支持时创建账号；留空则不创建" /></el-form-item>
@@ -797,6 +1139,52 @@ onMounted(load);
       </template>
     </el-dialog>
 
+    <el-dialog v-model="scheduleDialogVisible" :title="editingScheduleId ? '编辑正式排班' : '新增正式排班'" width="640px">
+      <el-form label-width="110px" :model="scheduleForm">
+        <el-form-item label="医生">
+          <el-select v-model="scheduleForm.doctorProfileId" filterable placeholder="请选择可挂号医生" @change="scheduleDoctorChanged">
+            <el-option v-for="item in doctorOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="科室">
+          <el-select v-model="scheduleForm.departmentId" disabled>
+            <el-option v-for="item in departmentOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="日期">
+          <el-date-picker v-model="scheduleForm.scheduleDate" value-format="YYYY-MM-DD" type="date" placeholder="请选择排班日期" />
+        </el-form-item>
+        <el-form-item label="时段">
+          <el-segmented v-model="scheduleForm.timeSlot" :options="[
+            { label: '上午', value: 'MORNING' },
+            { label: '下午', value: 'AFTERNOON' },
+            { label: '晚间', value: 'EVENING' }
+          ]" />
+        </el-form-item>
+        <el-form-item label="总号源">
+          <el-input-number v-model="scheduleForm.totalQuota" :min="1" :max="200" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="剩余号源">
+          <el-input-number v-model="scheduleForm.remainingQuota" :min="0" :max="scheduleForm.totalQuota || 200" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="挂号费">
+          <el-input-number v-model="scheduleForm.registrationFee" :min="0" :precision="2" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-select v-model="scheduleForm.status">
+            <el-option label="开放" value="OPEN" />
+            <el-option label="暂停" value="SUSPENDED" />
+            <el-option label="满号" value="FULL" />
+            <el-option label="取消" value="CANCELLED" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="scheduleDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="actionLoading === 'submit-schedule'" @click="submitSchedule">提交</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="rolePermissionDialogVisible" :title="`配置权限 - ${rolePermissionForm.roleName}`" width="760px">
       <el-alert title="权限变更会写入 auth-service，并在刷新角色字典后才提示成功。" type="warning" show-icon class="mb-12" />
       <el-checkbox-group v-model="rolePermissionForm.permissionCodes" class="permission-grid">
@@ -814,6 +1202,139 @@ onMounted(load);
 </template>
 
 <style scoped>
+.admin-catalog-page {
+  gap: 16px;
+  color: #203243;
+}
+
+.admin-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(520px, 0.95fr);
+  gap: 18px;
+  align-items: center;
+  padding: 22px;
+  border-radius: 8px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(244, 249, 252, 0.98) 55%, rgba(252, 249, 243, 0.96));
+  box-shadow: 0 18px 40px rgba(22, 45, 68, 0.07);
+}
+
+.admin-kicker {
+  color: #27756e;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.admin-command h2 {
+  margin: 8px 0 10px;
+  color: #1f2d3d;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.admin-command p {
+  max-width: 760px;
+  margin: 0;
+  color: #667587;
+  line-height: 1.7;
+}
+
+.admin-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.admin-metric {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid rgba(214, 228, 238, 0.9);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.admin-metric span,
+.admin-metric small {
+  display: block;
+  color: #6e7b8d;
+}
+
+.admin-metric strong {
+  display: block;
+  overflow: hidden;
+  margin: 7px 0 4px;
+  color: #1f2d3d;
+  font-size: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-panel {
+  overflow: hidden;
+}
+
+.admin-section-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.admin-section-head .section-title {
+  margin: 4px 0 0;
+}
+
+.toolbar.admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 0;
+}
+
+.admin-catalog-page :deep(.el-tabs__nav-wrap::after) {
+  height: 1px;
+  background: rgba(217, 229, 238, 0.8);
+}
+
+.admin-catalog-page :deep(.el-table) {
+  overflow: hidden;
+  border: 1px solid rgba(207, 224, 236, 0.86);
+  border-radius: 8px;
+  --el-table-header-bg-color: #f3f8fb;
+  --el-table-row-hover-bg-color: #f5fafc;
+  --el-table-border-color: rgba(217, 229, 238, 0.74);
+  color: #263646;
+}
+
+.admin-catalog-page :deep(.el-table__inner-wrapper::before) {
+  display: none;
+}
+
+.admin-catalog-page :deep(th.el-table__cell) {
+  height: 46px;
+  color: #667788;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.admin-catalog-page :deep(td.el-table__cell) {
+  height: 54px;
+}
+
+.admin-catalog-page :deep(.el-button) {
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.admin-catalog-page :deep(.el-input__wrapper),
+.admin-catalog-page :deep(.el-textarea__inner) {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(217, 229, 238, 0.95) inset;
+}
+
 .mb-12 { margin-bottom: 12px; }
 .mt-12 { margin-top: 12px; }
 .permission-grid {
@@ -837,5 +1358,26 @@ onMounted(load);
 .muted {
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+
+@media (max-width: 1180px) {
+  .admin-command {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .admin-metrics {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-section-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 </style>

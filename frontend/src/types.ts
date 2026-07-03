@@ -281,7 +281,7 @@ export interface PromptTemplateItem {
 
 export type CatalogStatus = 'ENABLED' | 'DISABLED'
 export type StaffRoleCode = 'DOCTOR' | 'NURSE' | 'CASHIER' | 'PHARMACIST' | 'MEDICAL_TECHNICIAN' | 'TREATMENT_OPERATOR' | 'ADMIN'
-export type StaffStatus = 'ACTIVE' | 'DISABLED'
+export type StaffStatus = 'ACTIVE' | 'INACTIVE'
 
 export interface DepartmentCatalogItem {
   id: number
@@ -312,6 +312,22 @@ export interface StaffCatalogItem {
   bindingFailureReason?: string
   tenant?: string
   version?: number
+}
+
+export interface DoctorCatalogItem {
+  doctorProfileId: number
+  staffId: number
+  staffNo: string
+  doctorName: string
+  departmentId: number
+  departmentName?: string
+  title?: string
+  specialty?: string
+  registrationFee?: number
+  consultationCapacity?: number
+  canRegister?: boolean
+  status: StaffStatus
+  availableSchedules?: ScheduleItem[]
 }
 
 export interface MedicineCatalogItem {
@@ -557,14 +573,17 @@ export interface ScheduleItem {
   departmentId: number
   departmentName: string
   doctorProfileId: number
+  staffId?: number
   doctorStaffId: number
   doctorName: string
-  doctorTitle: string
+  doctorTitle?: string
   scheduleDate: string
   timeSlot: string
+  totalQuota?: number
   registrationFee: number
   remainingQuota: number
   status: string
+  version?: number
   recommendationReason?: string
 }
 

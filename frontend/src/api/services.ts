@@ -200,6 +200,25 @@ export const catalogApi = {
   schedules(params: Record<string, any>) {
     return request<ScheduleItem[]>({ method: "GET", url: "/api/catalog/schedules/available", params });
   },
+  doctors(params: Record<string, any> = {}) {
+    return request<any[]>({ method: "GET", url: "/api/catalog/doctors", params });
+  },
+  createSchedule(data: any) {
+    return request<ScheduleItem>({
+      method: "POST",
+      url: "/api/catalog/schedules",
+      headers: { "Idempotency-Key": idempotency("schedule-create") },
+      data
+    });
+  },
+  updateSchedule(id: number, data: any) {
+    return request<ScheduleItem>({
+      method: "PUT",
+      url: `/api/catalog/schedules/${id}`,
+      headers: { "Idempotency-Key": idempotency("schedule-update") },
+      data
+    });
+  },
   medicalItems(params: Record<string, any> = {}) {
     return request<PageResult<MedicalItem>>({
       method: "GET",

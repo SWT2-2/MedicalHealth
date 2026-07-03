@@ -23,6 +23,7 @@ import com.neusoft.cloudclinic.common.security.CurrentUser;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import jakarta.validation.Valid;
 import java.util.List;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -103,7 +104,8 @@ public class AuthController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         requireAdmin(currentUser);
         return Result.success(authApplicationService.bindAccountRoles(accountId, request,
-                "admin bind account roles", idempotencyKey));
+                StringUtils.hasText(request.getReason()) ? request.getReason() : "admin bind account roles",
+                idempotencyKey));
     }
 
     @PutMapping("/admin/roles/{roleCode}/permissions")

@@ -68,7 +68,7 @@ const pagedRows = computed(() => {
 const pageTitle = computed(() => isLab.value ? "检验工作台" : "检查工作台");
 const pageTaskText = computed(() => {
   if (pageKind.value === "queue") return "待接收申请";
-  if (pageKind.value === "entry") return "到检执行任务";
+  if (pageKind.value === "entry") return isLab.value ? "采样接收任务" : "到检执行任务";
   if (pageKind.value === "result") return "待回流结果";
   return "全量任务";
 });
@@ -85,10 +85,12 @@ const pageMeta = computed(() => {
   }
   if (key.includes("entry")) {
     return {
-      title: `${kind}患者录入`,
-      kicker: "到检登记",
-      description: `核对患者身份与${kind}项目，选择任务后按状态完成接收和执行登记。`,
-      focus: "先核对患者，再处理任务"
+      title: isLab.value ? "检验标本录入" : `${kind}患者录入`,
+      kicker: isLab.value ? "标本接收" : "到检登记",
+      description: isLab.value
+        ? "核对患者身份、检验项目与标本状态，完成标本接收和检验执行登记。"
+        : `核对患者身份与${kind}项目，选择任务后按状态完成接收和执行登记。`,
+      focus: isLab.value ? "先接收标本，再执行检验" : "先核对患者，再处理任务"
     };
   }
   if (key.includes("management")) {
@@ -168,20 +170,26 @@ const statusCounts = computed(() => {
 });
 const resultPendingCount = computed(() => rows.value.filter((task) => String(task.status || "").toUpperCase() === "COMPLETED").length);
 const showQueueActions = computed(() => pageKind.value === "queue" || pageKind.value === "management");
+const showSampleAction = computed(() => isLab.value && (pageKind.value === "queue" || pageKind.value === "management"));
+const showAcceptAction = computed(() => showQueueActions.value || (isLab.value && pageKind.value === "entry"));
 const showEntryActions = computed(() => pageKind.value === "entry" || pageKind.value === "management");
 const showExecutionWorkspace = computed(() => pageKind.value === "entry" || pageKind.value === "management");
 const showResultWorkspace = computed(() => showExecutionWorkspace.value || pageKind.value === "result" || pageKind.value === "management");
 const showAiWorkspace = computed(() => pageKind.value === "result" || pageKind.value === "management");
 const showFinalWorkspace = computed(() => pageKind.value === "result" || pageKind.value === "management");
 const workspaceTitle = computed(() => {
-  if (pageKind.value === "entry") return "到检执行登记";
+  if (pageKind.value === "entry") return isLab.value ? "标本接收与检验执行" : "到检执行登记";
   if (pageKind.value === "result") return "AI 复核与结果回流";
   return "执行、AI 复核与结果回流";
 });
 const emptyText = computed(() => {
   const kind = isLab.value ? "检验" : "检查";
   if (pageKind.value === "queue") return `暂无待接收${kind}申请。已接收、执行中和已回流的任务请到其他页面查看。`;
-  if (pageKind.value === "entry") return `暂无需要到检录入或执行中的${kind}任务。请先在${kind}申请页接收任务。`;
+  if (pageKind.value === "entry") {
+    return isLab.value
+      ? "暂无已采样待接收或执行中的检验任务。请先在检验申请页完成标本采集。"
+      : `暂无需要到检录入或执行中的${kind}任务。请先在${kind}申请页接收任务。`;
+  }
   if (pageKind.value === "result") return `暂无待录入结果的${kind}任务。任务完成执行后会进入这里。`;
   return `暂无${kind}任务。请确认项目类型是否匹配当前角色，并确认患者或收费员已完成缴费。`;
 });
@@ -746,7 +754,7 @@ watch(pageRows, (nextRows) => {
         <h2>{{ pageMeta.title }}</h2>
         <p>{{ pageMeta.description }}</p>
       </div>
-      <div class="tech-flow" aria-label="检查流程">
+      <div class="tech-flow" :aria-label="isLab ? '检验流程' : '检查流程'">
         <div
           v-for="step in workflowSteps"
           :key="step.title"
@@ -802,8 +810,8 @@ watch(pageRows, (nextRows) => {
         <el-input v-model="patientIdQuery" clearable placeholder="患者/就诊/任务编号" />
         <el-input v-model="patientNameQuery" clearable placeholder="患者姓名/项目/结论" />
         <el-button :icon="Refresh" :disabled="Boolean(actionInProgress) || workflow.busy" @click="refreshCurrentTasks">查询</el-button>
-        <el-button v-if="isLab && showQueueActions" :icon="Select" :loading="actionInProgress === 'sample'" :disabled="Boolean(actionInProgress) || workflow.busy || !canCollectSample" @click="collectSample">标本采集</el-button>
-        <el-button v-if="showQueueActions" :icon="Select" :loading="actionInProgress === 'accept'" :disabled="Boolean(actionInProgress) || workflow.busy || !canAccept" @click="acceptTask">接收任务</el-button>
+        <el-button v-if="showSampleAction" :icon="Select" :loading="actionInProgress === 'sample'" :disabled="Boolean(actionInProgress) || workflow.busy || !canCollectSample" @click="collectSample">标本采集</el-button>
+        <el-button v-if="showAcceptAction" :icon="Select" :loading="actionInProgress === 'accept'" :disabled="Boolean(actionInProgress) || workflow.busy || !canAccept" @click="acceptTask">接收任务</el-button>
         <el-button v-if="showEntryActions" :icon="VideoPlay" type="primary" :loading="actionInProgress === 'start'" :disabled="Boolean(actionInProgress) || workflow.busy || !canStart" @click="startTask">开始执行</el-button>
       </div>
       <div class="tech-scope-note">
@@ -870,8 +878,8 @@ watch(pageRows, (nextRows) => {
         <div class="tech-form-grid">
           <section v-if="showExecutionWorkspace" class="tech-form-block">
             <div class="tech-form-block-head">
-              <strong>执行登记</strong>
-              <span>先选择任务，再推进执行状态</span>
+              <strong>{{ isLab ? '标本与执行登记' : '执行登记' }}</strong>
+              <span>{{ isLab ? '先接收已采样标本，再推进检验执行状态' : '先选择任务，再推进执行状态' }}</span>
             </div>
             <el-form-item label="当前任务">
               <el-input :model-value="selectedTaskLabel" disabled />
@@ -1001,6 +1009,7 @@ watch(pageRows, (nextRows) => {
 <style scoped>
 .tech-workspace-page {
   gap: 16px;
+  color: #203243;
 }
 
 .tech-command {
@@ -1008,11 +1017,12 @@ watch(pageRows, (nextRows) => {
   grid-template-columns: minmax(0, 1.1fr) minmax(420px, 0.9fr);
   gap: 18px;
   align-items: stretch;
-  padding: 20px;
+  padding: 22px;
   overflow: hidden;
   border-radius: 8px;
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, rgba(244, 249, 252, 0.96) 52%, rgba(248, 252, 249, 0.95) 100%);
+    linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, rgba(243, 249, 252, 0.97) 54%, rgba(247, 252, 249, 0.96) 100%);
+  box-shadow: 0 18px 40px rgba(22, 45, 68, 0.07);
 }
 
 .tech-command-main {
@@ -1026,6 +1036,7 @@ watch(pageRows, (nextRows) => {
   color: #247f68;
   font-size: 12px;
   font-weight: 800;
+  letter-spacing: 0;
 }
 
 .tech-command h2 {
@@ -1051,9 +1062,10 @@ watch(pageRows, (nextRows) => {
 .tech-step {
   min-width: 0;
   padding: 14px;
-  border: 1px solid #dce8ef;
+  border: 1px solid rgba(220, 232, 239, 0.9);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
 }
 
 .tech-step span {
@@ -1085,7 +1097,7 @@ watch(pageRows, (nextRows) => {
 
 .tech-step.is-active {
   border-color: #2f8fb8;
-  background: #f0f8fb;
+  background: linear-gradient(180deg, #f0f8fb, #ffffff);
 }
 
 .tech-step.is-active span {
@@ -1107,10 +1119,11 @@ watch(pageRows, (nextRows) => {
 .tech-metric {
   min-height: 92px;
   padding: 15px;
-  border: 1px solid #dce8ef;
+  border: 1px solid rgba(220, 232, 239, 0.9);
   border-radius: 8px;
-  background: #fff;
-  box-shadow: 0 10px 24px rgba(22, 45, 68, 0.05);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(247, 251, 253, 0.98));
+  box-shadow: 0 12px 28px rgba(22, 45, 68, 0.055);
 }
 
 .tech-metric span,
@@ -1131,7 +1144,7 @@ watch(pageRows, (nextRows) => {
   justify-content: space-between;
   gap: 14px;
   align-items: flex-start;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .tech-section-head .section-title {
@@ -1140,11 +1153,12 @@ watch(pageRows, (nextRows) => {
 
 .tech-selected-pill {
   min-width: 132px;
-  padding: 9px 12px;
-  border: 1px solid #cfe6dc;
+  padding: 10px 13px;
+  border: 1px solid rgba(207, 230, 220, 0.95);
   border-radius: 8px;
-  background: #f3fbf7;
+  background: linear-gradient(180deg, #f7fffb, #edf9f3);
   text-align: right;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.84);
 }
 
 .tech-selected-pill.is-empty {
@@ -1172,17 +1186,34 @@ watch(pageRows, (nextRows) => {
   grid-template-columns: minmax(180px, 240px) minmax(180px, 260px) repeat(3, max-content);
   gap: 10px;
   align-items: center;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid rgba(217, 229, 238, 0.78);
+  border-radius: 8px;
+  background: rgba(248, 251, 253, 0.72);
 }
 
 .tech-scope-note {
-  margin-bottom: 12px;
-  padding: 10px 12px;
-  border: 1px solid #d8e9f0;
+  position: relative;
+  margin-bottom: 14px;
+  padding: 11px 14px 11px 17px;
+  border: 1px solid rgba(216, 233, 240, 0.95);
   border-radius: 8px;
-  background: #f5fafc;
+  background:
+    linear-gradient(90deg, rgba(245, 250, 252, 0.98), rgba(248, 252, 249, 0.98));
   color: #536579;
   line-height: 1.6;
+}
+
+.tech-scope-note::before {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 0;
+  width: 3px;
+  border-radius: 999px;
+  background: #2f8fb8;
+  content: "";
 }
 
 .tech-row-actions,
@@ -1191,6 +1222,17 @@ watch(pageRows, (nextRows) => {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.tech-row-actions :deep(.el-button) {
+  min-width: 68px;
+  border-radius: 999px;
+}
+
+.tech-button-group :deep(.el-button) {
+  min-height: 34px;
+  border-radius: 999px;
+  font-weight: 700;
 }
 
 .tech-row-actions :deep(.el-button + .el-button),
@@ -1203,45 +1245,104 @@ watch(pageRows, (nextRows) => {
   justify-content: space-between;
   gap: 12px;
   align-items: center;
-  padding-top: 12px;
+  padding: 12px 2px 0;
   color: #6b7788;
 }
 
+.tech-list-panel,
+.tech-result-panel {
+  overflow: hidden;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(250, 253, 254, 0.96));
+}
+
 .tech-result-form {
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 .tech-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .tech-form-block {
-  padding: 14px;
-  border: 1px solid #dce8ef;
+  position: relative;
+  padding: 16px 18px 18px;
+  border: 1px solid rgba(220, 232, 239, 0.92);
   border-radius: 8px;
-  background: #fbfdfe;
+  background:
+    linear-gradient(180deg, rgba(252, 254, 255, 0.98), rgba(247, 251, 252, 0.98));
+}
+
+.tech-form-block::before {
+  position: absolute;
+  top: 0;
+  right: 18px;
+  left: 18px;
+  height: 3px;
+  border-radius: 0 0 999px 999px;
+  background: linear-gradient(90deg, rgba(47, 143, 184, 0.55), rgba(47, 155, 124, 0.46), rgba(183, 119, 22, 0.36));
+  content: "";
 }
 
 .tech-form-block-wide {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .tech-form-block-head {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  align-items: flex-start;
+  margin-bottom: 14px;
 }
 
 .tech-form-block-head strong {
   color: #243243;
+  font-size: 16px;
 }
 
 .tech-form-block-head span {
   color: #7a8797;
   font-size: 12px;
+  line-height: 1.6;
+  text-align: right;
+}
+
+.tech-workspace-page :deep(.el-input__wrapper),
+.tech-workspace-page :deep(.el-textarea__inner) {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(217, 229, 238, 0.95) inset;
+}
+
+.tech-workspace-page :deep(.el-input__wrapper:hover),
+.tech-workspace-page :deep(.el-textarea__inner:hover) {
+  box-shadow: 0 0 0 1px rgba(47, 143, 184, 0.42) inset;
+}
+
+.tech-workspace-page :deep(.el-input__wrapper.is-focus),
+.tech-workspace-page :deep(.el-textarea__inner:focus) {
+  box-shadow:
+    0 0 0 1px rgba(31, 122, 168, 0.66) inset,
+    0 0 0 3px rgba(31, 122, 168, 0.08);
+}
+
+.tech-workspace-page :deep(.el-form-item__label) {
+  color: #536579;
+  font-weight: 700;
+}
+
+.tech-result-panel :deep(.el-alert) {
+  border-radius: 8px;
+}
+
+.tech-result-panel :deep(.el-form-item) {
+  margin-bottom: 16px;
+}
+
+.tech-result-panel :deep(.el-form-item:last-child) {
+  margin-bottom: 0;
 }
 
 .selected-task-alert {

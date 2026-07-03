@@ -1041,6 +1041,12 @@ onMounted(async () => {
 watch(() => [route.query.patientTab, route.query.patientSection, route.query.notificationAt], () => {
   syncRouteTab();
 });
+
+watch(activeTab, (tab) => {
+  if (tab === "register" && !currentRegistration.value && !workflow.schedules.length && !workflow.busy) {
+    loadSchedules();
+  }
+});
 </script>
 
 <template>

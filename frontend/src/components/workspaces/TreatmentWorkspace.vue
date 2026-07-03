@@ -12,6 +12,30 @@ import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "
 const props = defineProps<{ pageKey: string }>();
 const workflow = useWorkflowStore();
 const title = computed(() => props.pageKey.includes("management") ? "处置管理" : props.pageKey.includes("result") ? "录入处置结果" : "处置申请");
+const pageMeta = computed(() => {
+  if (props.pageKey.includes("result")) {
+    return {
+      kicker: "处置执行",
+      title: "处置结果录入",
+      description: "完成接收、开始、执行记录、完成回流和异常复核，保证处置结果能进入医生端与患者端。",
+      focus: "先保存记录再完成"
+    };
+  }
+  if (props.pageKey.includes("management")) {
+    return {
+      kicker: "处置追踪",
+      title: "处置任务管理",
+      description: "按患者、项目和状态追踪处置任务，查看执行记录、纠错记录和人工复核证据。",
+      focus: "结果可追溯"
+    };
+  }
+  return {
+    kicker: "处置队列",
+    title: "处置申请工作台",
+    description: "接收医生开立且已缴费的处置任务，按标准步骤完成执行和结果回流。",
+    focus: "接收后开始执行"
+  };
+});
 const selectedTaskId = ref<number>();
 const actionInProgress = ref("");
 const patientIdQuery = ref("");
@@ -61,6 +85,15 @@ const displayRows = computed(() => filteredTasks.value.map((task) => ({
   ...task,
   statusText: formatStatus(task.status)
 })));
+const treatmentMetrics = computed(() => {
+  const count = (statuses: string[]) => filteredTasks.value.filter((task) => statuses.includes(String(task.status || "").toUpperCase())).length;
+  return [
+    { label: "当前任务", value: filteredTasks.value.length, note: pageMeta.value.focus },
+    { label: "待接收", value: count(["CREATED"]), note: "需确认接收" },
+    { label: "处置中", value: count(["ACCEPTED", "IN_PROGRESS"]), note: "需执行记录" },
+    { label: "已完成", value: count(["COMPLETED", "MANUAL_CLOSED"]), note: "已回流或关闭" }
+  ];
+});
 const selectedTask = computed(() => {
   if (!selectedTaskId.value) return undefined;
   return filteredTasks.value.find((task) => task.id === selectedTaskId.value);
@@ -104,6 +137,14 @@ function formatRecordStatus(status?: string) {
     CORRECTED: "已纠错"
   };
   return map[status || ""] || status || "-";
+}
+
+function statusTone(status?: string) {
+  const normalized = String(status || "").toUpperCase();
+  if (["COMPLETED", "CONFIRMED", "CORRECTED"].includes(normalized)) return "success";
+  if (["CREATED", "ACCEPTED", "IN_PROGRESS", "MANUAL_CLOSED"].includes(normalized)) return "warning";
+  if (["FAILED", "REJECTED", "VOIDED", "CANCELLED"].includes(normalized)) return "danger";
+  return "info";
 }
 
 function timelineType(status?: string): EvidenceTimelineItem["type"] {
@@ -459,29 +500,34 @@ onMounted(refreshTasks);
 </script>
 
 <template>
-  <div class="page">
-    <section class="metrics">
-      <div class="metric">
-        <span class="muted">当前任务</span>
-        <strong>{{ filteredTasks.length }}</strong>
+  <div class="page treatment-page">
+    <section class="treatment-command surface">
+      <div>
+        <span class="treatment-kicker">{{ pageMeta.kicker }}</span>
+        <h2>{{ pageMeta.title }}</h2>
+        <p>{{ pageMeta.description }}</p>
       </div>
-      <div class="metric">
-        <span class="muted">已选择</span>
-        <strong>{{ selectedTask?.id || '-' }}</strong>
-      </div>
-      <div class="metric">
-        <span class="muted">处置状态</span>
-        <strong>{{ selectedTask ? formatStatus(selectedTask.status) : '待选择' }}</strong>
-      </div>
-      <div class="metric">
-        <span class="muted">执行记录</span>
-        <strong>{{ selectedTask ? executionRecords.length : 0 }}</strong>
+      <div class="treatment-metrics" aria-label="处置统计">
+        <article v-for="metric in treatmentMetrics" :key="metric.label" class="treatment-metric">
+          <span>{{ metric.label }}</span>
+          <strong>{{ metric.value }}</strong>
+          <small>{{ metric.note }}</small>
+        </article>
       </div>
     </section>
 
-    <section class="surface section">
-      <div class="toolbar">
-        <h2 class="section-title">{{ title }}</h2>
+    <section class="surface section treatment-panel">
+      <div class="treatment-section-head">
+        <div>
+          <span class="treatment-kicker">{{ title }}</span>
+          <h2 class="section-title">处置任务列表</h2>
+        </div>
+        <div class="selected-task-pill" :class="{ 'is-empty': !selectedTask }">
+          <span>当前任务</span>
+          <strong>{{ selectedTask?.id || '未选择' }}</strong>
+        </div>
+      </div>
+      <div class="toolbar treatment-toolbar">
         <el-input v-model="patientIdQuery" clearable placeholder="患者/就诊/处置编号" style="max-width: 220px" />
         <el-input v-model="patientNameQuery" clearable placeholder="患者姓名/处置/状态" style="max-width: 220px" />
         <el-button :icon="Refresh" :disabled="Boolean(actionInProgress) || workflow.busy" @click="refreshTasks">查询</el-button>
@@ -508,21 +554,29 @@ onMounted(refreshTasks);
       >
         <el-table-column label="操作" width="250">
           <template #default="{ row }">
-            <el-button
-              size="small"
-              :type="row.id === selectedTask?.id ? 'success' : 'primary'"
-              :icon="DocumentChecked"
-              @click="selectTask(row)"
-            >
-              {{ row.id === selectedTask?.id ? "已选择" : "选择" }}
-            </el-button>
-            <el-button size="small" plain @click="openTaskDetail(row)">详情</el-button>
+            <div class="treatment-actions">
+              <el-button
+                size="small"
+                :type="row.id === selectedTask?.id ? 'success' : 'primary'"
+                :icon="DocumentChecked"
+                @click="selectTask(row)"
+              >
+                {{ row.id === selectedTask?.id ? "已选择" : "选择" }}
+              </el-button>
+              <el-button size="small" plain @click="openTaskDetail(row)">详情</el-button>
+            </div>
           </template>
         </el-table-column>
       </DataTable>
     </section>
-    <section class="surface section">
-      <h2 class="section-title">处置记录</h2>
+    <section class="surface section treatment-panel">
+      <div class="treatment-section-head">
+        <div>
+          <span class="treatment-kicker">执行记录</span>
+          <h2 class="section-title">处置记录</h2>
+        </div>
+        <span v-if="selectedTask" class="treatment-status" :class="`is-${statusTone(selectedTask.status)}`">{{ formatStatus(selectedTask.status) }}</span>
+      </div>
       <el-alert
         v-if="selectedTask"
         class="selected-task-alert"
@@ -531,7 +585,7 @@ onMounted(refreshTasks);
         :title="`当前任务 ${selectedTask.id} / ${selectedTask.patientName || '-'} / ${selectedTask.itemName}`"
         :description="taskActionHint(selectedTask)"
       />
-      <el-form label-width="120px">
+      <el-form label-width="120px" class="treatment-form">
         <el-form-item label="当前任务">
           <el-input :model-value="selectedTask ? `${selectedTask.id} / ${selectedTask.itemName} / ${formatStatus(selectedTask.status)}` : '请先点击列表中的“选择”'" disabled />
         </el-form-item>
@@ -633,7 +687,216 @@ onMounted(refreshTasks);
 </template>
 
 <style scoped>
+.treatment-page {
+  gap: 16px;
+  color: #203243;
+}
+
+.treatment-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(500px, 0.95fr);
+  gap: 18px;
+  align-items: center;
+  padding: 22px;
+  border-radius: 8px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(243, 249, 252, 0.98) 55%, rgba(252, 249, 242, 0.96));
+  box-shadow: 0 18px 40px rgba(22, 45, 68, 0.07);
+}
+
+.treatment-kicker {
+  color: #287b71;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.treatment-command h2 {
+  margin: 8px 0 10px;
+  color: #1f2d3d;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.treatment-command p {
+  max-width: 720px;
+  margin: 0;
+  color: #667587;
+  line-height: 1.7;
+}
+
+.treatment-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.treatment-metric {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid rgba(214, 228, 238, 0.9);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.treatment-metric span,
+.treatment-metric small {
+  display: block;
+  color: #6e7b8d;
+}
+
+.treatment-metric strong {
+  display: block;
+  margin: 7px 0 4px;
+  color: #1f2d3d;
+  font-size: 24px;
+}
+
+.treatment-panel {
+  overflow: hidden;
+}
+
+.treatment-section-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+
+.treatment-section-head .section-title {
+  margin: 4px 0 0;
+}
+
+.selected-task-pill {
+  min-width: 150px;
+  padding: 10px 13px;
+  border: 1px solid rgba(204, 228, 220, 0.95);
+  border-radius: 8px;
+  background: linear-gradient(180deg, #f8fffc, #eef9f5);
+  text-align: right;
+}
+
+.selected-task-pill.is-empty {
+  border-color: rgba(220, 232, 239, 0.95);
+  background: #f7fafc;
+}
+
+.selected-task-pill span,
+.selected-task-pill strong {
+  display: block;
+}
+
+.selected-task-pill span {
+  color: #768394;
+  font-size: 12px;
+}
+
+.selected-task-pill strong {
+  color: #233244;
+  font-size: 15px;
+}
+
+.toolbar.treatment-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid rgba(217, 229, 238, 0.78);
+  border-radius: 8px;
+  background: rgba(248, 251, 253, 0.72);
+}
+
+.treatment-toolbar :deep(.el-button) {
+  min-height: 34px;
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.treatment-actions {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.treatment-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.treatment-status {
+  display: inline-flex;
+  min-width: 70px;
+  justify-content: center;
+  padding: 6px 10px;
+  border: 1px solid rgba(201, 215, 225, 0.76);
+  border-radius: 999px;
+  background: #f7fafc;
+  color: #5f6e7d;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.treatment-status.is-success {
+  border-color: rgba(117, 190, 159, 0.46);
+  background: #f0fbf6;
+  color: #24775f;
+}
+
+.treatment-status.is-warning {
+  border-color: rgba(223, 186, 112, 0.45);
+  background: #fff9ec;
+  color: #946922;
+}
+
+.treatment-status.is-danger {
+  border-color: rgba(224, 130, 130, 0.42);
+  background: #fff2f2;
+  color: #b04444;
+}
+
+.treatment-form {
+  padding: 14px 12px 4px;
+  border: 1px solid rgba(217, 229, 238, 0.76);
+  border-radius: 8px;
+  background: rgba(248, 251, 253, 0.68);
+}
+
+.treatment-page :deep(.el-input__wrapper),
+.treatment-page :deep(.el-textarea__inner) {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(217, 229, 238, 0.95) inset;
+}
+
 .evidence-alert + .evidence-alert {
   margin-top: 8px;
+}
+
+@media (max-width: 1180px) {
+  .treatment-command {
+    grid-template-columns: 1fr;
+  }
+
+  .treatment-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .treatment-metrics {
+    grid-template-columns: 1fr;
+  }
+
+  .treatment-section-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .selected-task-pill {
+    text-align: left;
+  }
 }
 </style>

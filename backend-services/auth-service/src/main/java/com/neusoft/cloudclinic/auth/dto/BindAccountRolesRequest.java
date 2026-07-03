@@ -18,6 +18,7 @@ public class BindAccountRolesRequest {
     private Long departmentId;
     private Long profileId;
     private String tenant;
+    private String reason;
 
     public Set<String> getRoles() {
         return roles;
@@ -73,5 +74,13 @@ public class BindAccountRolesRequest {
 
     public void setTenant(String tenant) {
         this.tenant = tenant;
+    }
+
+    public String getReason() {
+        return reason;
+    }
+
+    public void setReason(String reason) {
+        this.reason = reason;
     }
 }
