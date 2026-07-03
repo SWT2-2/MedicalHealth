@@ -338,6 +338,33 @@ function registrationFromVisitCase(visitCase: VisitCase, fallback?: Partial<Regi
   };
 }
 
+function patientFromClinicalContext(
+  current: PatientDraft,
+  source: {
+    patientId?: number | string | null;
+    patientName?: string | null;
+    realName?: string | null;
+    recordNo?: string | null;
+    phone?: string | null;
+    gender?: PatientDraft["gender"] | null;
+    birthDate?: string | null;
+    age?: number | null;
+  }
+): PatientDraft {
+  const patientId = Number(source.patientId || 0) || undefined;
+  const samePatient = Boolean(patientId && current.patientId === patientId);
+  return {
+    ...current,
+    patientId,
+    realName: source.patientName || source.realName || (samePatient ? current.realName : ""),
+    recordNo: source.recordNo || (patientId ? `P${patientId}` : samePatient ? current.recordNo : ""),
+    phone: source.phone || (samePatient ? current.phone : ""),
+    gender: source.gender || (samePatient ? current.gender : undefined as unknown as PatientDraft["gender"]),
+    birthDate: source.birthDate || (samePatient ? current.birthDate : ""),
+    age: Number(source.age || 0) || (samePatient ? current.age : 0)
+  };
+}
+
 function delay(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
@@ -1004,12 +1031,11 @@ export const useWorkflowStore = defineStore("workflow", {
       const registration = registrationFromTicket(source, this.registration);
       if (registration) this.registration = registration;
       if (source.patientId) {
-        this.patient = {
-          ...this.patient,
-          patientId: Number(source.patientId),
-          realName: source.patientName || source.patient || this.patient.realName,
+        this.patient = patientFromClinicalContext(this.patient, {
+          patientId: source.patientId,
+          patientName: source.patientName || source.patient,
           recordNo: `P${source.patientId}`
-        };
+        });
       }
       await this.refreshQueue();
       return this.queueTicket;
@@ -1032,12 +1058,11 @@ export const useWorkflowStore = defineStore("workflow", {
       const optimisticRegistration = registrationFromTicket(ticket, this.registration);
       if (optimisticRegistration) this.registration = optimisticRegistration;
       if (ticket.patientId) {
-        this.patient = {
-          ...this.patient,
-          patientId: Number(ticket.patientId),
-          realName: ticket.patientName || ticket.patient || this.patient.realName,
+        this.patient = patientFromClinicalContext(this.patient, {
+          patientId: ticket.patientId,
+          patientName: ticket.patientName || ticket.patient,
           recordNo: `P${ticket.patientId}`
-        };
+        });
       }
       this.queueTicket = await this.run(() => registrationApi.accept(Number(ticket.id)), "接诊完成");
       const registration = registrationFromTicket(this.queueTicket || ticket, optimisticRegistration);
@@ -1068,12 +1093,11 @@ export const useWorkflowStore = defineStore("workflow", {
       const registration = registrationFromTicket(activeTicket, this.registration);
       if (registration) this.registration = registration;
       if (activeTicket.patientId) {
-        this.patient = {
-          ...this.patient,
-          patientId: Number(activeTicket.patientId),
-          realName: activeTicket.patientName || activeTicket.patient || this.patient.realName,
+        this.patient = patientFromClinicalContext(this.patient, {
+          patientId: activeTicket.patientId,
+          patientName: activeTicket.patientName || activeTicket.patient,
           recordNo: `P${activeTicket.patientId}`
-        };
+        });
       }
       await this.loadVisitCase(Number(activeTicket.registrationId));
       return this.visitCase;
@@ -1086,12 +1110,11 @@ export const useWorkflowStore = defineStore("workflow", {
       this.visitCase = await this.run(() => outpatientApi.visitCase(overview.visitCaseId));
       await this.loadMedicalRecordHome(this.visitCase.id);
       this.registration = registrationFromVisitCase(this.visitCase, this.registration);
-      this.patient = {
-        ...this.patient,
+      this.patient = patientFromClinicalContext(this.patient, {
         patientId: this.visitCase.patientId,
-        realName: overview.patientName || this.patient.realName,
+        patientName: overview.patientName || this.visitCase.patientName,
         recordNo: `P${this.visitCase.patientId}`
-      };
+      });
       const records = await medicalRecordApi.list({ visitCaseId: this.visitCase.id });
       this.medicalRecords = records;
       this.record = records[0] || undefined;
@@ -1122,12 +1145,11 @@ export const useWorkflowStore = defineStore("workflow", {
       this.visitCase = await this.run(() => outpatientApi.visitCase(visitCaseId));
       await this.loadMedicalRecordHome(this.visitCase.id);
       this.registration = registrationFromVisitCase(this.visitCase, this.registration);
-      this.patient = {
-        ...this.patient,
+      this.patient = patientFromClinicalContext(this.patient, {
         patientId: this.visitCase.patientId,
-        realName: this.visitCase.patientName || this.patient.realName,
+        patientName: this.visitCase.patientName,
         recordNo: `P${this.visitCase.patientId}`
-      };
+      });
       const records = await medicalRecordApi.list({ visitCaseId: this.visitCase.id });
       this.medicalRecords = records;
       this.record = records[0] || undefined;
@@ -1178,12 +1200,11 @@ export const useWorkflowStore = defineStore("workflow", {
       this.recordHome = await this.run(() => outpatientApi.medicalRecordHome(id));
       this.visitCase = this.recordHome.visitCase;
       this.orders = this.recordHome.medicalOrders;
-      this.patient = {
-        ...this.patient,
+      this.patient = patientFromClinicalContext(this.patient, {
         patientId: this.recordHome.patientSummary.patientId || this.recordHome.visitCase.patientId,
-        realName: this.recordHome.patientSummary.patientName || this.recordHome.visitCase.patientName || this.patient.realName,
+        patientName: this.recordHome.patientSummary.patientName || this.recordHome.visitCase.patientName,
         recordNo: `P${this.recordHome.visitCase.patientId}`
-      };
+      });
       this.medicalRecordDraft = await medicalRecordApi.currentDraft(id).catch(() => this.medicalRecordDraft);
       return this.recordHome;
     },
