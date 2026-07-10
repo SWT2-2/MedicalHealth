@@ -416,26 +416,7 @@ http://localhost:8188/kingbase-visit-records.html
 8. 在“AI 排班”生成排班建议、检查冲突并应用。
 9. 在“运维事件”查看 outbox、inbox、dead-letter，并执行重放或跳过。
 
-## 6. 开发成员及分工
-
-以下内容请由项目组根据真实成员信息手动填写。建议填写真实姓名、学号、GitHub 账号、主要负责模块和可对应的提交记录，保证与开源仓库 commit 历史一致。
-
-| 成员姓名 | 学号 | GitHub 账号 | 主要分工 |
-| --- | --- | --- | --- |
-| 张臻 | 20245738 | [ChuXun](https://github.com/orgs/SWT2-2/people/ChuXunYu) | 设计文档撰写、完整前端开发、后端AI模块、收费模块、医疗模块、门诊模块、处方模块、检查模块、药品模块等微服务 |
-| 尹开新 | 待填写 | [江玲于奈](https://github.com/orgs/SWT2-2/people/meilingrl) | 患者注册模块、类别模块、前端优化测试、后端代码审查与测试，部分文档撰写 |
-| 于新睿 | 待填写 | [mortal-star](https://github.com/orgs/SWT2-2/people/mortal-star) | 运维事件模块、鉴权模块 |
-| 庄俊杰 | 待填写 | [JIEJIE](https://github.com/orgs/SWT2-2/people/JieJiezzZ12138) | 处置任务模块、登录模块 |
-| 张轶祺 | 待填写 | [Zhang YiQi](https://github.com/orgs/SWT2-2/people/z177777777) | 通知模块、联调测试 |
-
-可使用以下命令查看仓库中所有可见提交身份，并据此补充分工表：
-
-```bash
-git shortlog -sne --all
-git log --all --pretty=format:'%h %an %ad %s' --date=short
-```
-
-## 7. 项目验证建议
+## 6. 项目验证建议
 
 提交前建议至少执行以下检查：
 
@@ -461,7 +442,7 @@ docker compose ps
 2. 医生接诊/诊断/检查检验/处方/病历归档。
 3. 管理端知识库 RAG/Prompt 版本/AI 排班/运维事件重放。
 
-## 8. 注意事项
+## 7. 注意事项
 
 - `.env` 中的密钥和 API Key 请通过环境变量注入。
 - `frontend/node_modules`、`frontend/dist`、`backend-services/**/target`、`harmony/**/build` 等构建产物不应进入源码提交。
