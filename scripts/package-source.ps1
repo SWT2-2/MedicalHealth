@@ -1,6 +1,7 @@
 param(
     [string]$OutputDir = "deliverables",
-    [string]$ProjectName = "MedicalHealth"
+    [string]$ProjectName = "MedicalHealth",
+    [switch]$UseWorkingTree
 )
 
 $ErrorActionPreference = "Stop"
@@ -46,12 +47,27 @@ $excludeFiles = @(
     "*.tar.gz"
 )
 
+New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
+
+if (-not $UseWorkingTree -and (Test-Path -LiteralPath (Join-Path $root ".git"))) {
+    if (Test-Path -LiteralPath $zipPath) {
+        Remove-Item -LiteralPath $zipPath -Force
+    }
+
+    & git -C $root archive --format=zip --output=$zipPath --prefix="$ProjectName/" HEAD
+    if ($LASTEXITCODE -ne 0) {
+        throw "git archive failed with exit code $LASTEXITCODE"
+    }
+
+    Write-Host "Created source package from HEAD: $zipPath"
+    return
+}
+
 if (Test-Path -LiteralPath $stagingRoot) {
     Remove-Item -LiteralPath $stagingRoot -Recurse -Force
 }
 
 New-Item -ItemType Directory -Path $stagingProject -Force | Out-Null
-New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
 
 function Test-ExcludedPath {
     param([System.IO.FileSystemInfo]$Item)
@@ -95,4 +111,4 @@ if (Test-Path -LiteralPath $zipPath) {
 Compress-Archive -Path (Join-Path $stagingRoot "*") -DestinationPath $zipPath -Force
 Remove-Item -LiteralPath $stagingRoot -Recurse -Force
 
-Write-Host "Created source package: $zipPath"
+Write-Host "Created source package from working tree: $zipPath"
