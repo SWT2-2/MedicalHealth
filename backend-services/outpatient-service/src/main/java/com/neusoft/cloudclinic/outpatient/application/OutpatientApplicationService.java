@@ -268,13 +268,12 @@ public class OutpatientApplicationService {
         if (response == null) {
             return false;
         }
-        String mode = response.mode() == null ? "" : response.mode().toUpperCase(Locale.ROOT);
         String status = response.status() == null ? "" : response.status().toUpperCase(Locale.ROOT);
-        if ("FALLBACK".equals(mode) || "DEGRADED".equals(mode) || "FALLBACK".equals(status)
-                || "DEGRADED".equals(status)) {
+        if ("FAILED".equals(status)) {
             return false;
         }
-        return "SUCCEEDED".equals(status) || "SUCCESS".equals(status) || "COMPLETED".equals(status);
+        return ("SUCCEEDED".equals(status) || "SUCCESS".equals(status) || "COMPLETED".equals(status)
+                || "DEGRADED".equals(status)) && response.result() != null && !response.result().isEmpty();
     }
 
     private Map<String, Object> aiSuggestionInput(VisitCase visitCase, CreateAiSuggestionDraftRequest request) {
