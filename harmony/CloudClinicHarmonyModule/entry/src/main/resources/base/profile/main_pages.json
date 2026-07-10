@@ -1,0 +1,10 @@
+{
+  "src": [
+    "pages/PatientLogin",
+    "pages/Index",
+    "pages/TriageConsult",
+    "pages/VisitTimeline",
+    "pages/WidgetDesign",
+    "pages/MultiDevicePreview"
+  ]
+}

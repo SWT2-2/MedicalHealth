@@ -28,6 +28,7 @@ harmony/**/build/
 harmony/**/node_modules/
 harmony/**/.hvigor/
 harmony/**/.preview/
+harmony/**/.appanalyzer/
 harmony/**/local.properties
 database/**/target/
 deliverables/*.zip

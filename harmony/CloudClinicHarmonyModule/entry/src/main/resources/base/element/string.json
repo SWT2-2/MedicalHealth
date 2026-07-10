@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "患者挂号"
+    },
+    {
+      "name": "module_desc",
+      "value": "MedicalHealth HarmonyOS registration module"
+    },
+    {
+      "name": "entry_desc",
+      "value": "CloudClinic registration mobile entry"
+    },
+    {
+      "name": "clinic_card",
+      "value": "挂号提醒卡片"
+    },
+    {
+      "name": "clinic_card_desc",
+      "value": "展示挂号时段、候诊号和挂号费提醒"
+    }
+  ]
+}

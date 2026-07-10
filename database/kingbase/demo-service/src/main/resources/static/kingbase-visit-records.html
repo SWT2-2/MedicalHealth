@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MedicalHealth KingbaseES 挂号记录维护</title>
+  <style>
+    :root {
+      --ink: #0f172a;
+      --muted: #64748b;
+      --line: #cbd5e1;
+      --blue: #2563eb;
+      --green: #16a34a;
+      --orange: #f97316;
+      --red: #b91c1c;
+      --teal: #073b4c;
+      --soft: #f8fafc;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+      color: var(--ink);
+      background: #eef4f8;
+    }
+    .shell {
+      width: min(1420px, calc(100vw - 48px));
+      margin: 34px auto;
+      background: #fff;
+      border: 1px solid #dbe4ee;
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 18px 50px rgba(15, 23, 42, .08);
+    }
+    .topbar {
+      height: 76px;
+      padding: 0 42px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #fff;
+      background: var(--teal);
+    }
+    .brand { font-size: 26px; font-weight: 800; }
+    .db-badge { color: #a7f3d0; font-size: 22px; font-weight: 800; }
+    .content { display: grid; grid-template-columns: 280px 1fr; gap: 42px; padding: 38px; }
+    .side {
+      min-height: 650px;
+      padding: 34px 28px;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      background: var(--soft);
+    }
+    .side h2 { margin: 0 0 26px; font-size: 28px; }
+    .nav-item {
+      height: 44px;
+      margin: 16px 0;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      border: 1px solid #bfdbfe;
+      border-radius: 9px;
+      color: #0369a1;
+      background: #fff;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .nav-item.active { background: #dff2ff; }
+    h1 { margin: 18px 0 6px; font-size: 34px; }
+    .subtitle { margin: 0 0 24px; color: var(--muted); font-size: 22px; }
+    .toolbar { display: grid; grid-template-columns: 1fr 220px 220px 86px; gap: 18px; align-items: center; }
+    .field {
+      height: 52px;
+      padding: 0 16px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: #fff;
+    }
+    .field label { color: var(--muted); white-space: nowrap; }
+    input, select {
+      width: 100%;
+      border: 0;
+      outline: none;
+      color: var(--ink);
+      font: inherit;
+      font-weight: 700;
+      background: transparent;
+    }
+    button {
+      height: 52px;
+      border: 0;
+      border-radius: 10px;
+      color: #fff;
+      font: inherit;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .primary { background: var(--blue); }
+    .success { background: var(--green); }
+    .warning { background: var(--orange); }
+    .danger { background: var(--red); }
+    .ghost {
+      color: #334155;
+      background: #fff;
+      border: 1px solid var(--line);
+    }
+    .table-wrap {
+      margin-top: 34px;
+      padding: 26px 18px 30px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #fff;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 18px;
+    }
+    thead { border-top: 3px solid #94a3b8; border-bottom: 2px solid #cbd5e1; }
+    tbody { border-bottom: 3px solid #94a3b8; }
+    th, td { padding: 18px 12px; text-align: left; }
+    th { color: #334155; }
+    .status { font-weight: 900; letter-spacing: .04em; }
+    .status.registered { color: #166534; }
+    .status.wait { color: #b45309; }
+    .status.cancelled { color: #991b1b; }
+    .actions { margin-top: 26px; display: flex; justify-content: flex-end; gap: 16px; }
+    .dialog {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, .38);
+      padding: 24px;
+    }
+    .dialog.open { display: flex; }
+    .panel {
+      width: min(920px, 100%);
+      padding: 28px;
+      border-radius: 14px;
+      background: #fff;
+    }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .grid .wide { grid-column: 1 / -1; }
+    .panel label { display: block; margin-bottom: 8px; color: #475569; font-weight: 700; }
+    .panel input, .panel textarea, .panel select {
+      width: 100%;
+      min-height: 46px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      font-weight: 600;
+    }
+    textarea { resize: vertical; }
+    .panel-actions { margin-top: 22px; display: flex; justify-content: flex-end; gap: 12px; }
+    .notice { margin-top: 14px; color: var(--muted); font-size: 14px; }
+    @media (max-width: 980px) {
+      .content { grid-template-columns: 1fr; }
+      .side { min-height: auto; }
+      .toolbar, .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">智慧云脑诊疗平台</div>
+      <div class="db-badge">KingbaseES</div>
+    </header>
+    <section class="content">
+      <aside class="side">
+        <h2>国产数据库适配</h2>
+        <div class="nav-item">患者预问诊</div>
+        <div class="nav-item active">挂号记录</div>
+        <div class="nav-item">状态维护</div>
+        <div class="nav-item">操作审计</div>
+      </aside>
+      <section>
+        <h1>患者预问诊与挂号记录维护</h1>
+        <p class="subtitle">基于 KingbaseES 的查询、新增、修改、删除业务页面</p>
+        <div class="toolbar">
+          <div class="field"><label>关键字</label><input id="keyword" value="林雨晨 / 心内科" /></div>
+          <div class="field"><label>状态</label>
+            <select id="status">
+              <option value="">全部</option>
+              <option value="REGISTERED" selected>REGISTERED</option>
+              <option value="WAIT_PAY">WAIT_PAY</option>
+              <option value="CANCELLED">CANCELLED</option>
+            </select>
+          </div>
+          <div class="field"><label>医生</label><input id="doctor" value="陈医生" /></div>
+          <button class="primary" onclick="loadRecords()">查询</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>挂号号</th>
+                <th>患者</th>
+                <th>主诉</th>
+                <th>科室/医生</th>
+                <th>时间</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="actions">
+          <button class="success" onclick="openCreate()">新增</button>
+          <button class="warning" onclick="openEdit()">修改</button>
+          <button class="danger" onclick="deleteSelected()">删除</button>
+        </div>
+        <p class="notice">页面优先调用 /api/kingbase/visit-records 接口；未连接数据库时显示内置演示数据，便于课程截图。</p>
+      </section>
+    </section>
+  </main>
+
+  <div id="dialog" class="dialog">
+    <div class="panel">
+      <h2 id="dialogTitle">新增挂号记录</h2>
+      <div class="grid">
+        <div><label>患者编号</label><input id="patientNo" value="P20260704009" /></div>
+        <div><label>患者姓名</label><input id="realName" value="王清和" /></div>
+        <div><label>手机号</label><input id="phone" value="13824000009" /></div>
+        <div><label>挂号号</label><input id="registrationNo" value="R20260704009" /></div>
+        <div><label>建议科室</label><input id="departmentName" value="耳鼻喉科" /></div>
+        <div><label>推荐医生</label><input id="doctorName" value="冯医生" /></div>
+        <div><label>预约时间</label><input id="appointmentTime" value="2026-07-04T14:20:00" /></div>
+        <div><label>队列号</label><input id="queueNo" value="E018" /></div>
+        <div><label>挂号费</label><input id="fee" value="18.00" /></div>
+        <div><label>挂号状态</label>
+          <select id="editStatus">
+            <option value="REGISTERED">REGISTERED</option>
+            <option value="WAIT_PAY">WAIT_PAY</option>
+            <option value="CANCELLED">CANCELLED</option>
+          </select>
+        </div>
+        <div><label>支付状态</label>
+          <select id="editPaymentStatus">
+            <option value="PAID">PAID</option>
+            <option value="UNPAID">UNPAID</option>
+            <option value="REFUNDED">REFUNDED</option>
+          </select>
+        </div>
+        <div class="wide"><label>主诉</label><input id="chiefComplaint" value="咽痛伴发热一天" /></div>
+        <div class="wide"><label>AI 摘要</label><textarea id="aiSummary">建议耳鼻喉科就诊，关注体温变化和咽部体征。</textarea></div>
+        <div class="wide"><label>备注</label><input id="remark" value="金仓适配演示新增记录" /></div>
+      </div>
+      <div class="panel-actions">
+        <button class="ghost" onclick="closeDialog()">取消</button>
+        <button class="primary" onclick="saveRecord()">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const fallbackRecords = [
+      { registrationId: 1, registrationNo: "R20260704001", realName: "林雨晨", phone: "13824000001", chiefComplaint: "反复胸闷三天", departmentName: "心内科", doctorName: "陈医生", appointmentTime: "2026-07-04T09:30:00", status: "REGISTERED", paymentStatus: "PAID", queueNo: "A012" },
+      { registrationId: 2, registrationNo: "R20260704002", realName: "赵明轩", phone: "13824000002", chiefComplaint: "餐后上腹不适", departmentName: "消化内科", doctorName: "秦医生", appointmentTime: "2026-07-04T10:10:00", status: "WAIT_PAY", paymentStatus: "UNPAID", queueNo: "B006" },
+      { registrationId: 9, registrationNo: "R20260704009", realName: "王清和", phone: "13824000009", chiefComplaint: "咽痛伴发热", departmentName: "耳鼻喉科", doctorName: "冯医生", appointmentTime: "2026-07-04T14:20:00", status: "CANCELLED", paymentStatus: "REFUNDED", queueNo: "E018" }
+    ];
+    let records = [...fallbackRecords];
+    let selectedId = records[0].registrationId;
+    let dialogMode = "create";
+
+    function statusClass(status) {
+      if (status === "REGISTERED") return "registered";
+      if (status === "WAIT_PAY") return "wait";
+      return "cancelled";
+    }
+
+    function render(data = records) {
+      const tbody = document.getElementById("rows");
+      tbody.innerHTML = data.map((item) => `
+        <tr onclick="selectedId=${item.registrationId}" title="点击选中记录">
+          <td>${item.registrationNo}</td>
+          <td>${item.realName}</td>
+          <td>${item.chiefComplaint || ""}</td>
+          <td>${item.departmentName} / ${item.doctorName}</td>
+          <td>${formatTime(item.appointmentTime)}</td>
+          <td><span class="status ${statusClass(item.status)}">${item.status}</span></td>
+        </tr>
+      `).join("");
+    }
+
+    function formatTime(value) {
+      if (!value) return "";
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return value;
+      return `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+    }
+
+    async function loadRecords() {
+      const keyword = document.getElementById("keyword").value.trim();
+      const status = document.getElementById("status").value;
+      try {
+        const params = new URLSearchParams();
+        if (keyword) params.set("keyword", keyword.split("/")[0].trim());
+        if (status) params.set("status", status);
+        const response = await fetch(`/api/kingbase/visit-records?${params.toString()}`);
+        if (!response.ok) throw new Error("api unavailable");
+        records = await response.json();
+      } catch {
+        records = fallbackRecords.filter((item) => {
+          const keywordMatched = !keyword || [item.realName, item.phone, item.registrationNo, item.departmentName, item.doctorName].join(" ").includes(keyword.split("/")[0].trim());
+          const statusMatched = !status || item.status === status;
+          return keywordMatched && statusMatched;
+        });
+      }
+      render(records);
+    }
+
+    function openCreate() {
+      dialogMode = "create";
+      document.getElementById("dialogTitle").textContent = "新增挂号记录";
+      document.getElementById("editStatus").value = "REGISTERED";
+      document.getElementById("editPaymentStatus").value = "PAID";
+      document.getElementById("dialog").classList.add("open");
+    }
+
+    function openEdit() {
+      const item = records.find((record) => record.registrationId === selectedId) || records[0];
+      if (!item) return;
+      dialogMode = "edit";
+      document.getElementById("dialogTitle").textContent = "修改挂号记录";
+      document.getElementById("registrationNo").value = item.registrationNo;
+      document.getElementById("realName").value = item.realName;
+      document.getElementById("phone").value = item.phone;
+      document.getElementById("chiefComplaint").value = item.chiefComplaint || "";
+      document.getElementById("departmentName").value = item.departmentName;
+      document.getElementById("doctorName").value = item.doctorName;
+      document.getElementById("queueNo").value = item.queueNo || "";
+      document.getElementById("editStatus").value = item.status || "REGISTERED";
+      document.getElementById("editPaymentStatus").value = item.paymentStatus || "PAID";
+      document.getElementById("dialog").classList.add("open");
+    }
+
+    function closeDialog() {
+      document.getElementById("dialog").classList.remove("open");
+    }
+
+    async function saveRecord() {
+      const payload = {
+        patientNo: document.getElementById("patientNo").value,
+        realName: document.getElementById("realName").value,
+        phone: document.getElementById("phone").value,
+        chiefComplaint: document.getElementById("chiefComplaint").value,
+        recommendedDepartment: document.getElementById("departmentName").value,
+        recommendedDoctor: document.getElementById("doctorName").value,
+        registrationNo: document.getElementById("registrationNo").value,
+        appointmentTime: document.getElementById("appointmentTime").value,
+        queueNo: document.getElementById("queueNo").value,
+        registrationFee: Number(document.getElementById("fee").value || 0),
+        aiSummary: document.getElementById("aiSummary").value,
+        remark: document.getElementById("remark").value,
+        status: document.getElementById("editStatus").value,
+        paymentStatus: document.getElementById("editPaymentStatus").value
+      };
+      if (dialogMode === "edit") {
+        try {
+          const response = await fetch(`/api/kingbase/visit-records/${selectedId}/status`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              status: payload.status,
+              paymentStatus: payload.paymentStatus,
+              remark: payload.remark
+            })
+          });
+          if (!response.ok) throw new Error("api unavailable");
+          const updated = await response.json();
+          records = records.map((item) => item.registrationId === selectedId ? updated : item);
+        } catch {
+          records = records.map((item) => item.registrationId === selectedId ? {
+            ...item,
+            status: payload.status,
+            paymentStatus: payload.paymentStatus,
+            remark: payload.remark
+          } : item);
+        }
+        closeDialog();
+        render(records);
+        return;
+      }
+      try {
+        const response = await fetch("/api/kingbase/visit-records", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (!response.ok) throw new Error("api unavailable");
+        records.unshift(await response.json());
+      } catch {
+        records.unshift({
+          registrationId: Date.now(),
+          registrationNo: payload.registrationNo,
+          realName: payload.realName,
+          phone: payload.phone,
+          chiefComplaint: payload.chiefComplaint,
+          departmentName: payload.recommendedDepartment,
+          doctorName: payload.recommendedDoctor,
+          appointmentTime: payload.appointmentTime,
+          status: "REGISTERED",
+          paymentStatus: "PAID",
+          queueNo: payload.queueNo
+        });
+      }
+      closeDialog();
+      render(records);
+    }
+
+    async function deleteSelected() {
+      const id = selectedId || records[0]?.registrationId;
+      if (!id) return;
+      try {
+        await fetch(`/api/kingbase/visit-records/${id}`, { method: "DELETE" });
+      } catch {}
+      records = records.filter((item) => item.registrationId !== id);
+      render(records);
+    }
+
+    render(records);
+  </script>
+</body>
+</html>

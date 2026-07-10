@@ -1,0 +1,10 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "cloudclinic_harmony_module",
+  "version": "1.0.0",
+  "description": "HarmonyOS patient-side module for MedicalHealth CloudClinic",
+  "main": "",
+  "author": "MedicalHealth",
+  "license": "Apache-2.0",
+  "dependencies": {}
+}

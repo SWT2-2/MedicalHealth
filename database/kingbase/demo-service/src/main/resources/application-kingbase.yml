@@ -1,0 +1,19 @@
+server:
+  port: 8188
+
+spring:
+  application:
+    name: kingbase-demo-service
+  datasource:
+    driver-class-name: com.kingbase8.Driver
+    url: ${KINGBASE_URL:jdbc:kingbase8://127.0.0.1:54321/cloudclinic}
+    username: ${KINGBASE_USERNAME:system}
+    password: ${KINGBASE_PASSWORD:manager}
+  sql:
+    init:
+      mode: never
+
+logging:
+  level:
+    com.neusoft.cloudclinic.kingbase: INFO
+

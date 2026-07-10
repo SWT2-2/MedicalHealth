@@ -25,6 +25,14 @@ $excludeDirs = @(
     ".nyc_output",
     ".hvigor",
     ".preview",
+    ".appanalyzer",
+    ".codex",
+    ".opencode",
+    ".sisyphus",
+    ".cache",
+    ".playwright-cli",
+    "diags",
+    "output",
     "deliverables"
 )
 
