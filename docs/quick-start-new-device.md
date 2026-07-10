@@ -1,139 +1,131 @@
-# 新设备快速启动项目
+# 快速启动与部署指南
 
-本文档用于新电脑、服务器或同事本地环境从零启动本项目。项目由 Vue 3 前端、Spring Boot 3 微服务、MySQL、API Gateway、WebSocket 和 SSE 组成。
+本文档用于在新设备上从零启动 MedicalHealth CloudClinic。开源仓库完整地址为：https://github.com/SWT2-2/MedicalHealth
 
-## 1. 环境要求
+## 1. 环境准备
 
-- Docker Desktop 或 OrbStack，需支持 `docker compose`
-- Node.js 20+ 和 npm，用于本地前端开发模式
+建议使用以下版本或更高兼容版本：
+
+- JDK 17
+- Maven 3.9+
+- Node.js 20+
+- Docker 24+ 与 Docker Compose v2
 - Git
-- 可用端口：`5173`、`8080`、`3306`
+- 可选：DevEco Studio，用于运行 `harmony/CloudClinicHarmonyModule`
 
-## 2. 首次配置
+## 2. 获取源码
 
-在项目根目录执行：
+```bash
+git clone https://github.com/SWT2-2/MedicalHealth.git
+cd MedicalHealth
+```
+
+如使用课程平台提交的源码压缩包，请解压后进入项目根目录，目录结构应与开源仓库一致。
+
+## 3. 配置环境变量
 
 ```bash
 cp .env.example .env
 ```
 
-必须修改 `.env` 中的两个密钥：
+按需修改 `.env` 中的数据库密码、JWT 密钥、服务间调用密钥和 AI 模型 API Key。不要提交真实密钥，`.env` 已在 `.gitignore` 中排除。
 
-```text
-JWT_SIGNING_SECRET
-SERVICE_TOKEN_SECRET
-```
+## 4. Docker Compose 一键启动
 
-生产或演示服务器建议使用 32 字节以上随机字符串。真实模型密钥写入：
-
-```text
-DEEPSEEK_API_KEY
-```
-
-没有真实模型密钥或余额不足时，AI 服务会以降级结果继续支撑演示，不应阻塞业务主流程。
-
-## 3. 启动后端和生产前端容器
-
-全量构建并启动：
+在项目根目录执行：
 
 ```bash
 docker compose up -d --build
 ```
 
-查看状态：
+启动完成后访问：
+
+- 前端：http://localhost:5173
+- API 网关：http://localhost:8080
+- API 文档：http://localhost:8080/doc.html
+
+查看服务状态：
 
 ```bash
 docker compose ps
+docker compose logs -f api-gateway
 ```
 
-检查网关：
+停止服务：
 
 ```bash
-curl http://127.0.0.1:8080/actuator/health
+docker compose down
 ```
 
-默认端口：
-
-- 前端：http://localhost:5173
-- 网关：http://localhost:8080
-- API 文档：http://localhost:8080/doc.html
-- OpenAPI JSON：http://localhost:8080/v3/api-docs
-
-默认只把网关和 MySQL 绑定到 `127.0.0.1`，服务器部署时建议由 Nginx 或云负载均衡暴露前端域名，不要直接公开 MySQL。
-
-## 4. 本地前端开发模式
-
-如果需要按课程要求“前端本地 `npm run dev`，其他微服务 Docker 启动”，可以这样启动：
+清空数据库并重新初始化：
 
 ```bash
-docker compose up -d mysql auth-service catalog-service patient-service registration-service outpatient-service medical-tech-service treatment-service prescription-service billing-service pharmacy-service medical-record-service ai-service notification-service ops-service api-gateway
+docker compose down -v
+docker compose up -d --build
+```
+
+## 5. 后端本地构建
+
+```bash
+cd backend-services
+./mvnw clean test
+```
+
+Windows PowerShell：
+
+```powershell
+cd backend-services
+.\mvnw.cmd clean test
+```
+
+如需只启动基础设施与部分服务，可在根目录执行：
+
+```bash
+docker compose up -d mysql auth-service api-gateway
+```
+
+## 6. 前端本地开发
+
+```bash
 cd frontend
 npm install
 npm run dev -- --host 0.0.0.0 --port 5173
 ```
 
-前端通过同源 `/api` 访问网关，通过 `/ws` 连接 WebSocket。Vite 已在 `frontend/vite.config.ts` 中代理：
+前端默认请求同源 `/api` 和 `/ws`。Vite 开发环境由 `frontend/vite.config.ts` 代理到 `http://localhost:8080`，Docker 生产镜像由 Nginx 代理到 `api-gateway:8080`。
 
-- `/api` -> `http://localhost:8080`
-- `/ws` -> `ws://localhost:8080`
-
-生产前端镜像使用 `frontend/nginx.conf` 代理到 Docker 网络内的 `api-gateway:8080`。
-
-## 5. 修改微服务后的重建方式
-
-只修改某个微服务时，不需要重建全部镜像。示例：
+构建前端：
 
 ```bash
-docker compose build billing-service
-docker compose up -d billing-service
+cd frontend
+npm run build
 ```
 
-也可以使用脚本：
+## 7. HarmonyOS 模块
+
+HarmonyOS 端位于 `harmony/CloudClinicHarmonyModule`，建议使用 DevEco Studio 打开并运行。若需要命令行构建，请先确认本机 HarmonyOS SDK、Hvigor 和签名配置已完成。
+
+注意：`build/`、`.hvigor/`、`node_modules/`、`local.properties` 属于本地生成或本机配置内容，不应提交到仓库。
+
+## 8. 常见问题
+
+### 端口占用
+
+如果 `5173` 或 `8080` 被占用，请在 `.env` 中修改 `FRONTEND_PORT` 或后端服务端口映射后重启。
+
+### 前端无法访问接口
+
+确认 `api-gateway` 已正常启动，并查看网关日志：
 
 ```bash
-scripts/rebuild-service.sh billing-service
+docker compose logs -f api-gateway
 ```
 
-可用服务名：
+### 数据库初始化失败
 
-```text
-mysql
-auth-service
-catalog-service
-patient-service
-registration-service
-outpatient-service
-medical-tech-service
-treatment-service
-prescription-service
-billing-service
-pharmacy-service
-medical-record-service
-ai-service
-notification-service
-ops-service
-api-gateway
-frontend
+确认 Docker volume 中没有旧数据。必要时执行：
+
+```bash
+docker compose down -v
+docker compose up -d --build
 ```
-
-## 6. 联调验证清单
-
-启动后建议按顺序检查：
-
-1. `docker compose ps` 中 MySQL 为 healthy，其余服务为 Up。
-2. `curl http://127.0.0.1:8080/actuator/health` 返回 `UP`。
-3. 浏览器打开 `http://localhost:5173/login`。
-4. 浏览器打开 `http://localhost:8080/doc.html`，确认接口文档可访问。
-5. 浏览器打开 `http://localhost:8080/v3/api-docs`，确认 OpenAPI JSON 可访问。
-6. 登录任意角色后，前端业务接口走 `/api`，控制台无 CORS 错误。
-7. 通知 WebSocket 走 `/ws/notifications`。
-8. AI 流式响应走 `/api/ai/stream-sessions/{sessionNo}/events`。
-
-## 7. 常见问题
-
-- `JWT_SIGNING_SECRET` 或 `SERVICE_TOKEN_SECRET` 未设置：Docker Compose 会直接提示缺少环境变量，按第 2 节补 `.env`。
-- `5173` 被占用：修改 `.env` 中的 `FRONTEND_PORT`，或本地开发时修改 `npm run dev -- --port <port>`。
-- `8080` 被占用：修改 `.env` 中的 `GATEWAY_PORT`。
-- 前端访问接口 401：确认登录 token 没过期，或重新登录。
-- WebSocket 连接失败：确认网关容器正常，前端访问路径是同源 `/ws/notifications`。
-- 需要清空演示数据：执行 `docker compose down -v` 后再 `docker compose up -d --build`。

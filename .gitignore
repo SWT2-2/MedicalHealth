@@ -24,6 +24,14 @@ frontend/node_modules/
 frontend/.vite/
 frontend/coverage/
 frontend/.nyc_output/
+harmony/**/build/
+harmony/**/node_modules/
+harmony/**/.hvigor/
+harmony/**/.preview/
+harmony/**/local.properties
+database/**/target/
+deliverables/*.zip
+deliverables/*.tar.gz
 
 # Logs
 *.log

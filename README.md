@@ -1,26 +1,43 @@
 # MedicalHealth CloudClinic
 
-东软智慧云脑诊疗平台，包含 Spring Boot 3 微服务后端、Vue 3 前端、MySQL 和 Docker Compose 部署配置。
+MedicalHealth CloudClinic 是一个面向门诊诊疗场景的智慧医疗平台，覆盖患者端、医生端、运营端和移动端演示。项目采用 Spring Boot 3 微服务后端、Vue 3 前端、HarmonyOS ArkTS 模块、MySQL/人大金仓数据库脚本和 Docker Compose 部署配置。
+
+开源仓库完整地址：https://github.com/SWT2-2/MedicalHealth
+
+## 功能概览
+
+- 统一认证、角色权限与服务间调用鉴权。
+- 患者建档、挂号、候诊队列、门诊接诊、病历归档。
+- 医嘱、处方、医技、治疗、药房、收费结算等诊疗闭环。
+- AI 预问诊、病历生成、处方审核、知识库与流式响应。
+- 运营管理、通知服务、API 网关和 Knife4j/OpenAPI 文档。
+- Vue 3 Web 门户与 HarmonyOS 患者端演示模块。
+
+## 仓库结构
+
+```text
+.
+├── backend-services/       # Spring Boot 3 多模块微服务
+├── frontend/               # Vue 3 + Vite 前端
+├── harmony/                # HarmonyOS ArkTS 移动端模块
+├── database/               # 数据库脚本与人大金仓示例
+├── docs/                   # 项目文档、开发指南、交付说明
+├── scripts/                # 辅助脚本
+├── docker-compose.yml      # 根目录一键编排
+├── .env.example            # 环境变量模板
+└── README.md
+```
 
 ## 快速启动
 
-完整的新设备启动、服务器部署和排障说明见：[docs/quick-start-new-device.md](docs/quick-start-new-device.md)。
-
-1. 准备环境：
+完整的新设备启动、服务器部署和排障说明见 [docs/quick-start-new-device.md](docs/quick-start-new-device.md)。
 
 ```bash
 cp .env.example .env
-```
-
-2. 修改 `.env` 中的密钥和模型 API Key。`.env` 已被 `.gitignore` 忽略，不要提交真实密钥。
-
-3. 构建并启动全量环境：
-
-```bash
 docker compose up -d --build
 ```
 
-4. 访问：
+启动后访问：
 
 - 前端：http://localhost:5173
 - 网关：http://localhost:8080
@@ -28,58 +45,16 @@ docker compose up -d --build
 
 默认情况下，前端端口对外监听，网关和 MySQL 只绑定到 `127.0.0.1`，避免服务器部署时误暴露后端和数据库。
 
-## 只重建一个微服务
-
-修改某个后端微服务后，只需要重建对应 compose service：
-
-```bash
-docker compose build billing-service
-docker compose up -d billing-service
-```
-
-也可以使用脚本：
-
-```bash
-scripts/rebuild-service.sh billing-service
-```
-
-服务名示例：
-
-```text
-auth-service
-catalog-service
-patient-service
-registration-service
-outpatient-service
-medical-tech-service
-treatment-service
-prescription-service
-billing-service
-pharmacy-service
-medical-record-service
-ai-service
-notification-service
-ops-service
-api-gateway
-frontend
-```
-
-前端修改后：
-
-```bash
-docker compose build frontend
-docker compose up -d frontend
-```
-
 ## 本地开发
 
-后端也可以只启动基础设施和所需服务：
+后端构建：
 
 ```bash
-docker compose up -d mysql auth-service api-gateway
+cd backend-services
+./mvnw clean test
 ```
 
-前端本地开发：
+前端开发：
 
 ```bash
 cd frontend
@@ -87,23 +62,17 @@ npm install
 npm run dev -- --host 0.0.0.0 --port 5173
 ```
 
-前端默认请求同源 `/api` 和 `/ws`。本地 `npm run dev` 由 Vite 代理到 `http://localhost:8080`，Docker 生产镜像由 Nginx 代理到 `api-gateway:8080`，部署到服务器域名时不需要在前端代码里写死网关地址。
+更多开发流程、分支提交规范和成员分工见 [docs/development-guide.md](docs/development-guide.md)。
 
-## 测试
+## 交付说明
 
-后端网关端到端测试：
+最终提交所需材料见 [docs/delivery.md](docs/delivery.md)。源码压缩包可通过以下命令生成：
 
-```bash
-cd backend-services
-node scripts/e2e-gateway-test.mjs
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/package-source.ps1
 ```
 
-前端构建测试：
-
-```bash
-cd frontend
-npm run build
-```
+生成的压缩包位于 `deliverables/MedicalHealth-source-YYYYMMDD.zip`，会排除 `.git`、依赖目录、构建输出、本地密钥和打包产物自身。
 
 ## 数据和密钥
 
