@@ -233,8 +233,10 @@ function formatStatus(status?: string) {
     PREPARING: "备药中",
     PREPARED: "已备药",
     DISPENSED: "已发药",
+    CANCELLED: "已取消",
     RETURN_REQUESTED: "退药复核中",
     RETURNED: "已退药",
+    MANUAL_REQUIRED: "人工退药待处理",
     NONE: "无退药",
     APPLIED: "已申请",
     PROCESSING: "处理中",
@@ -251,7 +253,7 @@ function formatStatus(status?: string) {
 function statusTone(status?: string) {
   const normalized = String(status || "").toUpperCase();
   if (["DISPENSED", "RETURNED", "SUCCEEDED", "ACTIVE", "ENABLED", "PREPARED"].includes(normalized)) return "success";
-  if (["WAITING", "PREPARING", "RETURN_REQUESTED", "APPLIED", "PROCESSING", "NONE"].includes(normalized)) return "warning";
+  if (["WAITING", "PREPARING", "RETURN_REQUESTED", "APPLIED", "PROCESSING", "NONE", "MANUAL_REQUIRED"].includes(normalized)) return "warning";
   if (["FAILED", "REJECTED", "DISABLED"].includes(normalized)) return "danger";
   return "info";
 }
@@ -685,15 +687,20 @@ async function refreshReturnTerminal() {
 }
 
 async function tryCompleteReturn(row: PharmacyReturn) {
+  const manualReturn = String(row.status || "").toUpperCase() === "MANUAL_REQUIRED";
   try {
     await ElMessageBox.confirm(
-      "后端规则要求退药完成由收费退款终态驱动。此操作用于验证边界，预期会被后端拒绝。",
-      "验证退药终态边界",
-      { type: "warning", confirmButtonText: "验证", cancelButtonText: "取消" }
+      manualReturn
+        ? "该处方已退款且药品已发放，请确认药品已实际追回。确认后将恢复库存并完成退药。"
+        : "退药完成通常由收费退款终态驱动；此操作仅用于验证边界，可能被后端拒绝。",
+      manualReturn ? "完成人工退药" : "验证退药终态边界",
+      { type: "warning", confirmButtonText: manualReturn ? "确认完成退药" : "验证", cancelButtonText: "取消" }
     );
-    const completed = await pharmacyApi.completeReturn(row.id, { remarks: "前端人工终态验证" });
+    const completed = await pharmacyApi.completeReturn(row.id, {
+      remarks: manualReturn ? "药房人工追回药品" : "前端人工终态验证"
+    });
     pushPharmacyEvidence(`退药终态确认成功，当前状态为${formatStatus(completed.status)}`);
-    ElMessage.success("退药终态已确认");
+    ElMessage.success(manualReturn ? "人工退药已完成，库存已恢复" : "退药终态已确认");
     await loadReturns();
   } catch (err) {
     if (err === "cancel") return;
@@ -950,7 +957,7 @@ onMounted(refresh);
             <template #default="{ row }">
               <div class="pharmacy-actions">
                 <el-button size="small" plain @click="openReturnDetail(row)">详情</el-button>
-                <el-button size="small" type="warning" plain @click="tryCompleteReturn(row)">验证边界</el-button>
+                <el-button size="small" type="warning" plain @click="tryCompleteReturn(row)">{{ String(row.status || "").toUpperCase() === "MANUAL_REQUIRED" ? "完成人工退药" : "验证边界" }}</el-button>
               </div>
             </template>
           </el-table-column>

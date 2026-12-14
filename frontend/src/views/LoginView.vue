@@ -31,6 +31,7 @@ const remembered = (() => {
 const loginScope = ref<"PATIENT" | "STAFF">(remembered.loginScope || "PATIENT");
 const staffRole = ref<RoleCode>(remembered.staffRole || "DOCTOR");
 const patientMode = ref<"register" | "login">("register");
+const programmaticModeSwitch = ref(false);
 const loading = ref(false);
 const captchaLoading = ref(false);
 const captcha = reactive<CaptchaChallenge>({ captchaId: "", imageDataUri: "", expiresInSeconds: 0 });
@@ -59,10 +60,9 @@ const currentAuthStage = computed(() => {
   return "staff-login";
 });
 const currentSubmitText = computed(() => {
-  if (loginScope.value === "PATIENT") return patientMode.value === "register" ? "注册并进入患者端" : "登录并进入患者端";
+  if (loginScope.value === "PATIENT") return patientMode.value === "register" ? "提交注册" : "登录并进入患者端";
   return "登录并进入控制台";
 });
-const captchaDisplayCode = computed(() => (readCaptchaCode(captcha.imageDataUri) || "F3UP").split("").join(" "));
 const MOBILE_PHONE_PATTERN = /^1[3-9]\d{9}$/;
 
 function defaultStaffAccount(role: RoleCode) {
@@ -109,16 +109,6 @@ function fillDemoResidentIdCard() {
   registerForm.idDocumentNo = demoResidentIdCard(`${registerForm.phone || ""}-${Date.now()}-${Math.random()}`);
 }
 
-function readCaptchaCode(imageDataUri: string) {
-  const encoded = (imageDataUri || "").split(",")[1] || "";
-  if (!encoded) return "";
-  try {
-    const svg = new TextDecoder().decode(Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0)));
-    return svg.match(/>([A-Z0-9]{4,6})<\/text>/i)?.[1] || "";
-  } catch {
-    return "";
-  }
-}
 
 function persistRememberedLogin() {
   if (!loginForm.remember) {
@@ -148,18 +138,12 @@ async function submitPatientRegister() {
   await patientApi.register(workflow.patient, registerPassword.value, captcha.captchaId, loginForm.captcha.trim());
   loginForm.account = registerForm.phone.trim();
   loginForm.password = registerPassword.value;
+  loginForm.captcha = "";
+  programmaticModeSwitch.value = true;
+  patientMode.value = "login";
   await refreshCaptcha();
-  if (!captcha.captchaId) throw new Error("注册成功，但验证码刷新失败，请切换为已有账号登录");
-  const autoLoginCode = readCaptchaCode(captcha.imageDataUri);
-  if (!autoLoginCode) throw new Error("注册成功，但验证码识别失败，请切换为已有账号登录");
-  loginForm.captcha = autoLoginCode;
-  await submitPatientLogin();
-  persistRememberedLogin();
-  workflow.syncPatientSession(auth.token);
-  await workflow.loadPatientProfile(auth.token).catch(() => { workflow.patientToken = auth.token; });
-  await workflow.refreshPatientDashboard();
-  ElMessage.success("注册成功，已进入患者端");
-  await router.push("/app/patient-portal");
+  ElMessage.success("注册成功，请输入验证码完成登录");
+  return;
 }
 
 async function submitStaffLogin() {
@@ -216,6 +200,10 @@ watch(loginScope, (scope) => {
 });
 
 watch(patientMode, (mode) => {
+  if (programmaticModeSwitch.value) {
+    programmaticModeSwitch.value = false;
+    return;
+  }
   if (loginScope.value !== "PATIENT" || mode !== "login") return;
   if (remembered.loginScope === "PATIENT" && remembered.account) {
     loginForm.account = remembered.account;
@@ -281,7 +269,7 @@ onMounted(() => {
                     <span>安全认证 · 权限隔离 · 审计留痕</span>
                   </div>
                   <h2>{{ loginScope === 'PATIENT' ? (patientMode === 'register' ? '创建患者账户' : '欢迎回来') : '工作人员登录' }}</h2>
-                  <p class="muted">{{ loginScope === 'PATIENT' ? '居民身份证注册 · 即刻进入患者端' : '统一身份认证 · 进入门诊工作台' }}</p>
+                  <p class="muted">{{ loginScope === 'PATIENT' ? '居民身份证注册 · 注册后登录患者端' : '统一身份认证 · 进入门诊工作台' }}</p>
                 </header>
                 <el-alert v-if="route.query.reason === 'expired'" type="warning" :closable="false" show-icon title="登录已失效，请重新登录" />
 
@@ -316,7 +304,6 @@ onMounted(() => {
                               <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
                               <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
                                 <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
-                                <span class="captcha-code-hint">{{ captchaLoading ? "..." : captchaDisplayCode }}</span>
                               </button>
                             </div>
                           </el-form-item>
@@ -357,8 +344,7 @@ onMounted(() => {
                                 <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
                                 <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
                                   <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
-                                  <span class="captcha-code-hint">{{ captchaLoading ? "..." : captchaDisplayCode }}</span>
-                                </button>
+                                  </button>
                               </div>
                             </el-form-item>
                           </div>
@@ -383,7 +369,6 @@ onMounted(() => {
                               <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
                               <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
                                 <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
-                                <span class="captcha-code-hint">{{ captchaLoading ? "..." : captchaDisplayCode }}</span>
                               </button>
                             </div>
                           </el-form-item>
@@ -949,16 +934,7 @@ onMounted(() => {
   opacity: 0.14;
 }
 
-.captcha-code-hint {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: #25384a;
-  font-size: 18px;
-  font-weight: 800;
-  letter-spacing: 0.18em;
-}
+
 
 .login-options {
   display: flex;

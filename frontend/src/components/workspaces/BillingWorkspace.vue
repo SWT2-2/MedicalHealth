@@ -780,15 +780,23 @@ async function cancelRegistration(row?: ChargeBill) {
       return;
     }
     if (row?.status === "PAID") {
-      await ElMessageBox.confirm("已支付挂号退号将先完成后端退费；挂号退款终态仍需主 Agent 串行协调验证。", "已支付退号", {
-        type: "warning"
-      });
-      const refund = await refundBill(row, "窗口退号退费");
-      if (!refund) return;
-      const cancelled = await workflow.run(() => registrationApi.cancel(registrationId));
-      pushEvidence(`已支付退号已提交：registrationId=${cancelled.id}，status=${cancelled.status}，paymentStatus=${cancelled.paymentStatus}，refundNo=${refund.refundNo}，refundStatus=${refund.status}`);
+      await ElMessageBox.confirm(
+        "已支付挂号退号时，系统会自动发起对应账单的退费申请。\n提交后请在下方退费复核列表中审批退费，退款成功或失败会同步回挂号状态。",
+        "已支付退号",
+        { type: "warning", confirmButtonText: "确认退号", cancelButtonText: "取消" }
+      );
+      billingAction.value = `cancel-${registrationId}`;
+      // The registration cancellation already applies the refund through billing; calling the
+      // refund API here as well creates two pending refunds and the second call always conflicts.
+      const cancelled = await workflow.run(() => registrationApi.cancel(registrationId, "窗口退号退费"));
+      if (cancelled.status !== "CANCELLED"
+        && cancelled.paymentStatus !== "REFUNDING"
+        && cancelled.paymentStatus !== "CANCELLED") {
+        throw new Error(`退费申请未提交，挂号当前状态 ${cancelled.status}/${cancelled.paymentStatus}，已记录补偿，请稍后重试`);
+      }
+      pushEvidence(`已支付退号已提交：registrationId=${cancelled.id}，status=${cancelled.status}，paymentStatus=${cancelled.paymentStatus}`);
       coordinationItems.value = Array.from(new Set([
-        "已支付退号进入退款协同态：请在退费复核列表中通过、拒绝、模拟失败或人工关闭退款终态。",
+        "已支付退号已进入退款流程：请在退费复核列表中通过、拒绝或人工关闭退款终态。",
         ...coordinationItems.value
       ]));
     } else {

@@ -80,6 +80,8 @@ async function load() {
   }
 }
 
+onMounted(load);
+
 function openDetail(row: OpsEventRow) {
   detail.value = row;
   drawer.value = true;

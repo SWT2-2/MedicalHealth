@@ -354,6 +354,9 @@ function formatOrderStatus(status?: string) {
     REJECTED: "已拒绝",
     FAILED: "失败",
     MANUAL_CLOSED: "人工关闭",
+    REFUNDED: "已退款",
+    PARTIALLY_REFUNDED: "部分退款",
+    MANUAL_REQUIRED: "人工退药待处理",
     ARCHIVED: "已归档",
     NONE: "无",
     SAVED: "已保存"
@@ -837,6 +840,7 @@ function prescriptionPaymentTag(item: PrescriptionRecord) {
 }
 
 function dispenseTagType(item: DispenseOrder) {
+  if (item.returnStatus === "MANUAL_REQUIRED") return "warning";
   if (item.returnStatus === "RETURNED") return "info";
   if (item.returnStatus === "RETURN_REQUESTED") return "warning";
   if (["REJECTED", "FAILED", "MANUAL_CLOSED"].includes(String(item.returnStatus || ""))) return "danger";

@@ -312,6 +312,7 @@ export interface StaffCatalogItem {
   bindingFailureReason?: string
   tenant?: string
   version?: number
+  doctorProfileId?: number | null
 }
 
 export interface DoctorCatalogItem {

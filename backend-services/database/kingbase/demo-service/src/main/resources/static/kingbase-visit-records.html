@@ -274,18 +274,30 @@
       return "cancelled";
     }
 
+    function escapeHtml(value) {
+      return String(value === null || value === undefined ? "" : value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
     function render(data = records) {
       const tbody = document.getElementById("rows");
       tbody.innerHTML = data.map((item) => `
-        <tr onclick="selectedId=${item.registrationId}" title="点击选中记录">
-          <td>${item.registrationNo}</td>
-          <td>${item.realName}</td>
-          <td>${item.chiefComplaint || ""}</td>
-          <td>${item.departmentName} / ${item.doctorName}</td>
-          <td>${formatTime(item.appointmentTime)}</td>
-          <td><span class="status ${statusClass(item.status)}">${item.status}</span></td>
+        <tr data-registration-id="${escapeHtml(item.registrationId)}" title="点击选中记录">
+          <td>${escapeHtml(item.registrationNo)}</td>
+          <td>${escapeHtml(item.realName)}</td>
+          <td>${escapeHtml(item.chiefComplaint)}</td>
+          <td>${escapeHtml(item.departmentName)} / ${escapeHtml(item.doctorName)}</td>
+          <td>${escapeHtml(formatTime(item.appointmentTime))}</td>
+          <td><span class="status ${statusClass(item.status)}">${escapeHtml(item.status)}</span></td>
         </tr>
       `).join("");
+      tbody.querySelectorAll("tr[data-registration-id]").forEach((row) => {
+        row.addEventListener("click", () => { selectedId = Number(row.dataset.registrationId); });
+      });
     }
 
     function formatTime(value) {
@@ -293,6 +305,22 @@
       const date = new Date(value);
       if (Number.isNaN(date.getTime())) return value;
       return `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+    }
+
+    let DEMO_WRITE_TOKEN = "kingbase-demo";
+
+    const demoConfigReady = (async function loadDemoConfig() {
+      try {
+        const response = await fetch("/api/kingbase/demo-config");
+        if (response.ok) {
+          const config = await response.json();
+          if (config && config.writeToken) DEMO_WRITE_TOKEN = config.writeToken;
+        }
+      } catch { /* keep the default token */ }
+    })();
+
+    function demoWriteHeaders(extra = {}) {
+      return { ...extra, "X-Demo-Token": DEMO_WRITE_TOKEN };
     }
 
     async function loadRecords() {
@@ -345,6 +373,7 @@
     }
 
     async function saveRecord() {
+      await demoConfigReady;
       const payload = {
         patientNo: document.getElementById("patientNo").value,
         realName: document.getElementById("realName").value,
@@ -365,17 +394,28 @@
         try {
           const response = await fetch(`/api/kingbase/visit-records/${selectedId}/status`, {
             method: "PATCH",
-            headers: { "Content-Type": "application/json" },
+            headers: demoWriteHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({
               status: payload.status,
               paymentStatus: payload.paymentStatus,
               remark: payload.remark
             })
           });
-          if (!response.ok) throw new Error("api unavailable");
+          if (response.status === 403) {
+            alert("演示写令牌被拒绝，请检查 KINGBASE_DEMO_WRITE_TOKEN 配置");
+            return;
+          }
+          if (!response.ok) {
+            alert("保存失败：HTTP " + response.status);
+            return;
+          }
           const updated = await response.json();
           records = records.map((item) => item.registrationId === selectedId ? updated : item);
-        } catch {
+        } catch (error) {
+          if (!(error instanceof TypeError)) {
+            alert("保存失败：" + (error && error.message ? error.message : "未知错误"));
+            return;
+          }
           records = records.map((item) => item.registrationId === selectedId ? {
             ...item,
             status: payload.status,
@@ -390,12 +430,23 @@
       try {
         const response = await fetch("/api/kingbase/visit-records", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: demoWriteHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify(payload)
         });
-        if (!response.ok) throw new Error("api unavailable");
+        if (response.status === 403) {
+          alert("演示写令牌被拒绝，请检查 KINGBASE_DEMO_WRITE_TOKEN 配置");
+          return;
+        }
+        if (!response.ok) {
+          alert("新增失败：HTTP " + response.status);
+          return;
+        }
         records.unshift(await response.json());
-      } catch {
+      } catch (error) {
+        if (!(error instanceof TypeError)) {
+          alert("新增失败：" + (error && error.message ? error.message : "未知错误"));
+          return;
+        }
         records.unshift({
           registrationId: Date.now(),
           registrationNo: payload.registrationNo,
@@ -415,11 +466,22 @@
     }
 
     async function deleteSelected() {
+      await demoConfigReady;
       const id = selectedId || records[0]?.registrationId;
       if (!id) return;
       try {
-        await fetch(`/api/kingbase/visit-records/${id}`, { method: "DELETE" });
-      } catch {}
+        const response = await fetch(`/api/kingbase/visit-records/${id}`, {
+          method: "DELETE",
+          headers: demoWriteHeaders()
+        });
+        if (!response.ok) {
+          alert("删除失败：HTTP " + response.status);
+          return;
+        }
+      } catch (error) {
+        alert("删除失败：无法连接示例服务");
+        return;
+      }
       records = records.filter((item) => item.registrationId !== id);
       render(records);
     }

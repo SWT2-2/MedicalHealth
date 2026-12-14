@@ -1,12 +1,15 @@
-name: meilingluo-fix-ci
+name: cloudclinic-ci
 
 on:
   push:
     branches:
+      - main
+      - master
       - meilingluo-fix
   pull_request:
     branches:
-      - meilingluo-fix
+      - main
+      - master
   workflow_dispatch:
 
 jobs:

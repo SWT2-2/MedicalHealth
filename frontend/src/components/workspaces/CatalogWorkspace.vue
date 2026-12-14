@@ -584,12 +584,20 @@ async function bindRoles(row: StaffCatalogItem) {
       "确认账号角色变更",
       { type: "warning" }
     );
+    const doctorProfile = doctors.value.find((doctor) => doctor.staffId === row.id);
+    const doctorProfileId = row.doctorProfileId ?? doctorProfile?.doctorProfileId ?? null;
+    if (roleValues.includes("DOCTOR") && !doctorProfileId) {
+      ElMessage.error("未找到该员工的医生档案，无法绑定医生角色，请先完善医生档案");
+      return;
+    }
     const result = await authStore.bindAccountRoles(row.authAccountId!, {
       roles: roleValues,
       defaultRole: form.defaultRole || roleValues[0],
       staffId: row.id,
       departmentId: row.departmentId,
-      profileId: row.id,
+      // profileId is the doctor-profile id, not the staff id: passing the staff id makes the
+      // doctor's token carry a profile that owns no visits and locks them out of their queue.
+      profileId: doctorProfileId,
       tenant: row.tenant || "default",
       reason: reason.trim()
     });

@@ -1,5 +1,6 @@
 server:
   port: 8188
+  address: 127.0.0.1
 
 spring:
   application:
@@ -12,6 +13,10 @@ spring:
   sql:
     init:
       mode: never
+
+cloudclinic:
+  demo:
+    write-token: ${KINGBASE_DEMO_WRITE_TOKEN:kingbase-demo}
 
 logging:
   level:
