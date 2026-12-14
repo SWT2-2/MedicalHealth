@@ -20,6 +20,8 @@ public class JwtTokenProvider {
 
     public JwtTokenProvider(JwtProperties jwtProperties) {
         this.jwtProperties = jwtProperties;
+        SecuritySecretPolicy.enforce(jwtProperties.getSigningSecret(),
+                "cloudclinic.jwt.signing-secret", "JWT_SIGNING_SECRET");
         try {
             this.signingKey = Keys.hmacShaKeyFor(
                     jwtProperties.getSigningSecret().getBytes(StandardCharsets.UTF_8));

@@ -21,6 +21,8 @@ public class ServiceTokenProvider {
 
     public ServiceTokenProvider(ServiceTokenProperties serviceTokenProperties) {
         this.serviceTokenProperties = serviceTokenProperties;
+        SecuritySecretPolicy.enforce(serviceTokenProperties.getSecret(),
+                "cloudclinic.service-token.secret", "SERVICE_TOKEN_SECRET");
         try {
             this.signingKey = Keys.hmacShaKeyFor(
                     serviceTokenProperties.getSecret().getBytes(StandardCharsets.UTF_8));

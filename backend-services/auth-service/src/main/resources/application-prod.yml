@@ -1,0 +1,5 @@
+# Non-demo deployments: the Flyway demo migrations still create `admin` / `*_demo` accounts with
+# the documented password, so they are locked at startup once this profile is active.
+cloudclinic:
+  demo-accounts:
+    enabled: false

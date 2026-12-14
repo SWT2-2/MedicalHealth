@@ -96,11 +96,11 @@ management:
 
 cloudclinic:
   jwt:
-    signing-secret: ${JWT_SIGNING_SECRET:change-me-change-me-change-me-change-me}
+    signing-secret: ${JWT_SIGNING_SECRET:}
     issuer: cloudclinic
   service-token:
     issuer: cloudclinic-service
-    secret: ${SERVICE_TOKEN_SECRET:change-me-service-token-secret-32-bytes}
+    secret: ${SERVICE_TOKEN_SECRET:}
   gateway:
     auth:
       auth-service-base-url: ${AUTH_SERVICE_URL:http://127.0.0.1:8101}

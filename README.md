@@ -189,6 +189,12 @@ Windows PowerShell：
 Copy-Item .env.example .env
 ```
 
+`.env.example` 中的 `JWT_SIGNING_SECRET` / `SERVICE_TOKEN_SECRET` 默认留空，需要用随机值填写，例如：
+
+```bash
+openssl rand -hex 32   # 分别生成两个不同的值
+```
+
 至少需要关注以下配置：
 
 | 变量 | 说明 |
@@ -198,8 +204,8 @@ Copy-Item .env.example .env
 | `MYSQL_BIND_ADDRESS` / `MYSQL_PORT` | MySQL 暴露地址和端口，默认仅绑定 `127.0.0.1:3306` |
 | `GATEWAY_BIND_ADDRESS` / `GATEWAY_PORT` | API 网关暴露地址和端口，默认 `127.0.0.1:8080` |
 | `FRONTEND_PORT` | 前端 Nginx 容器端口，默认 `5173` |
-| `JWT_SIGNING_SECRET` | JWT 签名密钥，至少 32 字节 |
-| `SERVICE_TOKEN_SECRET` | 服务间调用 token 密钥，至少 32 字节 |
+| `JWT_SIGNING_SECRET` | **必填**：JWT 签名密钥，随机且至少 32 字节；留空或使用示例值会导致服务启动失败（`openssl rand -hex 32`） |
+| `SERVICE_TOKEN_SECRET` | **必填**：服务间调用 token 密钥，随机且至少 32 字节；留空或使用示例值会导致服务启动失败 |
 | `CLOUDCLINIC_AI_DEEPSEEK_ENABLED` | 是否启用 DeepSeek AI 调用 |
 | `DEEPSEEK_API_KEY` | DeepSeek API Key；不配置时可走降级/演示逻辑 |
 
@@ -269,6 +275,15 @@ cd backend-services
 ```
 
 后端本地运行单个服务时，需要先准备 MySQL 和相关服务地址。推荐先用 Docker Compose 启动 MySQL 和依赖服务，再运行目标服务的 Spring Boot 主类。
+
+本地直接运行（不经过 Docker Compose）时必须显式注入签名密钥，否则服务会按安全策略拒绝启动：
+
+```bash
+export JWT_SIGNING_SECRET=$(openssl rand -hex 32)
+export SERVICE_TOKEN_SECRET=$(openssl rand -hex 32)
+```
+
+> 说明：`auth-service` 的 Flyway 演示迁移会创建 `admin` 与 `*_demo` 账号（密码为文档中的统一口令）。对外部可访问的部署请启用 `prod` profile（`SPRING_PROFILES_ACTIVE=prod`），该 profile 会在启动时锁定这些演示账号并吊销其已签发 token；演示/答辩环境才保留默认开启。
 
 ### 4.6 前端本地运行
 
