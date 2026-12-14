@@ -45,6 +45,8 @@ class PatientInternalLoginServiceTest {
     private JwtTokenProvider jwtTokenProvider;
     @Mock
     private CaptchaService captchaService;
+    @Mock
+    private LoginAttemptService loginAttemptService;
 
     private PatientInternalLoginService service;
 
@@ -54,7 +56,8 @@ class PatientInternalLoginServiceTest {
         jwtProperties.setAccessTokenTtlSeconds(1800L);
         jwtProperties.setRefreshTokenTtlSeconds(604800L);
         service = new PatientInternalLoginService(userAccountRepository, roleDefinitionRepository,
-                refreshTokenRepository, passwordEncoder, jwtTokenProvider, jwtProperties, captchaService);
+                refreshTokenRepository, passwordEncoder, jwtTokenProvider, jwtProperties, captchaService,
+                loginAttemptService);
     }
 
     @Test

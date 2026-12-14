@@ -58,6 +58,9 @@ public class UserAccount extends BaseEntity {
     @Column(name = "token_version", nullable = false)
     private Long tokenVersion = 0L;
 
+    @Column(name = "failed_login_attempts", nullable = false)
+    private Integer failedLoginAttempts = 0;
+
     @Column(name = "permissions_version", nullable = false)
     private Long permissionsVersion = 0L;
 
@@ -100,6 +103,23 @@ public class UserAccount extends BaseEntity {
 
     public void lock() {
         accountStatus = AccountStatus.LOCKED;
+    }
+
+    public int registerFailedLogin() {
+        failedLoginAttempts = (int) valueOrZero(failedLoginAttempts == null ? 0L : failedLoginAttempts.longValue()) + 1;
+        return failedLoginAttempts;
+    }
+
+    public void resetFailedLogin() {
+        failedLoginAttempts = 0;
+    }
+
+    public Integer getFailedLoginAttempts() {
+        return failedLoginAttempts;
+    }
+
+    public void setFailedLoginAttempts(Integer failedLoginAttempts) {
+        this.failedLoginAttempts = failedLoginAttempts;
     }
 
     public void activate() {

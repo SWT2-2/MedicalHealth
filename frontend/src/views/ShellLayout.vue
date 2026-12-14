@@ -9,6 +9,7 @@ import { visibleMenus } from "../config/menu";
 import { useAuthStore } from "../stores/auth";
 import { useNotificationStore } from "../stores/notification";
 import { useWorkflowStore } from "../stores/workflow";
+import { authApi } from "../api/services";
 import { demoResidentIdCard, isValidResidentIdCard, normalizeResidentIdCard } from "../utils/idCard";
 
 const route = useRoute();
@@ -36,7 +37,13 @@ const grouped = computed(() => {
   return Array.from(map.entries());
 });
 
-function logout() {
+async function logout() {
+  // Server-side revocation: bump tokenVersion so the 12h access token cannot be replayed.
+  try {
+    await authApi.logout();
+  } catch {
+    // Token may already be expired/invalid; local cleanup still runs.
+  }
   auth.logout();
   workflow.resetPatient();
   notifications.reset();

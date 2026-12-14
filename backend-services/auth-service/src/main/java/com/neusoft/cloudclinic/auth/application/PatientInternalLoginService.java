@@ -36,12 +36,14 @@ public class PatientInternalLoginService {
     private final JwtTokenProvider jwtTokenProvider;
     private final JwtProperties jwtProperties;
     private final CaptchaService captchaService;
+    private final LoginAttemptService loginAttemptService;
 
     public PatientInternalLoginService(UserAccountRepository userAccountRepository,
             RoleDefinitionRepository roleDefinitionRepository,
             RefreshTokenRepository refreshTokenRepository,
             PasswordEncoder passwordEncoder, JwtTokenProvider jwtTokenProvider, JwtProperties jwtProperties,
-            CaptchaService captchaService) {
+            CaptchaService captchaService,
+            LoginAttemptService loginAttemptService) {
         this.userAccountRepository = userAccountRepository;
         this.roleDefinitionRepository = roleDefinitionRepository;
         this.refreshTokenRepository = refreshTokenRepository;
@@ -49,6 +51,7 @@ public class PatientInternalLoginService {
         this.jwtTokenProvider = jwtTokenProvider;
         this.jwtProperties = jwtProperties;
         this.captchaService = captchaService;
+        this.loginAttemptService = loginAttemptService;
     }
 
     @Transactional
@@ -57,8 +60,10 @@ public class PatientInternalLoginService {
         UserAccount account = userAccountRepository.findByUsername(request.getAuthUsername())
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CREDENTIALS));
         if (!passwordEncoder.matches(request.getPassword(), account.getPasswordHash())) {
+            loginAttemptService.registerFailure(account.getAccountId());
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
         }
+        loginAttemptService.reset(account.getAccountId());
         ensureActive(account);
         String defaultRole = resolveDefaultRole(account);
         ensureRoleEnabled(defaultRole);

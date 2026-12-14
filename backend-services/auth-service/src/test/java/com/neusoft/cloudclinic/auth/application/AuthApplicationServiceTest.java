@@ -84,6 +84,8 @@ class AuthApplicationServiceTest {
     private CaptchaService captchaService;
     @Mock
     private IdempotencyService idempotencyService;
+    @Mock
+    private LoginAttemptService loginAttemptService;
 
     private AuthApplicationService service;
     private ObjectMapper objectMapper;
@@ -97,7 +99,7 @@ class AuthApplicationServiceTest {
         service = new AuthApplicationService(userAccountRepository, roleDefinitionRepository,
                 permissionDefinitionRepository, rolePermissionBindingRepository, refreshTokenRepository,
                 outboxEventRepository, jwtTokenProvider, jwtProperties, passwordEncoder, objectMapper, captchaService,
-                idempotencyService);
+                idempotencyService, loginAttemptService);
     }
 
     @Test

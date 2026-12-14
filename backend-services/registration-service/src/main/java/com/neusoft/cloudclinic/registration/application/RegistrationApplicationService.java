@@ -276,7 +276,10 @@ public class RegistrationApplicationService {
             ticket.setDepartmentId(registration.getDepartmentId());
             ticket.setDoctorProfileId(registration.getDoctorProfileId());
             ticket.setAppointmentDate(registration.getAppointmentDate());
-            ticket.setQueueNo((int) queueTicketRepository.countByDoctorProfileIdAndAppointmentDate(
+            // (doctor_profile_id, appointment_date, queue_no) is unique. A concurrent insert that
+            // still collides fails the transaction and lets the outbox redeliver the event, which
+            // recomputes the next free number instead of silently issuing a duplicate ticket.
+            ticket.setQueueNo(queueTicketRepository.findMaxQueueNo(
                     registration.getDoctorProfileId(), registration.getAppointmentDate()) + 1);
             ticket.setStatus(QueueTicketStatus.WAITING);
             queueTicketRepository.save(ticket);

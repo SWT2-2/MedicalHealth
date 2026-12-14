@@ -70,6 +70,10 @@ export const authApi = {
   me() {
     return request<any>({ method: "GET", url: "/api/auth/me" });
   },
+  logout() {
+    // Revokes the access token server-side by bumping tokenVersion.
+    return request<void>({ method: "POST", url: "/api/auth/logout", silent: true });
+  },
   permissions(token?: string) {
     return request<{ activeRole: string; permissions: string[]; permissionsVersion: number }>({
       method: "GET",
@@ -489,7 +493,7 @@ export const billingApi = {
       method: "POST",
       url: `/api/billing/charge-bills/${id}/refunds`,
       headers: { "Idempotency-Key": idempotency("refund") },
-      data: { amount, reason, operatorId: "cashier_demo" }
+      data: { amount, reason }
     });
   },
   refunds(id: number) {
@@ -500,7 +504,7 @@ export const billingApi = {
       method: "POST",
       url: `/api/billing/refunds/${id}/approve`,
       headers: { "Idempotency-Key": idempotency("approve-refund") },
-      data: { operatorId: "cashier_demo", note }
+      data: { note }
     });
   },
   failRefund(id: number) {
@@ -508,7 +512,7 @@ export const billingApi = {
       method: "POST",
       url: `/api/billing/refunds/${id}/approve`,
       headers: { "Idempotency-Key": idempotency("fail-refund") },
-      data: { operatorId: "cashier_demo", simulateFailure: true, note: "前端验证退费失败关闭分支" }
+      data: { simulateFailure: true, note: "前端验证退费失败关闭分支" }
     });
   },
   rejectRefund(id: number, rejectReason = "收费员复核拒绝退费") {
@@ -516,7 +520,7 @@ export const billingApi = {
       method: "POST",
       url: `/api/billing/refunds/${id}/reject`,
       headers: { "Idempotency-Key": idempotency("reject-refund") },
-      data: { operatorId: "cashier_demo", rejectReason }
+      data: { rejectReason }
     });
   },
   manualCloseRefund(id: number, reason = "退款失败后人工关闭", allowArchive = true) {
@@ -524,7 +528,7 @@ export const billingApi = {
       method: "POST",
       url: `/api/billing/refunds/${id}/manual-close`,
       headers: { "Idempotency-Key": idempotency("manual-close-refund") },
-      data: { operatorId: "cashier_demo", reason, allowArchive }
+      data: { reason, allowArchive }
     });
   },
   invoice(id: number) {
@@ -532,7 +536,7 @@ export const billingApi = {
       method: "POST",
       url: `/api/billing/charge-bills/${id}/invoices`,
       headers: { "Idempotency-Key": idempotency("invoice") },
-      data: { operatorId: "cashier_demo" }
+      data: {}
     });
   },
   invoices(id: number, token?: string) {
@@ -565,7 +569,7 @@ export const billingApi = {
       method: "POST",
       url: `/api/billing/settlements/${id}/confirm`,
       headers: { "Idempotency-Key": idempotency("settlement-confirm") },
-      data: { operatorId: "cashier_demo" }
+      data: {}
     });
   }
 };

@@ -250,7 +250,7 @@ class RegistrationApplicationServiceTest {
     void applyPaymentSucceededCreatesWaitingQueueTicket() {
         Registration registration = paidTargetRegistration();
         when(registrationRepository.findById(10L)).thenReturn(Optional.of(registration));
-        when(queueTicketRepository.countByDoctorProfileIdAndAppointmentDate(3L, LocalDate.now())).thenReturn(2L);
+        when(queueTicketRepository.findMaxQueueNo(3L, LocalDate.now())).thenReturn(2);
         when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(invocation -> {
             QueueTicket ticket = invocation.getArgument(0);
             ReflectionTestUtils.setField(ticket, "id", 21L);

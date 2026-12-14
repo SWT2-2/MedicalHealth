@@ -79,6 +79,7 @@ public class AuthApplicationService {
     private final ObjectMapper objectMapper;
     private final CaptchaService captchaService;
     private final IdempotencyService idempotencyService;
+    private final LoginAttemptService loginAttemptService;
 
     public AuthApplicationService(UserAccountRepository userAccountRepository,
             RoleDefinitionRepository roleDefinitionRepository,
@@ -91,7 +92,8 @@ public class AuthApplicationService {
             PasswordEncoder passwordEncoder,
             ObjectMapper objectMapper,
             CaptchaService captchaService,
-            IdempotencyService idempotencyService) {
+            IdempotencyService idempotencyService,
+            LoginAttemptService loginAttemptService) {
         this.userAccountRepository = userAccountRepository;
         this.roleDefinitionRepository = roleDefinitionRepository;
         this.permissionDefinitionRepository = permissionDefinitionRepository;
@@ -104,6 +106,7 @@ public class AuthApplicationService {
         this.objectMapper = objectMapper;
         this.captchaService = captchaService;
         this.idempotencyService = idempotencyService;
+        this.loginAttemptService = loginAttemptService;
     }
 
     @Transactional
@@ -112,8 +115,10 @@ public class AuthApplicationService {
         UserAccount account = userAccountRepository.findByUsername(request.getUsername())
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CREDENTIALS));
         if (!passwordEncoder.matches(request.getPassword(), account.getPasswordHash())) {
+            loginAttemptService.registerFailure(account.getAccountId());
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
         }
+        loginAttemptService.reset(account.getAccountId());
         ensureActive(account);
         validateLoginTenant(account, request);
         String activeRole = resolveLoginRole(account, request);
