@@ -171,3 +171,61 @@ git diff --stat                                 # 逐模块复核改动
 - `cd backend-services && mvn test`：**BUILD SUCCESS**（18 模块全量单测通过）。
 - `cd frontend && npm run build`（含 `vue-tsc`）：**成功**。
 - KingbaseES demo 独立 `mvn compile`：**成功**。
+
+## 十二、原始审查报告（84 项）覆盖复核
+
+> 复核对象：[code_review_audit_report.md](code_review_audit_report.md)（2026-12-13 只读审查，P0 21 / P1 30 / P2 22 / P3 11）。
+> 复核基线：本次 4 个修复提交之后的 HEAD（`5604de5`）。
+> 复核方式：逐项对照源码判定「已修 / 部分 / 未修」，行号为当前 HEAD 状态。
+> **重要**：第十、十一节的“无 P0/P1/P2、仅剩 P3”结论只针对**第十节所列修复项及其复核**，并不等于原始 84 项报告已全部闭合。原始报告仍有 34 项未修、28 项只修了主路径。
+
+| 级别 | 总数 | 已修 | 部分 | 未修 |
+| --- | :---: | :---: | :---: | :---: |
+| P0 | 21 | 6 | 13 | 2 |
+| P1 | 30 | 5 | 12 | 13 |
+| P2 | 22 | 8 | 3 | 11 |
+| P3 | 11 | 3 | 0 | 8 |
+| **合计** | **84** | **22** | **28** | **34** |
+
+### 12.1 完全未修的 P0（答辩前必须处理）
+
+- **P0-03 弱默认密钥 + 演示账号无条件植入**：各服务 `application.yml` 仍默认 `JWT_SIGNING_SECRET:change-me-*`、`SERVICE_TOKEN_SECRET:change-me-*`、`root/root`；Flyway 迁移仍无条件创建 `admin_demo` 等已知口令账号（`api-gateway/src/main/resources/application.yml:99`、`auth-service/src/main/resources/db/migration/V1_1_0__auth_seed_demo.sql:77`）。
+- **P0-15 药房退款人工关闭不可达**：`completeReturnFromRefundTerminal()` 在 `status != RETURN_REQUESTED` 时直接返回，而 `RefundFailedEvent` 已把状态置 `FAILED`，随后到达的 `RefundManuallyClosedEvent` 永远进不了 `MANUAL_CLOSED`；`requestReturn()` 又要求 `returnStatus == NONE`，退药失败/拒绝后无法重新申请（`PharmacyApplicationService.java:411-413`、`:337-339`）。
+
+### 12.2 部分修复的 P0（13 项）
+
+| ID | 已修部分 | 仍未修部分 |
+| --- | --- | --- |
+| P0-01 | 验证码 `REQUIRES_NEW` 防重放、`SecureRandom` | SVG 仍明文可解码；`UserAccount.lock()` 全仓无调用（无失败锁定） |
+| P0-02 | 后端 `logout()` 递增 `tokenVersion` | 前端仍不调 `/api/auth/logout`；Access Token TTL 仍 12h |
+| P0-04 | 匿名接管患者会话已封堵 | 匿名会话仍可凭 `sessionId` 读取/覆写 |
+| P0-06 | 存储型 XSS 已转义、写接口加令牌 | GET 查询接口仍无鉴权 |
+| P0-09 | Outbox 派发已改 `afterCommit` | 远端 HTTP 写调用仍在未提交事务内 |
+| P0-12 | 停用失败会记录同步失败 | 建号失败仍 rethrow→回滚、auth 侧孤儿账号；`disable` 无 `@Valid`/`@NotBlank` |
+| P0-13 | 患者路径清空 `businessType/businessId/operatorId` | 收费员/内部路径仍落库请求体字段 |
+| P0-14 | 处方退费联动取消发药单 | 药房仍无 Outbox 派发器，退药终态不回写处方 |
+| P0-17 | 降级固定 HIGH、中文高风险识别 | `approvalReference` 仍可绕过且前端硬编码 `DOCTOR_CONFIRMED_WEB`，客户端 `riskLevel` 仍注入 |
+| P0-18 | `lockedQuantity`/`drugId` 禁改、`stock>=locked` | update 仍可直写 `status=DISABLED` 绕过停用锁；扣减仍 `Math.max(0,…)` |
+| P0-19 | 冲突建档返回 409 | 前端仍硬编码伪造紧急联系人 |
+| P0-20 | 号源 release/幂等/悲观锁已补 | `queue_no` 仍无锁 `COUNT(*)+1` 且无唯一约束 |
+| P0-21 | 已支付退号改单次调用、调试文案已删 | 7 个收费/退费接口仍硬编码 `operatorId:"cashier_demo"` |
+
+### 12.3 完全未修的 P1（13 项）
+
+P1-05（种子迁移 `staff_id` 重复、V1_11_0 更新不存在的用户名）、P1-09（患者可遍历员工手机号/工号与医生私有模板）、P1-11（AI 排班 `requireAdmin` 在幂等 Lambda 内可重放绕过、忽略 AI 结果固定早/晚班）、P1-14（`outbox_delivery` 旧 `NOT NULL` 列未清理，当前无插入路径属潜伏）、P1-15（门诊 PRESCRIPTION 假 `businessId` + 硬编码单价忽略 `quantity`）、P1-16（门诊状态机无守卫、忽略 `CANCELLED` 队列事件）、P1-17（医技 `extraInput.putAll` 覆盖服务端上下文/ Prompt 注入）、P1-18（日结 `BETWEEN` 双倍统计、退费不作废发票、并发重复开票）、P1-19（生产退费 `simulateFailure` 暴露、账单筛选被丢弃）、P1-25（患者可调医生/管理 AI 场景、可读 Prompt 与知识库）、P1-26（流式取消不中断模型、无界线程池、`streamAccessToken` 无过期）、P1-28（已读并发重复回执、WS 并发写、提交前推送）、P1-29（`skipped_by` 可伪造、`traceId` 入幂等哈希、`DEGRADED` 被缓存）。
+
+### 12.4 部分修复的 P1（12 项）
+
+P1-03（幂等键仍全局唯一，未按账号隔离）、P1-04（前端仍复用弹窗残留 `form.roles`）、P1-06（跨表数字 id 仍合并返回）、P1-10（过去日期/挂号费下界/医生-科室匹配未校验）、P1-12（退费成功仍置 `CANCELLED` 而非 `REFUNDED`、`callNext` 漏派发）、P1-13（改手机号不同步 auth、证件号不查重、分诊科室未过滤）、P1-20（`createDraft` 不校验就诊状态、ADMIN 开方 `doctorStaffId=null`、撤回失败仍 200）、P1-22（仅 3 个服务有 Outbox Dispatcher）、P1-23（前端 `REFUNDED` 仍被判为退费中）、P1-24（Prompt 含 `{}` 仍渲染崩溃）、P1-27（`/api/ai/records` 先 `limit(20)` 再过滤）、P1-30（前端刷新/重连/SSE 等子项）。
+
+### 12.5 P2 / P3 概况
+
+- **P2 未修 11**：#3 URL `access_token` 覆盖 Header、#10 Docker 安全（root/无 exec/无 healthcheck）、#12 时区分裂、#13 金额精度无 `@Digits`、#14 字段长度与 DB 不匹配、#16 Prompt 草稿编辑致线上失活、#18 流式片段 O(N²)+`hasMore` 硬编码、#19 Swagger/内部契约公开、#20 无界分页 + 任意 `sortBy`、#21 路由守卫双重请求、#22 HarmonyOS 伪实现与明文 IP。
+- **P2 部分 3**：#11 `RestClient` 超时（仅部分服务配置）、#15 医技/处置细节、#17 病历回流键名错配。
+- **P3 未修 8**：#2 文档/路径失效、#3 临时文件与 `local.properties` 入库、#4 11 个僵尸 Store、#7 端口与配置文案、#8 迁移漏删与生产测试字符串、#9 `CONFIRMED` 死状态与 Token Authorities、#10 缺复合索引、#11 测试覆盖不足。
+
+### 12.6 迁移前提确认（回应“是否仅剩 P3”）
+
+- 本机可观测范围内**不存在任何 MedicalHealth 数据库**：唯一 MySQL 容器属于另一项目（`smartbrain_medical`），`his_*` schema 数量为 0、无 `flyway_schema_history` 表；`V9_2_0`~`V9_6_0` 在本次提交前从未进入任何 git 提交，故不存在“从仓库部署过中间版本”的环境。
+- 因此 **V9_2_0 的 Flyway checksum 风险未发生**；**V9_6 的 `LOCKED→CANCELLED` 已由 `NOT EXISTS (dispense_order)` 守卫**，正常付费流程的行不会被误取消。两条前提在本机范围内成立。
+- 若存在其他部署环境，按下述 SQL 复核：`SELECT version,checksum FROM flyway_schema_history WHERE version LIKE '9.2%';`、`SELECT COUNT(*) FROM prescription_dispense_cancellation c JOIN dispense_order d ON d.prescription_id=c.prescription_id WHERE c.state='LOCKED';`、`SELECT COUNT(*) FROM dispense_order d JOIN prescription_dispense_cancellation c ON c.prescription_id=d.prescription_id WHERE c.state='CANCELLED' AND d.status IN ('WAITING','PREPARING','PREPARED');`（末条应为 0）。
