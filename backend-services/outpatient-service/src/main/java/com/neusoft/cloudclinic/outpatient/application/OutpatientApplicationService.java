@@ -40,6 +40,7 @@ import com.neusoft.cloudclinic.outpatient.repository.InitialConsultationRecordRe
 import com.neusoft.cloudclinic.outpatient.repository.MedicalOrderRepository;
 import com.neusoft.cloudclinic.outpatient.repository.VisitCaseRepository;
 import com.neusoft.cloudclinic.outpatient.infrastructure.billing.BillingServiceClient;
+import com.neusoft.cloudclinic.outpatient.infrastructure.catalog.CatalogServiceClient;
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -65,6 +66,7 @@ public class OutpatientApplicationService {
     private final MedicalOrderRepository medicalOrderRepository;
     private final OutpatientOutboxEventPublisher outboxEventPublisher;
     private final BillingServiceClient billingServiceClient;
+    private final CatalogServiceClient catalogServiceClient;
     private final PatientServiceClient patientServiceClient;
     private final RegistrationServiceClient registrationServiceClient;
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
@@ -79,6 +81,7 @@ public class OutpatientApplicationService {
             MedicalOrderRepository medicalOrderRepository,
             OutpatientOutboxEventPublisher outboxEventPublisher,
             BillingServiceClient billingServiceClient,
+            CatalogServiceClient catalogServiceClient,
             PatientServiceClient patientServiceClient,
             RegistrationServiceClient registrationServiceClient,
             MedicalRecordArchiveReadinessClient archiveReadinessClient,
@@ -92,6 +95,7 @@ public class OutpatientApplicationService {
         this.medicalOrderRepository = medicalOrderRepository;
         this.outboxEventPublisher = outboxEventPublisher;
         this.billingServiceClient = billingServiceClient;
+        this.catalogServiceClient = catalogServiceClient;
         this.patientServiceClient = patientServiceClient;
         this.registrationServiceClient = registrationServiceClient;
         this.archiveReadinessClient = archiveReadinessClient;
@@ -114,7 +118,13 @@ public class OutpatientApplicationService {
     public VisitCaseResponse applyQueueChanged(ApplyQueueChangedEventRequest request) {
         VisitCase visitCase = visitCaseRepository.findByRegistrationId(request.registrationId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        if ("IN_CONSULTATION".equals(request.status()) && visitCase.getStatus() == VisitCaseStatus.WAITING) {
+        if ("CANCELLED".equals(request.status())) {
+            // A cancelled registration must not leave a waiting visit case behind.
+            if (visitCase.getStatus() != VisitCaseStatus.COMPLETED) {
+                visitCase.setStatus(VisitCaseStatus.CANCELLED);
+            }
+        } else if ("IN_CONSULTATION".equals(request.status())
+                && visitCase.getStatus() == VisitCaseStatus.WAITING) {
             visitCase.setStatus(VisitCaseStatus.IN_CONSULTATION);
         }
         return toVisitCaseResponse(visitCase);
@@ -123,6 +133,9 @@ public class OutpatientApplicationService {
     @Transactional
     public VisitCaseResponse applyCaseArchived(ApplyCaseArchivedEventRequest request) {
         VisitCase visitCase = requireVisitCase(request.visitCaseId());
+        if (visitCase.getStatus() == VisitCaseStatus.CANCELLED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "cancelled visit case cannot be archived");
+        }
         if (visitCase.getStatus() != VisitCaseStatus.COMPLETED) {
             visitCase.setStatus(VisitCaseStatus.COMPLETED);
             publishVisitCaseCompleted(visitCase, request);
@@ -199,6 +212,7 @@ public class OutpatientApplicationService {
             SaveInitialConsultationRequest request) {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseWriteAccess(currentUser, visitCase);
+        requireVisitCaseEditable(visitCase);
         String chiefComplaint = clinicalText(request.chiefComplaint());
         if (chiefComplaint == null) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "chief complaint is required");
@@ -218,6 +232,7 @@ public class OutpatientApplicationService {
             SaveDiagnosisRequest request) {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseWriteAccess(currentUser, visitCase);
+        requireVisitCaseEditable(visitCase);
         String diagnosisName = clinicalText(request.diagnosisName());
         if (diagnosisName == null) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "diagnosis name is required");
@@ -335,6 +350,7 @@ public class OutpatientApplicationService {
             ConfirmMedicalOrderRequest request) {
         VisitCase visitCase = requireVisitCase(visitCaseId);
         requireVisitCaseWriteAccess(currentUser, visitCase);
+        requireVisitCaseEditable(visitCase);
         validateOrderReasonableness(visitCaseId, request);
         AiSuggestionDraft acceptedDraft = null;
         if (request.aiSuggestionDraftId() != null) {
@@ -347,19 +363,41 @@ public class OutpatientApplicationService {
             }
             acceptedDraft.setStatus(AiSuggestionStatus.ACCEPTED);
         }
+        if (request.orderType() == MedicalOrderType.PRESCRIPTION) {
+            // Prescriptions are created and billed by prescription-service on confirmation. Billing
+            // them here produced a charge bill whose business id did not exist downstream (404).
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "处方医嘱请在处方工作台开立并确认，门诊不直接生成处方费用账单");
+        }
+        if (request.itemId() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "medical item id is required");
+        }
+        CatalogServiceClient.MedicalItemSnapshot item = catalogServiceClient.getMedicalItem(request.itemId(), null);
+        if (item == null || item.price() == null || !"ENABLED".equalsIgnoreCase(item.status())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "medical item is missing, disabled or unpriced");
+        }
+        if (!request.orderType().name().equals(item.itemType())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "medical item type does not match the order type");
+        }
+        int quantity = request.quantity() == null || request.quantity() < 1 ? 1 : request.quantity();
+        BigDecimal amount = item.price().multiply(BigDecimal.valueOf(quantity));
+        if (amount.compareTo(new BigDecimal("0.01")) < 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "medical item price is invalid");
+        }
         MedicalOrder order = new MedicalOrder();
         order.setVisitCaseId(visitCaseId);
         order.setOrderType(request.orderType());
         order.setItemId(request.itemId());
-        order.setItemName(request.itemName());
-        order.setQuantity(request.quantity());
+        order.setItemName(item.name());
+        order.setQuantity(quantity);
         order.setInstructions(reviewedInstructions(request, acceptedDraft));
         order.setConfirmedByStaffId(currentUser == null ? null : currentUser.getStaffId());
         medicalOrderRepository.save(order);
         Long billingBusinessId = billingBusinessId(visitCase.getId(), order.getId());
         var bill = billingServiceClient.createOrderBill(new CreateChargeBillCommand(
                 billingBusinessType(order.getOrderType()), billingBusinessId, visitCase.getPatientId(),
-                orderAmount(order.getOrderType()), order.getItemName(), order.getId(), visitCase.getId(),
+                amount, order.getItemName(), order.getId(), visitCase.getId(),
                 visitCase.getRegistrationId(), order.getItemId(), visitCase.getDoctorStaffId(),
                 visitCase.getDoctorProfileId(), visitCase.getDepartmentId(), visitCase.getDepartmentName(),
                 "medical-order:" + visitCase.getId() + ":" + order.getId()), UUID.randomUUID().toString());
@@ -402,15 +440,6 @@ public class OutpatientApplicationService {
         } catch (ArithmeticException e) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "medical order billing business id overflow");
         }
-    }
-
-    private BigDecimal orderAmount(MedicalOrderType orderType) {
-        return switch (orderType) {
-            case EXAMINATION -> new BigDecimal("68.00");
-            case LAB_TEST -> new BigDecimal("28.00");
-            case TREATMENT -> new BigDecimal("36.00");
-            case PRESCRIPTION -> new BigDecimal("12.00");
-        };
     }
 
     private void validateOrderReasonableness(Long visitCaseId, ConfirmMedicalOrderRequest request) {
@@ -603,6 +632,14 @@ public class OutpatientApplicationService {
             return;
         }
         throw new BusinessException(ErrorCode.FORBIDDEN);
+    }
+
+    private void requireVisitCaseEditable(VisitCase visitCase) {
+        if (visitCase.getStatus() == VisitCaseStatus.COMPLETED
+                || visitCase.getStatus() == VisitCaseStatus.CANCELLED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "visit case is " + visitCase.getStatus() + " and can no longer be modified");
+        }
     }
 
     private void requireVisitCaseWriteAccess(CurrentUserInfo currentUser, VisitCase visitCase) {

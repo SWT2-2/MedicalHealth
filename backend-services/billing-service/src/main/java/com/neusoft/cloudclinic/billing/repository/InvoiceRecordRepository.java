@@ -14,6 +14,8 @@ public interface InvoiceRecordRepository extends JpaRepository<InvoiceRecord, Lo
 
     List<InvoiceRecord> findByChargeBillIdOrderByCreatedAtDesc(Long chargeBillId);
 
+    List<InvoiceRecord> findByChargeBillIdAndStatus(Long chargeBillId, InvoiceStatus status);
+
     List<InvoiceRecord> findByStatusAndIssuedAtBetween(InvoiceStatus status, LocalDateTime start,
             LocalDateTime end);
 }

@@ -65,6 +65,18 @@ public class RestClientConfig {
     }
 
     @Bean
+    @Qualifier("catalogRestClient")
+    public RestClient catalogRestClient(CatalogClientProperties properties, ObjectMapper objectMapper) {
+        return RestClient.builder()
+                .baseUrl(properties.getBaseUrl())
+                .messageConverters(converters -> {
+                    converters.removeIf(MappingJackson2HttpMessageConverter.class::isInstance);
+                    converters.add(new MappingJackson2HttpMessageConverter(objectMapper));
+                })
+                .build();
+    }
+
+    @Bean
     @Qualifier("medicalRecordRestClient")
     public RestClient medicalRecordRestClient(MedicalRecordClientProperties properties, ObjectMapper objectMapper) {
         return RestClient.builder()

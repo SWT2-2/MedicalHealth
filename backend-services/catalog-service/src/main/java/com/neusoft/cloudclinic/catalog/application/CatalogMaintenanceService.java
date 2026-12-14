@@ -69,6 +69,13 @@ public class CatalogMaintenanceService {
     }
 
     @Transactional(readOnly = true)
+    public MedicalItemResponse getMedicalItem(Long itemId) {
+        return medicalItemRepository.findById(itemId)
+                .map(CatalogMappingSupport::toMedicalItemResponse)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    }
+
+    @Transactional(readOnly = true)
     public MedicineResponse getMedicine(Long medicineId) {
         return medicineRepository.findById(medicineId)
                 .map(CatalogMappingSupport::toMedicineResponse)

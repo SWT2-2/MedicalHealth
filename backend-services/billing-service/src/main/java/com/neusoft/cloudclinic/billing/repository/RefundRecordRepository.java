@@ -21,4 +21,10 @@ public interface RefundRecordRepository extends JpaRepository<RefundRecord, Long
 
     List<RefundRecord> findByStatusAndClosedAtBetween(RefundStatus status, LocalDateTime start,
             LocalDateTime end);
+
+    List<RefundRecord> findByStatusAndProcessedAtGreaterThanEqualAndProcessedAtLessThan(RefundStatus status,
+            LocalDateTime start, LocalDateTime end);
+
+    List<RefundRecord> findByStatusAndClosedAtGreaterThanEqualAndClosedAtLessThan(RefundStatus status,
+            LocalDateTime start, LocalDateTime end);
 }

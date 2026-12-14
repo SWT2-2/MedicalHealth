@@ -29,6 +29,9 @@ import com.neusoft.cloudclinic.outpatient.dto.SaveDiagnosisRequest;
 import com.neusoft.cloudclinic.outpatient.dto.SaveInitialConsultationRequest;
 import com.neusoft.cloudclinic.outpatient.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.billing.BillingServiceClient;
+import com.neusoft.cloudclinic.outpatient.infrastructure.catalog.CatalogServiceClient;
+import com.neusoft.cloudclinic.outpatient.infrastructure.catalog.CatalogServiceClient.MedicalItemSnapshot;
+import java.math.BigDecimal;
 import com.neusoft.cloudclinic.outpatient.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.patient.PatientServiceClient;
 import com.neusoft.cloudclinic.outpatient.infrastructure.registration.RegistrationServiceClient;
@@ -60,6 +63,7 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
     private final MedicalOrderRepository medicalOrderRepository = mock(MedicalOrderRepository.class);
     private final OutpatientOutboxEventPublisher outboxEventPublisher = mock(OutpatientOutboxEventPublisher.class);
     private final BillingServiceClient billingServiceClient = mock(BillingServiceClient.class);
+    private final CatalogServiceClient catalogServiceClient = mock(CatalogServiceClient.class);
     private final PatientServiceClient patientServiceClient = mock(PatientServiceClient.class);
     private final RegistrationServiceClient registrationServiceClient = mock(RegistrationServiceClient.class);
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient = mock(MedicalRecordArchiveReadinessClient.class);
@@ -77,8 +81,8 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
     void setUp() {
         service = new OutpatientApplicationService(visitCaseRepository, initialRepository, diagnosisRepository,
                 aiSuggestionRepository, medicalOrderRepository, outboxEventPublisher, billingServiceClient,
-                patientServiceClient, registrationServiceClient, archiveReadinessClient, idempotencyService,
-                aiSceneClient, new ObjectMapper());
+                catalogServiceClient, patientServiceClient, registrationServiceClient, archiveReadinessClient,
+                idempotencyService, aiSceneClient, new ObjectMapper());
         visitCase = visitCase();
         when(visitCaseRepository.findById(1L)).thenReturn(Optional.of(visitCase));
         when(patientServiceClient.getSummary(1L, 200L, 100L, null)).thenReturn(new PatientSummaryResponse(100L, "Alice"));
@@ -141,6 +145,8 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
 
     @Test
     void confirmedMedicalOrderUpdatesHomeStatusAndChargeLink() {
+        when(catalogServiceClient.getMedicalItem(20L, null))
+                .thenReturn(new MedicalItemSnapshot(20L, "Blood test", "LAB_TEST", new BigDecimal("28.00"), "ENABLED"));
         service.confirmMedicalOrder(doctor(), 1L,
                 new ConfirmMedicalOrderRequest(MedicalOrderType.LAB_TEST, 20L, "Blood test", 1, "routine",
                         null, "doctor reviewed"),
@@ -157,6 +163,8 @@ class OutpatientApplicationServiceMedicalRecordHomeTest {
 
     @Test
     void confirmMedicalOrderFailsBeforePublishingWhenChargeBillCreationFails() {
+        when(catalogServiceClient.getMedicalItem(anyLong(), any()))
+                .thenReturn(new MedicalItemSnapshot(20L, "Blood test", "LAB_TEST", new BigDecimal("28.00"), "ENABLED"));
         when(billingServiceClient.createOrderBill(any(), any()))
                 .thenReturn(new CreateChargeBillResult(null, "BILL_PENDING", false));
 

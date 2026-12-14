@@ -38,6 +38,8 @@ cloudclinic:
       base-url: ${REGISTRATION_SERVICE_URL:http://127.0.0.1:8104}
     medical-record:
       base-url: ${MEDICAL_RECORD_SERVICE_URL:http://127.0.0.1:8111}
+    catalog:
+      base-url: ${CATALOG_SERVICE_URL:http://127.0.0.1:8102}
 
 services:
   ai:

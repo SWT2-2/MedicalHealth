@@ -387,6 +387,9 @@ public class BillingApplicationService {
         bill.setRefundedAmount(bill.getRefundedAmount().add(refund.getAmount()));
         bill.setStatus(bill.getRefundedAmount().compareTo(bill.getPaidAmount()) >= 0
                 ? ChargeBillStatus.REFUNDED : ChargeBillStatus.PAID);
+        if (bill.getStatus() == ChargeBillStatus.REFUNDED) {
+            voidIssuedInvoices(bill);
+        }
         archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundSucceededEvent", "billing.refund.succeeded.v1", refund, bill);
         AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
@@ -527,8 +530,11 @@ public class BillingApplicationService {
 
     @Transactional
     public InvoiceResponse issueInvoice(Long chargeBillId, IssueInvoiceRequest request) {
-        ChargeBill bill = requireBill(chargeBillId);
-        if (bill.getStatus() != ChargeBillStatus.PAID && bill.getStatus() != ChargeBillStatus.REFUNDED) {
+        // Row lock serializes concurrent issue attempts for the same bill, so the "existing issued
+        // invoice" check below cannot be raced into two invoices.
+        ChargeBill bill = chargeBillRepository.findByIdForUpdate(chargeBillId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (bill.getStatus() != ChargeBillStatus.PAID) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "only paid bills can be invoiced");
         }
         return invoiceRecordRepository.findFirstByChargeBillIdAndStatus(chargeBillId, InvoiceStatus.ISSUED)
@@ -874,6 +880,16 @@ public class BillingApplicationService {
         return parseBusinessType(request.businessType());
     }
 
+    private void voidIssuedInvoices(ChargeBill bill) {
+        List<InvoiceRecord> issuedInvoices = invoiceRecordRepository
+                .findByChargeBillIdAndStatus(bill.getId(), InvoiceStatus.ISSUED);
+        if (issuedInvoices.isEmpty()) {
+            return;
+        }
+        issuedInvoices.forEach(invoice -> invoice.setStatus(InvoiceStatus.VOIDED));
+        invoiceRecordRepository.saveAll(issuedInvoices);
+    }
+
     private InvoiceResponse createInvoice(ChargeBill bill) {
         InvoiceRecord invoice = new InvoiceRecord();
         invoice.setInvoiceNo("INV" + UUID.randomUUID().toString().replace("-", "").substring(0, 22));
@@ -909,11 +925,14 @@ public class BillingApplicationService {
     private void applySettlementTotals(SettlementRecord settlement, LocalDate settlementDate) {
         LocalDateTime start = settlementDate.atStartOfDay();
         LocalDateTime end = settlementDate.plusDays(1).atStartOfDay();
-        List<PaymentRecord> payments = paymentRecordRepository.findByPaidAtBetween(start, end);
-        List<RefundRecord> refunds = refundRecordRepository.findByStatusAndProcessedAtBetween(
-                RefundStatus.SUCCEEDED, start, end);
-        List<RefundRecord> manualClosedRefunds = refundRecordRepository.findByStatusAndClosedAtBetween(
-                RefundStatus.MANUAL_CLOSED, start, end);
+        // [start, end) instead of BETWEEN: a payment/refund exactly at 00:00:00 used to be counted
+        // in both the current and the next day. CANCELLED payments must not enter the daily totals.
+        List<PaymentRecord> payments = paymentRecordRepository
+                .findByStatusAndPaidAtGreaterThanEqualAndPaidAtLessThan(PaymentStatus.SUCCEEDED, start, end);
+        List<RefundRecord> refunds = refundRecordRepository
+                .findByStatusAndProcessedAtGreaterThanEqualAndProcessedAtLessThan(RefundStatus.SUCCEEDED, start, end);
+        List<RefundRecord> manualClosedRefunds = refundRecordRepository
+                .findByStatusAndClosedAtGreaterThanEqualAndClosedAtLessThan(RefundStatus.MANUAL_CLOSED, start, end);
         List<InvoiceRecord> invoices = invoiceRecordRepository.findByStatusAndIssuedAtBetween(
                 InvoiceStatus.ISSUED, start, end);
         settlement.setTotalPaidAmount(payments.stream().map(PaymentRecord::getAmount)

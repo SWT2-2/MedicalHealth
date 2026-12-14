@@ -6,6 +6,7 @@ import com.neusoft.cloudclinic.catalog.application.DoctorQueryService;
 import com.neusoft.cloudclinic.catalog.domain.CatalogStatus;
 import com.neusoft.cloudclinic.catalog.dto.DepartmentResponse;
 import com.neusoft.cloudclinic.catalog.dto.DoctorSummaryResponse;
+import com.neusoft.cloudclinic.catalog.dto.MedicalItemResponse;
 import com.neusoft.cloudclinic.catalog.dto.MedicineResponse;
 import com.neusoft.cloudclinic.catalog.security.ServiceTokenGuard;
 import com.neusoft.cloudclinic.common.api.Result;
@@ -14,6 +15,7 @@ import java.time.LocalDate;
 import java.util.List;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -44,6 +46,14 @@ public class InternalCatalogReadController {
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId) {
         serviceTokenGuard.requireScope(authorization, "catalog.read", traceId);
         return Result.success(departmentApplicationService.listDepartments(status));
+    }
+
+    @GetMapping("/medical-items/{itemId}")
+    public Result<MedicalItemResponse> getMedicalItem(@PathVariable Long itemId,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId) {
+        serviceTokenGuard.requireScope(authorization, "catalog.read", traceId);
+        return Result.success(catalogMaintenanceService.getMedicalItem(itemId));
     }
 
     @GetMapping("/medicines/lookup")
