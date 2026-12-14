@@ -41,6 +41,7 @@ import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -201,7 +202,7 @@ public class BillingApplicationService {
         bill.setPaidAt(payment.getPaidAt());
         publishPaymentSucceeded(bill, payment, request.traceId());
         archiveReadinessClient.markPaymentCompleted(bill, payment.getId(), request.traceId());
-        outboxDispatcher.dispatchNewEvents();
+        AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
         return new PaymentResponse(payment.getId(), payment.getPaymentNo(), bill.getId(), payment.getAmount(),
                 payment.getStatus().name(), payment.getPaidAt());
     }
@@ -306,7 +307,7 @@ public class BillingApplicationService {
         Long patientId = requirePatientId(currentUser);
         ChargeBill bill = requireBill(chargeBillId);
         requirePatientOwnership(bill, patientId);
-        return applyRefundToBill(bill, request);
+        return applyRefundToBill(bill, patientInitiatedRefund(request));
     }
 
     @Transactional
@@ -327,7 +328,7 @@ public class BillingApplicationService {
                 request, RefundResponse.class, () -> {
                     ChargeBill bill = requireBill(chargeBillId);
                     requirePatientOwnership(bill, patientId);
-                    return applyRefundToBill(bill, request);
+                    return applyRefundToBill(bill, patientInitiatedRefund(request));
                 });
     }
 
@@ -375,7 +376,7 @@ public class BillingApplicationService {
             bill.setStatus(ChargeBillStatus.PAID);
             archiveReadinessClient.markRefundTerminal(bill, null);
             publishRefund("RefundFailedEvent", "billing.refund.failed.v1", refund, bill);
-            outboxDispatcher.dispatchNewEvents();
+            AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
             return toRefundResponse(refund);
         }
         refund.setStatus(RefundStatus.SUCCEEDED);
@@ -388,7 +389,7 @@ public class BillingApplicationService {
                 ? ChargeBillStatus.REFUNDED : ChargeBillStatus.PAID);
         archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundSucceededEvent", "billing.refund.succeeded.v1", refund, bill);
-        outboxDispatcher.dispatchNewEvents();
+        AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
         return toRefundResponse(refund);
     }
 
@@ -436,7 +437,7 @@ public class BillingApplicationService {
         bill.setStatus(ChargeBillStatus.PAID);
         archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundRejectedEvent", "billing.refund.rejected.v1", refund, bill);
-        outboxDispatcher.dispatchNewEvents();
+        AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
         return toRefundResponse(refund);
     }
 
@@ -488,7 +489,7 @@ public class BillingApplicationService {
         bill.setStatus(ChargeBillStatus.PAID);
         archiveReadinessClient.markRefundTerminal(bill, null);
         publishRefund("RefundManuallyClosedEvent", "billing.refund.manually-closed.v1", refund, bill);
-        outboxDispatcher.dispatchNewEvents();
+        AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
         return toRefundResponse(refund);
     }
 
@@ -831,6 +832,13 @@ public class BillingApplicationService {
         if (request.amount().compareTo(remaining) > 0) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "refund amount exceeds remaining paid amount");
         }
+        if (bill.getBusinessType() == BillingBusinessType.PRESCRIPTION
+                && request.amount().compareTo(remaining) != 0) {
+            // A prescription is dispensed as a whole: partial refunds would leave the pharmacy return
+            // flow unable to request the remaining amount. Force an all-or-nothing refund.
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "prescription refunds must refund the remaining paid amount in full");
+        }
         PaymentRecord payment = paymentRecordRepository.findFirstByChargeBillIdOrderByPaidAtDesc(bill.getId())
                 .orElse(null);
         RefundRecord refund = new RefundRecord();
@@ -851,6 +859,12 @@ public class BillingApplicationService {
         archiveReadinessClient.markRefundInProgress(bill, null);
         publishRefund("RefundAppliedEvent", "billing.refund.applied.v1", refund, bill);
         return toRefundResponse(refund);
+    }
+
+    private ApplyRefundRequest patientInitiatedRefund(ApplyRefundRequest request) {
+        // A patient must never pick the downstream business type/id or impersonate a cashier.
+        // The charge bill owns the authoritative business routing.
+        return new ApplyRefundRequest(request.amount(), request.reason(), null, null, null);
     }
 
     private BillingBusinessType refundBusinessType(ApplyRefundRequest request, ChargeBill bill) {

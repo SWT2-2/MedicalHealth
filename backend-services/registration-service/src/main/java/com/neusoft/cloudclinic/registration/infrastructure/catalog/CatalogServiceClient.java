@@ -40,7 +40,8 @@ public class CatalogServiceClient {
                     .uri("/api/internal/catalog/schedules/{scheduleId}/reserve", scheduleId)
                     .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
                     .header(SecurityConstants.X_TRACE_ID, traceId == null ? "" : traceId)
-                    .header("Idempotency-Key", "registration-schedule:" + command.patientId() + ":" + scheduleId)
+                    .header("Idempotency-Key", "registration-schedule:"
+                            + command.patientId() + ":" + scheduleId + ":" + traceId)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(command)
                     .retrieve()
@@ -51,6 +52,26 @@ public class CatalogServiceClient {
             return objectMapper.convertValue(response.get("data"), ReserveCatalogScheduleResult.class);
         } catch (RestClientException e) {
             throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "catalog reserve failed");
+        }
+    }
+
+    public void releaseSchedule(Long scheduleId, Long patientId, Long registrationId, String traceId) {
+        String effectiveTraceId = com.neusoft.cloudclinic.common.security.ServiceTokenProvider.resolveTraceId(traceId);
+        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE,
+                "catalog.schedule.release", effectiveTraceId, null);
+        try {
+            catalogRestClient.post()
+                    .uri("/api/internal/catalog/schedules/{scheduleId}/release", scheduleId)
+                    .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
+                    .header(SecurityConstants.X_TRACE_ID, effectiveTraceId)
+                    .header("Idempotency-Key", "registration-release:" + registrationId
+                            + ":schedule:" + scheduleId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(java.util.Map.of("patientId", patientId, "registrationId", registrationId))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "catalog release failed");
         }
     }
 }

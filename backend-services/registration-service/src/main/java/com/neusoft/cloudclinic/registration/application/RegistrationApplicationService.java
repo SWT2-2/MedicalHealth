@@ -6,6 +6,7 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
 import com.neusoft.cloudclinic.registration.domain.QueueTicket;
 import com.neusoft.cloudclinic.registration.domain.QueueTicketStatus;
 import com.neusoft.cloudclinic.registration.domain.Registration;
@@ -44,6 +45,7 @@ import java.util.UUID;
 public class RegistrationApplicationService {
 
     private static final Logger log = LoggerFactory.getLogger(RegistrationApplicationService.class);
+    private static final int MAX_COMPENSATION_RETRIES = 6;
 
     private final RegistrationRepository registrationRepository;
     private final QueueTicketRepository queueTicketRepository;
@@ -87,12 +89,31 @@ public class RegistrationApplicationService {
                 List.of(RegistrationStatus.CANCELLED, RegistrationStatus.COMPLETED))) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "该患者已存在当前排班的有效挂号，请勿重复挂号");
         }
+        // A negative attempt reference identifies the reservation until a registration id exists,
+        // so a failure after the remote decrement can return the slot in the catch block below.
+        long reservationRef = -Math.abs(UUID.randomUUID().getMostSignificantBits() >>> 1);
         var reserveResult = catalogServiceClient.reserveSchedule(request.scheduleId(),
-                new ReserveCatalogScheduleCommand(patientId, null, currentUser.getTenant()), traceId);
+                new ReserveCatalogScheduleCommand(patientId, reservationRef, currentUser.getTenant()), traceId);
         if (!Boolean.TRUE.equals(reserveResult.reserved()) || reserveResult.schedule() == null) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, reserveResult.unavailableReason());
         }
-        CatalogScheduleSnapshot schedule = reserveResult.schedule();
+        try {
+            return persistRegistration(currentUser, request, patientId, idempotencyKey, traceId,
+                    reserveResult.schedule());
+        } catch (RuntimeException ex) {
+            try {
+                catalogServiceClient.releaseSchedule(request.scheduleId(), patientId, reservationRef,
+                        UUID.randomUUID().toString());
+            } catch (RuntimeException releaseFailure) {
+                log.warn("Failed to compensate catalog reservation after registration failure scheduleId={} patientId={}",
+                        request.scheduleId(), patientId, releaseFailure);
+            }
+            throw ex;
+        }
+    }
+
+    private RegistrationResponse persistRegistration(CurrentUserInfo currentUser, CreateRegistrationRequest request,
+            Long patientId, String idempotencyKey, String traceId, CatalogScheduleSnapshot schedule) {
         Registration registration = new Registration();
         registration.setRegistrationNo("REG" + UUID.randomUUID().toString().replace("-", "").substring(0, 20));
         registration.setPatientId(patientId);
@@ -128,7 +149,7 @@ public class RegistrationApplicationService {
                     "billStatus", bill.status()));
         }
         patientServiceClient.bindPreConsultationToRegistration(registration.getPreConsultationSessionId(),
-                registration.getId(), traceId);
+                registration.getId(), registration.getPatientId(), traceId);
         return toRegistrationResponse(registration);
     }
 
@@ -152,6 +173,10 @@ public class RegistrationApplicationService {
         Registration registration = requireOwnedRegistration(patientId, registrationId);
         if (registration.getStatus() == RegistrationStatus.CANCELLED || registration.getStatus() == RegistrationStatus.COMPLETED) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        }
+        if (visitAlreadyStarted(registration, registrationId)) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "就诊已开始或已完成，无法直接退号，请走收费处人工退费流程");
         }
         if (registration.getPaymentStatus() != RegistrationPaymentStatus.PAID && registration.getChargeBillId() != null) {
             try {
@@ -200,6 +225,9 @@ public class RegistrationApplicationService {
         });
         publishRegistrationCancelled(registration);
         clearCompensation(registration);
+        if (registration.getPaymentStatus() == RegistrationPaymentStatus.CANCELLED) {
+            releaseScheduleQuota(registration);
+        }
         return toRegistrationResponse(registration);
     }
 
@@ -237,6 +265,10 @@ public class RegistrationApplicationService {
         if (alreadyApplied) {
             return toRegistrationResponse(registration);
         }
+        if (registration.getChargeBillId() != null && request.chargeBillId() != null
+                && !registration.getChargeBillId().equals(request.chargeBillId())) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "payment event does not belong to this registration");
+        }
         if (registration.getQueueTicketId() == null) {
             QueueTicket ticket = new QueueTicket();
             ticket.setRegistrationId(registration.getId());
@@ -257,7 +289,7 @@ public class RegistrationApplicationService {
         registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
         registration.setStatus(RegistrationStatus.WAITING);
         publishRegistrationPaid(registration, request);
-        outboxDispatcher.dispatchNewEvents();
+        AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
         return toRegistrationResponse(registration);
     }
 
@@ -272,7 +304,10 @@ public class RegistrationApplicationService {
             return toRegistrationResponse(registration);
         }
         registration.setStatus(RegistrationStatus.COMPLETED);
-        registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
+        if (registration.getPaymentStatus() == RegistrationPaymentStatus.UNPAID
+                || registration.getPaymentStatus() == RegistrationPaymentStatus.PAID) {
+            registration.setPaymentStatus(RegistrationPaymentStatus.PAID);
+        }
         queueTicketRepository.findByRegistrationId(registration.getId()).ifPresent(ticket -> {
             if (ticket.getStatus() != QueueTicketStatus.CANCELLED && ticket.getStatus() != QueueTicketStatus.DONE) {
                 ticket.setStatus(QueueTicketStatus.DONE);
@@ -291,18 +326,26 @@ public class RegistrationApplicationService {
         }
         Registration registration = registrationRepository.findById(request.businessId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        if (!registration.getPatientId().equals(request.patientId())
+        if (registration.getPatientId() == null || request.patientId() == null
+                || !registration.getPatientId().equals(request.patientId())
+                || registration.getChargeBillId() == null || request.chargeBillId() == null
                 || !registration.getChargeBillId().equals(request.chargeBillId())) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "refund event does not belong to registration");
         }
         if ("RefundSucceededEvent".equals(request.eventType())) {
+            boolean visitCompleted = visitAlreadyStarted(registration, registration.getId());
             registration.setPaymentStatus(RegistrationPaymentStatus.CANCELLED);
-            registration.setStatus(RegistrationStatus.CANCELLED);
-            queueTicketRepository.findByRegistrationId(registration.getId()).ifPresent(ticket -> {
-                ticket.setStatus(QueueTicketStatus.CANCELLED);
-                publishQueueChanged(ticket, "QUEUE_CANCELLED");
-            });
+            if (!visitCompleted) {
+                registration.setStatus(RegistrationStatus.CANCELLED);
+                queueTicketRepository.findByRegistrationId(registration.getId()).ifPresent(ticket -> {
+                    ticket.setStatus(QueueTicketStatus.CANCELLED);
+                    publishQueueChanged(ticket, "QUEUE_CANCELLED");
+                });
+            }
             clearCompensation(registration);
+            if (!visitCompleted) {
+                releaseScheduleQuota(registration);
+            }
             return toRegistrationResponse(registration);
         }
         if ("RefundManuallyClosedEvent".equals(request.eventType())
@@ -339,15 +382,26 @@ public class RegistrationApplicationService {
     public RegistrationResponse retryCompensation(Long registrationId) {
         Registration registration = registrationRepository.findById(registrationId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        if (!"PENDING".equals(registration.getCompensationStatus())) {
+        String compensationStatus = registration.getCompensationStatus();
+        if (!"PENDING".equals(compensationStatus) && !"MANUAL_REQUIRED".equals(compensationStatus)) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "registration has no pending compensation");
+        }
+        if ("MANUAL_REQUIRED".equals(compensationStatus)) {
+            // Allow an operator to retry a compensation that was escalated to a manual task.
+            registration.setCompensationStatus("PENDING");
+            registration.setCompensationRetryCount(0);
+            registration.setNextCompensationRetryAt(LocalDateTime.now());
+            if ("REFUND_MANUAL_REQUIRED".equals(registration.getCompensationAction())) {
+                registration.setCompensationAction("APPLY_PAID_REGISTRATION_REFUND");
+            }
         }
         registration.setCompensationRetryCount((registration.getCompensationRetryCount() == null
                 ? 0 : registration.getCompensationRetryCount()) + 1);
         if ("CREATE_CHARGE_BILL".equals(registration.getCompensationAction())) {
             var bill = billingServiceClient.createRegistrationBill(new CreateChargeBillCommand("REGISTRATION",
                     registration.getId(), registration.getPatientId(), registration.getRegistrationFee(), "挂号费",
-                    null, null, null, null, null, null, null, null, "registration:" + registration.getId()), null);
+                    null, null, null, null, null, null, null, null, "registration:" + registration.getId()),
+                    UUID.randomUUID().toString());
             if (bill.chargeBillId() != null) {
                 registration.setChargeBillId(bill.chargeBillId());
                 registration.setStatus(RegistrationStatus.WAITING_PAYMENT);
@@ -357,9 +411,54 @@ public class RegistrationApplicationService {
             }
             return toRegistrationResponse(registration);
         }
+        if ("RELEASE_SCHEDULE_QUOTA".equals(registration.getCompensationAction())) {
+            releaseScheduleQuota(registration);
+            return toRegistrationResponse(registration);
+        }
+        if ("APPLY_PAID_REGISTRATION_REFUND".equals(registration.getCompensationAction())) {
+            int retryCount = registration.getCompensationRetryCount() == null
+                    ? 0 : registration.getCompensationRetryCount();
+            boolean visitFinished = visitAlreadyStarted(registration, registrationId);
+            RefundResponse refund = applyRegistrationRefund(registration, compensationRefundRequest(registration));
+            if (refund != null && refund.id() != null) {
+                registration.setPaymentStatus(RegistrationPaymentStatus.REFUNDING);
+                if (!visitFinished) {
+                    registration.setStatus(RegistrationStatus.CANCELLED);
+                    registration.setCancelledAt(LocalDateTime.now());
+                    queueTicketRepository.findByRegistrationId(registrationId).ifPresent(ticket -> {
+                        if (ticket.getStatus() != QueueTicketStatus.CANCELLED) {
+                            ticket.setStatus(QueueTicketStatus.CANCELLED);
+                            publishQueueChanged(ticket, "QUEUE_CANCELLED");
+                        }
+                    });
+                    publishRegistrationCancelled(registration);
+                }
+                clearCompensation(registration);
+            } else if (retryCount >= MAX_COMPENSATION_RETRIES) {
+                // Repeating the same request forever cannot recover (e.g. an earlier attempt already
+                // created the refund with a different reason). Escalate to a manual task.
+                markManualIntervention(registration, "REFUND_MANUAL_REQUIRED", Map.of(
+                        "registrationId", registration.getId(),
+                        "chargeBillId", registration.getChargeBillId() == null ? 0L : registration.getChargeBillId(),
+                        "retryCount", retryCount));
+                log.warn("Registration refund compensation exhausted registrationId={}",
+                        registration.getId());
+            } else if (!"PENDING".equals(registration.getCompensationStatus())) {
+                // applyRegistrationRefund re-marks the compensation on failure; make sure a plain
+                // empty response still schedules the next attempt.
+                markCompensation(registration, "APPLY_PAID_REGISTRATION_REFUND", Map.of(
+                        "registrationId", registration.getId(),
+                        "chargeBillId", registration.getChargeBillId() == null ? 0L : registration.getChargeBillId(),
+                        "cancelReason", reasonForCompensation(registration)));
+                registration.setNextCompensationRetryAt(LocalDateTime.now().plusMinutes(10));
+            } else {
+                registration.setNextCompensationRetryAt(LocalDateTime.now().plusMinutes(10));
+            }
+            return toRegistrationResponse(registration);
+        }
         if ("CANCEL_UNPAID_CHARGE_BILL".equals(registration.getCompensationAction())) {
             CancelChargeBillResult result = billingServiceClient.cancelUnpaidChargeBill(registration.getChargeBillId(),
-                    registration.getCancelReason(), null);
+                    registration.getCancelReason(), UUID.randomUUID().toString());
             if ("CANCELLED".equals(result.status())) {
                 registration.setStatus(RegistrationStatus.CANCELLED);
                 registration.setPaymentStatus(RegistrationPaymentStatus.CANCELLED);
@@ -370,6 +469,7 @@ public class RegistrationApplicationService {
                 });
                 publishRegistrationCancelled(registration);
                 clearCompensation(registration);
+                releaseScheduleQuota(registration);
             } else {
                 registration.setNextCompensationRetryAt(LocalDateTime.now().plusMinutes(10));
             }
@@ -506,8 +606,8 @@ public class RegistrationApplicationService {
         }
         ticket.setStatus(QueueTicketStatus.DONE);
         ticket.setFinishedAt(LocalDateTime.now());
-        registrationRepository.findById(ticket.getRegistrationId())
-                .ifPresent(registration -> registration.setStatus(RegistrationStatus.COMPLETED));
+        // The registration is only completed when the medical record archive event arrives; closing the
+        // queue ticket must not mark the visit completed while the doctor is still writing the record.
         publishQueueChanged(ticket, "QUEUE_DONE");
         return toQueueTicketResponse(ticket);
     }
@@ -519,7 +619,7 @@ public class RegistrationApplicationService {
                 Map.of("ticketId", ticketId, "operator", idempotencyPrincipal(currentUser)), QueueTicketResponse.class,
                 () -> {
                     QueueTicketResponse response = actionHandler.apply(currentUser, ticketId);
-                    outboxDispatcher.dispatchNewEvents();
+                    AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
                     return response;
                 });
     }
@@ -554,6 +654,70 @@ public class RegistrationApplicationService {
 
     private QueueTicket requireTicket(Long ticketId) {
         return queueTicketRepository.findById(ticketId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    }
+
+    private boolean visitAlreadyStarted(Registration registration, Long registrationId) {
+        if (registration.getStatus() == RegistrationStatus.COMPLETED
+                || registration.getStatus() == RegistrationStatus.IN_CONSULTATION
+                || registration.getStatus() == RegistrationStatus.CALLED) {
+            return true;
+        }
+        return queueTicketRepository.findByRegistrationId(registrationId)
+                .map(ticket -> ticket.getStatus() == QueueTicketStatus.CALLED
+                        || ticket.getStatus() == QueueTicketStatus.IN_CONSULTATION
+                        || ticket.getStatus() == QueueTicketStatus.DONE)
+                .orElse(false);
+    }
+
+    private void markManualIntervention(Registration registration, String action, Map<String, Object> context) {
+        registration.setCompensationStatus("MANUAL_REQUIRED");
+        registration.setCompensationAction(action);
+        try {
+            registration.setCompensationContext(objectMapper.writeValueAsString(context));
+        } catch (JsonProcessingException e) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "failed to serialize compensation context");
+        }
+        registration.setNextCompensationRetryAt(null);
+    }
+
+    private String reasonForCompensation(Registration registration) {
+        CancelRegistrationRequest request = compensationRefundRequest(registration);
+        return request == null || request.reason() == null ? "" : request.reason();
+    }
+
+    private CancelRegistrationRequest compensationRefundRequest(Registration registration) {
+        String reason = null;
+        if (registration.getCompensationContext() != null) {
+            try {
+                var context = objectMapper.readTree(registration.getCompensationContext());
+                var value = context.get("cancelReason");
+                if (value != null && !value.isNull() && !value.asText().isBlank()) {
+                    reason = value.asText();
+                }
+            } catch (JsonProcessingException ignored) {
+                // Fall back to the default refund reason below.
+            }
+        }
+        return reason == null ? null : new CancelRegistrationRequest(reason);
+    }
+
+    private void releaseScheduleQuota(Registration registration) {
+        if (registration.getScheduleId() == null) {
+            clearCompensation(registration);
+            return;
+        }
+        try {
+            catalogServiceClient.releaseSchedule(registration.getScheduleId(), registration.getPatientId(),
+                    registration.getId(), UUID.randomUUID().toString());
+            clearCompensation(registration);
+        } catch (RuntimeException ex) {
+            markCompensation(registration, "RELEASE_SCHEDULE_QUOTA", Map.of(
+                    "registrationId", registration.getId(),
+                    "scheduleId", registration.getScheduleId(),
+                    "patientId", registration.getPatientId()));
+            log.warn("Failed to release catalog quota registrationId={} scheduleId={}",
+                    registration.getId(), registration.getScheduleId(), ex);
+        }
     }
 
     private void markCompensation(Registration registration, String action, Map<String, Object> context) {
@@ -740,13 +904,19 @@ public class RegistrationApplicationService {
     }
 
     private void publishQueueChanged(QueueTicket ticket, String reason) {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("queueTicketId", ticket.getId());
+        payload.put("registrationId", ticket.getRegistrationId());
+        payload.put("patientId", ticket.getPatientId());
+        payload.put("departmentId", ticket.getDepartmentId());
+        payload.put("doctorProfileId", ticket.getDoctorProfileId());
+        payload.put("appointmentDate", ticket.getAppointmentDate() == null
+                ? null : ticket.getAppointmentDate().toString());
+        payload.put("queueNo", ticket.getQueueNo());
+        payload.put("status", ticket.getStatus().name());
+        payload.put("reason", reason);
         outboxEventPublisher.publish("QueueChangedEvent", "QueueTicket", ticket.getId(), ticket.getVersion(),
-                "registration.queue.changed.v1", Map.of("queueTicketId", ticket.getId(),
-                        "registrationId", ticket.getRegistrationId(), "patientId", ticket.getPatientId(),
-                        "departmentId", ticket.getDepartmentId(), "doctorProfileId", ticket.getDoctorProfileId(),
-                        "appointmentDate", ticket.getAppointmentDate().toString(),
-                        "queueNo", ticket.getQueueNo(), "status", ticket.getStatus().name(),
-                        "reason", reason));
+                "registration.queue.changed.v1", payload);
     }
 
     private Map<String, Object> basePayload(Registration registration) {

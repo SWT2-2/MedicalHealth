@@ -68,6 +68,39 @@ public class CatalogMaintenanceService {
         return CatalogMappingSupport.toMedicineResponse(medicine);
     }
 
+    @Transactional(readOnly = true)
+    public MedicineResponse getMedicine(Long medicineId) {
+        return medicineRepository.findById(medicineId)
+                .map(CatalogMappingSupport::toMedicineResponse)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    }
+
+    @Transactional(readOnly = true)
+    public MedicineResponse findMedicine(Long medicineId) {
+        return medicineRepository.findById(medicineId)
+                .map(CatalogMappingSupport::toMedicineResponse)
+                .orElse(null);
+    }
+
+    @Transactional(readOnly = true)
+    public MedicineResponse findEnabledMedicineByName(String medicineName) {
+        if (medicineName == null || medicineName.isBlank()) {
+            return null;
+        }
+        String trimmed = medicineName.trim();
+        // Match both the generic name and the trade name; ambiguous matches are rejected instead of
+        // silently picking an arbitrary specification/price.
+        var enabledMatches = medicineRepository
+                .findByGenericNameIgnoreCaseOrTradeNameIgnoreCase(trimmed, trimmed)
+                .stream()
+                .filter(medicine -> medicine.getStatus() == CatalogStatus.ENABLED)
+                .toList();
+        if (enabledMatches.size() != 1) {
+            return null;
+        }
+        return CatalogMappingSupport.toMedicineResponse(enabledMatches.get(0));
+    }
+
     @Transactional
     public MedicalItemResponse createMedicalItem(MedicalItemRequest request, CurrentUserInfo operator) {
         CatalogAuthorizationSupport.requireAdmin(operator);

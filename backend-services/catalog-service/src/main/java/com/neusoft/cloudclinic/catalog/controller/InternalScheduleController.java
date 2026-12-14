@@ -3,6 +3,7 @@ package com.neusoft.cloudclinic.catalog.controller;
 import com.neusoft.cloudclinic.catalog.application.ScheduleApplicationService;
 import com.neusoft.cloudclinic.catalog.dto.ReservePreviewRequest;
 import com.neusoft.cloudclinic.catalog.dto.ReservePreviewResponse;
+import com.neusoft.cloudclinic.catalog.dto.ReleaseScheduleResponse;
 import com.neusoft.cloudclinic.catalog.dto.ReserveScheduleResponse;
 import com.neusoft.cloudclinic.catalog.security.ServiceTokenGuard;
 import com.neusoft.cloudclinic.common.api.Result;
@@ -42,8 +43,19 @@ public class InternalScheduleController {
     public Result<ReserveScheduleResponse> reserve(@PathVariable Long id,
             @RequestBody @Valid ReservePreviewRequest request,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId) {
+            @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         serviceTokenGuard.requireScope(authorization, "catalog.schedule.reserve", traceId);
-        return Result.success(applicationService.reserve(id, request));
+        return Result.success(applicationService.reserve(id, request, idempotencyKey));
+    }
+
+    @PostMapping("/{id}/release")
+    public Result<ReleaseScheduleResponse> release(@PathVariable Long id,
+            @RequestBody @Valid ReservePreviewRequest request,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        serviceTokenGuard.requireScope(authorization, "catalog.schedule.release", traceId);
+        return Result.success(applicationService.release(id, request, idempotencyKey));
     }
 }

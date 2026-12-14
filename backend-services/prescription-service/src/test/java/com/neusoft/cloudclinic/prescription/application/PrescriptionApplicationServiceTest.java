@@ -21,7 +21,9 @@ import com.neusoft.cloudclinic.prescription.dto.ConfirmPrescriptionRequest;
 import com.neusoft.cloudclinic.prescription.dto.CreateChargeBillResult;
 import com.neusoft.cloudclinic.prescription.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.prescription.infrastructure.billing.BillingServiceClient;
+import com.neusoft.cloudclinic.prescription.infrastructure.catalog.CatalogServiceClient;
 import com.neusoft.cloudclinic.prescription.infrastructure.outpatient.OutpatientServiceClient;
+import com.neusoft.cloudclinic.prescription.infrastructure.pharmacy.PharmacyServiceClient;
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionAiReviewRecordRepository;
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionItemRepository;
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionPaymentReadModelRepository;
@@ -54,6 +56,8 @@ class PrescriptionApplicationServiceTest {
             mock(PrescriptionOutboxDispatcher.class),
             billingServiceClient,
             mock(OutpatientServiceClient.class),
+            mock(PharmacyServiceClient.class),
+            mock(CatalogServiceClient.class),
             mock(AiSceneClient.class),
             mock(IdempotencyService.class),
             new ObjectMapper().findAndRegisterModules());

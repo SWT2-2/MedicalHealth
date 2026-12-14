@@ -11,6 +11,7 @@ import com.neusoft.cloudclinic.catalog.dto.DepartmentResponse;
 import com.neusoft.cloudclinic.catalog.dto.DoctorSummaryResponse;
 import com.neusoft.cloudclinic.catalog.dto.ReservePreviewRequest;
 import com.neusoft.cloudclinic.catalog.dto.ReservePreviewResponse;
+import com.neusoft.cloudclinic.catalog.dto.ReleaseScheduleResponse;
 import com.neusoft.cloudclinic.catalog.dto.ReserveScheduleResponse;
 import com.neusoft.cloudclinic.catalog.dto.ScheduleRequest;
 import com.neusoft.cloudclinic.catalog.dto.ScheduleSnapshotResponse;
@@ -19,6 +20,7 @@ import com.neusoft.cloudclinic.catalog.repository.DoctorProfileRepository;
 import com.neusoft.cloudclinic.catalog.repository.DoctorScheduleRepository;
 import com.neusoft.cloudclinic.catalog.repository.StaffProfileRepository;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
+import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import org.springframework.stereotype.Service;
@@ -35,15 +37,18 @@ public class ScheduleApplicationService {
     private final DoctorProfileRepository doctorProfileRepository;
     private final StaffProfileRepository staffProfileRepository;
     private final DepartmentRepository departmentRepository;
+    private final IdempotencyService idempotencyService;
 
     public ScheduleApplicationService(DoctorScheduleRepository scheduleRepository,
             DoctorProfileRepository doctorProfileRepository,
             StaffProfileRepository staffProfileRepository,
-            DepartmentRepository departmentRepository) {
+            DepartmentRepository departmentRepository,
+            IdempotencyService idempotencyService) {
         this.scheduleRepository = scheduleRepository;
         this.doctorProfileRepository = doctorProfileRepository;
         this.staffProfileRepository = staffProfileRepository;
         this.departmentRepository = departmentRepository;
+        this.idempotencyService = idempotencyService;
     }
 
     public List<ScheduleSnapshotResponse> findAvailableSchedules(Long departmentId, Long doctorProfileId,
@@ -123,7 +128,44 @@ public class ScheduleApplicationService {
     }
 
     @Transactional
-    public ReserveScheduleResponse reserve(Long scheduleId, ReservePreviewRequest request) {
+    public ReserveScheduleResponse reserve(Long scheduleId, ReservePreviewRequest request, String idempotencyKey) {
+        String key = idempotencyKey == null || idempotencyKey.isBlank()
+                ? "catalog-reserve:" + scheduleId + ":" + request.getPatientId() + ":" + java.util.UUID.randomUUID()
+                : idempotencyKey;
+        return idempotencyService.execute(key, "CATALOG_SCHEDULE_RESERVE",
+                "schedule:" + scheduleId + ":patient:" + request.getPatientId(), request,
+                ReserveScheduleResponse.class, () -> reserveSchedule(scheduleId, request));
+    }
+
+    @Transactional
+    public ReleaseScheduleResponse release(Long scheduleId, ReservePreviewRequest request, String idempotencyKey) {
+        if (request.getRegistrationId() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "registrationId is required to release a slot");
+        }
+        String key = idempotencyKey == null || idempotencyKey.isBlank()
+                ? "catalog-release:registration:" + request.getRegistrationId() + ":schedule:" + scheduleId
+                : idempotencyKey;
+        return idempotencyService.execute(key, "CATALOG_SCHEDULE_RELEASE",
+                "registration:" + request.getRegistrationId() + ":schedule:" + scheduleId, request,
+                ReleaseScheduleResponse.class, () -> releaseSchedule(scheduleId, request));
+    }
+
+    private ReleaseScheduleResponse releaseSchedule(Long scheduleId, ReservePreviewRequest request) {
+        DoctorSchedule schedule = scheduleRepository.findWithLockById(scheduleId).orElse(null);
+        if (schedule == null) {
+            return new ReleaseScheduleResponse(false, "排班不存在", null);
+        }
+        int total = schedule.getTotalQuota() == null ? 0 : schedule.getTotalQuota();
+        int remaining = schedule.getRemainingQuota() == null ? 0 : schedule.getRemainingQuota();
+        if (remaining >= total) {
+            return new ReleaseScheduleResponse(false, "号源已满，无需释放",
+                    CatalogMappingSupport.toScheduleResponse(schedule));
+        }
+        schedule.setRemainingQuota(remaining + 1);
+        return new ReleaseScheduleResponse(true, null, CatalogMappingSupport.toScheduleResponse(schedule));
+    }
+
+    private ReserveScheduleResponse reserveSchedule(Long scheduleId, ReservePreviewRequest request) {
         DoctorSchedule schedule = scheduleRepository.findWithLockById(scheduleId).orElse(null);
         if (schedule == null) {
             return new ReserveScheduleResponse(false, "排班不存在", null, null, null);

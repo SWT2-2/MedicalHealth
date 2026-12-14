@@ -13,10 +13,12 @@ import com.neusoft.cloudclinic.pharmacy.domain.DispenseOrder;
 import com.neusoft.cloudclinic.pharmacy.domain.DispenseStatus;
 import com.neusoft.cloudclinic.pharmacy.domain.PharmacyReturnRecord;
 import com.neusoft.cloudclinic.pharmacy.domain.PharmacyReturnStatus;
+import com.neusoft.cloudclinic.pharmacy.domain.PrescriptionDispenseCancellation;
 import com.neusoft.cloudclinic.pharmacy.domain.PharmacyInventoryItem;
 import com.neusoft.cloudclinic.pharmacy.dto.ApplyPrescriptionPaidEventRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.ApplyRefundTerminalEventRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.BillingRefundResponse;
+import com.neusoft.cloudclinic.pharmacy.dto.CancelDispenseResult;
 import com.neusoft.cloudclinic.pharmacy.dto.CompleteDispenseRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.CompletePharmacyReturnRequest;
 import com.neusoft.cloudclinic.pharmacy.dto.DispenseItemRequest;
@@ -33,6 +35,7 @@ import com.neusoft.cloudclinic.pharmacy.infrastructure.patient.PatientServiceCli
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseItemRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.DispenseOrderRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.PharmacyReturnRecordRepository;
+import com.neusoft.cloudclinic.pharmacy.repository.PrescriptionDispenseCancellationRepository;
 import com.neusoft.cloudclinic.pharmacy.repository.PharmacyInventoryItemRepository;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import java.math.BigDecimal;
@@ -57,6 +60,7 @@ public class PharmacyApplicationService {
     private final DispenseOrderRepository dispenseOrderRepository;
     private final DispenseItemRepository dispenseItemRepository;
     private final PharmacyReturnRecordRepository returnRecordRepository;
+    private final PrescriptionDispenseCancellationRepository cancellationRepository;
     private final PharmacyInventoryItemRepository inventoryRepository;
     private final InboxEventRepository inboxEventRepository;
     private final PharmacyOutboxEventPublisher outboxEventPublisher;
@@ -68,6 +72,7 @@ public class PharmacyApplicationService {
 
     public PharmacyApplicationService(DispenseOrderRepository dispenseOrderRepository,
             DispenseItemRepository dispenseItemRepository, PharmacyReturnRecordRepository returnRecordRepository,
+            PrescriptionDispenseCancellationRepository cancellationRepository,
             PharmacyInventoryItemRepository inventoryRepository, InboxEventRepository inboxEventRepository,
             PharmacyOutboxEventPublisher outboxEventPublisher,
             BillingServiceClient billingServiceClient, MedicalRecordArchiveReadinessClient archiveReadinessClient,
@@ -76,6 +81,7 @@ public class PharmacyApplicationService {
         this.dispenseOrderRepository = dispenseOrderRepository;
         this.dispenseItemRepository = dispenseItemRepository;
         this.returnRecordRepository = returnRecordRepository;
+        this.cancellationRepository = cancellationRepository;
         this.inventoryRepository = inventoryRepository;
         this.inboxEventRepository = inboxEventRepository;
         this.outboxEventPublisher = outboxEventPublisher;
@@ -88,11 +94,21 @@ public class PharmacyApplicationService {
 
     @Transactional
     public DispenseOrderResponse applyPrescriptionPaid(ApplyPrescriptionPaidEventRequest request) {
+        // Serialize with the refund-driven cancellation on the per-prescription state row before
+        // reading the dispense order, so a delayed paid event cannot race a cancellation.
+        PrescriptionDispenseCancellation state = lockDispenseState(request.prescriptionId(), null);
         recordInboxIfNew(request.eventId(), request.prescriptionId(), request.traceId(),
                 "PrescriptionPaidEvent", "pharmacy.apply-prescription-paid");
         return dispenseOrderRepository.findByPrescriptionId(request.prescriptionId())
                 .map(existing -> toResponse(existing, items(existing.getId())))
-                .orElseGet(() -> createWaitingOrder(request));
+                .orElseGet(() -> {
+                    if (PrescriptionDispenseCancellation.STATE_CANCELLED.equals(state.getState())) {
+                        // The refund arrived before this (delayed) paid event: record the order as
+                        // cancelled so the patient can never collect the refunded drugs.
+                        return createWaitingOrder(request, DispenseStatus.CANCELLED);
+                    }
+                    return createWaitingOrder(request);
+                });
     }
 
     private void recordInboxIfNew(String eventId, Long aggregateId, String traceId,
@@ -192,6 +208,10 @@ public class PharmacyApplicationService {
         requirePharmacyOperator(currentUser);
         PharmacyInventoryItem item = inventoryRepository.findById(inventoryId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (!java.util.Objects.equals(item.getDrugId(), request.drugId())) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "库存记录的药品不可变更，请删除后按新药品重建库存");
+        }
         applyInventory(item, request);
         return toInventoryResponse(item);
     }
@@ -269,9 +289,13 @@ public class PharmacyApplicationService {
     }
 
     private DispenseOrderResponse createWaitingOrder(ApplyPrescriptionPaidEventRequest request) {
+        return createWaitingOrder(request, DispenseStatus.WAITING);
+    }
+
+    private DispenseOrderResponse createWaitingOrder(ApplyPrescriptionPaidEventRequest request, DispenseStatus status) {
         DispenseOrder order = new DispenseOrder();
         order.setDispenseNo("DP" + UUID.randomUUID().toString().replace("-", "").substring(0, 22));
-        order.setStatus(DispenseStatus.WAITING);
+        order.setStatus(status);
         order.setReturnStatus(PharmacyReturnStatus.NONE);
         order.setPrescriptionId(request.prescriptionId());
         order.setPrescriptionNo(request.prescriptionNo());
@@ -347,8 +371,22 @@ public class PharmacyApplicationService {
     public PharmacyReturnResponse completeReturn(Long returnId, CurrentUserInfo currentUser,
             CompletePharmacyReturnRequest request) {
         requirePharmacyOperator(currentUser);
-        throw new BusinessException(ErrorCode.STATE_CONFLICT,
-                "pharmacy return completion is driven by billing refund terminal events");
+        PharmacyReturnRecord record = returnRecordRepository.findById(returnId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (record.getStatus() != PharmacyReturnStatus.MANUAL_REQUIRED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "pharmacy return completion is driven by billing refund terminal events");
+        }
+        DispenseOrder order = requireOrder(record.getDispenseOrderId());
+        record.setStatus(PharmacyReturnStatus.RETURNED);
+        record.setCompletedAt(LocalDateTime.now());
+        record.setCompletedByStaffId(staffId(currentUser));
+        order.setReturnStatus(PharmacyReturnStatus.RETURNED);
+        restoreReturnedInventory(items(order.getId()));
+        outboxEventPublisher.publish("PharmacyReturnCompletedManuallyEvent", "PharmacyReturnRecord",
+                record.getId(), record.getVersion(), "pharmacy.return.completed-manually.v1",
+                returnPayload(order, record));
+        return toReturnResponse(record);
     }
 
     @Transactional
@@ -412,6 +450,71 @@ public class PharmacyApplicationService {
         throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported refund terminal event");
     }
 
+    @Transactional
+    public CancelDispenseResult cancelDispenseForPrescription(Long prescriptionId, String reason,
+            Long refundRecordId) {
+        if (prescriptionId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "prescriptionId is required");
+        }
+        PrescriptionDispenseCancellation state = lockDispenseState(prescriptionId, reason);
+        state.setState(PrescriptionDispenseCancellation.STATE_CANCELLED);
+        state.setReason(reason);
+        DispenseOrder order = dispenseOrderRepository.findByPrescriptionId(prescriptionId).orElse(null);
+        if (order == null) {
+            return new CancelDispenseResult(true, false, false, "NONE",
+                    "处方已退费，未找到发药单；已记录取消标记，延迟到达的支付事件不会再创建发药单");
+        }
+        if (order.getStatus() == DispenseStatus.CANCELLED) {
+            return new CancelDispenseResult(true, false, false, "CANCELLED", "发药单已取消");
+        }
+        if (order.getStatus() == DispenseStatus.DISPENSED) {
+            return createManualReturnTask(order, reason, refundRecordId);
+        }
+        if (order.getStatus() == DispenseStatus.PREPARED) {
+            releaseLockedInventory(items(order.getId()));
+        }
+        order.setStatus(DispenseStatus.CANCELLED);
+        order.setRemarks(mergeRemarks(order.getRemarks(), "处方退费取消发药" + (reason == null || reason.isBlank()
+                ? "" : "：" + reason.trim())));
+        outboxEventPublisher.publish("DispenseCancelledEvent", "DispenseOrder", order.getId(),
+                order.getVersion(), "pharmacy.dispense.cancelled.v1", orderPayload(order, items(order.getId())));
+        return new CancelDispenseResult(true, false, false, "CANCELLED", "发药单已取消");
+    }
+
+    private PrescriptionDispenseCancellation lockDispenseState(Long prescriptionId, String reason) {
+        cancellationRepository.ensureStateRow(prescriptionId, reason);
+        return cancellationRepository.lockByPrescriptionId(prescriptionId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.INTERNAL_ERROR,
+                        "dispense state row is missing for prescription " + prescriptionId));
+    }
+
+    private CancelDispenseResult createManualReturnTask(DispenseOrder order, String reason, Long refundRecordId) {
+        PharmacyReturnRecord existing = returnRecordRepository
+                .findByDispenseOrderIdOrderByCreatedAtDesc(order.getId()).stream().findFirst().orElse(null);
+        if (existing == null) {
+            PharmacyReturnRecord record = new PharmacyReturnRecord();
+            record.setReturnNo("PR" + UUID.randomUUID().toString().replace("-", "").substring(0, 24));
+            record.setDispenseOrderId(order.getId());
+            record.setPrescriptionId(order.getPrescriptionId());
+            record.setPatientId(order.getPatientId());
+            record.setChargeBillId(order.getChargeBillId());
+            record.setPaymentRecordId(order.getPaymentRecordId());
+            record.setRefundRecordId(refundRecordId);
+            record.setReason("处方已退费，需追回已发放药品" + (reason == null || reason.isBlank() ? "" : "：" + reason));
+            record.setStatus(PharmacyReturnStatus.MANUAL_REQUIRED);
+            record.setRequestedAt(LocalDateTime.now());
+            returnRecordRepository.save(record);
+            order.setReturnStatus(PharmacyReturnStatus.MANUAL_REQUIRED);
+            outboxEventPublisher.publish("PharmacyReturnManualRequiredEvent", "PharmacyReturnRecord", record.getId(),
+                    record.getVersion(), "pharmacy.return.manual-required.v1", returnPayload(order, record));
+            return new CancelDispenseResult(false, true, true, "DISPENSED",
+                    "药品已发放，已生成人工退药任务，请在药房退药列表处理");
+        }
+        return new CancelDispenseResult(false, true,
+                existing.getStatus() == PharmacyReturnStatus.MANUAL_REQUIRED, "DISPENSED",
+                "药品已发放，退药任务已存在：" + existing.getReturnNo());
+    }
+
     @Transactional(readOnly = true)
     public List<PharmacyReturnResponse> listReturns(CurrentUserInfo currentUser, Long orderId) {
         requirePharmacyOperator(currentUser);
@@ -459,6 +562,14 @@ public class PharmacyApplicationService {
         }
     }
 
+    private void releaseLockedInventory(List<DispenseItem> orderItems) {
+        for (DispenseItem orderItem : orderItems) {
+            inventoryRepository.findByDrugId(orderItem.getDrugId()).ifPresent(inventory ->
+                    inventory.setLockedQuantity(
+                            Math.max(0, safeQuantity(inventory.getLockedQuantity()) - orderItem.getQuantity())));
+        }
+    }
+
     private void consumeLockedInventory(List<DispenseItem> orderItems) {
         for (DispenseItem orderItem : orderItems) {
             PharmacyInventoryItem inventory = requireActiveInventory(orderItem);
@@ -492,10 +603,17 @@ public class PharmacyApplicationService {
     }
 
     private void applyInventory(PharmacyInventoryItem item, PharmacyInventoryRequest request) {
+        int locked = safeQuantity(item.getLockedQuantity());
+        int stock = request.stockQuantity() == null ? 0 : request.stockQuantity();
+        if (stock < locked) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "库存数量不能小于已锁定数量（" + locked + "），请先处理锁定的发药单");
+        }
         item.setDrugId(request.drugId());
         item.setDrugName(request.drugName().trim());
-        item.setStockQuantity(request.stockQuantity() == null ? 0 : request.stockQuantity());
-        item.setLockedQuantity(request.lockedQuantity() == null ? 0 : request.lockedQuantity());
+        item.setStockQuantity(stock);
+        // lockedQuantity is derived from prepared dispense orders; never accept it from the client.
+        item.setLockedQuantity(locked);
         item.setUnit(request.unit() == null || request.unit().isBlank() ? "盒" : request.unit().trim());
         item.setAutoDispenseEnabled(!Boolean.FALSE.equals(request.autoDispenseEnabled()));
         item.setStatus(request.status() == null || request.status().isBlank() ? "ACTIVE" : request.status().trim());
@@ -550,6 +668,7 @@ public class PharmacyApplicationService {
                     "DISPENSE_COMPLETED",
                     null,
                     order.getPatientId(),
+                    null,
                     "PATIENT",
                     order.getDepartmentId(),
                     order.getVisitCaseId(),

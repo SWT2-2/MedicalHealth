@@ -24,7 +24,8 @@ public class PatientServiceClient {
         this.serviceTokenProvider = serviceTokenProvider;
     }
 
-    public void bindPreConsultationToRegistration(Long sessionId, Long registrationId, String traceId) {
+    public void bindPreConsultationToRegistration(Long sessionId, Long registrationId, Long patientId,
+            String traceId) {
         if (sessionId == null) {
             return;
         }
@@ -35,7 +36,7 @@ public class PatientServiceClient {
                     .uri("/api/internal/patient/pre-consultations/bind-registration")
                     .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
                     .header(SecurityConstants.X_TRACE_ID, traceId == null ? "" : traceId)
-                    .body(new BindPreConsultationCommand(sessionId, registrationId, null))
+                    .body(new BindPreConsultationCommand(sessionId, registrationId, null, patientId))
                     .retrieve()
                     .toBodilessEntity();
         } catch (RestClientException e) {
@@ -81,7 +82,8 @@ public class PatientServiceClient {
         return value == null ? null : value.toString();
     }
 
-    public record BindPreConsultationCommand(Long sessionId, Long registrationId, Long visitCaseId) {
+    public record BindPreConsultationCommand(Long sessionId, Long registrationId, Long visitCaseId,
+            Long patientId) {
     }
 
     public record PatientSummary(Long patientId, String patientNo, String realName, String phone) {

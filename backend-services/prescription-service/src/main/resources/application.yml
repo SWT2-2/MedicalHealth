@@ -36,6 +36,8 @@ cloudclinic:
       base-url: ${PHARMACY_SERVICE_URL:http://127.0.0.1:8110}
     outpatient:
       base-url: ${OUTPATIENT_SERVICE_URL:http://127.0.0.1:8105}
+    catalog:
+      base-url: ${CATALOG_SERVICE_URL:http://127.0.0.1:8102}
 
 services:
   ai:

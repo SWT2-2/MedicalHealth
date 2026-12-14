@@ -4,5 +4,6 @@ public enum DispenseStatus {
     WAITING,
     PREPARING,
     PREPARED,
-    DISPENSED
+    DISPENSED,
+    CANCELLED
 }

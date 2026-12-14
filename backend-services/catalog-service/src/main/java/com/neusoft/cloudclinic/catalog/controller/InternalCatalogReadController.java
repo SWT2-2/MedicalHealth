@@ -1,10 +1,12 @@
 package com.neusoft.cloudclinic.catalog.controller;
 
+import com.neusoft.cloudclinic.catalog.application.CatalogMaintenanceService;
 import com.neusoft.cloudclinic.catalog.application.DepartmentApplicationService;
 import com.neusoft.cloudclinic.catalog.application.DoctorQueryService;
 import com.neusoft.cloudclinic.catalog.domain.CatalogStatus;
 import com.neusoft.cloudclinic.catalog.dto.DepartmentResponse;
 import com.neusoft.cloudclinic.catalog.dto.DoctorSummaryResponse;
+import com.neusoft.cloudclinic.catalog.dto.MedicineResponse;
 import com.neusoft.cloudclinic.catalog.security.ServiceTokenGuard;
 import com.neusoft.cloudclinic.common.api.Result;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
@@ -23,12 +25,15 @@ public class InternalCatalogReadController {
 
     private final DepartmentApplicationService departmentApplicationService;
     private final DoctorQueryService doctorQueryService;
+    private final CatalogMaintenanceService catalogMaintenanceService;
     private final ServiceTokenGuard serviceTokenGuard;
 
     public InternalCatalogReadController(DepartmentApplicationService departmentApplicationService,
-            DoctorQueryService doctorQueryService, ServiceTokenGuard serviceTokenGuard) {
+            DoctorQueryService doctorQueryService, CatalogMaintenanceService catalogMaintenanceService,
+            ServiceTokenGuard serviceTokenGuard) {
         this.departmentApplicationService = departmentApplicationService;
         this.doctorQueryService = doctorQueryService;
+        this.catalogMaintenanceService = catalogMaintenanceService;
         this.serviceTokenGuard = serviceTokenGuard;
     }
 
@@ -39,6 +44,19 @@ public class InternalCatalogReadController {
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId) {
         serviceTokenGuard.requireScope(authorization, "catalog.read", traceId);
         return Result.success(departmentApplicationService.listDepartments(status));
+    }
+
+    @GetMapping("/medicines/lookup")
+    public Result<MedicineResponse> lookupMedicine(
+            @RequestParam(required = false) Long medicineId,
+            @RequestParam(required = false) String name,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId) {
+        serviceTokenGuard.requireScope(authorization, "catalog.read", traceId);
+        if (medicineId != null) {
+            return Result.success(catalogMaintenanceService.findMedicine(medicineId));
+        }
+        return Result.success(catalogMaintenanceService.findEnabledMedicineByName(name));
     }
 
     @GetMapping("/doctors")

@@ -98,7 +98,7 @@ class RegistrationApplicationServiceTest {
         ArgumentCaptor<String> billingTraceCaptor = ArgumentCaptor.forClass(String.class);
         verify(billingServiceClient).createRegistrationBill(any(), billingTraceCaptor.capture());
         ArgumentCaptor<String> patientTraceCaptor = ArgumentCaptor.forClass(String.class);
-        verify(patientServiceClient).bindPreConsultationToRegistration(eq(5L), eq(10L), patientTraceCaptor.capture());
+        verify(patientServiceClient).bindPreConsultationToRegistration(eq(5L), eq(10L), eq(7L), patientTraceCaptor.capture());
         assertThat(billingTraceCaptor.getValue()).isNotBlank();
         assertThat(patientTraceCaptor.getValue()).isEqualTo(billingTraceCaptor.getValue());
         verify(outboxEventPublisher).publish(eq("RegistrationCreatedEvent"), eq("Registration"), eq(10L),
@@ -115,7 +115,7 @@ class RegistrationApplicationServiceTest {
 
         verify(registrationRepository, never()).save(any());
         verify(billingServiceClient, never()).createRegistrationBill(any(), any());
-        verify(patientServiceClient, never()).bindPreConsultationToRegistration(any(), any(), any());
+        verify(patientServiceClient, never()).bindPreConsultationToRegistration(any(), any(), any(), any());
     }
 
     @Test
@@ -130,7 +130,7 @@ class RegistrationApplicationServiceTest {
         verify(catalogServiceClient, never()).reserveSchedule(any(), any(), any());
         verify(registrationRepository, never()).save(any());
         verify(billingServiceClient, never()).createRegistrationBill(any(), any());
-        verify(patientServiceClient, never()).bindPreConsultationToRegistration(any(), any(), any());
+        verify(patientServiceClient, never()).bindPreConsultationToRegistration(any(), any(), any(), any());
     }
 
     @Test
