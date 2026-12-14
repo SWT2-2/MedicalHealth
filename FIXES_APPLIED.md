@@ -257,6 +257,8 @@ P1-03（幂等键仍全局唯一，未按账号隔离）、P1-04（前端仍复�
 - P1 未修（10）：P1-05、P1-09、P1-11、P1-14、P1-17、P1-19、P1-25、P1-26、P1-28、P1-29。
 - P2/P3 未修维持第十二节清单。
 
+> 完整的「未闭环」逐项清单（含每项现状与建议）见 [PENDING_FIXES.md](PENDING_FIXES.md)。
+
 ### 13.3 部署与使用变化
 
 - 未配置 `JWT_SIGNING_SECRET` / `SERVICE_TOKEN_SECRET` 时服务**启动失败**（本地运行需先 export，Compose 读 `.env`）。
