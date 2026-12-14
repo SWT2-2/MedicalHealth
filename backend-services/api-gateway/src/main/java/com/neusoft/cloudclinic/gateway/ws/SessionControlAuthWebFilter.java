@@ -3,6 +3,7 @@ package com.neusoft.cloudclinic.gateway.ws;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.gateway.auth.GatewayAuthProperties;
+import com.neusoft.cloudclinic.gateway.auth.GatewayAuthVersionClient;
 import com.neusoft.cloudclinic.gateway.auth.GatewayJwtClaims;
 import com.neusoft.cloudclinic.gateway.auth.GatewayJwtVerifier;
 import com.neusoft.cloudclinic.gateway.auth.GatewayTokenExtractor;
@@ -16,6 +17,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.util.pattern.PathPattern;
+import org.springframework.web.util.pattern.PathPatternParser;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
@@ -26,21 +29,29 @@ public class SessionControlAuthWebFilter implements WebFilter, Ordered {
     private final GatewayAuthProperties properties;
     private final GatewayTokenExtractor tokenExtractor;
     private final GatewayJwtVerifier jwtVerifier;
+    private final GatewayAuthVersionClient authVersionClient;
     private final GatewayErrorWriter errorWriter;
+    private final PathPattern sessionControlPattern;
 
     public SessionControlAuthWebFilter(GatewayAuthProperties properties, GatewayTokenExtractor tokenExtractor,
-            GatewayJwtVerifier jwtVerifier, GatewayErrorWriter errorWriter) {
+            GatewayJwtVerifier jwtVerifier, GatewayAuthVersionClient authVersionClient,
+            GatewayErrorWriter errorWriter) {
         this.properties = properties;
         this.tokenExtractor = tokenExtractor;
         this.jwtVerifier = jwtVerifier;
+        this.authVersionClient = authVersionClient;
         this.errorWriter = errorWriter;
+        this.sessionControlPattern = PathPatternParser.defaultInstance
+                .parse(properties.getSessionControlWebSocketPath());
     }
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
-        String path = request.getPath().pathWithinApplication().value();
-        if (!properties.getSessionControlWebSocketPath().equals(path)) {
+        // Match with the same PathPattern semantics as the WebSocket handler mapping: it discards
+        // matrix parameters on every segment (e.g. /ws;x=1/session-control), which a plain
+        // substring/equals check would miss and thereby skip the token-version validation.
+        if (!sessionControlPattern.matches(request.getPath().pathWithinApplication())) {
             return chain.filter(exchange);
         }
         if (!isWebSocketUpgrade(request)) {
@@ -63,7 +74,11 @@ public class SessionControlAuthWebFilter implements WebFilter, Ordered {
                         headers.set(HttpHeaders.AUTHORIZATION, tokenExtractor.toBearerValue(token.get()));
                     })
                     .build();
-            return chain.filter(exchange.mutate().request(mutatedRequest).build());
+            ServerWebExchange mutatedExchange = exchange.mutate().request(mutatedRequest).build();
+            return authVersionClient.validate(claims, traceId)
+                    .then(Mono.defer(() -> chain.filter(mutatedExchange)))
+                    .onErrorResume(BusinessException.class,
+                            ex -> errorWriter.write(exchange, ex.getErrorCode(), ex.getDetailMessage()));
         } catch (BusinessException ex) {
             return errorWriter.write(exchange, ex.getErrorCode(), ex.getDetailMessage());
         }

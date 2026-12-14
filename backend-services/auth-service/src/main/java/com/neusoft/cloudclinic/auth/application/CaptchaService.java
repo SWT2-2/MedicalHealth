@@ -6,16 +6,17 @@ import com.neusoft.cloudclinic.auth.repository.LoginCaptchaChallengeRepository;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.Locale;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class CaptchaService {
@@ -23,6 +24,7 @@ public class CaptchaService {
     private static final String ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
     private static final int CODE_LENGTH = 4;
     private static final int TTL_SECONDS = 300;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final LoginCaptchaChallengeRepository challengeRepository;
 
@@ -45,7 +47,7 @@ public class CaptchaService {
         return new CaptchaChallengeResponse(captchaId, toImageDataUri(captchaCode), TTL_SECONDS);
     }
 
-    @Transactional(noRollbackFor = BusinessException.class)
+    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = BusinessException.class)
     public void verify(String captchaId, String captcha) {
         if (captchaId == null || captchaId.isBlank() || captcha == null || captcha.isBlank()) {
             throw new BusinessException(ErrorCode.CAPTCHA_INVALID);
@@ -71,26 +73,40 @@ public class CaptchaService {
     private String randomCode() {
         StringBuilder builder = new StringBuilder(CODE_LENGTH);
         for (int i = 0; i < CODE_LENGTH; i++) {
-            builder.append(ALPHABET.charAt(ThreadLocalRandom.current().nextInt(ALPHABET.length())));
+            builder.append(ALPHABET.charAt(SECURE_RANDOM.nextInt(ALPHABET.length())));
         }
         return builder.toString();
     }
 
     private String toImageDataUri(String code) {
+        StringBuilder chars = new StringBuilder();
+        for (int i = 0; i < code.length(); i++) {
+            int x = 22 + i * 26 + SECURE_RANDOM.nextInt(5) - 2;
+            int y = 27 + SECURE_RANDOM.nextInt(7) - 3;
+            int angle = SECURE_RANDOM.nextInt(31) - 15;
+            chars.append("<text x=\"").append(x).append("\" y=\"").append(y)
+                    .append("\" transform=\"rotate(").append(angle).append(' ').append(x).append(' ').append(y)
+                    .append(")\" font-family=\"Arial,Helvetica,sans-serif\" font-size=\"21\" font-weight=\"700\" fill=\"#1f3342\">")
+                    .append(code.charAt(i))
+                    .append("</text>");
+        }
+        StringBuilder lines = new StringBuilder();
+        for (int i = 0; i < 4; i++) {
+            int x1 = SECURE_RANDOM.nextInt(30);
+            int y1 = 6 + SECURE_RANDOM.nextInt(32);
+            int x2 = 100 + SECURE_RANDOM.nextInt(30);
+            int y2 = 6 + SECURE_RANDOM.nextInt(32);
+            lines.append("<line x1=\"").append(x1).append("\" y1=\"").append(y1)
+                    .append("\" x2=\"").append(x2).append("\" y2=\"").append(y2)
+                    .append("\" stroke=\"#94a3b8\" stroke-width=\"1.2\" stroke-opacity=\"0.65\"/>");
+        }
         String svg = """
                 <svg xmlns="http://www.w3.org/2000/svg" width="130" height="44" viewBox="0 0 130 44">
                   <rect width="130" height="44" rx="8" fill="#f6f8fb"/>
-                  <g fill="#dbe4ee">
-                    <circle cx="12" cy="10" r="1.2"/><circle cx="26" cy="8" r="1"/><circle cx="42" cy="12" r="1.1"/>
-                    <circle cx="68" cy="9" r="1.1"/><circle cx="96" cy="12" r="1"/><circle cx="116" cy="10" r="1.2"/>
-                    <circle cx="16" cy="28" r="1"/><circle cx="36" cy="30" r="1.2"/><circle cx="58" cy="27" r="1"/>
-                    <circle cx="83" cy="29" r="1.1"/><circle cx="108" cy="31" r="1"/>
-                  </g>
-                  <text x="65" y="28" text-anchor="middle"
-                        font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="700"
-                        letter-spacing="5" fill="#1f3342">%s</text>
+                  <g>%s</g>
+                  <g>%s</g>
                 </svg>
-                """.formatted(code);
+                """.formatted(lines.toString(), chars.toString());
         String encoded = Base64.getEncoder().encodeToString(svg.getBytes(StandardCharsets.UTF_8));
         return "data:image/svg+xml;base64," + encoded;
     }

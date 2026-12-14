@@ -18,6 +18,13 @@ public class SessionControlSessionRegistry {
         sessions.remove(key(accountId, clientSessionId));
     }
 
+    public void unregister(SessionControlSession session) {
+        if (session == null) {
+            return;
+        }
+        sessions.remove(key(session.accountId(), session.clientSessionId()), session);
+    }
+
     public Optional<SessionControlSession> find(Long accountId, String clientSessionId) {
         return Optional.ofNullable(sessions.get(key(accountId, clientSessionId)));
     }

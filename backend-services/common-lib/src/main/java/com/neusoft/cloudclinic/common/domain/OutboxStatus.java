@@ -6,5 +6,6 @@ public enum OutboxStatus {
     PUBLISHED,
     PARTIAL_FAILED,
     FAILED,
+    SKIPPED,
     DEAD_LETTERED
 }

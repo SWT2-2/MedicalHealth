@@ -31,7 +31,8 @@ public class CurrentUserArgumentResolver implements HandlerMethodArgumentResolve
         }
 
         String authHeader = request.getHeader(SecurityConstants.AUTHORIZATION_HEADER);
-        if (authHeader == null || !authHeader.startsWith(SecurityConstants.BEARER_PREFIX)) {
+        if (authHeader == null || !authHeader.regionMatches(true, 0,
+                SecurityConstants.BEARER_PREFIX, 0, SecurityConstants.BEARER_PREFIX_LENGTH)) {
             return null;
         }
 

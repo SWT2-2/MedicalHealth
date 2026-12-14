@@ -44,12 +44,13 @@ public class AuthServiceClient {
     }
 
     private void exchange(String method, String path, String scope, Object body, String traceId, String tenant) {
-        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE, scope, traceId, tenant);
+        String effectiveTraceId = ServiceTokenProvider.resolveTraceId(traceId);
+        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE, scope, effectiveTraceId, tenant);
         try {
             Result<?> result = restClient.method(org.springframework.http.HttpMethod.valueOf(method))
                     .uri(path)
                     .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
-                    .header(SecurityConstants.X_TRACE_ID, nullToBlank(traceId))
+                    .header(SecurityConstants.X_TRACE_ID, effectiveTraceId)
                     .header(SecurityConstants.X_CALLER_SERVICE, CALLER_SERVICE)
                     .header(SecurityConstants.X_SERVICE_SCOPE, scope)
                     .body(body)
@@ -72,12 +73,13 @@ public class AuthServiceClient {
     }
 
     private CreatedStaffAccount exchangeForCreatedAccount(String path, String scope, Object body, String traceId, String tenant) {
-        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE, scope, traceId, tenant);
+        String effectiveTraceId = ServiceTokenProvider.resolveTraceId(traceId);
+        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE, scope, effectiveTraceId, tenant);
         try {
             Result<?> result = restClient.post()
                     .uri(path)
                     .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
-                    .header(SecurityConstants.X_TRACE_ID, nullToBlank(traceId))
+                    .header(SecurityConstants.X_TRACE_ID, effectiveTraceId)
                     .header(SecurityConstants.X_CALLER_SERVICE, CALLER_SERVICE)
                     .header(SecurityConstants.X_SERVICE_SCOPE, scope)
                     .body(body)
@@ -101,10 +103,6 @@ public class AuthServiceClient {
         } catch (RestClientException | ClassCastException | NumberFormatException e) {
             throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE);
         }
-    }
-
-    private String nullToBlank(String value) {
-        return value == null ? "" : value;
     }
 
     public record CreatedStaffAccount(Long accountId, String username) {

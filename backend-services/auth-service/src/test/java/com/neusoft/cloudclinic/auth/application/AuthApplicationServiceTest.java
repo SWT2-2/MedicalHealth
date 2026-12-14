@@ -369,18 +369,19 @@ class AuthApplicationServiceTest {
     }
 
     @Test
-    void logoutRevokesAllActiveRefreshTokensWithoutIncreasingTokenVersion() {
+    void logoutRevokesAllActiveRefreshTokensAndIncreasesTokenVersion() {
         UserAccount account = activeAccount();
         RefreshToken first = refreshToken("first", false, LocalDateTime.now().plusHours(1), 0L);
         RefreshToken second = refreshToken("second", false, LocalDateTime.now().plusHours(1), 0L);
 
+        when(userAccountRepository.findByAccountId(1L)).thenReturn(Optional.of(account));
         when(refreshTokenRepository.findByAccountIdAndRevokedFalse(1L)).thenReturn(List.of(first, second));
 
         service.logout(account.getAccountId());
 
         assertThat(first.getRevoked()).isTrue();
         assertThat(second.getRevoked()).isTrue();
-        assertThat(account.getTokenVersion()).isZero();
+        assertThat(account.getTokenVersion()).isEqualTo(1L);
     }
 
     @Test

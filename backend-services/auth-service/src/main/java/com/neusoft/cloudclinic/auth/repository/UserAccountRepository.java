@@ -19,7 +19,11 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, Long> 
 
     Optional<UserAccount> findByPatientId(Long patientId);
 
+    boolean existsByPatientId(Long patientId);
+
     Optional<UserAccount> findByStaffId(Long staffId);
+
+    boolean existsByStaffId(Long staffId);
 
     @Query("select distinct u from UserAccount u join u.roles r where r = :roleCode")
     List<UserAccount> findByRoleCode(String roleCode);

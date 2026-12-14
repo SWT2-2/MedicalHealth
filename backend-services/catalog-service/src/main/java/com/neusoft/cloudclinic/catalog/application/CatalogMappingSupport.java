@@ -34,10 +34,14 @@ final class CatalogMappingSupport {
     }
 
     static StaffResponse toStaffResponse(StaffProfile staff) {
+        return toStaffResponse(staff, null);
+    }
+
+    static StaffResponse toStaffResponse(StaffProfile staff, Long doctorProfileId) {
         return new StaffResponse(staff.getId(), staff.getStaffNo(), staff.getName(), staff.getStaffRole(),
                 staff.getDepartmentId(), staff.getDepartmentName(), staff.getTitle(), staff.getPhone(),
                 staff.getStatus(), staff.getAuthAccountId(), staff.getAccountBindingStatus(),
-                staff.getBindingFailureReason(), staff.getTenant(), staff.getVersion());
+                staff.getBindingFailureReason(), staff.getTenant(), staff.getVersion(), doctorProfileId);
     }
 
     static ScheduleSnapshotResponse toScheduleResponse(DoctorSchedule schedule) {

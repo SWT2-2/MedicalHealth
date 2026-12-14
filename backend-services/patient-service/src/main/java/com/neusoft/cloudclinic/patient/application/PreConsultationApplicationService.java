@@ -179,11 +179,21 @@ public class PreConsultationApplicationService {
     @Transactional
     public TriageResultResponse compatConsult(CurrentUserInfo currentUser, TriageConsultRequest request) {
         Long patientId = currentUser == null ? null : currentUser.getPatientId();
-        PreConsultationSession session = request.sessionId() == null
-                ? createTempSession(patientId, request)
-                : sessionRepository.findById(request.sessionId()).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (request.sessionId() == null) {
+            PreConsultationSession created = createTempSession(patientId, request);
+            return patientId == null ? triageAnonymous(created) : triage(currentUser, created.getId());
+        }
+        PreConsultationSession session = sessionRepository.findById(request.sessionId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (patientId != null) {
+            if (session.getPatientId() == null || !session.getPatientId().equals(patientId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN);
+            }
             return triage(currentUser, session.getId());
+        }
+        if (session.getPatientId() != null) {
+            // 匿名调用不能接管患者已登录创建的会话，否则可通过枚举 sessionId 读取/改写他人问诊。
+            throw new BusinessException(ErrorCode.FORBIDDEN);
         }
         return triageAnonymous(session);
     }
@@ -321,6 +331,16 @@ public class PreConsultationApplicationService {
         }
         PreConsultationSession session = sessionRepository.findById(request.sessionId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        requireSessionOwnership(session, request.patientId());
+        if (session.getStatus() == PreConsultationStatus.CLOSED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "问诊会话已关闭，无法绑定挂号");
+        }
+        if (session.getRegistrationId() != null) {
+            if (session.getRegistrationId().equals(request.registrationId())) {
+                return toResponse(session, null, null);
+            }
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "问诊会话已绑定其他挂号");
+        }
         PreConsultationBinding binding = new PreConsultationBinding();
         binding.setSessionId(session.getId());
         binding.setPatientId(session.getPatientId());
@@ -343,6 +363,13 @@ public class PreConsultationApplicationService {
         }
         PreConsultationSession session = sessionRepository.findById(request.sessionId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        requireSessionOwnership(session, request.patientId());
+        if (session.getVisitCaseId() != null) {
+            if (session.getVisitCaseId().equals(request.visitCaseId())) {
+                return toResponse(session, null, null);
+            }
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "问诊会话已绑定其他就诊");
+        }
         session.setVisitCaseId(request.visitCaseId());
         session.setBoundVisitAt(LocalDateTime.now());
         session.setStatus(PreConsultationStatus.BOUND_VISIT);
@@ -372,6 +399,17 @@ public class PreConsultationApplicationService {
         return toInternalSummary(session);
     }
 
+    private void requireSessionOwnership(PreConsultationSession session, Long expectedPatientId) {
+        if (session.getPatientId() == null) {
+            return;
+        }
+        if (expectedPatientId == null || !session.getPatientId().equals(expectedPatientId)) {
+            // The caller (registration/medical-record) passes the patient it is binding for. Without
+            // this check a patient could attach someone else's pre-consultation to their own visit.
+            throw new BusinessException(ErrorCode.FORBIDDEN, "pre-consultation session belongs to another patient");
+        }
+    }
+
     private PatientProfile requirePatient(CurrentUserInfo currentUser) {
         if (currentUser == null || currentUser.getPatientId() == null) {
             throw new BusinessException(ErrorCode.AUTH_REQUIRED);
@@ -383,7 +421,7 @@ public class PreConsultationApplicationService {
     private PreConsultationSession requireOwnedSession(Long patientId, Long sessionId) {
         PreConsultationSession session = sessionRepository.findById(sessionId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        if (patientId != null && session.getPatientId() != null && !session.getPatientId().equals(patientId)) {
+        if (patientId == null || session.getPatientId() == null || !session.getPatientId().equals(patientId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
         return session;

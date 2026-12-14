@@ -52,20 +52,22 @@ public class EventOpsApplicationService {
 
     @Transactional
     public OpsEventCommandResponse replay(String stream, Long eventId, OpsEventCommandRequest request) {
+        OpsEventCommandRequest effective = safeRequest(request);
         return switch (stream) {
-            case OUTBOX -> replayOutbox(eventId, request);
-            case INBOX -> replayInbox(requireInbox(eventId, request), stream);
-            case DEAD_LETTERS -> replayDeadLetter(eventId, request);
+            case OUTBOX -> replayOutbox(eventId, effective);
+            case INBOX -> replayInbox(requireInbox(eventId, effective), stream);
+            case DEAD_LETTERS -> replayDeadLetter(eventId, effective);
             default -> throw unsupportedStream(stream);
         };
     }
 
     @Transactional
     public OpsEventCommandResponse skip(String stream, Long eventId, OpsEventCommandRequest request) {
+        OpsEventCommandRequest effective = safeRequest(request);
         return switch (stream) {
-            case OUTBOX -> skipOutboxDelivery(eventId, request, stream);
-            case INBOX -> skipInbox(requireInbox(eventId, request), request, stream);
-            case DEAD_LETTERS -> skipDeadLetter(eventId, request);
+            case OUTBOX -> skipOutboxDelivery(eventId, effective, stream);
+            case INBOX -> skipInbox(requireInbox(eventId, effective), effective, stream);
+            case DEAD_LETTERS -> skipDeadLetter(eventId, effective);
             default -> throw unsupportedStream(stream);
         };
     }
@@ -114,6 +116,9 @@ public class EventOpsApplicationService {
             return deliveryCommand(OUTBOX, eventId, "replay", delivery);
         }
         OutboxEvent event = requireOutboxEvent(eventId);
+        if (event.getStatus() == OutboxStatus.PUBLISHED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "published outbox event cannot be replayed");
+        }
         event.setStatus(OutboxStatus.NEW);
         event.setRetryCount(0);
         event.setNextRetryAt(null);
@@ -123,7 +128,9 @@ public class EventOpsApplicationService {
     }
 
     private OpsEventCommandResponse replayDeadLetter(Long eventId, OpsEventCommandRequest request) {
-        if (hasText(request.subscriberService()) || hasText(request.handlerName())) {
+        // Only delivery rows carry a subscriberService; inbox rows also have a handlerName, so
+        // checking both would misroute dead-letter inbox rows to the delivery replier.
+        if (hasText(request.subscriberService())) {
             return replayOutbox(eventId, request);
         }
         return inboxEventRepository.findById(eventId)
@@ -131,6 +138,9 @@ public class EventOpsApplicationService {
                 .map(inbox -> replayInbox(inbox, DEAD_LETTERS))
                 .orElseGet(() -> {
                     OutboxEvent event = requireOutboxEvent(eventId);
+                    if (event.getStatus() != OutboxStatus.DEAD_LETTERED) {
+                        throw new BusinessException(ErrorCode.STATE_CONFLICT, "outbox event is not dead-lettered");
+                    }
                     event.setStatus(OutboxStatus.NEW);
                     event.setRetryCount(0);
                     event.setNextRetryAt(null);
@@ -141,6 +151,9 @@ public class EventOpsApplicationService {
     }
 
     private OpsEventCommandResponse replayInbox(InboxEvent inbox, String stream) {
+        if (inbox.getStatus() == InboxStatus.PROCESSED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "processed inbox event cannot be replayed");
+        }
         inbox.setStatus(InboxStatus.RECEIVED);
         inbox.setRetryCount(0);
         inbox.setLastError(null);
@@ -154,6 +167,17 @@ public class EventOpsApplicationService {
     }
 
     private OpsEventCommandResponse skipOutboxDelivery(Long eventId, OpsEventCommandRequest request, String stream) {
+        if (!hasText(request.subscriberService()) && !hasText(request.handlerName())) {
+            // Event-level skip: there is no delivery row to address, mark the event terminal so the
+            // ops UI action works for the outbox list rows.
+            OutboxEvent event = requireOutboxEvent(eventId);
+            if (event.getStatus() == OutboxStatus.PUBLISHED) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT, "published outbox event cannot be skipped");
+            }
+            event.setStatus(OutboxStatus.SKIPPED);
+            return new OpsEventCommandResponse(stream, eventId, "skip", "OUTBOX_EVENT", event.getEventId(),
+                    null, null, event.getStatus().name(), true, skipReason(request));
+        }
         OutboxDelivery delivery = findDeliveryForOutboxCommand(eventId, request);
         delivery.setDeliveryStatus(DeliveryStatus.DELIVERED);
         delivery.setDeliveredAt(LocalDateTime.now());
@@ -167,13 +191,27 @@ public class EventOpsApplicationService {
     }
 
     private OpsEventCommandResponse skipDeadLetter(Long eventId, OpsEventCommandRequest request) {
-        if (hasText(request.subscriberService()) || hasText(request.handlerName())) {
+        if (hasText(request.subscriberService())) {
             return skipOutboxDelivery(eventId, request, DEAD_LETTERS);
         }
-        return skipInbox(requireInbox(eventId, request), request, DEAD_LETTERS);
+        return inboxEventRepository.findById(eventId)
+                .filter(inbox -> inbox.getStatus() == InboxStatus.DEAD_LETTERED)
+                .map(inbox -> skipInbox(inbox, request, DEAD_LETTERS))
+                .orElseGet(() -> {
+                    OutboxEvent event = requireOutboxEvent(eventId);
+                    if (event.getStatus() != OutboxStatus.DEAD_LETTERED) {
+                        throw new BusinessException(ErrorCode.STATE_CONFLICT, "dead-letter event not found");
+                    }
+                    event.setStatus(OutboxStatus.SKIPPED);
+                    return new OpsEventCommandResponse(DEAD_LETTERS, eventId, "skip", "OUTBOX_EVENT",
+                            event.getEventId(), null, null, event.getStatus().name(), true, skipReason(request));
+                });
     }
 
     private OpsEventCommandResponse skipInbox(InboxEvent inbox, OpsEventCommandRequest request, String stream) {
+        if (inbox.getStatus() == InboxStatus.PROCESSED) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "processed inbox event cannot be skipped");
+        }
         inbox.setStatus(InboxStatus.SKIPPED_OLD_VERSION);
         inbox.setProcessedAt(LocalDateTime.now());
         inbox.setLastError(null);
@@ -202,13 +240,18 @@ public class EventOpsApplicationService {
     private OutboxDelivery findDeliveryForOutboxCommand(Long eventId, OpsEventCommandRequest request) {
         requireText(request.subscriberService(), "subscriberService is required for handler-level outbox command");
         requireText(request.handlerName(), "handlerName is required for handler-level outbox command");
-        return outboxEventRepository.findById(eventId)
-                .flatMap(event -> outboxDeliveryRepository.findByEventIdAndSubscriberServiceAndHandlerName(
-                        event.getEventId(), request.subscriberService(), request.handlerName()))
-                .or(() -> outboxDeliveryRepository.findById(eventId)
-                        .filter(delivery -> request.subscriberService().equals(delivery.getSubscriberService())
-                                && request.handlerName().equals(delivery.getHandlerName())))
+        return outboxDeliveryRepository.findById(eventId)
+                .filter(delivery -> request.subscriberService().equals(delivery.getSubscriberService())
+                        && request.handlerName().equals(delivery.getHandlerName()))
+                .or(() -> outboxEventRepository.findById(eventId)
+                        .flatMap(event -> outboxDeliveryRepository.findByEventIdAndSubscriberServiceAndHandlerName(
+                                event.getEventId(), request.subscriberService(), request.handlerName())))
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    }
+
+    private OpsEventCommandRequest safeRequest(OpsEventCommandRequest request) {
+        return request != null ? request
+                : new OpsEventCommandRequest(null, null, null, null, null, null, null, null);
     }
 
     private OpsEventRecordResponse outboxRecord(OutboxEvent event) {

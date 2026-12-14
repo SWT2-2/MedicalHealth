@@ -5,10 +5,13 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.ServiceTokenProvider;
 import com.neusoft.cloudclinic.gateway.filter.TraceIdWebFilter;
+import java.time.Duration;
+import java.util.concurrent.TimeoutException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
 
@@ -18,6 +21,7 @@ public class GatewayAuthVersionClient {
     private static final String CALLER_SERVICE = "api-gateway";
     private static final String TARGET_SERVICE = "auth-service";
     private static final String SCOPE = "auth.token-version.validate";
+    private static final Duration VALIDATE_TIMEOUT = Duration.ofSeconds(5);
 
     private final WebClient webClient;
     private final ServiceTokenProvider serviceTokenProvider;
@@ -30,19 +34,25 @@ public class GatewayAuthVersionClient {
     }
 
     public Mono<Void> validate(GatewayJwtClaims claims, String traceId) {
+        String effectiveTraceId = ServiceTokenProvider.resolveTraceId(traceId);
         String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE, SCOPE,
-                nullToBlank(traceId), claims.tenant());
+                effectiveTraceId, claims.tenant());
         ValidateTokenVersionRequest request = new ValidateTokenVersionRequest(claims.accountId(),
                 claims.activeRole(), claims.tenant(), claims.permissionsVersion(), claims.tokenVersion());
         return webClient.post()
                 .uri("/api/internal/auth/token-version/validate")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                .header(TraceIdWebFilter.TRACE_ID_HEADER, nullToBlank(traceId))
+                .header(TraceIdWebFilter.TRACE_ID_HEADER, effectiveTraceId)
                 .bodyValue(request)
                 .retrieve()
                 .bodyToMono(JsonNode.class)
+                .timeout(VALIDATE_TIMEOUT)
                 .map(this::requireSuccess)
                 .onErrorMap(WebClientResponseException.class, this::mapHttpFailure)
+                .onErrorMap(WebClientRequestException.class,
+                        ex -> new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "认证服务暂不可用"))
+                .onErrorMap(TimeoutException.class,
+                        ex -> new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "认证服务校验超时"))
                 .then();
     }
 

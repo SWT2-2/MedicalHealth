@@ -1,6 +1,7 @@
 package com.neusoft.cloudclinic.auth;
 
 import org.springframework.boot.SpringApplication;
+import com.neusoft.cloudclinic.common.application.EventOpsApplicationService;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.context.annotation.Import;
@@ -17,7 +18,7 @@ import com.neusoft.cloudclinic.common.exception.GlobalExceptionHandler;
         "com.neusoft.cloudclinic.auth.repository",
         "com.neusoft.cloudclinic.common.repository"
 })
-@Import(GlobalExceptionHandler.class)
+@Import({GlobalExceptionHandler.class, EventOpsApplicationService.class})
 public class AuthServiceApplication {
 
     public static void main(String[] args) {

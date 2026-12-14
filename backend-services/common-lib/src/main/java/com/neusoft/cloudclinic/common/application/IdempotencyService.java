@@ -7,6 +7,7 @@ import com.neusoft.cloudclinic.common.domain.IdempotencyRecord;
 import com.neusoft.cloudclinic.common.domain.IdempotencyStatus;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.repository.IdempotencyRecordRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -15,6 +16,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 @Service
@@ -32,9 +34,17 @@ public class IdempotencyService {
             Class<T> responseType, Supplier<T> supplier) {
         String key = requireKey(idempotencyKey);
         String requestHash = requestHash(action, businessKey, request);
-        return idempotencyRecordRepository.findByIdempotencyKey(key)
-                .map(existing -> replayOrReject(existing, requestHash, responseType))
-                .orElseGet(() -> executeNew(key, action, businessKey, requestHash, responseType, supplier));
+        Optional<IdempotencyRecord> existingOpt = idempotencyRecordRepository.findByIdempotencyKey(key);
+        if (existingOpt.isPresent()) {
+            IdempotencyRecord existing = existingOpt.get();
+            if (isExpired(existing)) {
+                idempotencyRecordRepository.delete(existing);
+                idempotencyRecordRepository.flush();
+            } else {
+                return replayOrReject(existing, requestHash, responseType);
+            }
+        }
+        return executeNew(key, action, businessKey, requestHash, responseType, supplier);
     }
 
     private <T> T executeNew(String key, String action, String businessKey, String requestHash,
@@ -46,13 +56,35 @@ public class IdempotencyService {
         record.setRequestHash(requestHash);
         record.setStatus(IdempotencyStatus.PROCESSING);
         record.setExpiresAt(LocalDateTime.now().plusDays(7));
-        idempotencyRecordRepository.save(record);
+        try {
+            idempotencyRecordRepository.saveAndFlush(record);
+        } catch (DataIntegrityViolationException ex) {
+            // The conflicting row was committed by a concurrent request after this transaction took
+            // its snapshot, so a same-transaction read cannot see it. Fail deterministically instead
+            // of pretending to replay a response we cannot observe.
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "duplicate request is already in progress, please retry later");
+        }
 
-        T response = supplier.get();
-        record.setResponseSnapshot(write(response));
-        record.setStatus(IdempotencyStatus.COMPLETED);
-        idempotencyRecordRepository.save(record);
-        return response;
+        try {
+            T response = supplier.get();
+            record.setResponseSnapshot(write(response));
+            record.setStatus(IdempotencyStatus.COMPLETED);
+            idempotencyRecordRepository.saveAndFlush(record);
+            return response;
+        } catch (RuntimeException ex) {
+            try {
+                idempotencyRecordRepository.delete(record);
+                idempotencyRecordRepository.flush();
+            } catch (RuntimeException ignored) {
+                // Transaction rollback will clean up the PROCESSING record when running inside @Transactional.
+            }
+            throw ex;
+        }
+    }
+
+    private boolean isExpired(IdempotencyRecord existing) {
+        return existing.getExpiresAt() != null && existing.getExpiresAt().isBefore(LocalDateTime.now());
     }
 
     private <T> T replayOrReject(IdempotencyRecord existing, String requestHash, Class<T> responseType) {

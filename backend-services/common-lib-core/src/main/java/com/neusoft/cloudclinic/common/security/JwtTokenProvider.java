@@ -64,8 +64,11 @@ public class JwtTokenProvider {
     }
 
     public Jws<Claims> parseToken(String token) {
-        return Jwts.parser()
-                .verifyWith(signingKey)
+        var parserBuilder = Jwts.parser().verifyWith(signingKey);
+        if (jwtProperties.getIssuer() != null && !jwtProperties.getIssuer().isBlank()) {
+            parserBuilder.requireIssuer(jwtProperties.getIssuer());
+        }
+        return parserBuilder
                 .build()
                 .parseSignedClaims(token);
     }

@@ -227,6 +227,10 @@ public class MedicalRecordApplicationService {
     @Transactional
     public MedicalRecordDraftResponse applyAiFinal(ApplyAiFinalRequest request) {
         MedicalRecordDraft draft = requireDraft(request.draftId());
+        if (MedicalRecordDraftStatus.CONFIRMED.equals(draft.getStatus())) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "已确认的病历草稿不能再被 AI 终稿覆盖");
+        }
         draft.setAiRecordId(request.aiRecordId() == null ? draft.getAiRecordId() : request.aiRecordId());
         draft.setRagHit(Boolean.TRUE.equals(request.ragHit()));
         draft.setAiDegraded(Boolean.TRUE.equals(request.aiDegraded()));
@@ -296,10 +300,36 @@ public class MedicalRecordApplicationService {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported AI stream scene");
         }
         Long visitCaseId = parseVisitCaseId(request.businessType(), request.businessId());
-        if (inboxEventRepository.existsByEventIdAndHandlerName(request.eventId(), AI_STREAM_COMPLETED_HANDLER)) {
+        // Idempotency must be decided before any remote validation: a successfully processed event
+        // that is redelivered later must not start failing because the visit/doctor has changed.
+        var processedInbox = inboxEventRepository.findByEventIdAndHandlerName(
+                request.eventId(), AI_STREAM_COMPLETED_HANDLER);
+        if (processedInbox.isPresent()) {
+            // The event id alone is not enough: a caller could reuse a processed id with a different
+            // visit. The stored aggregate is the originally processed businessId, so replayed events
+            // must target exactly the same visit; legacy rows (aggregate = stream session) fail closed.
+            String storedAggregate = processedInbox.get().getAggregateId();
+            if (!java.util.Objects.equals(storedAggregate, request.businessId())) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                        "AI stream event does not match the originally processed visit");
+            }
             return draftRepository.findTopByVisitCaseIdOrderByIdDesc(visitCaseId)
                     .map(this::toDraftResponse)
                     .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        }
+        Long eventPatientId = requiredPatientId(request.patientId());
+        // The AI service is trusted, but the stream may have been started for an arbitrary visit by
+        // a patient/client: never let it write into a visit that belongs to someone else.
+        VisitCaseSnapshot visitCase = outpatientServiceClient.getVisitCase(visitCaseId, request.traceId());
+        if (visitCase == null || visitCase.id() == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "visit case not found");
+        }
+        if (!java.util.Objects.equals(visitCase.patientId(), eventPatientId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "AI stream does not belong to this patient");
+        }
+        if (request.operatorStaffId() != null && !java.util.Objects.equals(
+                visitCase.doctorStaffId(), request.operatorStaffId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "AI stream does not belong to this doctor");
         }
 
         InboxEvent inbox = new InboxEvent();
@@ -307,7 +337,9 @@ public class MedicalRecordApplicationService {
         inbox.setEventType(request.eventType());
         inbox.setHandlerName(AI_STREAM_COMPLETED_HANDLER);
         inbox.setSourceService(request.producer());
-        inbox.setAggregateId(request.streamSessionId() == null ? request.businessId() : String.valueOf(request.streamSessionId()));
+        // Bind the idempotency record to the visit, not the stream session, so a replay cannot be
+        // redirected to another visit by keeping the original session id.
+        inbox.setAggregateId(request.businessId());
         inbox.setAggregateVersion(request.aggregateVersion() == null ? 0 : request.aggregateVersion());
         inbox.setStatus(InboxStatus.PROCESSING);
         inbox.setRetryCount(0);
@@ -327,7 +359,7 @@ public class MedicalRecordApplicationService {
             draft.setDraftNo("MRD" + UUID.randomUUID().toString().replace("-", "").substring(0, 21));
         }
         draft.setVisitCaseId(visitCaseId);
-        draft.setPatientId(requiredPatientId(request.patientId()));
+        draft.setPatientId(eventPatientId);
         draft.setDoctorStaffId(request.operatorStaffId());
         draft.setAiRecordId(aiRecordIdentifier(request));
         draft.setAiStreamSessionId(request.streamSessionNo());
@@ -384,6 +416,22 @@ public class MedicalRecordApplicationService {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "medical record already confirmed");
         });
         MedicalRecordDraft draft = request.draftId() == null ? null : requireDraft(request.draftId());
+        if (draft != null) {
+            // A draft id is client supplied: it must belong to this exact visit/patient/doctor,
+            // otherwise a doctor could confirm (and consume) another patient's draft.
+            if (!java.util.Objects.equals(draft.getVisitCaseId(), request.visitCaseId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "draft does not belong to this visit case");
+            }
+            if (draft.getPatientId() != null && !java.util.Objects.equals(draft.getPatientId(), request.patientId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "draft does not belong to this patient");
+            }
+            if (draft.getDoctorStaffId() != null && !java.util.Objects.equals(draft.getDoctorStaffId(), doctorStaffId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "draft belongs to another doctor");
+            }
+            if (MedicalRecordDraftStatus.CONFIRMED.equals(draft.getStatus())) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT, "draft is already confirmed");
+            }
+        }
         MedicalRecord record = new MedicalRecord();
         record.setRecordNo("MR" + UUID.randomUUID().toString().replace("-", "").substring(0, 22));
         record.setDraftId(request.draftId());
@@ -650,7 +698,7 @@ public class MedicalRecordApplicationService {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "AI stream event must target VISIT business");
         }
         try {
-            return Long.valueOf(businessId);
+            return Long.valueOf(businessId.trim());
         } catch (NumberFormatException e) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "AI stream VISIT businessId must be numeric");
         }
@@ -926,6 +974,7 @@ public class MedicalRecordApplicationService {
                     "CASE_ARCHIVED",
                     null,
                     record.getPatientId(),
+                    null,
                     "PATIENT",
                     record.getDepartmentId(),
                     archive.getVisitCaseId(),

@@ -42,33 +42,48 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
         this.errorWriter = errorWriter;
     }
 
+    private static final String[] SPOOFABLE_HEADERS = {
+            "X-Account-Id",
+            "X-Active-Role",
+            "X-Tenant",
+            "X-Permissions-Version",
+            "X-Caller-Service",
+            "X-Service-Scope"
+    };
+
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        ServerHttpRequest request = exchange.getRequest();
-        String path = request.getPath().pathWithinApplication().value();
-        if (isPublicPath(path) || isSseBypass(request, path) || !requiresAuthentication(path)) {
-            return chain.filter(exchange);
+        ServerHttpRequest sanitizedRequest = exchange.getRequest().mutate()
+                .headers(this::stripSpoofableHeaders)
+                .build();
+        ServerWebExchange sanitizedExchange = exchange.mutate().request(sanitizedRequest).build();
+        String path = sanitizedRequest.getPath().pathWithinApplication().value();
+        if (path.startsWith("/api/auth/internal/") || path.startsWith("/api/internal/")) {
+            return errorWriter.write(sanitizedExchange, ErrorCode.FORBIDDEN);
+        }
+        if (isPublicPath(path) || isSseBypass(sanitizedRequest, path) || !requiresAuthentication(path)) {
+            return chain.filter(sanitizedExchange);
         }
 
-        Optional<String> token = tokenExtractor.extract(request);
+        Optional<String> token = tokenExtractor.extract(sanitizedRequest);
         if (token.isEmpty()) {
-            return errorWriter.write(exchange, ErrorCode.AUTH_REQUIRED);
+            return errorWriter.write(sanitizedExchange, ErrorCode.AUTH_REQUIRED);
         }
         try {
             GatewayJwtClaims claims = jwtVerifier.verify(token.get());
-            String traceId = traceId(exchange);
-            ServerHttpRequest mutatedRequest = request.mutate()
+            String traceId = traceId(sanitizedExchange);
+            ServerHttpRequest mutatedRequest = sanitizedRequest.mutate()
                     .headers(headers -> applyAuthHeaders(headers, token.get(), claims, traceId))
                     .build();
-            exchange.getAttributes().put(GatewayExchangeAttributes.JWT_CLAIMS, claims);
-            exchange.getAttributes().put(GatewayExchangeAttributes.RAW_TOKEN, token.get());
-            ServerWebExchange mutatedExchange = exchange.mutate().request(mutatedRequest).build();
+            sanitizedExchange.getAttributes().put(GatewayExchangeAttributes.JWT_CLAIMS, claims);
+            sanitizedExchange.getAttributes().put(GatewayExchangeAttributes.RAW_TOKEN, token.get());
+            ServerWebExchange mutatedExchange = sanitizedExchange.mutate().request(mutatedRequest).build();
             return authVersionClient.validate(claims, traceId)
                     .then(Mono.defer(() -> chain.filter(mutatedExchange)))
                     .onErrorResume(BusinessException.class,
-                            ex -> errorWriter.write(exchange, ex.getErrorCode(), ex.getDetailMessage()));
+                            ex -> errorWriter.write(sanitizedExchange, ex.getErrorCode(), ex.getDetailMessage()));
         } catch (BusinessException ex) {
-            return errorWriter.write(exchange, ex.getErrorCode(), ex.getDetailMessage());
+            return errorWriter.write(sanitizedExchange, ex.getErrorCode(), ex.getDetailMessage());
         }
     }
 
@@ -79,25 +94,24 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
 
     private boolean requiresAuthentication(String path) {
         return path.startsWith("/api/")
-                || path.equals(properties.getNotificationWebSocketPath());
+                || matches(properties.getNotificationWebSocketPath(), path);
     }
 
     private boolean isSseBypass(ServerHttpRequest request, String path) {
         if (!HttpMethod.GET.equals(request.getMethod())) {
             return false;
         }
-        if (!request.getQueryParams().containsKey(properties.getStreamAccessTokenParam())) {
+        String streamToken = request.getQueryParams().getFirst(properties.getStreamAccessTokenParam());
+        if (streamToken == null || streamToken.isBlank()) {
             return false;
         }
-        return matches(properties.getStreamEventsPattern(), path) || isAiStreamEventsPath(path);
+        return matches(properties.getStreamEventsPattern(), path);
     }
 
-    private boolean isAiStreamEventsPath(String path) {
-        String prefix = "/api/ai/stream-sessions/";
-        String suffix = "/events";
-        return path.startsWith(prefix)
-                && path.endsWith(suffix)
-                && path.length() > prefix.length() + suffix.length();
+    private void stripSpoofableHeaders(HttpHeaders headers) {
+        for (String header : SPOOFABLE_HEADERS) {
+            headers.remove(header);
+        }
     }
 
     private boolean isPublicPath(String path) {

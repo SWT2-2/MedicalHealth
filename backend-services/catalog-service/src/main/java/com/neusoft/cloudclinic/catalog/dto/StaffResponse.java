@@ -6,5 +6,6 @@ import com.neusoft.cloudclinic.catalog.domain.StaffStatus;
 
 public record StaffResponse(Long id, String staffNo, String name, StaffRole staffRole, Long departmentId,
         String departmentName, String title, String phone, StaffStatus status, Long authAccountId,
-        AccountBindingStatus accountBindingStatus, String bindingFailureReason, String tenant, Long version) {
+        AccountBindingStatus accountBindingStatus, String bindingFailureReason, String tenant, Long version,
+        Long doctorProfileId) {
 }

@@ -141,7 +141,7 @@ class PatientInternalLoginServiceTest {
     void createPatientAccountHashesPasswordAndReturnsBoundIdentity() {
         when(roleDefinitionRepository.findByRoleCode("PATIENT")).thenReturn(Optional.of(enabledRole("PATIENT")));
         when(userAccountRepository.existsByUsername("13900000001")).thenReturn(false);
-        when(userAccountRepository.findByPatientId(100L)).thenReturn(Optional.empty());
+        when(userAccountRepository.existsByPatientId(100L)).thenReturn(false);
         when(userAccountRepository.existsByAccountId(anyLong())).thenReturn(false);
         when(passwordEncoder.encode("password")).thenReturn("encoded-password");
         when(userAccountRepository.save(any(UserAccount.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -165,7 +165,7 @@ class PatientInternalLoginServiceTest {
     void createPatientAccountRejectsDuplicatePatientId() {
         when(roleDefinitionRepository.findByRoleCode("PATIENT")).thenReturn(Optional.of(enabledRole("PATIENT")));
         when(userAccountRepository.existsByUsername("13900000001")).thenReturn(false);
-        when(userAccountRepository.findByPatientId(100L)).thenReturn(Optional.of(activePatientAccount()));
+        when(userAccountRepository.existsByPatientId(100L)).thenReturn(true);
 
         assertBusinessError(() -> service.createPatientAccount(createRequest()), ErrorCode.STATE_CONFLICT);
     }

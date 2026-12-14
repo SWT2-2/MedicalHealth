@@ -106,6 +106,16 @@ public class GlobalExceptionHandler {
                     .status(ErrorCode.NOT_FOUND.httpStatus())
                     .body(Result.failure(ErrorCode.NOT_FOUND, "接口不存在"));
         }
+        if (isOptimisticLockingException(ex)) {
+            return ResponseEntity
+                    .status(ErrorCode.STATE_CONFLICT.httpStatus())
+                    .body(Result.failure(ErrorCode.STATE_CONFLICT, "数据已被并发修改，请刷新后重试"));
+        }
+        if (isDataIntegrityViolationException(ex)) {
+            return ResponseEntity
+                    .status(ErrorCode.STATE_CONFLICT.httpStatus())
+                    .body(Result.failure(ErrorCode.STATE_CONFLICT, "数据冲突或违反唯一约束，请检查后重试"));
+        }
         log.error("Unhandled request exception", ex);
         return ResponseEntity
                 .internalServerError()
@@ -115,6 +125,36 @@ public class GlobalExceptionHandler {
     boolean isNoResourceFoundException(Exception ex) {
         return ex != null && "org.springframework.web.servlet.resource.NoResourceFoundException"
                 .equals(ex.getClass().getName());
+    }
+
+    boolean isOptimisticLockingException(Throwable ex) {
+        return hasClassInHierarchy(ex,
+                "org.springframework.dao.OptimisticLockingFailureException",
+                "org.springframework.orm.ObjectOptimisticLockingFailureException",
+                "jakarta.persistence.OptimisticLockException");
+    }
+
+    boolean isDataIntegrityViolationException(Throwable ex) {
+        return hasClassInHierarchy(ex,
+                "org.springframework.dao.DataIntegrityViolationException",
+                "org.hibernate.exception.ConstraintViolationException");
+    }
+
+    private boolean hasClassInHierarchy(Throwable ex, String... classNames) {
+        Throwable current = ex;
+        while (current != null) {
+            Class<?> cls = current.getClass();
+            while (cls != null) {
+                for (String className : classNames) {
+                    if (className.equals(cls.getName())) {
+                        return true;
+                    }
+                }
+                cls = cls.getSuperclass();
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private String formatFieldError(FieldError error) {

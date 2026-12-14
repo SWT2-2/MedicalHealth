@@ -29,7 +29,8 @@ public class InternalPatientAuthController {
     }
 
     @PostMapping("/login")
-    public Result<InternalPatientLoginResponse> login(@RequestHeader("Authorization") String authorization,
+    public Result<InternalPatientLoginResponse> login(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
             @Valid @RequestBody InternalPatientLoginRequest request) {
         serviceTokenGuard.requireScope(authorization, "auth.patient.login", traceId);
@@ -38,7 +39,7 @@ public class InternalPatientAuthController {
 
     @PostMapping("/accounts")
     public Result<InternalPatientAccountCreateResponse> createAccount(
-            @RequestHeader("Authorization") String authorization,
+            @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
             @Valid @RequestBody InternalPatientAccountCreateRequest request) {
         serviceTokenGuard.requireScope(authorization, "auth.patient.account.create", traceId);

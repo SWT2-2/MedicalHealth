@@ -126,13 +126,13 @@ public class PatientApplicationService {
                 request.idDocumentNo(), true);
         PatientProfile existingByPhone = patientProfileRepository.findByPhone(request.phone()).orElse(null);
         if (existingByPhone != null) {
-            return toProfileResponse(existingByPhone);
+            return reuseWindowProfile(existingByPhone, request, normalizedIdDocumentNo);
         }
         PatientProfile existingByDocument = patientProfileRepository
                 .findByIdDocumentTypeAndIdDocumentNo(request.idDocumentType(), normalizedIdDocumentNo)
                 .orElse(null);
         if (existingByDocument != null) {
-            return toProfileResponse(existingByDocument);
+            return reuseWindowProfile(existingByDocument, request, normalizedIdDocumentNo);
         }
         PatientProfile profile = new PatientProfile();
         profile.setPatientNo(generatePatientNo());
@@ -143,10 +143,8 @@ public class PatientApplicationService {
         profile.setIdDocumentType(request.idDocumentType());
         profile.setIdDocumentNo(normalizedIdDocumentNo);
         profile.setAddress(request.address());
-        profile.setEmergencyContactName(request.emergencyContactName() == null || request.emergencyContactName().isBlank()
-                ? "家属" : request.emergencyContactName());
-        profile.setEmergencyContactPhone(request.emergencyContactPhone() == null || request.emergencyContactPhone().isBlank()
-                ? "13924000002" : request.emergencyContactPhone());
+        profile.setEmergencyContactName(request.emergencyContactName());
+        profile.setEmergencyContactPhone(request.emergencyContactPhone());
         profile.setStatus(PatientStatus.ACTIVE);
         profile.setProfileStatus(resolveProfileStatus(profile));
         profile.setAccountBindingStatus(AccountBindingStatus.UNBOUND);
@@ -158,6 +156,29 @@ public class PatientApplicationService {
                         "phone", saved.getPhone(),
                         "accountBindingStatus", saved.getAccountBindingStatus().name()));
         return toProfileResponse(saved);
+    }
+
+    private PatientProfileResponse reuseWindowProfile(PatientProfile existing, PatientWindowProfileRequest request,
+            String normalizedIdDocumentNo) {
+        boolean sameDocument = existing.getIdDocumentNo() != null && normalizedIdDocumentNo != null
+                && existing.getIdDocumentType() == request.idDocumentType()
+                && existing.getIdDocumentNo().equalsIgnoreCase(normalizedIdDocumentNo);
+        boolean sameName = normalizeName(existing.getRealName()).equals(normalizeName(request.realName()));
+        boolean sameBirthDate = request.birthDate() != null && existing.getBirthDate() != null
+                && existing.getBirthDate().equals(request.birthDate());
+        // Identity must be proven by the ID document whenever one exists; name + birth date is only
+        // a fallback for profiles without a document. An unknown birth date is not "equal".
+        if (!sameDocument && !(sameName && sameBirthDate)) {
+            // Silently returning the existing record would bind the new visit to another person's
+            // profile (串号). Force the operator to confirm the identity instead.
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "该手机号或证件号已存在其他患者档案，请先检索确认患者身份后再建档");
+        }
+        return toProfileResponse(existing);
+    }
+
+    private String normalizeName(String value) {
+        return value == null ? "" : value.trim();
     }
 
     @Transactional

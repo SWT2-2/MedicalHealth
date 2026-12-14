@@ -17,4 +17,8 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> 
     List<OutboxEvent> findByStatusAndNextRetryAtBefore(OutboxStatus status, LocalDateTime before);
 
     boolean existsByEventId(String eventId);
+
+    boolean existsByEventTypeAndAggregateIdAndStatusNot(String eventType, String aggregateId, OutboxStatus status);
+
+    Optional<OutboxEvent> findFirstByEventTypeAndAggregateIdOrderByIdDesc(String eventType, String aggregateId);
 }

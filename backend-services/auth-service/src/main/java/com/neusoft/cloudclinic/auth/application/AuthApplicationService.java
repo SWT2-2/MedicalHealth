@@ -142,7 +142,7 @@ public class AuthApplicationService {
         if (userAccountRepository.existsByUsername(username)) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "院内账号已存在");
         }
-        if (request.getStaffId() != null && userAccountRepository.findByStaffId(request.getStaffId()).isPresent()) {
+        if (request.getStaffId() != null && userAccountRepository.existsByStaffId(request.getStaffId())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "员工已绑定院内账号");
         }
 
@@ -171,6 +171,7 @@ public class AuthApplicationService {
         ensureActive(account);
         account.switchDefaultRole(request.getTargetRole());
         ensureRoleEnabled(request.getTargetRole());
+        account.increaseTokenVersion();
 
         SwitchRoleResponse response = new SwitchRoleResponse();
         response.setAccessToken(generateAccessToken(account, request.getTargetRole()));
@@ -216,6 +217,8 @@ public class AuthApplicationService {
 
     @Transactional
     public void logout(Long accountId) {
+        UserAccount account = loadAccount(accountId);
+        account.increaseTokenVersion();
         revokeActiveRefreshTokens(accountId);
     }
 
@@ -322,20 +325,30 @@ public class AuthApplicationService {
         String oldDefaultRole = account.getDefaultRole();
         boolean rolesChanged = !oldRoles.equals(request.getRoles());
         boolean defaultRoleChanged = !Objects.equals(oldDefaultRole, request.getDefaultRole());
-        boolean identityChanged = !Objects.equals(account.getPatientId(), request.getPatientId())
-                || !Objects.equals(account.getStaffId(), request.getStaffId())
-                || !Objects.equals(account.getDepartmentId(), request.getDepartmentId())
-                || !Objects.equals(account.getProfileId(), request.getProfileId())
-                || !Objects.equals(account.getTenant(), request.getTenant());
+        // This is a PUT-style full identity update: an explicit null clears the previous binding
+        // (the admin UI relies on null to remove a stale staff/profile binding).
+        Long nextPatientId = request.getPatientId();
+        Long nextStaffId = request.getStaffId();
+        Long nextDepartmentId = request.getDepartmentId();
+        Long nextProfileId = request.getProfileId();
+        String requestedTenant = normalizeTenant(request.getTenant());
+        String nextTenant = requestedTenant != null ? requestedTenant
+                : (normalizeTenant(account.getTenant()) != null ? normalizeTenant(account.getTenant()) : "default");
+
+        boolean identityChanged = !Objects.equals(account.getPatientId(), nextPatientId)
+                || !Objects.equals(account.getStaffId(), nextStaffId)
+                || !Objects.equals(account.getDepartmentId(), nextDepartmentId)
+                || !Objects.equals(account.getProfileId(), nextProfileId)
+                || !Objects.equals(account.getTenant(), nextTenant);
 
         if (rolesChanged || defaultRoleChanged || identityChanged) {
             account.setRoles(request.getRoles());
             account.setDefaultRole(request.getDefaultRole());
-            account.setPatientId(request.getPatientId());
-            account.setStaffId(request.getStaffId());
-            account.setDepartmentId(request.getDepartmentId());
-            account.setProfileId(request.getProfileId());
-            account.setTenant(request.getTenant());
+            account.setPatientId(nextPatientId);
+            account.setStaffId(nextStaffId);
+            account.setDepartmentId(nextDepartmentId);
+            account.setProfileId(nextProfileId);
+            account.setTenant(nextTenant);
             account.increaseTokenVersion();
             revokeActiveRefreshTokens(account.getAccountId());
         }

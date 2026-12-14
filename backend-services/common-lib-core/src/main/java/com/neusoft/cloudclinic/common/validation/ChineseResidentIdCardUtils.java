@@ -6,6 +6,7 @@ import com.neusoft.cloudclinic.common.exception.BusinessException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.Locale;
 
 public final class ChineseResidentIdCardUtils {
@@ -13,7 +14,8 @@ public final class ChineseResidentIdCardUtils {
     private static final int ID_CARD_LENGTH = 18;
     private static final int[] WEIGHTS = {7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2};
     private static final char[] CHECK_CODES = {'1', '0', 'X', '9', '8', '7', '6', '5', '4', '3', '2'};
-    private static final DateTimeFormatter BIRTH_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMdd");
+    private static final DateTimeFormatter BIRTH_DATE_FORMATTER = DateTimeFormatter.ofPattern("uuuuMMdd")
+            .withResolverStyle(ResolverStyle.STRICT);
 
     private ChineseResidentIdCardUtils() {
     }
@@ -49,8 +51,8 @@ public final class ChineseResidentIdCardUtils {
 
     private static boolean isValidBirthDate(String yyyyMMdd) {
         try {
-            LocalDate.parse(yyyyMMdd, BIRTH_DATE_FORMATTER);
-            return true;
+            LocalDate birthDate = LocalDate.parse(yyyyMMdd, BIRTH_DATE_FORMATTER);
+            return !birthDate.isAfter(LocalDate.now());
         } catch (DateTimeParseException ex) {
             return false;
         }

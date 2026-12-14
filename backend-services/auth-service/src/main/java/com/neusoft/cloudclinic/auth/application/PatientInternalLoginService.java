@@ -84,16 +84,17 @@ public class PatientInternalLoginService {
     @Transactional
     public InternalPatientAccountCreateResponse createPatientAccount(InternalPatientAccountCreateRequest request) {
         ensureRoleEnabled(PATIENT_ROLE);
-        if (userAccountRepository.existsByUsername(request.getAuthUsername())) {
+        String username = request.getAuthUsername().trim();
+        if (userAccountRepository.existsByUsername(username)) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "patient auth username already exists");
         }
-        if (userAccountRepository.findByPatientId(request.getPatientId()).isPresent()) {
+        if (userAccountRepository.existsByPatientId(request.getPatientId())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "patient auth account already exists");
         }
 
         UserAccount account = new UserAccount();
         account.setAccountId(nextAccountId());
-        account.setUsername(request.getAuthUsername());
+        account.setUsername(username);
         account.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         account.setAccountStatus(AccountStatus.ACTIVE);
         account.setDefaultRole(PATIENT_ROLE);

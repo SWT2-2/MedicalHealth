@@ -45,8 +45,7 @@ public class SessionControlWebSocketHandler implements WebSocketHandler {
 
         return session.send(session.receive()
                         .map(message -> toResponseMessage(session, message, registeredSession)))
-                .doFinally(signalType -> registry.unregister(
-                        registeredSession.accountId(), registeredSession.clientSessionId()));
+                .doFinally(signalType -> registry.unregister(registeredSession));
     }
 
     private WebSocketMessage toResponseMessage(WebSocketSession session, WebSocketMessage message,

@@ -8,7 +8,7 @@ public class ServiceTokenProperties {
     private String secret;
     private long ttlSeconds = 300L;
     private long allowedClockSkewSeconds = 30L;
-    private String issuer = "cloudclinic";
+    private String issuer = "cloudclinic-service";
 
     public String getSecret() {
         return secret;

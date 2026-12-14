@@ -87,6 +87,12 @@ public class AuthJwtAuthenticationFilter extends OncePerRequestFilter {
                 writeFailure(response, ErrorCode.STATE_CONFLICT);
                 return;
             }
+            String activeRole = jwtTokenProvider.getActiveRole(claims);
+            String tenant = jwtTokenProvider.getTenant(claims);
+            if (!account.hasRole(activeRole) || !java.util.Objects.equals(account.getTenant(), tenant)) {
+                writeFailure(response, ErrorCode.AUTH_REQUIRED);
+                return;
+            }
             if (jwtTokenProvider.getTokenVersion(claims) < valueOrZero(account.getTokenVersion())) {
                 writeFailure(response, ErrorCode.TOKEN_REVOKED);
                 return;

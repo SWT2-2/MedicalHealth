@@ -10,8 +10,11 @@ import io.jsonwebtoken.security.Keys;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.UUID;
 
 public class ServiceTokenProvider {
+
+    private static final int MAX_TRACE_ID_LENGTH = 64;
 
     private final ServiceTokenProperties serviceTokenProperties;
     private final SecretKey signingKey;
@@ -26,6 +29,14 @@ public class ServiceTokenProvider {
         }
     }
 
+    public static String resolveTraceId(String traceId) {
+        if (traceId == null || traceId.isBlank()) {
+            return UUID.randomUUID().toString();
+        }
+        String trimmed = traceId.trim();
+        return trimmed.length() <= MAX_TRACE_ID_LENGTH ? trimmed : trimmed.substring(0, MAX_TRACE_ID_LENGTH);
+    }
+
     public String generateToken(String callerService, String targetService,
             String scope, String traceId, String tenant) {
         long nowMillis = System.currentTimeMillis();
@@ -37,7 +48,7 @@ public class ServiceTokenProvider {
                 .subject(callerService)
                 .audience().add(targetService).and()
                 .claim("scope", scope)
-                .claim("traceId", traceId)
+                .claim("traceId", resolveTraceId(traceId))
                 .claim("tenant", tenant)
                 .issuedAt(now)
                 .expiration(expiration)
@@ -46,16 +57,21 @@ public class ServiceTokenProvider {
     }
 
     public Jws<Claims> parseAndValidate(String token, String expectedAudience) {
+        if (isBlank(token)) {
+            throw new BusinessException(ErrorCode.SERVICE_AUTH_REQUIRED);
+        }
         Jws<Claims> jws;
         try {
-            jws = Jwts.parser()
+            var parserBuilder = Jwts.parser()
                     .verifyWith(signingKey)
-                    .clockSkewSeconds(serviceTokenProperties.getAllowedClockSkewSeconds())
-                    .build()
-                    .parseSignedClaims(token);
+                    .clockSkewSeconds(serviceTokenProperties.getAllowedClockSkewSeconds());
+            if (!isBlank(serviceTokenProperties.getIssuer())) {
+                parserBuilder.requireIssuer(serviceTokenProperties.getIssuer());
+            }
+            jws = parserBuilder.build().parseSignedClaims(token.trim());
         } catch (io.jsonwebtoken.ExpiredJwtException e) {
             throw new BusinessException(ErrorCode.SERVICE_TOKEN_EXPIRED);
-        } catch (JwtException e) {
+        } catch (JwtException | IllegalArgumentException e) {
             throw new BusinessException(ErrorCode.SERVICE_AUTH_REQUIRED);
         }
 
@@ -86,15 +102,22 @@ public class ServiceTokenProvider {
 
     public void validateTraceId(Claims claims, String requestTraceId) {
         String tokenTraceId = claims.get("traceId", String.class);
-        if (isBlank(tokenTraceId) || isBlank(requestTraceId)
-                || !tokenTraceId.trim().equals(requestTraceId.trim())) {
+        if (isBlank(tokenTraceId)) {
+            throw new BusinessException(ErrorCode.SERVICE_AUTH_REQUIRED);
+        }
+        // Callers that do not propagate the tracing header still authenticate: the trace id is a
+        // correlation aid, not a credential. When the caller does send it, it must match the token.
+        if (!isBlank(requestTraceId) && !tokenTraceId.trim().equals(requestTraceId.trim())) {
             throw new BusinessException(ErrorCode.SERVICE_AUTH_REQUIRED);
         }
     }
 
     public Claims parseClaims(String token) {
-        return Jwts.parser()
-                .verifyWith(signingKey)
+        var parserBuilder = Jwts.parser().verifyWith(signingKey);
+        if (!isBlank(serviceTokenProperties.getIssuer())) {
+            parserBuilder.requireIssuer(serviceTokenProperties.getIssuer());
+        }
+        return parserBuilder
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();

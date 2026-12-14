@@ -31,6 +31,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.Map;
 import java.util.List;
 
 @Service
@@ -66,13 +67,21 @@ public class StaffApplicationService {
             }
             return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
         }, PageSupport.toPageable(pageRequest));
-        return PageResult.of(page.map(CatalogMappingSupport::toStaffResponse).getContent(), page.getTotalElements(),
+        Map<Long, Long> doctorProfileIds = new java.util.HashMap<>();
+        List<Long> staffIds = page.getContent().stream().map(StaffProfile::getId).toList();
+        if (!staffIds.isEmpty()) {
+            doctorProfileRepository.findByStaffIdIn(staffIds)
+                    .forEach(doctor -> doctorProfileIds.put(doctor.getStaffId(), doctor.getId()));
+        }
+        return PageResult.of(page.map(staff -> CatalogMappingSupport.toStaffResponse(staff,
+                        doctorProfileIds.get(staff.getId()))).getContent(), page.getTotalElements(),
                 pageRequest == null ? 1 : pageRequest.getPage(), pageRequest == null ? 20 : pageRequest.getSize());
     }
 
     public StaffResponse getStaff(Long id) {
-        return CatalogMappingSupport.toStaffResponse(staffRepository.findById(id)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND)));
+        StaffProfile staff = staffRepository.findById(id)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        return CatalogMappingSupport.toStaffResponse(staff, doctorProfileIdOf(staff.getId()));
     }
 
     @Transactional
@@ -87,7 +96,7 @@ public class StaffApplicationService {
         staff = staffRepository.save(staff);
         Long profileId = ensureDoctorProfileIfNeeded(staff, department);
         bindAccountIfNeeded(staff, request, profileId, traceId);
-        return CatalogMappingSupport.toStaffResponse(staff);
+        return CatalogMappingSupport.toStaffResponse(staff, profileId);
     }
 
     @Transactional
@@ -104,7 +113,7 @@ public class StaffApplicationService {
         apply(staff, request, department);
         Long profileId = ensureDoctorProfileIfNeeded(staff, department);
         bindAccountIfNeeded(staff, request, profileId, traceId);
-        return CatalogMappingSupport.toStaffResponse(staff);
+        return CatalogMappingSupport.toStaffResponse(staff, profileId);
     }
 
     @Transactional
@@ -127,7 +136,7 @@ public class StaffApplicationService {
                 staff.setBindingFailureReason(ex.getMessage());
             }
         }
-        return CatalogMappingSupport.toStaffResponse(staff);
+        return CatalogMappingSupport.toStaffResponse(staff, doctorProfileIdOf(staff.getId()));
     }
 
     @Transactional
@@ -273,6 +282,13 @@ public class StaffApplicationService {
                     return doctorProfileRepository.saveAndFlush(created);
                 });
         return doctor.getId();
+    }
+
+    private Long doctorProfileIdOf(Long staffId) {
+        if (staffId == null) {
+            return null;
+        }
+        return doctorProfileRepository.findByStaffId(staffId).map(DoctorProfile::getId).orElse(null);
     }
 
     private Department enabledDepartment(Long departmentId) {
