@@ -229,3 +229,37 @@ P1-03（幂等键仍全局唯一，未按账号隔离）、P1-04（前端仍复�
 - 本机可观测范围内**不存在任何 MedicalHealth 数据库**：唯一 MySQL 容器属于另一项目（`smartbrain_medical`），`his_*` schema 数量为 0、无 `flyway_schema_history` 表；`V9_2_0`~`V9_6_0` 在本次提交前从未进入任何 git 提交，故不存在“从仓库部署过中间版本”的环境。
 - 因此 **V9_2_0 的 Flyway checksum 风险未发生**；**V9_6 的 `LOCKED→CANCELLED` 已由 `NOT EXISTS (dispense_order)` 守卫**，正常付费流程的行不会被误取消。两条前提在本机范围内成立。
 - 若存在其他部署环境，按下述 SQL 复核：`SELECT version,checksum FROM flyway_schema_history WHERE version LIKE '9.2%';`、`SELECT COUNT(*) FROM prescription_dispense_cancellation c JOIN dispense_order d ON d.prescription_id=c.prescription_id WHERE c.state='LOCKED';`、`SELECT COUNT(*) FROM dispense_order d JOIN prescription_dispense_cancellation c ON c.prescription_id=d.prescription_id WHERE c.state='CANCELLED' AND d.status IN ('WAITING','PREPARING','PREPARED');`（末条应为 0）。
+
+## 十三、第二轮修复（P0/P1 收口）
+
+第十二节复核出的“未修/部分修复”项中，本轮按风险顺序修复了 10 项，每批独立提交并各自跑过全量回归：
+
+| 提交 | 覆盖项 | 修复要点 |
+| --- | --- | --- |
+| `79a7d12` | P0-03 | `SecuritySecretPolicy` 强制密钥（空/短/示例值启动失败）；15 个服务 yml 去掉 `change-me` 默认值；DB 口令可注入；`DemoAccountGuard` + `prod` profile 锁定 `admin`/`*_demo` 并吊销 token |
+| `57e3341` | P0-17、P0-15 | 高风险确认只认 ≥4 字医生理由（`approvalReference` 降为审计字段、前端不再硬编码）；客户端 `riskLevel`/`rawResult` 不再进 AI 输入；禁止复活 `SUPERSEDED` 审核记录；药房 `FAILED→MANUAL_CLOSED` 可达、失败/拒绝后可重新申请退药 |
+| `c45a657` | P0-01、P0-02、P0-20、P0-21 | 失败登录计数（V1_13_0）与 5 次锁定；验证码改 PNG 位图（源码无明文）；前端退出调 `/api/auth/logout`，Access TTL 30 分钟；`queue_ticket` 唯一约束（V1_5_0）+ `MAX+1` 取号；前端 7 处硬编码 `operatorId` 移除 |
+| `55088fe` | P1-15、P1-16、P1-18 | 门诊拒绝 PRESCRIPTION 医嘱、按 catalog 权威价 × 数量计价（新增内部 medical-items 接口）；门诊状态机守卫与退号联动；日结改 `[start,end)` 且只统计 SUCCEEDED；开票行锁串行化、全额退款作废发票、退费账单禁止开票 |
+
+### 13.1 覆盖变化
+
+| 级别 | 总数 | 已修（前→后） | 部分（前→后） | 未修（前→后） |
+| --- | :---: | :---: | :---: | :---: |
+| P0 | 21 | 6 → **13** | 13 → 8 | 2 → **0** |
+| P1 | 30 | 5 → **8** | 12 → 12 | 13 → 10 |
+| P2 | 22 | 8 → 8 | 3 → 3 | 11 → 11 |
+| P3 | 11 | 3 → 3 | 0 → 0 | 8 → 8 |
+| 合计 | 84 | 22 → **32** | 28 → 28 | 34 → **24** |
+
+### 13.2 仍未闭合（下一轮候选）
+
+- P0 部分修复（8）：P0-04（匿名会话仍可凭 sessionId 读取）、P0-06（Kingbase GET 无鉴权）、P0-09（事务内远端写调用）、P0-12（建号失败孤儿账号/disable 缺校验）、P0-13（内部路径仍信任请求体业务字段）、P0-14（药房无 Outbox 派发器）、P0-18（库存 status 绕过与扣减吞负）、P0-19（前端伪造紧急联系人）。
+- P1 未修（10）：P1-05、P1-09、P1-11、P1-14、P1-17、P1-19、P1-25、P1-26、P1-28、P1-29。
+- P2/P3 未修维持第十二节清单。
+
+### 13.3 部署与使用变化
+
+- 未配置 `JWT_SIGNING_SECRET` / `SERVICE_TOKEN_SECRET` 时服务**启动失败**（本地运行需先 export，Compose 读 `.env`）。
+- 连续 5 次密码错误会锁定账号（409），需管理员解锁。
+- `SPRING_PROFILES_ACTIVE=prod` 会锁定全部 `admin`/`*_demo` 演示账号；答辩演示不要启用该 profile。
+- 新增迁移：`auth V1_13_0__login_failed_attempts.sql`、`registration V1_5_0__queue_ticket_unique_number.sql`。
