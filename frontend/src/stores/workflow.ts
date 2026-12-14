@@ -1474,16 +1474,15 @@ export const useWorkflowStore = defineStore("workflow", {
       if (!review?.id || review.reviewStatus !== "READY_FOR_CONFIRM") {
         throw new Error("请先生成 AI 审核意见，医生确认后才能提交处方");
       }
-      const highRisk = ["HIGH", "CRITICAL"].includes(String(review.riskLevel || "").toUpperCase());
-      if (highRisk && !manualOverrideReason?.trim()) {
-        throw new Error("高风险处方必须填写医生人工覆盖原因");
+      const riskLevel = String(review.riskLevel || "").trim().toUpperCase();
+      const highRisk = !["LOW", "MEDIUM", "低风险", "中风险"].includes(riskLevel);
+      const overrideReason = manualOverrideReason?.trim();
+      if (highRisk && (!overrideReason || overrideReason.length < 4)) {
+        throw new Error("高风险处方必须填写至少 4 个字的医生人工覆盖原因");
       }
       this.prescription = await this.run(() => prescriptionApi.confirm(this.prescription!.id, {
         aiReviewRecordId: review.id,
-        manualOverrideReason: highRisk
-          ? manualOverrideReason?.trim()
-          : undefined,
-        approvalReference: "DOCTOR_CONFIRMED_WEB"
+        manualOverrideReason: highRisk ? overrideReason : undefined
       }), "医生已确认处方，收费单已生成");
       this.prescriptionAiReview = this.prescription.aiReview;
       this.prescriptions = [this.prescription, ...this.prescriptions.filter((item) => item.id !== this.prescription?.id)];

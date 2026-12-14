@@ -225,6 +225,12 @@ public class PrescriptionApplicationService {
         if (!prescription.getVersion().equals(record.getPrescriptionVersion())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "AI_REVIEW_REQUIRED: prescription version changed");
         }
+        if (request.reviewRecordId() != null
+                && record.getReviewStatus() != PrescriptionAiReviewStatus.READY_FOR_CONFIRM) {
+            // A superseded/failed/confirmed record must not be revived by replaying its id.
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "AI_REVIEW_REQUIRED: review record is no longer active, please generate a new review");
+        }
         List<PrescriptionItem> prescriptionItems = items(prescriptionId);
         AiSceneClient.AiSceneInvokeResponse aiResponse = invokeAiReviewWithFallback(prescription, prescriptionItems,
                 request);
@@ -253,7 +259,7 @@ public class PrescriptionApplicationService {
                     prescription.getDoctorStaffId(), aiReviewInput(prescription, prescriptionItems, request));
         } catch (RuntimeException ex) {
             Map<String, Object> result = new LinkedHashMap<>();
-            result.put("riskLevel", blankToDefault(request.riskLevel(), "LOW"));
+            result.put("riskLevel", "HIGH");
             result.put("medicationSuggestions", blankToDefault(request.medicationSuggestions(),
                     "AI服务暂不可用，已进入降级审核；请医生根据诊断、过敏史和药品说明人工复核。"));
             result.put("interactionWarnings", blankToDefault(request.interactionWarnings(),
@@ -283,11 +289,11 @@ public class PrescriptionApplicationService {
             CreateAiReviewRequest request) {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("prescription", prescriptionPayload(prescription, items));
+        // Only free-text doctor notes are forwarded as context. The client must not be able to
+        // inject a risk level or a pre-baked result into the prompt.
         input.put("doctorProvidedReviewContext", Map.of(
-                "riskLevel", request.riskLevel() == null ? "" : request.riskLevel(),
                 "medicationSuggestions", request.medicationSuggestions() == null ? "" : request.medicationSuggestions(),
-                "interactionWarnings", request.interactionWarnings() == null ? "" : request.interactionWarnings(),
-                "rawResult", request.rawResult() == null ? "" : request.rawResult()));
+                "interactionWarnings", request.interactionWarnings() == null ? "" : request.interactionWarnings()));
         return input;
     }
 
@@ -324,7 +330,7 @@ public class PrescriptionApplicationService {
         }
         String manualOverrideReason = trimToNull(request.manualOverrideReason());
         String approvalReference = trimToNull(request.approvalReference());
-        requireManualOverrideForHighRisk(record, manualOverrideReason, approvalReference);
+        requireManualOverrideForHighRisk(record, manualOverrideReason);
 
         var bill = billingServiceClient.createPrescriptionBill(new CreateChargeBillCommand(
                 BUSINESS_TYPE, prescription.getId(), prescription.getPatientId(), prescription.getTotalAmount(),
@@ -881,11 +887,15 @@ public class PrescriptionApplicationService {
         return new BusinessException(ErrorCode.STATE_CONFLICT, "AI_REVIEW_REQUIRED: " + detail);
     }
 
-    private void requireManualOverrideForHighRisk(PrescriptionAiReviewRecord record, String manualOverrideReason,
-            String approvalReference) {
-        if (isHighRisk(record.getRiskLevel()) && manualOverrideReason == null && approvalReference == null) {
+    private void requireManualOverrideForHighRisk(PrescriptionAiReviewRecord record, String manualOverrideReason) {
+        if (!isHighRisk(record.getRiskLevel())) {
+            return;
+        }
+        // approvalReference used to count as an override on its own, and the web client pre-filled
+        // it, so the requirement was effectively empty. Only a substantive doctor reason counts now.
+        if (manualOverrideReason == null || manualOverrideReason.length() < 4) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT,
-                    "AI_HIGH_RISK_OVERRIDE_REQUIRED: manualOverrideReason or approvalReference is required");
+                    "AI_HIGH_RISK_OVERRIDE_REQUIRED: a manualOverrideReason of at least 4 characters is required");
         }
     }
 

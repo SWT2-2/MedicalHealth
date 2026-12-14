@@ -334,7 +334,14 @@ public class PharmacyApplicationService {
         if (order.getStatus() != DispenseStatus.DISPENSED) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "only dispensed orders can be returned");
         }
-        if (order.getReturnStatus() != PharmacyReturnStatus.NONE) {
+        PharmacyReturnStatus returnStatus = order.getReturnStatus();
+        // A failed/rejected/manually closed return used to block every future attempt, so a patient
+        // whose refund failed once could never get the medicine returned. Only an in-flight or
+        // completed return is exclusive now.
+        if (returnStatus != PharmacyReturnStatus.NONE
+                && returnStatus != PharmacyReturnStatus.FAILED
+                && returnStatus != PharmacyReturnStatus.REJECTED
+                && returnStatus != PharmacyReturnStatus.MANUAL_CLOSED) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "return already exists");
         }
         PharmacyReturnRecord record = new PharmacyReturnRecord();
@@ -408,7 +415,13 @@ public class PharmacyApplicationService {
 
     private PharmacyReturnResponse completeReturnFromRefundTerminal(PharmacyReturnRecord record,
             ApplyRefundTerminalEventRequest request) {
-        if (record.getStatus() != PharmacyReturnStatus.RETURN_REQUESTED) {
+        PharmacyReturnStatus status = record.getStatus();
+        // Billing only allows manual close after a FAILED refund, but the FAILED event is what put
+        // this record into FAILED, so the previous guard dropped every manual-close event and the
+        // return stayed stuck forever.
+        boolean manualCloseAfterFailure = status == PharmacyReturnStatus.FAILED
+                && "RefundManuallyClosedEvent".equals(request.eventType());
+        if (status != PharmacyReturnStatus.RETURN_REQUESTED && !manualCloseAfterFailure) {
             return toReturnResponse(record);
         }
         DispenseOrder order = requireOrder(record.getDispenseOrderId());
