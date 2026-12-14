@@ -29,6 +29,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -59,12 +60,12 @@ public class BillingOutboxDispatcher {
         this.notificationPublishClient = notificationPublishClient;
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int dispatchNewEvents() {
         return dispatch(outboxEventRepository.findByStatus(OutboxStatus.NEW));
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int retryDueFailedEvents() {
         return dispatch(outboxEventRepository.findByStatusAndNextRetryAtBefore(
                 OutboxStatus.PARTIAL_FAILED, LocalDateTime.now().plusNanos(1)));
@@ -204,6 +205,7 @@ public class BillingOutboxDispatcher {
                 "PAYMENT_STATUS_CHANGED",
                 null,
                 patientId,
+                null,
                 "PATIENT",
                 nullableLong(payload, "departmentId"),
                 visitCaseId,

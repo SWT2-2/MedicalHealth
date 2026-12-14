@@ -454,6 +454,7 @@ public class TreatmentApplicationService {
                     "TREATMENT_COMPLETED",
                     null,
                     null,
+                    task.getDoctorStaffId(),
                     "DOCTOR",
                     null,
                     task.getVisitCaseId(),

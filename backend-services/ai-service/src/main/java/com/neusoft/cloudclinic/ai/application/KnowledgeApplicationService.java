@@ -44,6 +44,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class KnowledgeApplicationService {
 
+    private static final int MAX_TOKENIZE_CHARS = 4000;
+    private static final int MAX_TOKENS = 512;
+
     private final KnowledgeDocumentRepository documentRepository;
     private final KnowledgeChunkRepository chunkRepository;
     private final EmbeddingJobRepository embeddingJobRepository;
@@ -67,9 +70,20 @@ public class KnowledgeApplicationService {
 
     @Transactional
     public KnowledgeDocumentResponse importDocument(KnowledgeDocumentImportRequest request) {
+        if (request.scenario() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "knowledge document scenario is required");
+        }
         String sourceKey = textOrDefault(request.sourceKey(), "manual:" + request.title());
-        int nextVersion = documentRepository.findFirstBySourceKeyOrderByKnowledgeVersionDesc(sourceKey)
-                .map(document -> document.getKnowledgeVersion() + 1)
+        List<KnowledgeDocument> previousVersions = request.scenario() == null
+                ? documentRepository.findBySourceKeyOrderByKnowledgeVersionDesc(sourceKey)
+                : documentRepository.findBySourceKeyAndScenarioOrderByKnowledgeVersionDesc(
+                        sourceKey, request.scenario());
+        int nextVersion = previousVersions.stream()
+                .map(KnowledgeDocument::getKnowledgeVersion)
+                .filter(java.util.Objects::nonNull)
+                .max(Integer::compareTo)
+                .map(version -> version + 1)
                 .orElse(1);
 
         KnowledgeDocument document = new KnowledgeDocument();
@@ -154,7 +168,11 @@ public class KnowledgeApplicationService {
         job.setStatus(EmbeddingJobStatus.RUNNING);
         job.setStartedAt(LocalDateTime.now());
         try {
-            String indexVersion = "local-" + job.getJobNo().toLowerCase(Locale.ROOT);
+            var activeIndex = vectorIndexRepository.findFirstByActiveTrueAndEnabledTrueOrderByIdDesc();
+            // Every document must land in the same active index: tagging a document with a brand-new
+            // index version hides all previously indexed documents as soon as it is activated.
+            String indexVersion = activeIndex.map(VectorIndexMetadata::getIndexVersion)
+                    .orElseGet(() -> "local-" + job.getJobNo().toLowerCase(Locale.ROOT));
             List<KnowledgeChunk> chunks = chunkRepository.findByDocumentIdOrderBySequenceNoAsc(document.getId());
             List<Document> vectorDocuments = new ArrayList<>();
             for (KnowledgeChunk chunk : chunks) {
@@ -173,23 +191,33 @@ public class KnowledgeApplicationService {
             if (vectorStore != null && !vectorDocuments.isEmpty()) {
                 vectorStore.add(vectorDocuments);
             }
+            retirePreviousVersions(document);
             job.setChunkCount(chunks.size());
             job.setIndexVersion(indexVersion);
             job.setStatus(EmbeddingJobStatus.COMPLETED);
             job.setCompletedAt(LocalDateTime.now());
 
-            VectorIndexMetadata index = new VectorIndexMetadata();
-            index.setIndexNo(nextNo("VIDX"));
-            index.setIndexVersion(indexVersion);
-            index.setProvider(embeddingModel == null ? "LOCAL_DETERMINISTIC" : "SPRING_AI_EMBEDDING");
-            index.setStatus("READY");
-            index.setChunkCount(chunks.size());
-            index.setEnabled(true);
-            index.setActive(vectorIndexRepository.findFirstByActiveTrueAndEnabledTrueOrderByIdDesc().isEmpty());
-            index.setDescription(vectorStore == null
-                    ? "Spring AI EmbeddingModel backed database vector index; VectorStore bean not configured."
-                    : "Spring AI EmbeddingModel and VectorStore backed vector index.");
-            vectorIndexRepository.save(index);
+            if (activeIndex.isPresent()) {
+                VectorIndexMetadata index = activeIndex.get();
+                index.setChunkCount(Math.toIntExact(
+                        chunkRepository.countByIndexVersionAndEnabledTrue(indexVersion)));
+                index.setStatus("READY");
+                vectorIndexRepository.save(index);
+            } else {
+                VectorIndexMetadata index = new VectorIndexMetadata();
+                index.setIndexNo(nextNo("VIDX"));
+                index.setIndexVersion(indexVersion);
+                index.setProvider(embeddingModel == null ? "KEYWORD_INDEX" : "SPRING_AI_EMBEDDING");
+                index.setStatus("READY");
+                index.setChunkCount(Math.toIntExact(
+                        chunkRepository.countByIndexVersionAndEnabledTrue(indexVersion)));
+                index.setEnabled(true);
+                index.setActive(true);
+                index.setDescription(vectorStore == null
+                        ? "Spring AI EmbeddingModel backed database vector index; VectorStore bean not configured."
+                        : "Spring AI EmbeddingModel and VectorStore backed vector index.");
+                vectorIndexRepository.save(index);
+            }
         } catch (RuntimeException ex) {
             job.setStatus(EmbeddingJobStatus.FAILED);
             job.setFailureReason(ex.getMessage());
@@ -265,8 +293,9 @@ public class KnowledgeApplicationService {
                 activeIndex.get().getIndexVersion());
         if (hits.isEmpty()) {
             double[] queryEmbedding = embeddingVector(keyword);
+            List<String> queryTokens = tokenize(keyword);
             hits = chunks.stream()
-                .map(chunk -> scoredHit(chunk, keyword, queryEmbedding))
+                .map(chunk -> scoredHit(chunk, queryTokens, queryEmbedding))
                 .filter(hit -> hit.score() > 0)
                 .sorted(Comparator.comparingInt(RagChunkHitResponse::score).reversed())
                 .limit(limit)
@@ -284,7 +313,7 @@ public class KnowledgeApplicationService {
         return documentRepository.findById(documentId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
     }
 
-    private RagChunkHitResponse scoredHit(KnowledgeChunk chunk, String keyword, double[] queryEmbedding) {
+    private RagChunkHitResponse scoredHit(KnowledgeChunk chunk, List<String> tokens, double[] queryEmbedding) {
         KnowledgeDocument document = documentRepository.findById(chunk.getDocumentId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (!document.isEnabled()) {
@@ -294,16 +323,16 @@ public class KnowledgeApplicationService {
         String haystack = (chunk.getContent() + " " + chunk.getKeywordText() + " " + document.getTitle())
                 .toLowerCase(Locale.ROOT);
         int keywordScore = 0;
-        List<String> tokens = tokenize(keyword);
         for (String token : tokens) {
             if (haystack.contains(token)) {
                 keywordScore += token.length();
             }
         }
-        double cosine = cosine(queryEmbedding, parseEmbedding(chunk.getEmbeddingJson()));
-        int vectorScore = embeddingModel == null && keywordScore == 0 && !tokens.isEmpty()
-                ? 0
-                : (int) Math.round(cosine * 1000);
+        int vectorScore = 0;
+        if (embeddingModel != null) {
+            double cosine = cosine(queryEmbedding, parseEmbedding(chunk.getEmbeddingJson()));
+            vectorScore = (int) Math.round(cosine * 1000);
+        }
         int score = Math.max(keywordScore, vectorScore);
         return new RagChunkHitResponse(chunk.getId(), chunk.getChunkNo(), document.getId(), document.getDocumentNo(),
                 document.getTitle(), chunk.getContent(), score, chunk.getIndexVersion());
@@ -324,6 +353,7 @@ public class KnowledgeApplicationService {
                     .filter(document -> scenario == null
                             || scenario.name().equals(String.valueOf(document.getMetadata().get("scenario"))))
                     .map(this::toHit)
+                    .filter(java.util.Objects::nonNull)
                     .filter(hit -> hit.score() > 0)
                     .limit(limit)
                     .toList();
@@ -336,8 +366,14 @@ public class KnowledgeApplicationService {
         Long chunkId = longMetadata(vectorDocument, "chunkId");
         Long documentId = longMetadata(vectorDocument, "documentId");
         KnowledgeDocument knowledgeDocument = documentId == null ? null : documentRepository.findById(documentId).orElse(null);
-        String title = knowledgeDocument == null ? String.valueOf(vectorDocument.getMetadata().getOrDefault("title", "知识片段"))
-                : knowledgeDocument.getTitle();
+        if (knowledgeDocument == null || !knowledgeDocument.isEnabled()) {
+            return null;
+        }
+        if (chunkId != null && chunkRepository.findById(chunkId)
+                .map(chunk -> !chunk.isEnabled()).orElse(true)) {
+            return null;
+        }
+        String title = knowledgeDocument.getTitle();
         double score = vectorDocument.getScore() == null ? 0.1 : vectorDocument.getScore();
         return new RagChunkHitResponse(chunkId, String.valueOf(vectorDocument.getMetadata().get("chunkNo")),
                 documentId, String.valueOf(vectorDocument.getMetadata().get("documentNo")), title,
@@ -358,6 +394,20 @@ public class KnowledgeApplicationService {
         } catch (NumberFormatException ex) {
             return null;
         }
+    }
+
+    private void retirePreviousVersions(KnowledgeDocument current) {
+        List<KnowledgeDocument> previousVersions = current.getScenario() == null
+                ? documentRepository.findBySourceKeyOrderByKnowledgeVersionDesc(current.getSourceKey())
+                : documentRepository.findBySourceKeyAndScenarioOrderByKnowledgeVersionDesc(
+                        current.getSourceKey(), current.getScenario());
+        previousVersions.stream()
+                .filter(previous -> previous.getKnowledgeVersion() < current.getKnowledgeVersion())
+                .forEach(previous -> {
+                    previous.setEnabled(false);
+                    chunkRepository.findByDocumentIdOrderBySequenceNoAsc(previous.getId())
+                            .forEach(chunk -> chunk.setEnabled(false));
+                });
     }
 
     private KnowledgeDocumentResponse toDocumentResponse(KnowledgeDocument document) {
@@ -398,6 +448,8 @@ public class KnowledgeApplicationService {
         if (requestKeywords != null) {
             requestKeywords.stream().filter(keyword -> keyword != null && !keyword.isBlank())
                     .map(String::trim)
+                    .filter(keyword -> keyword.length() <= 100)
+                    .limit(50)
                     .forEach(keywords::add);
         }
         keywords.addAll(tokenize(title));
@@ -416,11 +468,64 @@ public class KnowledgeApplicationService {
         if (text == null || text.isBlank()) {
             return List.of();
         }
-        return Arrays.stream(text.toLowerCase(Locale.ROOT).split("[\\s,，。；;:：、/\\\\()（）\\[\\]{}]+"))
-                .map(String::trim)
-                .filter(token -> !token.isBlank())
-                .distinct()
-                .toList();
+        String normalized = text.toLowerCase(Locale.ROOT);
+        if (normalized.length() > MAX_TOKENIZE_CHARS) {
+            normalized = normalized.substring(0, MAX_TOKENIZE_CHARS);
+        }
+        Set<String> tokens = new LinkedHashSet<>();
+        StringBuilder latin = new StringBuilder();
+        StringBuilder cjk = new StringBuilder();
+        for (int i = 0; i < normalized.length(); i++) {
+            char ch = normalized.charAt(i);
+            if (isCjk(ch)) {
+                flushLatin(latin, tokens);
+                cjk.append(ch);
+            } else if (Character.isLetterOrDigit(ch)) {
+                flushCjk(cjk, tokens);
+                latin.append(ch);
+            } else {
+                flushLatin(latin, tokens);
+                flushCjk(cjk, tokens);
+            }
+        }
+        flushLatin(latin, tokens);
+        flushCjk(cjk, tokens);
+        return List.copyOf(tokens);
+    }
+
+    private void flushLatin(StringBuilder latin, Set<String> tokens) {
+        if (tokens.size() >= MAX_TOKENS) {
+            latin.setLength(0);
+            return;
+        }
+        if (latin.length() > 0) {
+            tokens.add(latin.toString());
+            latin.setLength(0);
+        }
+    }
+
+    private void flushCjk(StringBuilder cjk, Set<String> tokens) {
+        if (cjk.length() == 0) {
+            return;
+        }
+        String run = cjk.toString();
+        cjk.setLength(0);
+        if (run.length() == 1) {
+            if (tokens.size() < MAX_TOKENS) {
+                tokens.add(run);
+            }
+            return;
+        }
+        // Chinese has no word delimiters: character bigrams give practical term matching without
+        // pulling in a full segmentation library.
+        for (int i = 0; i + 1 < run.length() && tokens.size() < MAX_TOKENS; i++) {
+            tokens.add(run.substring(i, i + 2));
+        }
+    }
+
+    private boolean isCjk(char ch) {
+        Character.UnicodeScript script = Character.UnicodeScript.of(ch);
+        return script == Character.UnicodeScript.HAN;
     }
 
     private String embeddingJson(String content) {
@@ -441,12 +546,9 @@ public class KnowledgeApplicationService {
             }
             return converted;
         }
-        String safe = content == null ? "" : content;
-        return new double[] {
-                Math.abs(safe.hashCode() % 1000) / 1000.0,
-                Math.min(safe.length(), 1000) / 1000.0,
-                tokenize(safe).size() / 100.0
-        };
+        // Without an embedding model the local index is keyword-only. A hash-derived pseudo vector
+        // would produce meaningless cosine scores and would outrank real keyword matches.
+        return new double[0];
     }
 
     private double[] parseEmbedding(String json) {

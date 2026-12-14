@@ -193,31 +193,7 @@ public class NotificationApplicationService {
     }
 
     private List<String> userTopics(CurrentUserInfo currentUser) {
-        Set<String> topics = new LinkedHashSet<>();
-        topics.add("user:" + currentUser.getAccountId());
-        if ("PATIENT".equals(currentUser.getActiveRole()) && currentUser.getPatientId() != null) {
-            topics.add("patient:" + currentUser.getPatientId());
-        }
-        if (currentUser.getRoles() != null) {
-            currentUser.getRoles().forEach(role -> {
-                if (role != null && !role.isBlank()) {
-                    String normalizedRole = role.trim();
-                    if (!("PATIENT".equals(normalizedRole) && currentUser.getPatientId() != null)) {
-                        topics.add("role:" + normalizedRole);
-                    }
-                }
-            });
-        }
-        if (currentUser.getActiveRole() != null && !currentUser.getActiveRole().isBlank()) {
-            String normalizedRole = currentUser.getActiveRole().trim();
-            if (!("PATIENT".equals(normalizedRole) && currentUser.getPatientId() != null)) {
-                topics.add("role:" + normalizedRole);
-            }
-        }
-        if (currentUser.getDepartmentId() != null) {
-            topics.add("department:" + currentUser.getDepartmentId());
-        }
-        return List.copyOf(topics);
+        return List.copyOf(NotificationTopics.forUser(currentUser));
     }
 
     private void markDeliveryRead(Long notificationId, String readTopic) {
@@ -274,20 +250,30 @@ public class NotificationApplicationService {
     private List<String> resolveTopics(NotificationRequestedEventRequest request) {
         Set<String> topics = new LinkedHashSet<>();
         String recipientRole = request.recipientRole() == null ? null : request.recipientRole().trim();
+        boolean patientRole = "PATIENT".equals(recipientRole);
         Long patientId = resolveRecipientPatientId(request, recipientRole);
-        if (request.recipientAccountId() != null) {
-            if (!"PATIENT".equals(recipientRole)) {
-                topics.add("user:" + request.recipientAccountId());
-            }
+        Long recipientDepartmentId = request.recipientDepartmentId();
+        if (request.recipientAccountId() != null && !patientRole) {
+            topics.add("user:" + request.recipientAccountId());
         }
         if (patientId != null) {
             topics.add("patient:" + patientId);
         }
-        if (recipientRole != null && !recipientRole.isBlank() && !"PATIENT".equals(recipientRole)) {
-            topics.add("role:" + recipientRole);
-        }
-        if (request.recipientDepartmentId() != null) {
-            topics.add("department:" + request.recipientDepartmentId());
+        if (request.recipientStaffId() != null) {
+            // Staff-scoped delivery: only the responsible clinician sees patient-specific results.
+            topics.add("staff:" + request.recipientStaffId());
+        } else if (recipientRole != null && !recipientRole.isBlank() && !patientRole) {
+            if (recipientDepartmentId != null) {
+                // Role AND department must be combined into one topic. Publishing the role and the
+                // department as separate topics turns the subscription match into an OR and leaks
+                // patient results to every doctor / every department.
+                topics.add(NotificationTopics.roleDepartment(recipientRole, recipientDepartmentId));
+            } else {
+                topics.add("role:" + recipientRole);
+            }
+        } else if (recipientRole == null && recipientDepartmentId != null) {
+            // Department-wide announcements only; patient notifications must never fan out to staff.
+            topics.add("department:" + recipientDepartmentId);
         }
         if (request.visitCaseId() != null) {
             topics.add("visit:" + request.visitCaseId());
@@ -299,13 +285,7 @@ public class NotificationApplicationService {
     }
 
     private Long resolveRecipientPatientId(NotificationRequestedEventRequest request, String recipientRole) {
-        if (request.recipientPatientId() != null) {
-            return request.recipientPatientId();
-        }
-        if ("PATIENT".equals(recipientRole)) {
-            return request.recipientAccountId();
-        }
-        return null;
+        return request.recipientPatientId();
     }
 
     private Long resolveRecipientAccountId(NotificationRequestedEventRequest request) {

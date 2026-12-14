@@ -18,6 +18,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -38,12 +39,12 @@ public class RegistrationOutboxDispatcher {
         this.notificationPublishClient = notificationPublishClient;
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int dispatchNewEvents() {
         return dispatch(outboxEventRepository.findByStatus(OutboxStatus.NEW));
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int retryDueFailedEvents() {
         return dispatch(outboxEventRepository.findByStatusAndNextRetryAtBefore(
                 OutboxStatus.PARTIAL_FAILED, LocalDateTime.now().plusNanos(1)));
@@ -51,10 +52,27 @@ public class RegistrationOutboxDispatcher {
 
     int dispatch(List<OutboxEvent> events) {
         int published = 0;
-        for (OutboxEvent event : events) {
+        java.util.Set<Long> failedPaidRegistrations = new java.util.HashSet<>();
+        for (OutboxEvent event : ordered(events)) {
             if (!"RegistrationPaidEvent".equals(event.getEventType())
                     && !"QueueChangedEvent".equals(event.getEventType())) {
                 continue;
+            }
+            if ("QueueChangedEvent".equals(event.getEventType())) {
+                Long registrationId = registrationIdOf(event);
+                if (failedPaidRegistrations.contains(registrationId)
+                        || awaitingRegistrationPaid(registrationId)) {
+                    // The outpatient visit is created by RegistrationPaidEvent; dispatching the
+                    // queue change first makes the downstream consumer answer 404 and burn a retry.
+                    continue;
+                }
+                OutboxStatus paidStatus = registrationPaidStatus(registrationId);
+                if (paidStatus != null && paidStatus != OutboxStatus.PUBLISHED) {
+                    // The paid event was skipped/dead-lettered, so this queue update has no visit to
+                    // apply to: terminate it instead of scanning it forever.
+                    event.setStatus(OutboxStatus.SKIPPED);
+                    continue;
+                }
             }
             event.setStatus(OutboxStatus.PUBLISHING);
             try {
@@ -63,12 +81,51 @@ public class RegistrationOutboxDispatcher {
                 event.setPublishedAt(LocalDateTime.now());
                 published++;
             } catch (RuntimeException ex) {
+                if ("RegistrationPaidEvent".equals(event.getEventType())) {
+                    failedPaidRegistrations.add(registrationIdOf(event));
+                }
                 event.setStatus(OutboxStatus.PARTIAL_FAILED);
                 event.setRetryCount(event.getRetryCount() == null ? 1 : event.getRetryCount() + 1);
                 event.setNextRetryAt(LocalDateTime.now().plusMinutes(1));
             }
         }
         return published;
+    }
+
+    private List<OutboxEvent> ordered(List<OutboxEvent> events) {
+        return events.stream()
+                .sorted(java.util.Comparator
+                        .comparingInt((OutboxEvent event) -> "RegistrationPaidEvent".equals(event.getEventType())
+                                ? 0 : 1)
+                        .thenComparing(event -> event.getId() == null ? 0L : event.getId()))
+                .toList();
+    }
+
+    private Long registrationIdOf(OutboxEvent event) {
+        try {
+            JsonNode payload = readJson(event.getPayloadJson()).path("payload");
+            JsonNode value = payload.get("registrationId");
+            return value == null || value.isNull() ? null : value.asLong();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private boolean awaitingRegistrationPaid(Long registrationId) {
+        OutboxStatus status = registrationPaidStatus(registrationId);
+        return status == OutboxStatus.NEW || status == OutboxStatus.PUBLISHING
+                || status == OutboxStatus.PARTIAL_FAILED;
+    }
+
+    private OutboxStatus registrationPaidStatus(Long registrationId) {
+        if (registrationId == null) {
+            return null;
+        }
+        return outboxEventRepository
+                .findFirstByEventTypeAndAggregateIdOrderByIdDesc("RegistrationPaidEvent",
+                        String.valueOf(registrationId))
+                .map(OutboxEvent::getStatus)
+                .orElse(null);
     }
 
     private void dispatchEvent(OutboxEvent event) {
@@ -123,7 +180,8 @@ public class RegistrationOutboxDispatcher {
                     "QUEUE_CHANGED",
                     null,
                     null,
-                    "DOCTOR",
+                    null,
+                    null,
                     nullableLong(payload, "departmentId"),
                     null,
                     "候诊队列已更新",

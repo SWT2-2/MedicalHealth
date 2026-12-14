@@ -29,6 +29,9 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(prefix = "cloudclinic.ai.deepseek", name = "enabled", havingValue = "true")
 public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
 
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(DeepSeekSpringAiModelAdapter.class);
+
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
 
@@ -40,12 +43,20 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
 
     public DeepSeekSpringAiModelAdapter(SpringAiBoundary springAiBoundary, DeepSeekAiProperties properties,
             ObjectMapper objectMapper) {
-        if (properties.getApiKey() == null || properties.getApiKey().isBlank()) {
-            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "cloudclinic.ai.deepseek.api-key is required");
+        boolean configured = properties.getApiKey() != null && !properties.getApiKey().isBlank();
+        if (!configured) {
+            // A missing key must not take the whole AI service down: every scenario has a degraded
+            // fallback, so keep the bean and fail at call time instead.
+            log.warn("cloudclinic.ai.deepseek.api-key is not configured; AI scenarios will run in degraded mode");
         }
         this.springAiBoundary = springAiBoundary;
         this.properties = properties;
         this.objectMapper = objectMapper;
+        if (!configured) {
+            this.chatModel = null;
+            this.chatClient = null;
+            return;
+        }
         OpenAiApi api = OpenAiApi.builder()
                 .baseUrl(properties.getBaseUrl())
                 .apiKey(properties.getApiKey())
@@ -71,12 +82,20 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
 
     @Override
     public AiModelResult generate(AiModelRequest request) {
+        if (chatClient == null) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
+                    "cloudclinic.ai.deepseek.api-key is not configured");
+        }
         String content = chatClient.prompt(prompt(request)).call().content();
         return resultFromContent(request, content);
     }
 
     @Override
     public AiModelResult stream(AiModelRequest request, Consumer<String> chunkConsumer) {
+        if (chatClient == null) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
+                    "cloudclinic.ai.deepseek.api-key is not configured");
+        }
         StringBuilder finalText = new StringBuilder();
         chatClient.prompt(prompt(request))
                 .stream()

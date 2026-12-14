@@ -32,6 +32,8 @@ cloudclinic:
       api-key: ${DEEPSEEK_API_KEY:}
       temperature: 0.2
       max-tokens: 1600
+  medical-record:
+    base-url: ${MEDICAL_RECORD_SERVICE_URL:http://127.0.0.1:8111}
   jwt:
     issuer: cloudclinic
     signing-secret: ${JWT_SIGNING_SECRET:change-me-change-me-change-me-change-me}

@@ -14,5 +14,8 @@ public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocu
 
     List<KnowledgeDocument> findBySourceKeyOrderByKnowledgeVersionDesc(String sourceKey);
 
+    List<KnowledgeDocument> findBySourceKeyAndScenarioOrderByKnowledgeVersionDesc(String sourceKey,
+            com.neusoft.cloudclinic.ai.domain.AiScenario scenario);
+
     Optional<KnowledgeDocument> findFirstBySourceKeyOrderByKnowledgeVersionDesc(String sourceKey);
 }

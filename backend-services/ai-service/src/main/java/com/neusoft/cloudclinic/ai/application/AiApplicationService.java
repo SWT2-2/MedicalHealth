@@ -47,6 +47,7 @@ import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
 import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -185,6 +186,7 @@ public class AiApplicationService {
         String eventId = "ai-high-risk:" + record.getId();
         Long departmentId = nestedLong(request.input(), "prescription", "departmentId");
         Long visitCaseId = nestedLong(request.input(), "prescription", "visitCaseId");
+        Long doctorStaffId = nestedLong(request.input(), "prescription", "doctorStaffId");
         try {
             notificationPublishClient.publish(new NotificationRequestedEventRequest(
                     eventId,
@@ -195,6 +197,7 @@ public class AiApplicationService {
                     "AI_HIGH_RISK",
                     null,
                     null,
+                    doctorStaffId,
                     "DOCTOR",
                     departmentId,
                     visitCaseId,
@@ -469,6 +472,7 @@ public class AiApplicationService {
     }
 
     private AiStreamSessionResponse doCreateStreamSession(AiStreamCreateRequest request) {
+        validateStreamBusiness(request);
         PromptTemplateDefinition template = templateFor(request.scenario());
         var rag = knowledgeApplicationService.query(request.scenario(), ragKeyword(new AiSceneRequest(
                 request.scenario(), request.businessType(), request.businessId(), request.patientId(),
@@ -514,13 +518,37 @@ public class AiApplicationService {
         streamSessionRepository.save(session);
 
         if (!"MANUAL".equalsIgnoreCase(request.streamMode())) {
-            startModelStream(session.getSessionNo(), new AiModelRequest(request.scenario(), template.getTemplateBody(),
+            String sessionNo = session.getSessionNo();
+            AiModelRequest modelRequest = new AiModelRequest(request.scenario(), template.getTemplateBody(),
                     template.getTemplateVersion(), request.input() == null ? Map.of() : request.input(),
-                    ragContext),
-                    rag.warnings(), rag.metadata(), rag.hits(), ragContext);
+                    ragContext);
+            var ragWarnings = rag.warnings();
+            var ragMetadata = rag.metadata();
+            var ragHits = rag.hits();
+            // The worker opens its own transaction and looks the session up by business key; starting
+            // it before this transaction commits makes it miss the row and hang the session.
+            AfterCommitExecutor.run(() -> startModelStream(sessionNo, modelRequest, ragWarnings, ragMetadata,
+                    ragHits, ragContext));
         }
 
         return toStreamResponse(session);
+    }
+
+    private void validateStreamBusiness(AiStreamCreateRequest request) {
+        if (request.scenario() != AiScenario.MEDICAL_RECORD_DRAFT) {
+            return;
+        }
+        if (!"VISIT".equals(request.businessType()) || request.businessId() == null
+                || request.businessId().isBlank() || request.patientId() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "medical record AI stream requires VISIT business with numeric id and patientId");
+        }
+        try {
+            Long.parseLong(request.businessId().trim());
+        } catch (NumberFormatException ex) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "medical record AI stream businessId must be numeric");
+        }
     }
 
     private void startModelStream(String sessionNo, AiModelRequest modelRequest, List<String> ragWarnings,
@@ -1260,6 +1288,11 @@ public class AiApplicationService {
             Long patientId = requirePatientId(currentUser);
             if (request.patientId() != null && !patientId.equals(request.patientId())) {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "patient can only create own AI streams");
+            }
+            if (request.scenario() != AiScenario.PRE_CONSULTATION_CHAT
+                    && request.scenario() != AiScenario.TRIAGE) {
+                throw new BusinessException(ErrorCode.FORBIDDEN,
+                        "patient can only create pre-consultation or triage AI streams");
             }
             return new AiStreamCreateRequest(request.scenario(), request.businessType(), request.businessId(),
                     patientId, null, request.input(), request.streamMode(), request.ragEnabled(),

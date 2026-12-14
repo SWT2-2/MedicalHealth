@@ -12,4 +12,8 @@ public interface KnowledgeChunkRepository extends JpaRepository<KnowledgeChunk, 
     List<KnowledgeChunk> findByEnabledTrueAndIndexVersionOrderByIdDesc(String indexVersion);
 
     List<KnowledgeChunk> findByEnabledTrueAndIndexVersionAndScenarioOrderByIdDesc(String indexVersion, AiScenario scenario);
+
+    long countByIndexVersion(String indexVersion);
+
+    long countByIndexVersionAndEnabledTrue(String indexVersion);
 }

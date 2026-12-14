@@ -26,8 +26,8 @@ public class RegistrationOutboxRetryScheduler {
             return;
         }
         try {
-            int published = outboxDispatcher.dispatchNewEvents();
             int retried = outboxDispatcher.retryDueFailedEvents();
+            int published = outboxDispatcher.dispatchNewEvents();
             if (published > 0 || retried > 0) {
                 log.info("Dispatched {} new and retried {} registration outbox events", published, retried);
             }
