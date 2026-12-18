@@ -44,13 +44,17 @@ public class KnowledgeController {
     }
 
     @GetMapping("/documents")
-    public Result<List<KnowledgeDocumentResponse>> documents(@RequestParam(required = false) AiScenario scenario,
+    public Result<List<KnowledgeDocumentResponse>> documents(@CurrentUser CurrentUserInfo currentUser,
+            @RequestParam(required = false) AiScenario scenario,
             @RequestParam(required = false) String sourceKey) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.documents(scenario, sourceKey));
     }
 
     @GetMapping("/documents/{documentId}")
-    public Result<KnowledgeDocumentResponse> document(@PathVariable Long documentId) {
+    public Result<KnowledgeDocumentResponse> document(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long documentId) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.document(documentId));
     }
 
@@ -63,7 +67,9 @@ public class KnowledgeController {
     }
 
     @GetMapping("/documents/{documentId}/chunks")
-    public Result<List<KnowledgeChunkResponse>> chunks(@PathVariable Long documentId) {
+    public Result<List<KnowledgeChunkResponse>> chunks(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long documentId) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.chunks(documentId));
     }
 
@@ -82,12 +88,15 @@ public class KnowledgeController {
     }
 
     @GetMapping("/embedding-jobs/{jobNo}")
-    public Result<EmbeddingJobResponse> embeddingJob(@PathVariable String jobNo) {
+    public Result<EmbeddingJobResponse> embeddingJob(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable String jobNo) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.embeddingJob(jobNo));
     }
 
     @GetMapping("/vector-indexes")
-    public Result<List<VectorIndexMetadataResponse>> vectorIndexes() {
+    public Result<List<VectorIndexMetadataResponse>> vectorIndexes(@CurrentUser CurrentUserInfo currentUser) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.vectorIndexes());
     }
 
@@ -107,12 +116,15 @@ public class KnowledgeController {
     }
 
     @PostMapping("/rag/query")
-    public Result<RagQueryResponse> query(@Valid @RequestBody RagQueryRequest request) {
+    public Result<RagQueryResponse> query(@CurrentUser CurrentUserInfo currentUser,
+            @Valid @RequestBody RagQueryRequest request) {
+        requireAdmin(currentUser);
         return Result.success(knowledgeApplicationService.query(request));
     }
 
     private void requireAdmin(CurrentUserInfo currentUser) {
-        if (currentUser == null || !"ADMIN".equals(currentUser.getActiveRole())) {
+        String role = currentUser == null ? null : currentUser.getActiveRole();
+        if (!"ADMIN".equals(role) && !"ROOT".equals(role)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "only administrators can maintain the AI knowledge base");
         }
     }

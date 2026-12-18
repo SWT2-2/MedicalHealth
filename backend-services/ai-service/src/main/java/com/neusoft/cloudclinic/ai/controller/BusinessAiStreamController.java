@@ -8,6 +8,7 @@ import com.neusoft.cloudclinic.common.api.Result;
 import com.neusoft.cloudclinic.common.security.CurrentUser;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -32,7 +33,7 @@ public class BusinessAiStreamController {
     public Result<AiStreamSessionResponse> createBusinessStream(
             @CurrentUser CurrentUserInfo currentUser,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
-            @RequestBody AiStreamCreateRequest request,
+            @Valid @RequestBody AiStreamCreateRequest request,
             HttpServletRequest servletRequest) {
         return Result.success(aiApplicationService.createStreamSession(currentUser,
                 withScenarioFallback(request, servletRequest.getRequestURI()), idempotencyKey));

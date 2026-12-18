@@ -57,6 +57,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -75,6 +76,25 @@ public class AiApplicationService {
     };
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {
     };
+    private static final Set<String> CONSULTATION_SCENARIO_ROLES = Set.of(
+            "PATIENT", "DOCTOR", "NURSE", "REGISTRATION_CLERK", "ADMIN", "ROOT");
+    private static final Set<String> CLINICIAN_SCENARIO_ROLES = Set.of("DOCTOR", "ADMIN", "ROOT");
+    private static final Set<String> PRESCRIPTION_REVIEW_ROLES = Set.of(
+            "DOCTOR", "PHARMACIST", "ADMIN", "ROOT");
+    private static final Set<String> MEDICAL_TECH_SCENARIO_ROLES = Set.of(
+            "DOCTOR", "MEDICAL_TECH", "ADMIN", "ROOT");
+    private static final Set<String> SCHEDULE_SUGGESTION_ROLES = Set.of("ADMIN", "ROOT");
+    private static final Map<AiScenario, Set<String>> SCENARIO_ROLE_WHITELIST = Map.of(
+            AiScenario.TRIAGE, CONSULTATION_SCENARIO_ROLES,
+            AiScenario.PRE_CONSULTATION_CHAT, CONSULTATION_SCENARIO_ROLES,
+            AiScenario.DIAGNOSTIC_ASSIST, CLINICIAN_SCENARIO_ROLES,
+            AiScenario.ORDER_SUGGESTION, CLINICIAN_SCENARIO_ROLES,
+            AiScenario.MEDICAL_RECORD_DRAFT, CLINICIAN_SCENARIO_ROLES,
+            AiScenario.PRESCRIPTION_REVIEW, PRESCRIPTION_REVIEW_ROLES,
+            AiScenario.EXAMINATION_REPORT_ASSIST, MEDICAL_TECH_SCENARIO_ROLES,
+            AiScenario.LAB_REPORT_ASSIST, MEDICAL_TECH_SCENARIO_ROLES,
+            AiScenario.IMAGE_ANALYSIS, MEDICAL_TECH_SCENARIO_ROLES,
+            AiScenario.SCHEDULE_SUGGESTION, SCHEDULE_SUGGESTION_ROLES);
 
     private final AiInteractionRecordRepository recordRepository;
     private final PromptTemplateDefinitionRepository templateRepository;
@@ -125,9 +145,24 @@ public class AiApplicationService {
 
     @Transactional
     public AiSceneResponse invoke(CurrentUserInfo currentUser, AiSceneRequest request, String idempotencyKey) {
+        requireScenarioAccess(currentUser, request.scenario());
         AiSceneRequest scoped = scopeSceneRequest(currentUser, request);
         return idempotencyService.execute(idempotencyKey, "AI_SCENE_INVOKE", businessKey(scoped),
                 scoped, AiSceneResponse.class, () -> doInvoke(scoped));
+    }
+
+    public void requireScenarioAccess(CurrentUserInfo currentUser, AiScenario scenario) {
+        String scenarioName = scenario == null ? "UNKNOWN" : scenario.name();
+        if (currentUser == null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN,
+                    "current user is required to access AI scenario " + scenarioName);
+        }
+        String role = currentUser.getActiveRole();
+        Set<String> allowedRoles = scenario == null ? Set.of() : SCENARIO_ROLE_WHITELIST.getOrDefault(scenario, Set.of());
+        if (role == null || !allowedRoles.contains(role)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN,
+                    "role " + role + " cannot access AI scenario " + scenarioName);
+        }
     }
 
     private AiSceneResponse doInvoke(AiSceneRequest request) {
@@ -466,6 +501,7 @@ public class AiApplicationService {
     @Transactional
     public AiStreamSessionResponse createStreamSession(CurrentUserInfo currentUser, AiStreamCreateRequest request,
             String idempotencyKey) {
+        requireScenarioAccess(currentUser, request.scenario());
         AiStreamCreateRequest scoped = scopeStreamRequest(currentUser, request);
         return idempotencyService.execute(idempotencyKey, "AI_STREAM_CREATE", businessKey(scoped),
                 scoped, AiStreamSessionResponse.class, () -> doCreateStreamSession(scoped));
@@ -1257,7 +1293,7 @@ public class AiApplicationService {
 
     private AiSceneRequest scopeSceneRequest(CurrentUserInfo currentUser, AiSceneRequest request) {
         requireAuthenticated(currentUser);
-        if ("ADMIN".equals(currentUser.getActiveRole())) {
+        if (isAdminRole(currentUser.getActiveRole())) {
             return request;
         }
         if ("PATIENT".equals(currentUser.getActiveRole())) {
@@ -1281,7 +1317,7 @@ public class AiApplicationService {
 
     private AiStreamCreateRequest scopeStreamRequest(CurrentUserInfo currentUser, AiStreamCreateRequest request) {
         requireAuthenticated(currentUser);
-        if ("ADMIN".equals(currentUser.getActiveRole())) {
+        if (isAdminRole(currentUser.getActiveRole())) {
             return request;
         }
         if ("PATIENT".equals(currentUser.getActiveRole())) {
@@ -1332,7 +1368,13 @@ public class AiApplicationService {
 
     private boolean isStaffAiRole(String role) {
         return "DOCTOR".equals(role) || "EXAM_DOCTOR".equals(role) || "LAB_DOCTOR".equals(role)
-                || "PHARMACY".equals(role) || "CASHIER".equals(role) || "TREATMENT".equals(role);
+                || "PHARMACY".equals(role) || "CASHIER".equals(role) || "TREATMENT".equals(role)
+                || "PHARMACIST".equals(role) || "NURSE".equals(role)
+                || "REGISTRATION_CLERK".equals(role) || "MEDICAL_TECH".equals(role);
+    }
+
+    private boolean isAdminRole(String role) {
+        return "ADMIN".equals(role) || "ROOT".equals(role);
     }
 
     private String nextNo(String prefix) {

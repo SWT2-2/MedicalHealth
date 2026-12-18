@@ -81,7 +81,8 @@ public class AiController {
     }
 
     @GetMapping("/prompt-templates")
-    public Result<List<PromptTemplateResponse>> promptTemplates() {
+    public Result<List<PromptTemplateResponse>> promptTemplates(@CurrentUser CurrentUserInfo currentUser) {
+        requireAdmin(currentUser);
         return Result.success(aiApplicationService.promptTemplates());
     }
 
@@ -104,8 +105,10 @@ public class AiController {
     }
 
     @GetMapping("/prompt-templates/{templateId}/versions")
-    public Result<List<PromptTemplateVersionResponse>> promptTemplateVersions(@PathVariable Long templateId,
+    public Result<List<PromptTemplateVersionResponse>> promptTemplateVersions(
+            @CurrentUser CurrentUserInfo currentUser, @PathVariable Long templateId,
             @RequestParam(required = false) PromptTemplateStatus status) {
+        requireAdmin(currentUser);
         return Result.success(aiApplicationService.promptTemplateVersions(templateId, status));
     }
 
@@ -257,7 +260,8 @@ public class AiController {
     }
 
     private void requireAdmin(CurrentUserInfo currentUser) {
-        if (currentUser == null || !"ADMIN".equals(currentUser.getActiveRole())) {
+        String role = currentUser == null ? null : currentUser.getActiveRole();
+        if (!"ADMIN".equals(role) && !"ROOT".equals(role)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "only administrators can maintain AI prompt templates");
         }
     }
