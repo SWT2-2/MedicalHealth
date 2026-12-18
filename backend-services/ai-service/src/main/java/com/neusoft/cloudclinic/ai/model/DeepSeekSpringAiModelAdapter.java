@@ -7,6 +7,8 @@ import com.neusoft.cloudclinic.ai.config.DeepSeekAiProperties;
 import com.neusoft.cloudclinic.ai.domain.AiCallMode;
 import com.neusoft.cloudclinic.ai.domain.AiCallStatus;
 import com.neusoft.cloudclinic.ai.domain.AiScenario;
+import com.neusoft.cloudclinic.ai.tool.ToolCallTrace;
+import com.neusoft.cloudclinic.ai.tool.ToolExecutionContext;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import io.micrometer.observation.ObservationRegistry;
@@ -14,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -21,6 +24,8 @@ import org.springframework.ai.model.tool.DefaultToolCallingManager;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Component;
@@ -38,13 +43,19 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
     private final SpringAiBoundary springAiBoundary;
     private final DeepSeekAiProperties properties;
     private final ObjectMapper objectMapper;
-    private final OpenAiChatModel chatModel;
+    private final ChatModel chatModel;
     private final ChatClient chatClient;
 
+    @Autowired
     public DeepSeekSpringAiModelAdapter(SpringAiBoundary springAiBoundary, DeepSeekAiProperties properties,
             ObjectMapper objectMapper) {
+        this(springAiBoundary, properties, objectMapper, buildOpenAiChatModel(properties));
+    }
+
+    DeepSeekSpringAiModelAdapter(SpringAiBoundary springAiBoundary, DeepSeekAiProperties properties,
+            ObjectMapper objectMapper, ChatModel injectedChatModel) {
         boolean configured = properties.getApiKey() != null && !properties.getApiKey().isBlank();
-        if (!configured) {
+        if (injectedChatModel == null && !configured) {
             // A missing key must not take the whole AI service down: every scenario has a degraded
             // fallback, so keep the bean and fail at call time instead.
             log.warn("cloudclinic.ai.deepseek.api-key is not configured; AI scenarios will run in degraded mode");
@@ -52,10 +63,21 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
         this.springAiBoundary = springAiBoundary;
         this.properties = properties;
         this.objectMapper = objectMapper;
-        if (!configured) {
+        if (injectedChatModel == null && !configured) {
             this.chatModel = null;
             this.chatClient = null;
             return;
+        }
+        this.chatModel = injectedChatModel != null ? injectedChatModel : buildOpenAiChatModel(properties);
+        this.chatClient = ChatClient.builder(this.chatModel)
+                .defaultOptions(chatOptions(properties))
+                .build();
+    }
+
+    private static ChatModel buildOpenAiChatModel(DeepSeekAiProperties properties) {
+        boolean configured = properties.getApiKey() != null && !properties.getApiKey().isBlank();
+        if (!configured) {
+            return null;
         }
         OpenAiApi api = OpenAiApi.builder()
                 .baseUrl(properties.getBaseUrl())
@@ -63,20 +85,20 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
                 .completionsPath(properties.getChatCompletionsPath())
                 .embeddingsPath("/embeddings")
                 .build();
-        OpenAiChatOptions options = OpenAiChatOptions.builder()
-                .model(properties.getModel())
-                .temperature(properties.getTemperature())
-                .maxTokens(properties.getMaxTokens())
-                .build();
-        this.chatModel = OpenAiChatModel.builder()
+        return OpenAiChatModel.builder()
                 .openAiApi(api)
-                .defaultOptions(options)
+                .defaultOptions(chatOptions(properties))
                 .toolCallingManager(DefaultToolCallingManager.builder().build())
                 .retryTemplate(RetryTemplate.defaultInstance())
                 .observationRegistry(ObservationRegistry.NOOP)
                 .build();
-        this.chatClient = ChatClient.builder(this.chatModel)
-                .defaultOptions(options)
+    }
+
+    private static OpenAiChatOptions chatOptions(DeepSeekAiProperties properties) {
+        return OpenAiChatOptions.builder()
+                .model(properties.getModel())
+                .temperature(properties.getTemperature())
+                .maxTokens(properties.getMaxTokens())
                 .build();
     }
 
@@ -88,6 +110,42 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
         }
         String content = chatClient.prompt(prompt(request)).call().content();
         return resultFromContent(request, content);
+    }
+
+    @Override
+    public AiModelResult generateWithTools(AiModelRequest request, List<ToolCallback> toolCallbacks,
+            Map<String, Object> toolContext) {
+        if (chatClient == null) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
+                    "cloudclinic.ai.deepseek.api-key is not configured");
+        }
+        List<ToolCallback> callbacks = toolCallbacks == null ? List.of() : toolCallbacks;
+        Map<String, Object> context = toolContext == null ? Map.of() : toolContext;
+        // Spring AI 1.1.8 native tool calling flow: pass ToolCallback instances and ToolContext
+        // directly. Never use the reflective tools(...) variant here and do not append a JSON-only instruction that
+        // conflicts with tool-calling rounds.
+        Prompt prompt = promptForTools(request);
+        String content = chatClient.prompt(prompt)
+                .toolCallbacks(callbacks)
+                .toolContext(context)
+                .call()
+                .content();
+        AiModelResult base = resultFromContent(request, content);
+        List<ToolCallTrace> traces = extractToolTraces(context);
+        Map<String, Object> result = new LinkedHashMap<>(base.result());
+        result.put("toolCalls", traces);
+        Map<String, Object> metadata = new LinkedHashMap<>(base.metadata());
+        metadata.put("toolCalls", traces);
+        metadata.put("toolCallingEnabled", true);
+        return new AiModelResult(result, base.warnings(), metadata, base.mode(), base.status());
+    }
+
+    private List<ToolCallTrace> extractToolTraces(Map<String, Object> toolContext) {
+        Object candidate = toolContext.get(ToolExecutionContext.TOOL_CONTEXT_KEY);
+        if (candidate instanceof ToolExecutionContext executionContext) {
+            return executionContext.getTraces();
+        }
+        return List.of();
     }
 
     @Override
@@ -114,12 +172,29 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
         return new Prompt(promptText(request));
     }
 
+    private Prompt promptForTools(AiModelRequest request) {
+        return new Prompt(promptTextForTools(request));
+    }
+
     private String promptText(AiModelRequest request) {
         String renderedPrompt = springAiBoundary.renderPrompt(request.promptTemplate(), request.input());
         return renderedPrompt + "\n\n"
                 + "请只返回一个 JSON object，不要 Markdown，不要代码块。"
                 + "JSON 字段必须贴合场景 " + request.scenario().name() + "。"
-                + "输入快照如下：" + safeJson(request.input()) + "\n"
+                + promptContextText(request);
+    }
+
+    private String promptTextForTools(AiModelRequest request) {
+        String renderedPrompt = springAiBoundary.renderPrompt(request.promptTemplate(), request.input());
+        return renderedPrompt + "\n\n"
+                + "请根据场景 " + request.scenario().name()
+                + " 的需要调用可用工具完成业务操作。不得虚构工具返回结果；"
+                + "涉及写入或确认的动作必须以工具执行结果为准，并向用户明确说明需要确认的动作。"
+                + promptContextText(request);
+    }
+
+    private String promptContextText(AiModelRequest request) {
+        return "输入快照如下：" + safeJson(request.input()) + "\n"
                 + "知识库 RAG 上下文如下。若 hit=true，回答必须结合 hits 中的知识片段，并在结果中保留依据摘要；"
                 + "若 hit=false，则说明未命中知识库，不得伪造依据：" + safeJson(request.ragContext());
     }

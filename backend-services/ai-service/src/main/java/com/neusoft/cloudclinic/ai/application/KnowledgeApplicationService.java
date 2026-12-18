@@ -271,6 +271,43 @@ public class KnowledgeApplicationService {
     @Transactional(readOnly = true)
     public RagQueryResponse query(AiScenario scenario, String keyword, Integer topK) {
         int limit = topK == null || topK <= 0 ? 3 : Math.min(topK, 10);
+        RagQueryResponse primary = querySingleScenario(scenario, keyword, limit);
+        AiScenario fallbackScenario = fallbackScenario(scenario);
+        if (primary.hit() || fallbackScenario == null) {
+            return primary;
+        }
+        RagQueryResponse fallback = querySingleScenario(fallbackScenario, keyword, limit);
+        Map<String, Object> metadata = new LinkedHashMap<>(primary.metadata());
+        metadata.put("requestedScenario", scenario == null ? null : scenario.name());
+        metadata.put("fallbackScenario", fallbackScenario.name());
+        metadata.put("fallbackApplied", fallback.hit());
+        if (!fallback.hit()) {
+            return new RagQueryResponse(scenario, keyword, primary.hit(), primary.warnings(), primary.hits(),
+                    metadata);
+        }
+        metadata.putAll(fallback.metadata());
+        metadata.put("requestedScenario", scenario == null ? null : scenario.name());
+        metadata.put("fallbackScenario", fallbackScenario.name());
+        metadata.put("fallbackApplied", true);
+        List<String> warnings = primary.warnings().stream()
+                .filter(warning -> !"RAG_MISSED".equals(warning))
+                .toList();
+        return new RagQueryResponse(scenario, keyword, true, warnings, fallback.hits(), metadata);
+    }
+
+    private AiScenario fallbackScenario(AiScenario scenario) {
+        if (scenario == null) {
+            return null;
+        }
+        return switch (scenario) {
+            case TRIAGE_AGENT -> AiScenario.TRIAGE;
+            case PRESCRIPTION_ASSISTANT -> AiScenario.PRESCRIPTION_REVIEW;
+            case MEDICAL_RECORD_ASSISTANT -> AiScenario.MEDICAL_RECORD_DRAFT;
+            default -> null;
+        };
+    }
+
+    private RagQueryResponse querySingleScenario(AiScenario scenario, String keyword, int limit) {
         List<String> warnings = new ArrayList<>();
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("provider", "local-deterministic-index");

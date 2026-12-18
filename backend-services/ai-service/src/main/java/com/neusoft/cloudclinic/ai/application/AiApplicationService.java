@@ -101,17 +101,24 @@ public class AiApplicationService {
     private static final Set<String> MEDICAL_TECH_SCENARIO_ROLES = Set.of(
             "DOCTOR", "MEDICAL_TECH", "ADMIN", "ROOT");
     private static final Set<String> SCHEDULE_SUGGESTION_ROLES = Set.of("ADMIN", "ROOT");
-    private static final Map<AiScenario, Set<String>> SCENARIO_ROLE_WHITELIST = Map.of(
-            AiScenario.TRIAGE, CONSULTATION_SCENARIO_ROLES,
-            AiScenario.PRE_CONSULTATION_CHAT, CONSULTATION_SCENARIO_ROLES,
-            AiScenario.DIAGNOSTIC_ASSIST, CLINICIAN_SCENARIO_ROLES,
-            AiScenario.ORDER_SUGGESTION, CLINICIAN_SCENARIO_ROLES,
-            AiScenario.MEDICAL_RECORD_DRAFT, CLINICIAN_SCENARIO_ROLES,
-            AiScenario.PRESCRIPTION_REVIEW, PRESCRIPTION_REVIEW_ROLES,
-            AiScenario.EXAMINATION_REPORT_ASSIST, MEDICAL_TECH_SCENARIO_ROLES,
-            AiScenario.LAB_REPORT_ASSIST, MEDICAL_TECH_SCENARIO_ROLES,
-            AiScenario.IMAGE_ANALYSIS, MEDICAL_TECH_SCENARIO_ROLES,
-            AiScenario.SCHEDULE_SUGGESTION, SCHEDULE_SUGGESTION_ROLES);
+    private static final Set<String> TRIAGE_AGENT_ROLES = Set.of(
+            "PATIENT", "DOCTOR", "NURSE", "REGISTRATION_CLERK", "ADMIN");
+    private static final Set<String> PRESCRIPTION_ASSISTANT_ROLES = Set.of("DOCTOR", "ADMIN");
+    private static final Set<String> MEDICAL_RECORD_ASSISTANT_ROLES = Set.of("DOCTOR", "ADMIN");
+    private static final Map<AiScenario, Set<String>> SCENARIO_ROLE_WHITELIST = Map.ofEntries(
+            Map.entry(AiScenario.TRIAGE, CONSULTATION_SCENARIO_ROLES),
+            Map.entry(AiScenario.PRE_CONSULTATION_CHAT, CONSULTATION_SCENARIO_ROLES),
+            Map.entry(AiScenario.DIAGNOSTIC_ASSIST, CLINICIAN_SCENARIO_ROLES),
+            Map.entry(AiScenario.ORDER_SUGGESTION, CLINICIAN_SCENARIO_ROLES),
+            Map.entry(AiScenario.MEDICAL_RECORD_DRAFT, CLINICIAN_SCENARIO_ROLES),
+            Map.entry(AiScenario.PRESCRIPTION_REVIEW, PRESCRIPTION_REVIEW_ROLES),
+            Map.entry(AiScenario.EXAMINATION_REPORT_ASSIST, MEDICAL_TECH_SCENARIO_ROLES),
+            Map.entry(AiScenario.LAB_REPORT_ASSIST, MEDICAL_TECH_SCENARIO_ROLES),
+            Map.entry(AiScenario.IMAGE_ANALYSIS, MEDICAL_TECH_SCENARIO_ROLES),
+            Map.entry(AiScenario.SCHEDULE_SUGGESTION, SCHEDULE_SUGGESTION_ROLES),
+            Map.entry(AiScenario.TRIAGE_AGENT, TRIAGE_AGENT_ROLES),
+            Map.entry(AiScenario.PRESCRIPTION_ASSISTANT, PRESCRIPTION_ASSISTANT_ROLES),
+            Map.entry(AiScenario.MEDICAL_RECORD_ASSISTANT, MEDICAL_RECORD_ASSISTANT_ROLES));
 
     private final AiInteractionRecordRepository recordRepository;
     private final PromptTemplateDefinitionRepository templateRepository;

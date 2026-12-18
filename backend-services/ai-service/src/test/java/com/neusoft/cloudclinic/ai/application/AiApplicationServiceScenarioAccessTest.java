@@ -113,18 +113,24 @@ class AiApplicationServiceScenarioAccessTest {
 
     @Test
     void scenarioGuardEnforcesConfiguredRoleWhitelist() {
-        Map<AiScenario, Set<String>> whitelist = Map.of(
-                AiScenario.TRIAGE, Set.of("PATIENT", "DOCTOR", "NURSE", "REGISTRATION_CLERK", "ADMIN", "ROOT"),
-                AiScenario.PRE_CONSULTATION_CHAT,
-                Set.of("PATIENT", "DOCTOR", "NURSE", "REGISTRATION_CLERK", "ADMIN", "ROOT"),
-                AiScenario.DIAGNOSTIC_ASSIST, Set.of("DOCTOR", "ADMIN", "ROOT"),
-                AiScenario.ORDER_SUGGESTION, Set.of("DOCTOR", "ADMIN", "ROOT"),
-                AiScenario.MEDICAL_RECORD_DRAFT, Set.of("DOCTOR", "ADMIN", "ROOT"),
-                AiScenario.PRESCRIPTION_REVIEW, Set.of("DOCTOR", "PHARMACIST", "ADMIN", "ROOT"),
-                AiScenario.EXAMINATION_REPORT_ASSIST, Set.of("DOCTOR", "MEDICAL_TECH", "ADMIN", "ROOT"),
-                AiScenario.LAB_REPORT_ASSIST, Set.of("DOCTOR", "MEDICAL_TECH", "ADMIN", "ROOT"),
-                AiScenario.IMAGE_ANALYSIS, Set.of("DOCTOR", "MEDICAL_TECH", "ADMIN", "ROOT"),
-                AiScenario.SCHEDULE_SUGGESTION, Set.of("ADMIN", "ROOT"));
+        Map<AiScenario, Set<String>> whitelist = Map.ofEntries(
+                Map.entry(AiScenario.TRIAGE,
+                        Set.of("PATIENT", "DOCTOR", "NURSE", "REGISTRATION_CLERK", "ADMIN", "ROOT")),
+                Map.entry(AiScenario.PRE_CONSULTATION_CHAT,
+                        Set.of("PATIENT", "DOCTOR", "NURSE", "REGISTRATION_CLERK", "ADMIN", "ROOT")),
+                Map.entry(AiScenario.DIAGNOSTIC_ASSIST, Set.of("DOCTOR", "ADMIN", "ROOT")),
+                Map.entry(AiScenario.ORDER_SUGGESTION, Set.of("DOCTOR", "ADMIN", "ROOT")),
+                Map.entry(AiScenario.MEDICAL_RECORD_DRAFT, Set.of("DOCTOR", "ADMIN", "ROOT")),
+                Map.entry(AiScenario.PRESCRIPTION_REVIEW, Set.of("DOCTOR", "PHARMACIST", "ADMIN", "ROOT")),
+                Map.entry(AiScenario.EXAMINATION_REPORT_ASSIST,
+                        Set.of("DOCTOR", "MEDICAL_TECH", "ADMIN", "ROOT")),
+                Map.entry(AiScenario.LAB_REPORT_ASSIST, Set.of("DOCTOR", "MEDICAL_TECH", "ADMIN", "ROOT")),
+                Map.entry(AiScenario.IMAGE_ANALYSIS, Set.of("DOCTOR", "MEDICAL_TECH", "ADMIN", "ROOT")),
+                Map.entry(AiScenario.SCHEDULE_SUGGESTION, Set.of("ADMIN", "ROOT")),
+                Map.entry(AiScenario.TRIAGE_AGENT,
+                        Set.of("PATIENT", "DOCTOR", "NURSE", "REGISTRATION_CLERK", "ADMIN")),
+                Map.entry(AiScenario.PRESCRIPTION_ASSISTANT, Set.of("DOCTOR", "ADMIN")),
+                Map.entry(AiScenario.MEDICAL_RECORD_ASSISTANT, Set.of("DOCTOR", "ADMIN")));
         List<String> allRoles = List.of("PATIENT", "DOCTOR", "NURSE", "REGISTRATION_CLERK", "ADMIN", "ROOT",
                 "PHARMACIST", "MEDICAL_TECH", "MARKETING");
         for (AiScenario scenario : AiScenario.values()) {
