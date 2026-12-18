@@ -503,7 +503,7 @@ async function main() {
     return `mode=${mode} toolCalls=${d.toolCalls?.length ?? 0} langGraphNodes=${lgTrace.map(n => n.node).join("->")}`;
   });
 
-  await check("D", "Real DeepSeek T4-2 Prescription Agent on live VisitCase", async () => {
+  await check("D", "Real DeepSeek T4-2 Prescription Agent on live VisitCase (SPRING_AI + LangGraph sidecar)", async () => {
     assert(visitCase?.id, "missing visitCase");
     const d = expectSuccess(await api("POST", "/api/ai/agent/prescription/assist", doctorToken, {
       idemKey: idem("ai-rx"),
@@ -514,7 +514,11 @@ async function main() {
       }
     }), "prescription agent assist");
     assert(d.mode === "SPRING_AI", `expected SPRING_AI, got ${d.mode}`);
-    return `mode=${d.mode} toolCalls=${d.toolCalls?.length ?? 0} pendingAction=${d.pendingAction?.actionType || "none"}`;
+    const sd = d.structuredData || {};
+    assert(sd.orchestrationEngine === "SPRING_AI+LANGGRAPH_SIDECAR", `expected dual engine, got ${sd.orchestrationEngine}`);
+    assert(Array.isArray(sd.langGraphTrace) && sd.langGraphTrace.length === 4, `expected 4-node langGraphTrace, got ${JSON.stringify(sd.langGraphTrace)}`);
+    assert(Array.isArray(sd.counselingPoints) && sd.counselingPoints.length >= 1, `expected >=1 counselingPoints, got ${JSON.stringify(sd.counselingPoints)}`);
+    return `mode=${d.mode} engine=${sd.orchestrationEngine} lgMode=${sd.langGraphMode} nodes=${sd.langGraphTrace.map(n => n.node).join("->")} counseling=${sd.counselingPoints.length} toolCalls=${d.toolCalls?.length ?? 0}`;
   });
 
   await check("D", "Real DeepSeek T4-3 Medical Record Agent on live VisitCase", async () => {
@@ -541,6 +545,29 @@ async function main() {
     const d = await res.json();
     assert(d.engine === "langgraph" && d.graphTrace?.length === 4, `bad sidecar response: ${JSON.stringify(d)}`);
     return `mode=${d.mode} depts=${d.recommendedDepartments?.join(",")} nodes=${d.graphTrace.length}`;
+  });
+
+  await check("D", "Direct Python LangGraph sidecar /v1/langchain/prescription-graph (DDI HIGH + 4 nodes)", async () => {
+    const res = await fetch(`${SIDECAR_URL}/v1/langchain/prescription-graph`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        diagnosisSummary: "房颤合并急性疼痛",
+        allergyHistory: "无药物过敏史",
+        items: [
+          { drugName: "华法林钠片", dosage: "2.5mg", frequency: "每日1次", durationDays: 7, quantity: 1 },
+          { drugName: "阿司匹林肠溶片", dosage: "100mg", frequency: "每日1次", durationDays: 7, quantity: 1 }
+        ],
+        traceId: TRACE
+      })
+    });
+    assert(res.status === 200, `prescription sidecar HTTP ${res.status}`);
+    const d = await res.json();
+    assert(d.engine === "langgraph" && d.riskLevel === "HIGH", `expected langgraph HIGH, got ${JSON.stringify(d)}`);
+    const nodes = (d.graphTrace || []).map(n => n.node);
+    assert(nodes.join("->") === "collect_context->ddi_allergy_screen->dosage_llm_review->risk_gate", `unexpected nodes: ${nodes.join("->")}`);
+    assert(Array.isArray(d.counselingPoints) && d.counselingPoints.length >= 1, "missing counselingPoints");
+    return `mode=${d.mode} risk=${d.riskLevel} flags=${(d.riskFlags || []).join(",")} counseling=${d.counselingPoints.length}`;
   });
 
   // ---------------- LOOP E: MCP + Resilience4j + Prometheus + Grafana + AI Ops Dashboard ----------------

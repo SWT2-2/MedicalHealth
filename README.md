@@ -31,7 +31,7 @@ MedicalHealth CloudClinic 是一个面向门诊诊疗全流程的微服务智慧
 | **数据存储与迁移** | MySQL `8.0`、Flyway、HikariCP、KingbaseES V8（适配示例） | 按业务域拆分独立 Schema（`his_auth`、`his_catalog`、`his_registration`、`his_ai` 等），Flyway 自动管理表结构与种子数据 |
 | **分布式缓存** | Redis `7`（Spring Data Redis + Lettuce） | 登录图形验证码存储、网关/认证账号 `tokenVersion`/`permissionsVersion` 热校验、目录服务高频读写 Cache-Aside 缓存与自动失效、故障降级回源 MySQL |
 | **AI 编排与大模型** | Spring AI `1.1.8`、DeepSeek API（OpenAI 兼容协议，支持 `deepseek-chat` / `deepseek-flash` 及 `DEEPSEEK_THINKING_ENABLED` 开关） | 三大临床 Agent（分诊挂号 T4-1、处方审核 T4-2、病历归档 T4-3）、原生 Tool Calling 与审计追踪、两阶段 `PendingAction` 人工确认机制、知识库 RAG、Prompt 版本管理、SSE 流式对话 |
-| **异构 AI 侧车** | Python `3.11`、FastAPI、Uvicorn、LangChain、LangGraph、Pydantic v2 | `ai-langchain-sidecar/` 独立容器，实现 4 节点 `StateGraph` 导诊编排（`collect_intent → symptom_analyze → dept_route → safety_check`），内置红旗症状急诊升级与确定性降级兜底 |
+| **异构 AI 侧车** | Python `3.11`、FastAPI、Uvicorn、LangChain、LangGraph、Pydantic v2 | `ai-langchain-sidecar/` 独立容器，内置**导诊**（`collect_intent → symptom_analyze → dept_route → safety_check`）与**处方安全审核**（`collect_context → ddi_allergy_screen → dosage_llm_review → risk_gate`）双 4 节点 `StateGraph`，含分句级临床过敏否定词解析、红旗/高危拦截与确定性降级兜底 |
 | **AI 协议标准化** | Spring AI MCP Server `1.1.8`（`protocol: STREAMABLE`，端点 `/mcp`） | 面向内部可信客户端暴露 4 个严格只读临床工具（`listDepartments`、`searchMedicines`、`checkDrugInteractions`、`resolveClinicalRule`），并由角色 RBAC 保护 |
 | **高可用与容错治理** | Resilience4j `2.2.0`（`@CircuitBreaker` + `@RateLimiter`）、Spring AOP、Outbox/Inbox 模式、幂等拦截（`Idempotency-Key`） | 保护 DeepSeek 大模型与 LangGraph 侧车调用，自动熔断/限流并优雅降级；跨服务写操作通过 Outbox/Inbox + 死信重放保障最终一致性 |
 | **可观测性与监控** | Spring Boot Actuator、Micrometer、Prometheus `v2.55.1`、Grafana `11.3.1` | 7 个核心微服务内部暴露 `/actuator/prometheus`，自动挂载 `cloudclinic-overview.json` 大盘，监控 HTTP QPS/P95/P99、JVM、HikariCP、Resilience4j 与 `cloudclinic_ai_calls_total` |
@@ -111,7 +111,7 @@ MedicalHealth
 ### 4.4 门诊医生工作站与 AI 临床助手
 - 候诊队列管理（叫号、过号跳过、重呼、接诊、完诊）与门诊病历首页聚合视图；
 - 初诊记录、诊断录入、检验/检查/治疗医嘱确认与结果回看；
-- **T4-2 智能处方 Agent**：自动查询药品目录、患者过敏史与药物相互作用（DDI）安全规则，拦截高风险用药并支持医生填写复核理由后两阶段确认落库；
+- **T4-2 智能处方 Agent（全技术栈旗舰模块）**：融合 **Spring AI 1.1.8 Tool Calling + Python FastAPI/LangGraph 4 节点处方安全状态图 + 确定性 DDI/过敏临床规则引擎 + 独立 Resilience4j `langchainSidecarPrescription` 熔断限流 + Spring AI MCP 3 大处方工具 + Redis 7 药品缓存 + ECharts 风险驾驶舱**；支持高危 fail-closed 门禁（`CRITICAL > UNKNOWN > HIGH > MEDIUM > LOW`）、医生填写复核理由两阶段确认落库，并在前端展示 4 节点轨迹与患者用药指导；
 - **T4-3 智能病历 Agent**：聚合本次就诊主诉、检查检验结果、处置与处方上下文生成结构化病历草稿，支持两阶段确认保存并触发病案归档。
 
 ### 4.5 医技检查检验、处置治疗与药房闭环

@@ -1063,6 +1063,13 @@ export interface AiPendingActionView {
   payloadSummary: string
 }
 
+export interface LangGraphNodeTrace {
+  node: string
+  status: string
+  detail: string
+  elapsedMs: number
+}
+
 export interface AiAgentResponse {
   recordId: number
   scenario: string

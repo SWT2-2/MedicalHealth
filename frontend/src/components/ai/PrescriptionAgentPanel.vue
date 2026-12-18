@@ -5,6 +5,9 @@
         <div class="agent-title-row">
           <h3>AI 处方助手（T4-2）</h3>
           <el-tag size="small" type="primary" effect="light">诊断分析 · 药品匹配 · DDI 检查 · Tool Calling 保存</el-tag>
+          <el-tag v-if="isDualEngine" size="small" type="success" effect="dark">
+            Spring AI + LangGraph 双引擎{{ langGraphMode ? ` (${langGraphMode})` : "" }}
+          </el-tag>
           <el-tag v-if="riskLevel" size="small" :type="riskTagType(riskLevel)">
             风险等级：{{ riskLevel }}
           </el-tag>
@@ -85,6 +88,36 @@
         </el-table>
       </div>
 
+      <div v-if="counselingPoints.length" class="sub-block counseling-card">
+        <div class="sub-label">4. 患者用药指导（AI 临床宣教）</div>
+        <ul class="counseling-list">
+          <li v-for="(point, idx) in counselingPoints" :key="idx">{{ point }}</li>
+        </ul>
+      </div>
+
+      <div v-if="langGraphTrace.length" class="sub-block langgraph-card">
+        <div class="sub-label">
+          5. LangGraph 4 节点处方安全编排轨迹
+          <el-tag v-if="langGraphMode" size="small" effect="plain" type="success" style="margin-left: 6px">
+            {{ langGraphMode }}
+          </el-tag>
+        </div>
+        <div class="lg-steps">
+          <div v-for="(step, idx) in langGraphTrace" :key="step.node + '-' + idx" class="lg-step-item">
+            <div class="lg-step-head">
+              <span class="lg-step-index">{{ idx + 1 }}</span>
+              <span class="lg-step-name">{{ step.node }}</span>
+              <el-tag size="small" :type="step.status === 'DEGRADED' ? 'warning' : 'success'" effect="light">
+                {{ step.status }}
+              </el-tag>
+              <span class="lg-step-ms">{{ step.elapsedMs }} ms</span>
+            </div>
+            <div class="lg-step-detail">{{ step.detail }}</div>
+          </div>
+        </div>
+        <div v-if="langGraphSummary" class="lg-summary">{{ langGraphSummary }}</div>
+      </div>
+
       <div v-if="pendingAction" class="confirm-banner">
         <div class="confirm-left">
           <div class="confirm-title">
@@ -140,7 +173,7 @@
 import { computed, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { aiAgentApi } from "../../api/services";
-import type { AiAgentResponse, AiPendingActionView, PrescriptionAgentItem, ToolCallTrace } from "../../types";
+import type { AiAgentResponse, AiPendingActionView, LangGraphNodeTrace, PrescriptionAgentItem, ToolCallTrace } from "../../types";
 import AiToolTracePanel from "../common/AiToolTracePanel.vue";
 
 const props = defineProps<{
@@ -166,6 +199,17 @@ const savedSummary = ref("");
 
 const structured = computed<Record<string, any>>(() => lastResponse.value?.structuredData || {});
 const riskLevel = computed(() => String(structured.value.riskLevel || structured.value.safetyEvaluation?.riskLevel || ""));
+const isDualEngine = computed(() => structured.value.orchestrationEngine === "SPRING_AI+LANGGRAPH_SIDECAR");
+const langGraphMode = computed(() => String(structured.value.langGraphMode || ""));
+const langGraphSummary = computed(() => String(structured.value.langGraphSummary || ""));
+const langGraphTrace = computed<LangGraphNodeTrace[]>(() => {
+  const trace = structured.value.langGraphTrace;
+  return Array.isArray(trace) ? trace : [];
+});
+const counselingPoints = computed<string[]>(() => {
+  const points = structured.value.counselingPoints;
+  return Array.isArray(points) ? points.map((p) => String(p)).filter((p) => p.trim().length > 0) : [];
+});
 
 const diagnosisSuggestions = computed<any[]>(() => {
   const list = structured.value.diagnosisSuggestions || structured.value.diagnosticReferences;
@@ -186,6 +230,13 @@ const safetyWarnings = computed<string[]>(() => {
   if (Array.isArray(findings)) {
     findings.forEach((f: any) => {
       if (f?.warningMessage) out.push(`[${f.riskLevel || "WARN"}] ${f.warningMessage}`);
+    });
+  }
+  const lgAlerts = structured.value.langGraphAlerts;
+  if (Array.isArray(lgAlerts)) {
+    lgAlerts.forEach((alert: any) => {
+      const text = typeof alert === "string" ? alert.trim() : String(alert || "").trim();
+      if (text) out.push(`[LangGraph] ${text}`);
     });
   }
   return Array.from(new Set(out));
@@ -384,5 +435,87 @@ async function confirmSave() {
 
 .override-input {
   margin-top: 8px;
+}
+
+.counseling-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+}
+
+.counseling-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #0c4a6e;
+}
+
+.langgraph-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+}
+
+.lg-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.lg-step-item {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+}
+
+.lg-step-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lg-step-index {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lg-step-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.lg-step-ms {
+  margin-left: auto;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.lg-step-detail {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: #475569;
+  word-break: break-word;
+}
+
+.lg-summary {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #334155;
+  line-height: 1.5;
 }
 </style>

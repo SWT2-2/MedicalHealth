@@ -1,4 +1,9 @@
-# 处方助手（T4-2）全技术栈吸收升级实施方案（v3 — DSH 3 轮审查 `VERDICT: CONVERGED`）
+# 处方助手（T4-2）全技术栈吸收升级实施方案（v3 — ✅ 已全部实施并真环境 24/24 E2E 验收通过）
+
+> **实施与验收状态**：
+> - Phase 1（Python 侧车 4 节点处方安全状态图 + 分句级临床否定词解析，`pytest` 45/45 PASS）：`4d80d80`
+> - Phase 2（Java `ai-service` 独立 Resilience4j 实例 `langchainSidecarPrescription` + fail-closed 门禁全闭环，`ai-service` 118/118 PASS）：`3156a91`
+> - Phase 3（前端 `PrescriptionAgentPanel.vue` 双引擎/4 节点轨迹/用药指导可视化 + 真全栈 24/24 E2E 全绿，真实 DeepSeek `deepseek-flash` `SPRING_AI+LANGGRAPH_SIDECAR` `lgMode=LLM` 0 降级）：已完成
 
 > **目标**：将全项目所有高分技术栈与高级特性（**Python FastAPI + LangChain/LangGraph 4 节点状态图侧车、Spring AI 1.1.8 Tool Calling、Resilience4j 独立实例熔断限流、Spring AI MCP Server、Redis 7 缓存、Apache ECharts 可视化、Prometheus/Grafana 监控、患者用药指导与确定性临床规则引擎**）全部深度汇聚到 **处方助手（T4-2）**，使其在技术含金量、临床风控深度与答辩演示直观度上全面超越 AI 导诊及竞品项目。
 >
