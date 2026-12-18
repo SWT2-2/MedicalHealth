@@ -3,10 +3,12 @@ package com.neusoft.cloudclinic.auth.application;
 import com.neusoft.cloudclinic.auth.domain.AccountStatus;
 import com.neusoft.cloudclinic.auth.domain.UserAccount;
 import com.neusoft.cloudclinic.auth.repository.UserAccountRepository;
+import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
 import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -29,11 +31,20 @@ public class DemoAccountGuard implements ApplicationRunner {
 
     private final UserAccountRepository userAccountRepository;
     private final boolean demoAccountsEnabled;
+    private final AuthCacheService authCacheService;
 
     public DemoAccountGuard(UserAccountRepository userAccountRepository,
             @Value("${cloudclinic.demo-accounts.enabled:true}") boolean demoAccountsEnabled) {
+        this(userAccountRepository, demoAccountsEnabled, AuthCacheService.noop());
+    }
+
+    @Autowired
+    public DemoAccountGuard(UserAccountRepository userAccountRepository,
+            @Value("${cloudclinic.demo-accounts.enabled:true}") boolean demoAccountsEnabled,
+            AuthCacheService authCacheService) {
         this.userAccountRepository = userAccountRepository;
         this.demoAccountsEnabled = demoAccountsEnabled;
+        this.authCacheService = authCacheService == null ? AuthCacheService.noop() : authCacheService;
     }
 
     @Override
@@ -59,6 +70,10 @@ public class DemoAccountGuard implements ApplicationRunner {
             account.lock();
         }
         userAccountRepository.saveAll(seededAccounts);
+        List<Long> lockedAccountIds = seededAccounts.stream()
+                .map(UserAccount::getAccountId)
+                .toList();
+        AfterCommitExecutor.run(() -> authCacheService.evictAccounts(lockedAccountIds));
         log.warn("Demo accounts are disabled (cloudclinic.demo-accounts.enabled=false); locked {} seeded "
                         + "account(s) and revoked their outstanding tokens: {}",
                 seededAccounts.size(),

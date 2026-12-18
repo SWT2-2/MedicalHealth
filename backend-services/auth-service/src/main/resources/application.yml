@@ -17,6 +17,14 @@ spring:
     create-schemas: true
     schemas: his_auth
     default-schema: his_auth
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 1s
+      lettuce:
+        shutdown-timeout: 100ms
 
 cloudclinic:
   jwt:
@@ -29,8 +37,14 @@ cloudclinic:
     secret: ${SERVICE_TOKEN_SECRET:}
     ttl-seconds: 300
     allowed-clock-skew-seconds: 30
+  cache:
+    redis:
+      enabled: ${REDIS_ENABLED:false}
 
 management:
+  health:
+    redis:
+      enabled: ${REDIS_HEALTH_ENABLED:false}
   endpoints:
     web:
       exposure:

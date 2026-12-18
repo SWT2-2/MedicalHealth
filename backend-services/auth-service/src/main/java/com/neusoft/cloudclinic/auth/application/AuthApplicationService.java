@@ -34,6 +34,7 @@ import com.neusoft.cloudclinic.auth.repository.RolePermissionBindingRepository;
 import com.neusoft.cloudclinic.auth.repository.UserAccountRepository;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
+import com.neusoft.cloudclinic.common.cache.AccountAuthCacheSnapshot;
 import com.neusoft.cloudclinic.common.domain.OutboxEvent;
 import com.neusoft.cloudclinic.common.domain.OutboxStatus;
 import com.neusoft.cloudclinic.common.event.EventEnvelope;
@@ -41,6 +42,8 @@ import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.repository.OutboxEventRepository;
 import com.neusoft.cloudclinic.common.security.JwtProperties;
 import com.neusoft.cloudclinic.common.security.JwtTokenProvider;
+import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -80,6 +83,7 @@ public class AuthApplicationService {
     private final CaptchaService captchaService;
     private final IdempotencyService idempotencyService;
     private final LoginAttemptService loginAttemptService;
+    private final AuthCacheService authCacheService;
 
     public AuthApplicationService(UserAccountRepository userAccountRepository,
             RoleDefinitionRepository roleDefinitionRepository,
@@ -94,6 +98,27 @@ public class AuthApplicationService {
             CaptchaService captchaService,
             IdempotencyService idempotencyService,
             LoginAttemptService loginAttemptService) {
+        this(userAccountRepository, roleDefinitionRepository, permissionDefinitionRepository,
+                rolePermissionBindingRepository, refreshTokenRepository, outboxEventRepository,
+                jwtTokenProvider, jwtProperties, passwordEncoder, objectMapper, captchaService,
+                idempotencyService, loginAttemptService, AuthCacheService.noop());
+    }
+
+    @Autowired
+    public AuthApplicationService(UserAccountRepository userAccountRepository,
+            RoleDefinitionRepository roleDefinitionRepository,
+            PermissionDefinitionRepository permissionDefinitionRepository,
+            RolePermissionBindingRepository rolePermissionBindingRepository,
+            RefreshTokenRepository refreshTokenRepository,
+            OutboxEventRepository outboxEventRepository,
+            JwtTokenProvider jwtTokenProvider,
+            JwtProperties jwtProperties,
+            PasswordEncoder passwordEncoder,
+            ObjectMapper objectMapper,
+            CaptchaService captchaService,
+            IdempotencyService idempotencyService,
+            LoginAttemptService loginAttemptService,
+            AuthCacheService authCacheService) {
         this.userAccountRepository = userAccountRepository;
         this.roleDefinitionRepository = roleDefinitionRepository;
         this.permissionDefinitionRepository = permissionDefinitionRepository;
@@ -107,6 +132,7 @@ public class AuthApplicationService {
         this.captchaService = captchaService;
         this.idempotencyService = idempotencyService;
         this.loginAttemptService = loginAttemptService;
+        this.authCacheService = authCacheService == null ? AuthCacheService.noop() : authCacheService;
     }
 
     @Transactional
@@ -185,6 +211,7 @@ public class AuthApplicationService {
         response.setActiveRole(request.getTargetRole());
         response.setPermissionsVersion(valueOrZero(account.getPermissionsVersion()));
         response.setTokenVersion(valueOrZero(account.getTokenVersion()));
+        AfterCommitExecutor.run(() -> authCacheService.evictAccount(accountId));
         return response;
     }
 
@@ -225,6 +252,7 @@ public class AuthApplicationService {
         UserAccount account = loadAccount(accountId);
         account.increaseTokenVersion();
         revokeActiveRefreshTokens(accountId);
+        AfterCommitExecutor.run(() -> authCacheService.evictAccount(accountId));
     }
 
     @Transactional(readOnly = true)
@@ -291,8 +319,27 @@ public class AuthApplicationService {
 
     @Transactional(readOnly = true)
     public TokenVersionValidationResponse validateTokenVersion(ValidateTokenVersionRequest request) {
+        AccountAuthCacheSnapshot snapshot = authCacheService.getAccountSnapshot(request.accountId());
+        if (snapshot != null) {
+            if (!"ACTIVE".equals(snapshot.accountStatus())) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT);
+            }
+            if (snapshot.roles() == null || !snapshot.roles().contains(request.activeRole())
+                    || !Objects.equals(snapshot.tenant(), request.tenant())) {
+                throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+            }
+            if (request.tokenVersion() < snapshot.tokenVersion()) {
+                throw new BusinessException(ErrorCode.TOKEN_REVOKED);
+            }
+            if (request.permissionsVersion() < snapshot.permissionsVersion()) {
+                throw new BusinessException(ErrorCode.PERMISSION_VERSION_EXPIRED);
+            }
+            return new TokenVersionValidationResponse(snapshot.accountId(), snapshot.accountStatus(),
+                    snapshot.permissionsVersion(), snapshot.tokenVersion());
+        }
         UserAccount account = userAccountRepository.findByAccountId(request.accountId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_REQUIRED));
+        authCacheService.putAccountSnapshot(toAccountSnapshot(account));
         ensureActive(account);
         if (!account.hasRole(request.activeRole()) || !Objects.equals(account.getTenant(), request.tenant())) {
             throw new BusinessException(ErrorCode.AUTH_REQUIRED);
@@ -345,8 +392,9 @@ public class AuthApplicationService {
                 || !Objects.equals(account.getDepartmentId(), nextDepartmentId)
                 || !Objects.equals(account.getProfileId(), nextProfileId)
                 || !Objects.equals(account.getTenant(), nextTenant);
+        boolean accountChanged = rolesChanged || defaultRoleChanged || identityChanged;
 
-        if (rolesChanged || defaultRoleChanged || identityChanged) {
+        if (accountChanged) {
             account.setRoles(request.getRoles());
             account.setDefaultRole(request.getDefaultRole());
             account.setPatientId(nextPatientId);
@@ -362,6 +410,9 @@ public class AuthApplicationService {
             long newVersion = account.increasePermissionsVersion();
             publishPermissionChanged(account, request.getRoles(), oldVersion, newVersion, reason);
         }
+        if (accountChanged) {
+            AfterCommitExecutor.run(() -> authCacheService.evictAccount(account.getAccountId()));
+        }
         return mutationResponse(List.of(account.getAccountId()));
     }
 
@@ -374,6 +425,7 @@ public class AuthApplicationService {
         long newVersion = account.increasePermissionsVersion();
         revokeActiveRefreshTokens(account.getAccountId());
         publishPermissionChanged(account, account.getRoles(), oldVersion, newVersion, request.getReason());
+        AfterCommitExecutor.run(() -> authCacheService.evictAccount(account.getAccountId()));
         return mutationResponse(List.of(account.getAccountId()));
     }
 
@@ -415,6 +467,10 @@ public class AuthApplicationService {
             publishPermissionChanged(account, Set.of(roleCode), oldVersion, newVersion, request.getReason());
             affectedIds.add(account.getAccountId());
         }
+        AfterCommitExecutor.run(() -> {
+            authCacheService.evictRolePermissions(roleCode);
+            authCacheService.evictAccounts(affectedIds);
+        });
         return mutationResponse(affectedIds);
     }
 
@@ -442,7 +498,26 @@ public class AuthApplicationService {
     }
 
     private List<String> resolveEnabledPermissions(String roleCode) {
-        return resolveEnabledPermissions(Set.of(roleCode));
+        if (roleCode == null || roleCode.isBlank()) {
+            return List.of();
+        }
+        List<String> cached = authCacheService.getRolePermissions(roleCode);
+        if (cached != null) {
+            return cached;
+        }
+        List<String> resolved = resolveEnabledPermissions(Set.of(roleCode));
+        authCacheService.putRolePermissions(roleCode, resolved);
+        return resolved;
+    }
+
+    private AccountAuthCacheSnapshot toAccountSnapshot(UserAccount account) {
+        return new AccountAuthCacheSnapshot(
+                account.getAccountId(),
+                account.getAccountStatus() == null ? null : account.getAccountStatus().name(),
+                account.getTenant(),
+                account.getRoles() == null ? Set.of() : new LinkedHashSet<>(account.getRoles()),
+                valueOrZero(account.getTokenVersion()),
+                valueOrZero(account.getPermissionsVersion()));
     }
 
     private String generateAccessToken(UserAccount account, String activeRole) {

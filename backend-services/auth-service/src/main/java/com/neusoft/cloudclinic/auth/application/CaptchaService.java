@@ -13,10 +13,16 @@ import javax.imageio.ImageIO;
 import com.neusoft.cloudclinic.auth.dto.CaptchaChallengeResponse;
 import com.neusoft.cloudclinic.auth.repository.LoginCaptchaChallengeRepository;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
+import com.neusoft.cloudclinic.common.cache.RedisCacheKeys;
+import com.neusoft.cloudclinic.common.cache.RedisCacheProperties;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -24,9 +30,11 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -41,47 +49,162 @@ public class CaptchaService {
     private static final int IMAGE_HEIGHT = 44;
 
     private final LoginCaptchaChallengeRepository challengeRepository;
+    private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+    private final RedisCacheProperties redisCacheProperties;
+    private final ObjectProvider<PlatformTransactionManager> transactionManagerProvider;
 
     public CaptchaService(LoginCaptchaChallengeRepository challengeRepository) {
-        this.challengeRepository = challengeRepository;
+        this(challengeRepository, null, new RedisCacheProperties(), null);
     }
 
-    @Transactional
+    @Autowired
+    public CaptchaService(LoginCaptchaChallengeRepository challengeRepository,
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            RedisCacheProperties redisCacheProperties,
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider) {
+        this.challengeRepository = challengeRepository;
+        this.redisTemplateProvider = redisTemplateProvider;
+        this.redisCacheProperties = redisCacheProperties;
+        this.transactionManagerProvider = transactionManagerProvider;
+    }
+
     public CaptchaChallengeResponse createChallenge() {
-        purgeExpired();
         String captchaCode = randomCode();
         String captchaId = UUID.randomUUID().toString();
-
-        LoginCaptchaChallenge challenge = new LoginCaptchaChallenge();
-        challenge.setCaptchaId(captchaId);
-        challenge.setCaptchaCodeHash(hash(captchaId, captchaCode));
-        challenge.setExpiresAt(LocalDateTime.now().plusSeconds(TTL_SECONDS));
-        challengeRepository.save(challenge);
+        String captchaHash = hash(captchaId, captchaCode);
+        if (!storeChallengeInRedis(captchaId, captchaHash)) {
+            storeChallengeInDatabase(captchaId, captchaHash);
+        }
 
         return new CaptchaChallengeResponse(captchaId, toImageDataUri(captchaCode), TTL_SECONDS);
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = BusinessException.class)
     public void verify(String captchaId, String captcha) {
         if (captchaId == null || captchaId.isBlank() || captcha == null || captcha.isBlank()) {
             throw new BusinessException(ErrorCode.CAPTCHA_INVALID);
         }
-        LoginCaptchaChallenge challenge = challengeRepository.findByCaptchaId(captchaId.trim())
-                .orElseThrow(() -> new BusinessException(ErrorCode.CAPTCHA_INVALID));
-        challengeRepository.delete(challenge);
-        challengeRepository.flush();
-        if (challenge.getConsumedAt() != null || challenge.getExpiresAt().isBefore(LocalDateTime.now())) {
-            throw new BusinessException(ErrorCode.CAPTCHA_INVALID);
+        String normalizedCaptchaId = captchaId.trim();
+        String normalizedCaptcha = captcha.trim().toUpperCase(Locale.ROOT);
+
+        if (isRedisEnabled()) {
+            StringRedisTemplate template = stringRedisTemplate();
+            if (template != null) {
+                String storedHash;
+                boolean redisFailed = false;
+                try {
+                    storedHash = template.opsForValue()
+                            .getAndDelete(RedisCacheKeys.authCaptcha(normalizedCaptchaId));
+                } catch (RuntimeException ex) {
+                    log.warn("Redis captcha verification failed; falling back to database", ex);
+                    storedHash = null;
+                    redisFailed = true;
+                }
+                if (!redisFailed) {
+                    if (storedHash == null) {
+                        throw new BusinessException(ErrorCode.CAPTCHA_INVALID);
+                    }
+                    if (!hash(normalizedCaptchaId, normalizedCaptcha).equals(storedHash)) {
+                        throw new BusinessException(ErrorCode.CAPTCHA_INVALID);
+                    }
+                    return;
+                }
+            }
         }
-        String normalized = captcha.trim().toUpperCase(Locale.ROOT);
-        if (!hash(challenge.getCaptchaId(), normalized).equals(challenge.getCaptchaCodeHash())) {
+
+        boolean valid = verifyChallengeInDatabase(normalizedCaptchaId, normalizedCaptcha);
+        if (!valid) {
             throw new BusinessException(ErrorCode.CAPTCHA_INVALID);
         }
     }
 
-    @Transactional
     void purgeExpired() {
         challengeRepository.deleteExpiredOrConsumed(LocalDateTime.now());
+    }
+
+    private boolean storeChallengeInRedis(String captchaId, String captchaHash) {
+        StringRedisTemplate template = stringRedisTemplate();
+        if (template == null) {
+            return false;
+        }
+        try {
+            template.opsForValue().set(RedisCacheKeys.authCaptcha(captchaId), captchaHash,
+                    Duration.ofSeconds(TTL_SECONDS));
+            return true;
+        } catch (RuntimeException ex) {
+            log.warn("Redis captcha storage failed; falling back to database", ex);
+            return false;
+        }
+    }
+
+    private void storeChallengeInDatabase(String captchaId, String captchaHash) {
+        Runnable action = () -> {
+            purgeExpired();
+            LoginCaptchaChallenge challenge = new LoginCaptchaChallenge();
+            challenge.setCaptchaId(captchaId);
+            challenge.setCaptchaCodeHash(captchaHash);
+            challenge.setExpiresAt(LocalDateTime.now().plusSeconds(TTL_SECONDS));
+            challengeRepository.save(challenge);
+        };
+        PlatformTransactionManager transactionManager = transactionManager();
+        if (transactionManager == null) {
+            action.run();
+            return;
+        }
+        TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
+        transactionTemplate.executeWithoutResult(status -> action.run());
+    }
+
+    private boolean verifyChallengeInDatabase(String captchaId, String normalizedCaptcha) {
+        PlatformTransactionManager transactionManager = transactionManager();
+        if (transactionManager == null) {
+            return verifyChallenge(captchaId, normalizedCaptcha);
+        }
+        TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
+        transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        Boolean valid = transactionTemplate.execute(status -> verifyChallenge(captchaId, normalizedCaptcha));
+        return Boolean.TRUE.equals(valid);
+    }
+
+    private boolean verifyChallenge(String captchaId, String normalizedCaptcha) {
+        Optional<LoginCaptchaChallenge> found = challengeRepository.findByCaptchaId(captchaId);
+        if (found.isEmpty()) {
+            return false;
+        }
+        LoginCaptchaChallenge challenge = found.get();
+        challengeRepository.delete(challenge);
+        challengeRepository.flush();
+        if (challenge.getConsumedAt() != null || challenge.getExpiresAt().isBefore(LocalDateTime.now())) {
+            return false;
+        }
+        return hash(challenge.getCaptchaId(), normalizedCaptcha).equals(challenge.getCaptchaCodeHash());
+    }
+
+    private StringRedisTemplate stringRedisTemplate() {
+        if (!isRedisEnabled() || redisTemplateProvider == null) {
+            return null;
+        }
+        try {
+            return redisTemplateProvider.getIfAvailable();
+        } catch (RuntimeException ex) {
+            log.warn("Failed to resolve StringRedisTemplate; falling back to database", ex);
+            return null;
+        }
+    }
+
+    private PlatformTransactionManager transactionManager() {
+        if (transactionManagerProvider == null) {
+            return null;
+        }
+        try {
+            return transactionManagerProvider.getIfAvailable();
+        } catch (RuntimeException ex) {
+            log.warn("Failed to resolve PlatformTransactionManager; executing without a programmatic transaction", ex);
+            return null;
+        }
+    }
+
+    private boolean isRedisEnabled() {
+        return redisCacheProperties != null && redisCacheProperties.isEnabled();
     }
 
     private String randomCode() {
