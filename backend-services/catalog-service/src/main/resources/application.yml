@@ -17,11 +17,22 @@ spring:
     create-schemas: true
     schemas: his_catalog
     default-schema: his_catalog
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 1s
+      lettuce:
+        shutdown-timeout: 100ms
   mvc:
     format:
       date: iso
 
 cloudclinic:
+  cache:
+    redis:
+      enabled: ${REDIS_ENABLED:false}
   jwt:
     issuer: cloudclinic
     signing-secret: ${JWT_SIGNING_SECRET:}
@@ -38,6 +49,9 @@ services:
     base-url: ${AUTH_SERVICE_URL:http://127.0.0.1:8101}
 
 management:
+  health:
+    redis:
+      enabled: ${REDIS_HEALTH_ENABLED:false}
   endpoints:
     web:
       exposure:

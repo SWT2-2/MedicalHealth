@@ -20,7 +20,9 @@ import com.neusoft.cloudclinic.catalog.repository.PrescriptionTemplateRepository
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,14 +33,24 @@ public class CatalogMaintenanceService {
     private final MedicalItemRepository medicalItemRepository;
     private final PrescriptionTemplateRepository templateRepository;
     private final PrescriptionTemplateItemRepository templateItemRepository;
+    private final CatalogCacheService catalogCacheService;
 
     public CatalogMaintenanceService(MedicineCatalogRepository medicineRepository,
             MedicalItemRepository medicalItemRepository, PrescriptionTemplateRepository templateRepository,
             PrescriptionTemplateItemRepository templateItemRepository) {
+        this(medicineRepository, medicalItemRepository, templateRepository, templateItemRepository,
+                CatalogCacheService.noop());
+    }
+
+    @Autowired
+    public CatalogMaintenanceService(MedicineCatalogRepository medicineRepository,
+            MedicalItemRepository medicalItemRepository, PrescriptionTemplateRepository templateRepository,
+            PrescriptionTemplateItemRepository templateItemRepository, CatalogCacheService catalogCacheService) {
         this.medicineRepository = medicineRepository;
         this.medicalItemRepository = medicalItemRepository;
         this.templateRepository = templateRepository;
         this.templateItemRepository = templateItemRepository;
+        this.catalogCacheService = catalogCacheService;
     }
 
     @Transactional
@@ -46,7 +58,9 @@ public class CatalogMaintenanceService {
         CatalogAuthorizationSupport.requireAdmin(operator);
         MedicineCatalog medicine = new MedicineCatalog();
         applyMedicine(medicine, request);
-        return CatalogMappingSupport.toMedicineResponse(medicineRepository.save(medicine));
+        MedicineCatalog saved = medicineRepository.save(medicine);
+        AfterCommitExecutor.run(() -> catalogCacheService.evictMedicine(saved.getId()));
+        return CatalogMappingSupport.toMedicineResponse(saved);
     }
 
     @Transactional
@@ -56,6 +70,7 @@ public class CatalogMaintenanceService {
         MedicineCatalog medicine = medicineRepository.findById(medicineId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         applyMedicine(medicine, request);
+        AfterCommitExecutor.run(() -> catalogCacheService.evictMedicine(medicineId));
         return CatalogMappingSupport.toMedicineResponse(medicine);
     }
 
@@ -65,28 +80,40 @@ public class CatalogMaintenanceService {
         MedicineCatalog medicine = medicineRepository.findById(medicineId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         medicine.setStatus(CatalogStatus.DISABLED);
+        AfterCommitExecutor.run(() -> catalogCacheService.evictMedicine(medicineId));
         return CatalogMappingSupport.toMedicineResponse(medicine);
     }
 
     @Transactional(readOnly = true)
     public MedicalItemResponse getMedicalItem(Long itemId) {
-        return medicalItemRepository.findById(itemId)
-                .map(CatalogMappingSupport::toMedicalItemResponse)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        MedicalItemResponse item = catalogCacheService.getOrLoadNullableMedicalItem(itemId,
+                () -> medicalItemRepository.findById(itemId)
+                        .map(CatalogMappingSupport::toMedicalItemResponse)
+                        .orElse(null));
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        return item;
     }
 
     @Transactional(readOnly = true)
     public MedicineResponse getMedicine(Long medicineId) {
-        return medicineRepository.findById(medicineId)
-                .map(CatalogMappingSupport::toMedicineResponse)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        MedicineResponse medicine = catalogCacheService.getOrLoadNullableMedicine(medicineId,
+                () -> medicineRepository.findById(medicineId)
+                        .map(CatalogMappingSupport::toMedicineResponse)
+                        .orElse(null));
+        if (medicine == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        return medicine;
     }
 
     @Transactional(readOnly = true)
     public MedicineResponse findMedicine(Long medicineId) {
-        return medicineRepository.findById(medicineId)
-                .map(CatalogMappingSupport::toMedicineResponse)
-                .orElse(null);
+        return catalogCacheService.getOrLoadNullableMedicine(medicineId,
+                () -> medicineRepository.findById(medicineId)
+                        .map(CatalogMappingSupport::toMedicineResponse)
+                        .orElse(null));
     }
 
     @Transactional(readOnly = true)
@@ -113,7 +140,9 @@ public class CatalogMaintenanceService {
         CatalogAuthorizationSupport.requireAdmin(operator);
         MedicalItem item = new MedicalItem();
         applyMedicalItem(item, request);
-        return CatalogMappingSupport.toMedicalItemResponse(medicalItemRepository.save(item));
+        MedicalItem saved = medicalItemRepository.save(item);
+        AfterCommitExecutor.run(() -> catalogCacheService.evictMedicalItem(saved.getId()));
+        return CatalogMappingSupport.toMedicalItemResponse(saved);
     }
 
     @Transactional
@@ -123,6 +152,7 @@ public class CatalogMaintenanceService {
         MedicalItem item = medicalItemRepository.findById(itemId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         applyMedicalItem(item, request);
+        AfterCommitExecutor.run(() -> catalogCacheService.evictMedicalItem(itemId));
         return CatalogMappingSupport.toMedicalItemResponse(item);
     }
 
@@ -132,6 +162,7 @@ public class CatalogMaintenanceService {
         MedicalItem item = medicalItemRepository.findById(itemId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         item.setStatus(CatalogStatus.DISABLED);
+        AfterCommitExecutor.run(() -> catalogCacheService.evictMedicalItem(itemId));
         return CatalogMappingSupport.toMedicalItemResponse(item);
     }
 

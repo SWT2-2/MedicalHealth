@@ -8,6 +8,8 @@ import com.neusoft.cloudclinic.catalog.repository.DepartmentRepository;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,20 +20,34 @@ import java.util.List;
 public class DepartmentApplicationService {
 
     private final DepartmentRepository departmentRepository;
+    private final CatalogCacheService catalogCacheService;
 
     public DepartmentApplicationService(DepartmentRepository departmentRepository) {
+        this(departmentRepository, CatalogCacheService.noop());
+    }
+
+    @Autowired
+    public DepartmentApplicationService(DepartmentRepository departmentRepository,
+            CatalogCacheService catalogCacheService) {
         this.departmentRepository = departmentRepository;
+        this.catalogCacheService = catalogCacheService;
     }
 
     public List<DepartmentResponse> listDepartments(CatalogStatus status) {
+        List<DepartmentResponse> cached = catalogCacheService.getDepartments(status);
+        if (cached != null) {
+            return cached;
+        }
         List<Department> departments = status == null
                 ? departmentRepository.findAll()
                 : departmentRepository.findByStatusOrderBySortOrderAscNameAsc(status);
-        return departments.stream()
+        List<DepartmentResponse> responses = departments.stream()
                 .sorted(Comparator.comparing((Department d) -> d.getSortOrder() == null ? 0 : d.getSortOrder())
                         .thenComparing(Department::getName))
                 .map(CatalogMappingSupport::toDepartmentResponse)
                 .toList();
+        catalogCacheService.putDepartments(status, responses);
+        return responses;
     }
 
     @Transactional
@@ -42,7 +58,9 @@ public class DepartmentApplicationService {
         }
         Department department = new Department();
         apply(department, request);
-        return CatalogMappingSupport.toDepartmentResponse(departmentRepository.save(department));
+        Department saved = departmentRepository.save(department);
+        AfterCommitExecutor.run(catalogCacheService::evictAllDepartments);
+        return CatalogMappingSupport.toDepartmentResponse(saved);
     }
 
     @Transactional
@@ -56,6 +74,7 @@ public class DepartmentApplicationService {
                     throw new BusinessException(ErrorCode.STATE_CONFLICT, "科室编码已存在");
                 });
         apply(department, request);
+        AfterCommitExecutor.run(catalogCacheService::evictAllDepartments);
         return CatalogMappingSupport.toDepartmentResponse(department);
     }
 
