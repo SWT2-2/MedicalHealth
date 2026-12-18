@@ -11,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.neusoft.cloudclinic.ai.agent.AiAgentResponse;
+import com.neusoft.cloudclinic.ai.agent.MedicalRecordAgentService;
+import com.neusoft.cloudclinic.ai.agent.PrescriptionAgentService;
 import com.neusoft.cloudclinic.ai.agent.TriageAgentService;
 import com.neusoft.cloudclinic.ai.domain.AiCallMode;
 import com.neusoft.cloudclinic.ai.domain.AiScenario;
@@ -66,6 +68,12 @@ class AiAgentTriageControllerTest {
 
     @MockitoBean
     private TriageAgentService triageAgentService;
+
+    @MockitoBean
+    private PrescriptionAgentService prescriptionAgentService;
+
+    @MockitoBean
+    private MedicalRecordAgentService medicalRecordAgentService;
 
     @Test
     void chatEndpointBindsPatientPrincipalAndReturnsAgentResponse() throws Exception {
