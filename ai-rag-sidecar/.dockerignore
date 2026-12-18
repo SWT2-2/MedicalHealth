@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+tests/
+requirements-dev.txt
+*.md
+.env
+.env.*
+.git/
+.gitignore
+Dockerfile
+.dockerignore
+
+# The runtime only reads the section corpus, the drug dictionary, the stats and the catalog
+# mapping; keep the image small by excluding the intermediate OCR/import artifacts.
+data/corpus/corpus_entry.jsonl
+data/corpus/corpus_fixed.jsonl
+data/corpus/entries.jsonl
+data/corpus/paragraphs.jsonl
+data/corpus/drugs.tsv
+data/corpus/ocr_audit.tsv
+data/corpus/qc_sample.tsv

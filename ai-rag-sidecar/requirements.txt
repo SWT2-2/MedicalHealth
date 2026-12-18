@@ -1,0 +1,6 @@
+# Runtime dependencies for the read-only Pharmacopoeia RAG sidecar.
+# The BM25 path needs no model runtime; optional BGE hybrid retrieval additionally requires
+# `sentence-transformers` in the image that mounts a local model directory.
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.32,<1.0
+pydantic>=2.9,<3.0
