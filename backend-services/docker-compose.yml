@@ -247,6 +247,9 @@ services:
       <<: *backend-env
       SERVER_PORT: 8112
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_ai?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      LANGCHAIN_SIDECAR_ENABLED: ${LANGCHAIN_SIDECAR_ENABLED:-false}
+      LANGCHAIN_SIDECAR_URL: ${LANGCHAIN_SIDECAR_URL:-http://ai-langchain-sidecar:8120}
+      MCP_SERVER_ENABLED: ${MCP_SERVER_ENABLED:-false}
 
   notification-service:
     <<: *service-defaults

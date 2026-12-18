@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Offline unit tests for the triage graph and the FastAPI contract.
+pytest>=8.3,<9.0

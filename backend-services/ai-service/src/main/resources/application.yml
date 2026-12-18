@@ -32,6 +32,13 @@ cloudclinic:
       api-key: ${DEEPSEEK_API_KEY:}
       temperature: 0.2
       max-tokens: 1600
+    # Optional Phase 2 Python LangGraph triage sidecar (docker compose --profile sidecar up).
+    # Disabled by default: when off, LangChainSidecarClient returns Optional.empty() without I/O.
+    langchain-sidecar:
+      enabled: ${LANGCHAIN_SIDECAR_ENABLED:false}
+      base-url: ${LANGCHAIN_SIDECAR_URL:http://127.0.0.1:8120}
+      connect-timeout-ms: 1500
+      read-timeout-ms: 5000
     downstream:
       connect-timeout-ms: 3000
       read-timeout-ms: 8000

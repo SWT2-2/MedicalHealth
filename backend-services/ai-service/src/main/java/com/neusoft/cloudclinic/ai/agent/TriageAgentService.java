@@ -11,6 +11,8 @@ import com.neusoft.cloudclinic.ai.application.KnowledgeApplicationService;
 import com.neusoft.cloudclinic.ai.client.AiCatalogClient;
 import com.neusoft.cloudclinic.ai.client.AiPatientClient;
 import com.neusoft.cloudclinic.ai.client.AiRegistrationClient;
+import com.neusoft.cloudclinic.ai.client.LangChainSidecarClient;
+import com.neusoft.cloudclinic.ai.client.LangChainTriageResult;
 import com.neusoft.cloudclinic.ai.domain.AiCallMode;
 import com.neusoft.cloudclinic.ai.domain.AiCallStatus;
 import com.neusoft.cloudclinic.ai.domain.AiInteractionRecord;
@@ -43,11 +45,13 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
@@ -81,6 +85,9 @@ public class TriageAgentService {
     public static final String TOOL_LIST_SCHEDULES = "listAvailableDoctorSchedules";
     public static final String TOOL_CREATE_REGISTRATION = "createRegistration";
 
+    /** Orchestration marker written when the LangGraph sidecar contributed to the turn. */
+    public static final String ORCHESTRATION_ENGINE_LANGGRAPH_SIDECAR = "SPRING_AI+LANGGRAPH_SIDECAR";
+
     private static final AiScenario SCENARIO = AiScenario.TRIAGE_AGENT;
     private static final Set<String> CHAT_ROLES = Set.of(
             "PATIENT", "DOCTOR", "NURSE", "REGISTRATION_CLERK", "ADMIN");
@@ -109,12 +116,14 @@ public class TriageAgentService {
     private final AiPendingActionService pendingActionService;
     private final AiPendingActionRepository pendingActionRepository;
     private final ObjectMapper objectMapper;
+    private final ObjectProvider<LangChainSidecarClient> langChainSidecarClientProvider;
 
     public TriageAgentService(AiCatalogClient catalogClient, AiPatientClient patientClient,
             AiRegistrationClient registrationClient, KnowledgeApplicationService knowledgeApplicationService,
             AgentToolFactory toolFactory, DegradedAgentToolOrchestrator toolOrchestrator,
             AiAgentRecordSupport recordSupport, AiPendingActionService pendingActionService,
-            AiPendingActionRepository pendingActionRepository, ObjectMapper objectMapper) {
+            AiPendingActionRepository pendingActionRepository, ObjectMapper objectMapper,
+            ObjectProvider<LangChainSidecarClient> langChainSidecarClientProvider) {
         this.catalogClient = catalogClient;
         this.patientClient = patientClient;
         this.registrationClient = registrationClient;
@@ -125,6 +134,7 @@ public class TriageAgentService {
         this.pendingActionService = pendingActionService;
         this.pendingActionRepository = pendingActionRepository;
         this.objectMapper = objectMapper;
+        this.langChainSidecarClientProvider = langChainSidecarClientProvider;
     }
 
     // ------------------------------------------------------------------ chat
@@ -178,6 +188,7 @@ public class TriageAgentService {
         if (!toolState.warnings.isEmpty()) {
             structuredData.put("toolWarnings", List.copyOf(toolState.warnings));
         }
+        applyLangGraphSidecar(structuredData, request, effectiveTraceId);
 
         AiAgentRecordSupport.AiAgentRecordDraft initialDraft = chatDraft(currentUser, scope, request, template,
                 modelResult, structuredData, rag, executionContext, request.sessionId(), null);
@@ -232,6 +243,37 @@ public class TriageAgentService {
                 executionContext.getTraces().size(), modelResult.mode());
         return new AiAgentResponse(record.getId(), SCENARIO, STAGE_TRIAGE_CHAT, reply, structuredData,
                 pendingActionView, executionContext.getTraces(), rag.hits(), modelResult.mode());
+    }
+
+    // ------------------------------------------- optional LangGraph sidecar
+
+    /**
+     * Enriches the chat turn with the optional Phase 2 LangGraph sidecar.
+     *
+     * <p>The sidecar is pure enrichment, never a dependency: the {@link ObjectProvider} resolves to
+     * {@code null} when the client bean is absent, {@link LangChainSidecarClient} already folds
+     * provider failures and an open breaker into {@link Optional#empty()}, and the guard below keeps
+     * even an unexpected runtime failure from breaking the primary Spring AI triage answer.</p>
+     */
+    private void applyLangGraphSidecar(Map<String, Object> structuredData, TriageChatRequest request,
+            String traceId) {
+        LangChainSidecarClient sidecarClient = langChainSidecarClientProvider.getIfAvailable();
+        if (sidecarClient == null) {
+            return;
+        }
+        try {
+            Optional<LangChainTriageResult> sidecarResult = sidecarClient.triageGraph(request, traceId);
+            if (sidecarResult.isEmpty()) {
+                return;
+            }
+            LangChainTriageResult triage = sidecarResult.get();
+            structuredData.put("langGraphTrace", triage.graphTrace());
+            structuredData.put("langGraphRiskFlags", triage.riskFlags());
+            structuredData.put("orchestrationEngine", ORCHESTRATION_ENGINE_LANGGRAPH_SIDECAR);
+        } catch (RuntimeException ex) {
+            log.warn("LangGraph sidecar orchestration skipped traceId={} reason={}",
+                    ServiceTokenProvider.resolveTraceId(traceId), sanitize(ex));
+        }
     }
 
     // --------------------------------------------------------------- confirm

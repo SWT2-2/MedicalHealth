@@ -129,6 +129,25 @@ services:
       args:
         SERVICE_DIR: ai-service
 
+  # Optional Phase 2 Python FastAPI + LangChain/LangGraph triage sidecar.
+  # Starts only with `docker compose --profile sidecar up`; ai-service only calls it
+  # when LANGCHAIN_SIDECAR_ENABLED=true and falls back to Spring AI otherwise.
+  ai-langchain-sidecar:
+    build:
+      context: ./ai-langchain-sidecar
+      dockerfile: Dockerfile
+    image: cloudclinic/ai-langchain-sidecar:latest
+    restart: unless-stopped
+    profiles: ["sidecar"]
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:8120:8120"
+    networks:
+      - cloudclinic
+
   notification-service:
     extends:
       file: backend-services/docker-compose.yml

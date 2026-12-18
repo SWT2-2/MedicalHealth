@@ -1,0 +1,1 @@
+"""Optional Phase 2 LangGraph triage sidecar package."""
