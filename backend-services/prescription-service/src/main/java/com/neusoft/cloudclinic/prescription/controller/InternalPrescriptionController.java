@@ -4,6 +4,7 @@ import com.neusoft.cloudclinic.common.api.Result;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import com.neusoft.cloudclinic.prescription.application.PrescriptionApplicationService;
 import com.neusoft.cloudclinic.prescription.dto.ApplyPaymentSucceededEventRequest;
+import com.neusoft.cloudclinic.prescription.dto.ApplyPharmacyReturnCompletedEventRequest;
 import com.neusoft.cloudclinic.prescription.dto.ApplyRefundTerminalEventRequest;
 import com.neusoft.cloudclinic.prescription.dto.PrescriptionResponse;
 import com.neusoft.cloudclinic.prescription.security.ServiceTokenGuard;
@@ -42,6 +43,15 @@ public class InternalPrescriptionController {
             @Valid @RequestBody ApplyRefundTerminalEventRequest request) {
         serviceTokenGuard.requireScope(authorization, "prescription.refund.apply-terminal", traceId);
         return Result.success(prescriptionApplicationService.applyRefundTerminal(request));
+    }
+
+    @PostMapping("/pharmacy-return-completed-events")
+    public Result<PrescriptionResponse> applyPharmacyReturnCompleted(
+            @RequestHeader("Authorization") String authorization,
+            @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
+            @Valid @RequestBody ApplyPharmacyReturnCompletedEventRequest request) {
+        serviceTokenGuard.requireScope(authorization, "prescription.pharmacy-return.apply-completed", traceId);
+        return Result.success(prescriptionApplicationService.applyPharmacyReturnCompleted(request));
     }
 
     @PostMapping("/compensations/{prescriptionId}/retry-withdraw")

@@ -8,6 +8,7 @@ import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
 import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
 import com.neusoft.cloudclinic.pharmacy.domain.DispenseItem;
 import com.neusoft.cloudclinic.pharmacy.domain.DispenseOrder;
 import com.neusoft.cloudclinic.pharmacy.domain.DispenseStatus;
@@ -64,6 +65,7 @@ public class PharmacyApplicationService {
     private final PharmacyInventoryItemRepository inventoryRepository;
     private final InboxEventRepository inboxEventRepository;
     private final PharmacyOutboxEventPublisher outboxEventPublisher;
+    private final PharmacyOutboxDispatcher outboxDispatcher;
     private final BillingServiceClient billingServiceClient;
     private final MedicalRecordArchiveReadinessClient archiveReadinessClient;
     private final PatientServiceClient patientServiceClient;
@@ -75,6 +77,7 @@ public class PharmacyApplicationService {
             PrescriptionDispenseCancellationRepository cancellationRepository,
             PharmacyInventoryItemRepository inventoryRepository, InboxEventRepository inboxEventRepository,
             PharmacyOutboxEventPublisher outboxEventPublisher,
+            PharmacyOutboxDispatcher outboxDispatcher,
             BillingServiceClient billingServiceClient, MedicalRecordArchiveReadinessClient archiveReadinessClient,
             PatientServiceClient patientServiceClient,
             NotificationPublishClient notificationPublishClient, IdempotencyService idempotencyService) {
@@ -85,6 +88,7 @@ public class PharmacyApplicationService {
         this.inventoryRepository = inventoryRepository;
         this.inboxEventRepository = inboxEventRepository;
         this.outboxEventPublisher = outboxEventPublisher;
+        this.outboxDispatcher = outboxDispatcher;
         this.billingServiceClient = billingServiceClient;
         this.archiveReadinessClient = archiveReadinessClient;
         this.patientServiceClient = patientServiceClient;
@@ -710,6 +714,7 @@ public class PharmacyApplicationService {
         payload.put("sourceEventId", request.eventId());
         outboxEventPublisher.publish("PharmacyReturnCompletedEvent", "PharmacyReturnRecord", record.getId(),
                 record.getVersion(), "pharmacy.return.completed.v1", payload);
+        AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
     }
 
     private void publishPharmacyReturnManualClosed(DispenseOrder order, PharmacyReturnRecord record,

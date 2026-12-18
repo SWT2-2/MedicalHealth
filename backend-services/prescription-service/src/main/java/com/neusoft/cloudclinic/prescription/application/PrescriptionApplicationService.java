@@ -19,6 +19,7 @@ import com.neusoft.cloudclinic.prescription.domain.PrescriptionPaymentStatus;
 import com.neusoft.cloudclinic.prescription.domain.PrescriptionRefundStatus;
 import com.neusoft.cloudclinic.prescription.domain.PrescriptionStatus;
 import com.neusoft.cloudclinic.prescription.dto.ApplyPaymentSucceededEventRequest;
+import com.neusoft.cloudclinic.prescription.dto.ApplyPharmacyReturnCompletedEventRequest;
 import com.neusoft.cloudclinic.prescription.dto.ApplyRefundTerminalEventRequest;
 import com.neusoft.cloudclinic.prescription.dto.CancelChargeBillResult;
 import com.neusoft.cloudclinic.prescription.dto.ConfirmPrescriptionRequest;
@@ -627,6 +628,46 @@ public class PrescriptionApplicationService {
         throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported refund terminal event");
     }
 
+    @Transactional
+    public PrescriptionResponse applyPharmacyReturnCompleted(ApplyPharmacyReturnCompletedEventRequest request) {
+        Prescription prescription = requirePrescription(request.prescriptionId());
+        if (!prescription.getPatientId().equals(request.patientId())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "pharmacy return event patientId does not match the prescription patient");
+        }
+        if (prescription.getChargeBillId() != null
+                && !prescription.getChargeBillId().equals(request.chargeBillId())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "pharmacy return event chargeBillId does not match the prescription charge bill");
+        }
+        if (isDuplicateEvent(request.eventId())) {
+            return toResponse(prescription, items(prescription.getId()));
+        }
+        recordInboxIfNew(request.eventId(), request.prescriptionId(), request.traceId(),
+                "PharmacyReturnCompletedEvent", "prescription.apply-pharmacy-return-completed", "pharmacy-service");
+        PrescriptionPaymentReadModel payment = paymentReadModelRepository.findByChargeBillId(request.chargeBillId())
+                .or(() -> request.paymentRecordId() == null
+                        ? java.util.Optional.empty()
+                        : paymentReadModelRepository.findByPaymentRecordId(request.paymentRecordId()))
+                .or(() -> paymentReadModelRepository.findByPrescriptionId(prescription.getId()))
+                .orElseGet(() -> createUnpaidPaymentReadModel(prescription.getId()));
+        payment.setChargeBillId(request.chargeBillId());
+        if (request.paymentRecordId() != null) {
+            payment.setPaymentRecordId(request.paymentRecordId());
+        }
+        if (request.refundRecordId() != null) {
+            payment.setRefundRecordId(request.refundRecordId());
+        }
+        payment.setRefundSourceEventId(request.eventId());
+        BigDecimal refundTarget = payment.getPaidAmount() != null
+                ? payment.getPaidAmount() : prescription.getTotalAmount();
+        payment.setRefundedAmount(refundTarget == null ? BigDecimal.ZERO : refundTarget);
+        payment.setRefundedAt(request.completedAt() == null ? LocalDateTime.now() : request.completedAt());
+        payment.setRefundStatus(PrescriptionRefundStatus.REFUNDED);
+        prescription.setStatus(PrescriptionStatus.REFUNDED);
+        return toResponse(prescription, items(prescription.getId()));
+    }
+
     private void cancelPharmacyDispense(Prescription prescription, ApplyRefundTerminalEventRequest request) {
         try {
             var outcome = pharmacyServiceClient.cancelDispense(prescription.getId(),
@@ -704,6 +745,11 @@ public class PrescriptionApplicationService {
 
     private void recordInboxIfNew(String eventId, Long aggregateId, String traceId,
             String eventType, String handlerName) {
+        recordInboxIfNew(eventId, aggregateId, traceId, eventType, handlerName, "billing-service");
+    }
+
+    private void recordInboxIfNew(String eventId, Long aggregateId, String traceId,
+            String eventType, String handlerName, String sourceService) {
         if (eventId == null || eventId.isBlank()
                 || inboxEventRepository.existsByEventIdAndHandlerName(eventId, handlerName)) {
             return;
@@ -712,7 +758,7 @@ public class PrescriptionApplicationService {
         inbox.setEventId(eventId);
         inbox.setEventType(eventType);
         inbox.setHandlerName(handlerName);
-        inbox.setSourceService("billing-service");
+        inbox.setSourceService(sourceService);
         inbox.setAggregateId(String.valueOf(aggregateId));
         inbox.setAggregateVersion(1);
         inbox.setStatus(InboxStatus.PROCESSED);
@@ -728,7 +774,9 @@ public class PrescriptionApplicationService {
                 && (inboxEventRepository.existsByEventIdAndHandlerName(eventId,
                         "prescription.apply-payment-succeeded")
                 || inboxEventRepository.existsByEventIdAndHandlerName(eventId,
-                        "prescription.apply-refund-terminal"));
+                        "prescription.apply-refund-terminal")
+                || inboxEventRepository.existsByEventIdAndHandlerName(eventId,
+                        "prescription.apply-pharmacy-return-completed"));
     }
 
     private PrescriptionAiReviewRecord createAiReviewRecord(Prescription prescription) {

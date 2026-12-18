@@ -18,6 +18,12 @@ public class RestClientConfig {
     }
 
     @Bean
+    @Qualifier("prescriptionRestClient")
+    public RestClient prescriptionRestClient(PrescriptionClientProperties properties) {
+        return RestClient.builder().baseUrl(properties.getBaseUrl()).build();
+    }
+
+    @Bean
     public NotificationPublishClient notificationPublishClient(NotificationClientProperties properties,
             ServiceTokenProvider serviceTokenProvider) {
         return new NotificationPublishClient(RestClient.builder(), properties, serviceTokenProvider,
