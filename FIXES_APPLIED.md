@@ -265,3 +265,40 @@ P1-03（幂等键仍全局唯一，未按账号隔离）、P1-04（前端仍复�
 - 连续 5 次密码错误会锁定账号（409），需管理员解锁。
 - `SPRING_PROFILES_ACTIVE=prod` 会锁定全部 `admin`/`*_demo` 演示账号；答辩演示不要启用该 profile。
 - 新增迁移：`auth V1_13_0__login_failed_attempts.sql`、`registration V1_5_0__queue_ticket_unique_number.sql`。
+
+## 十四、第三轮修复（答辩主线 1–5 组全量收口）
+
+严格按 [PENDING_FIXES.md](PENDING_FIXES.md) 第六节建议顺序（第 1–5 组）完成 **18 项闭环**（外加 P3-11 后端测试扩充），共 12 个独立原子提交，每项均经独立测试与构建核验：
+
+| 提交 | 覆盖项 | 修复要点 |
+| --- | --- | --- |
+| `7bd9c04` | P0-13 | 收费员与内部退费路径统一从 `ChargeBill` 与 JWT 派生 `businessType`/`businessId`/`operatorId`（仅允许 `pharmacy-service` 对处方账单发起 `PHARMACY_RETURN`）；处方终态校验 `chargeBillId` 一致性 |
+| `e2e7cc1` | P0-14 | 药房新增 `PharmacyOutboxDispatcher`、`PharmacyOutboxRetryScheduler`、`PrescriptionServiceClient` 及事务提交后派发；处方新增内部接口消费 `PharmacyReturnCompletedEvent` 幂等回写退药终态 |
+| `79eae53` | P0-18 | 禁止 `updateInventory`/`applyInventory` 在 `lockedQuantity > 0` 时直写停用；新增按 `drugId` 升序悲观锁（`PESSIMISTIC_WRITE`）与原子条件 SQL `consumeLockedStock`，移除 `Math.max(0, ...)` 吞负库存 |
+| `f7992e7` | P0-12 | `StaffController.disable` 补 `@Valid`/`@NotBlank`；新增 `StaffAccountBindingStateWriter`（`REQUIRES_NEW`）落库建号失败态并执行 auth 侧孤儿账号停用补偿 |
+| `30403a1` | P0-19、P0-04、P0-06 | 移除前端硬编码伪造紧急联系人；禁止匿名调用凭 `sessionId` 回读/接管预问诊会话（403）；Kingbase 演示服务读接口同步校验 `X-Demo-Token` |
+| `8316797` | P1-25 | AI 场景调用与流式创建增加按角色白名单校验（`SCENARIO_ROLE_WHITELIST`）；Prompt 模板读取与知识库接口增加 `ADMIN`/`ROOT` 鉴权；`BusinessAiStreamController` 补 `@Valid` |
+| `3b78f31` | P1-26 | `newCachedThreadPool` 替换为有界 `ThreadPoolExecutor` + `@PreDestroy` 关闭；取消流式会话时 `Future.cancel(true)` 中断上游；SSE 断连即停 DB 轮询；`streamAccessToken` 增加 15 分钟 TTL |
+| `f4f3310` | P1-28 | 新增 `notification V9_2_0__notification_delivery_unique_topic.sql` 唯一约束与并发已读幂等重试；WS `PONG` 与 `push` 统一走 `sendText` 写锁；WS 推送移入 `AfterCommitExecutor` |
+| `d9ca625` | P2-19、P3-7（文案） | 网关新增 `OpenApiExposureFilter` 与 `cloudclinic.openapi.enabled`（默认 `false`），关闭态直接 404 拦截 `/doc.html`、`/swagger-ui/**`、`/v3/api-docs/**`；14 个微服务配置 `OPENAPI_ENABLED:false` 与 `paths-to-exclude: [/api/internal/**]`；修正 5 处复制粘贴的 `Knife4jConfig` 描述 |
+| `313fab3` | P2-10 | 后端 Dockerfile 改非 root `appuser` + `exec java`；前端改 `nginxinc/nginx-unprivileged:1.27-alpine`（8080 端口）；根 Compose 前端默认绑定 `127.0.0.1` 并补 `healthcheck`；15 个后端服务全量补齐 `/actuator/health` `healthcheck` |
+| `1a7c2aa` | P2-13、P2-14 | 处方单价与收费/退费 DTO 补 `@Digits(integer=10, fraction=2)` 及 `@Size`；行金额与总金额统一 `HALF_UP` 2 位小数防漂移；新增 4 份 `V9_2_0__*.sql` 扩宽 `item_name(256)`、`content_json(TEXT)`、`report_content(TEXT)`、`chief_complaint(2000)` |
+| `07ad8a5` | P3-2、P3-3、P3-4、P3-7 | 修正 `README.md` 失效路径与 Maven 命令；清理跟踪的 `_safearea_verify.mjs` 与 `local.properties` 并修正 `.gitignore`；删除 11 个僵尸 Pinia Store；修正 `PatientClientProperties` 默认端口 `8104→8103` 并为 `medical-tech`/`treatment` 补齐 `MEDICAL_RECORD_SERVICE_URL` |
+
+### 14.1 覆盖变化
+
+| 级别 | 总数 | 已修（前→后） | 部分（前→后） | 未修（前→后） |
+| --- | :---: | :---: | :---: | :---: |
+| P0 | 21 | 13 → **20** | 8 → **1** | 0 → **0** |
+| P1 | 30 | 8 → **11** | 12 → 12 | 10 → **7** |
+| P2 | 22 | 8 → **12** | 3 → 3 | 11 → **7** |
+| P3 | 11 | 3 → **7** | 0 → **1** | 8 → **3** |
+| 合计 | 84 | 32 → **50** | 28 → **17** | 24 → **17** |
+
+### 14.2 全量验证结果
+
+- **后端全量测试**：`mvn -f backend-services/pom.xml test` → **18/18 模块全部 `BUILD SUCCESS`**（后端单测文件数由 16 个提升至 **40 个**）。
+- **前端构建**：`frontend/` 下 `npm run build` → **`✓ built in 3.67s`**。
+- **Compose 校验**：根目录与 `backend-services/` 两份 `docker-compose.yml` 均通过 `docker compose config -q`。
+- **新增迁移**：`notification V9_2_0__notification_delivery_unique_topic.sql`、`billing V9_2_0__widen_charge_item_name.sql`、`outpatient V9_2_0__widen_ai_suggestion_content.sql`、`medical-tech V9_2_0__widen_ai_report_content.sql`、`medical-record V9_2_0__widen_chief_complaint.sql`。
+- **部署注意**：OpenAPI 文档现默认关闭，本地或演示需查看 `/doc.html` 时请设置 `OPENAPI_ENABLED=true`；前端容器默认仅绑定 `127.0.0.1:5173`，需对外暴露时可配置 `FRONTEND_BIND_ADDRESS=0.0.0.0`。
