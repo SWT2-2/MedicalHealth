@@ -17,7 +17,7 @@ public class ChargeItem extends BaseEntity {
     @Column(name = "charge_bill_id", nullable = false)
     private Long chargeBillId;
 
-    @Column(name = "item_name", nullable = false, length = 128)
+    @Column(name = "item_name", nullable = false, length = 256)
     private String itemName;
 
     @Column(name = "unit_price", nullable = false, precision = 12, scale = 2)

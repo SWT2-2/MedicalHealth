@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
 public class AiPreliminaryReport extends BaseEntity {
     @Column(name = "task_id", nullable = false)
     private Long taskId;
-    @Column(name = "report_content", nullable = false, length = 4000)
+    @Column(name = "report_content", nullable = false, columnDefinition = "TEXT")
     private String reportContent;
     @Column(name = "source", length = 64)
     private String source;

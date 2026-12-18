@@ -28,7 +28,7 @@ public class MedicalRecord extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 32)
     private MedicalRecordStatus status;
-    @Column(name = "chief_complaint", length = 512)
+    @Column(name = "chief_complaint", length = 2000)
     private String chiefComplaint;
     @Column(name = "present_illness")
     private String presentIllness;

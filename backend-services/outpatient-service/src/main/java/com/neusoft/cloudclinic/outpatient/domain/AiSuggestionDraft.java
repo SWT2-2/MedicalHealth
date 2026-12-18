@@ -15,7 +15,7 @@ public class AiSuggestionDraft extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "suggestion_type", nullable = false, length = 32)
     private SuggestionType suggestionType;
-    @Column(name = "content_json", nullable = false, length = 4000)
+    @Column(name = "content_json", nullable = false, columnDefinition = "TEXT")
     private String contentJson;
     @Column(name = "source", length = 64)
     private String source;

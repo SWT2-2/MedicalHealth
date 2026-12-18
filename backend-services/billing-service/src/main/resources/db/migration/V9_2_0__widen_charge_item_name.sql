@@ -1,0 +1,2 @@
+ALTER TABLE charge_item
+    MODIFY COLUMN item_name VARCHAR(256) NOT NULL;

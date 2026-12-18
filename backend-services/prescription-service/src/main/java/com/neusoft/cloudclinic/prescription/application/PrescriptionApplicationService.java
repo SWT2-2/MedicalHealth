@@ -42,6 +42,7 @@ import com.neusoft.cloudclinic.prescription.repository.PrescriptionItemRepositor
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionPaymentReadModelRepository;
 import com.neusoft.cloudclinic.prescription.repository.PrescriptionRepository;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -997,7 +998,10 @@ public class PrescriptionApplicationService {
         item.setQuantity(request.quantity());
         // The price is authoritative from the medicine catalog; a client-supplied price is ignored.
         item.setUnitPrice(unitPrice);
-        item.setAmount(unitPrice.multiply(BigDecimal.valueOf(request.quantity())));
+        // Round each line to the persisted DECIMAL(12,2) scale before it enters the total so that the
+        // order total can never drift from the sum of the stored line amounts.
+        item.setAmount(unitPrice.multiply(BigDecimal.valueOf(request.quantity()))
+                .setScale(2, RoundingMode.HALF_UP));
         item.setRemarks(request.remarks());
         return item;
     }

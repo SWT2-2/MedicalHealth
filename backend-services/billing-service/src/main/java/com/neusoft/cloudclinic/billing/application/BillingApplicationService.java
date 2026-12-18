@@ -47,6 +47,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -226,6 +227,14 @@ public class BillingApplicationService {
 
     private String safeOperatorId(String operatorId) {
         return operatorId == null || operatorId.isBlank() ? "system" : operatorId;
+    }
+
+    /**
+     * Money is persisted as DECIMAL(12,2); normalise every inbound amount to that scale with
+     * HALF_UP so stored bills, line items and refunds can never disagree by sub-cent rounding.
+     */
+    private BigDecimal normalizeAmount(BigDecimal amount) {
+        return amount == null ? null : amount.setScale(2, RoundingMode.HALF_UP);
     }
 
     private boolean isBillingOperator(CurrentUserInfo currentUser) {
@@ -780,12 +789,13 @@ public class BillingApplicationService {
 
     private CreateChargeBillResult createNewChargeBill(CreateChargeBillRequest request,
             BillingBusinessType businessType, String sourceService) {
+        BigDecimal amount = normalizeAmount(request.amount());
         ChargeBill bill = new ChargeBill();
         bill.setBillNo("BILL" + UUID.randomUUID().toString().replace("-", "").substring(0, 20));
         bill.setBusinessType(businessType);
         bill.setBusinessId(request.businessId());
         bill.setPatientId(request.patientId());
-        bill.setTotalAmount(request.amount());
+        bill.setTotalAmount(amount);
         bill.setPaidAmount(BigDecimal.ZERO);
         bill.setRefundedAmount(BigDecimal.ZERO);
         bill.setStatus(ChargeBillStatus.UNPAID);
@@ -804,9 +814,9 @@ public class BillingApplicationService {
         ChargeItem item = new ChargeItem();
         item.setChargeBillId(bill.getId());
         item.setItemName(request.itemName());
-        item.setUnitPrice(request.amount());
+        item.setUnitPrice(amount);
         item.setQuantity(BigDecimal.ONE);
-        item.setAmount(request.amount());
+        item.setAmount(amount);
         item.setBusinessSource(businessType.name());
         item.setRefundable(true);
         chargeItemRepository.save(item);
@@ -859,12 +869,13 @@ public class BillingApplicationService {
                 .ifPresent(existing -> {
                     throw new BusinessException(ErrorCode.STATE_CONFLICT, "refund is already pending");
                 });
+        BigDecimal refundAmount = normalizeAmount(request.amount());
         BigDecimal remaining = bill.getPaidAmount().subtract(bill.getRefundedAmount());
-        if (request.amount().compareTo(remaining) > 0) {
+        if (refundAmount.compareTo(remaining) > 0) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "refund amount exceeds remaining paid amount");
         }
         if (bill.getBusinessType() == BillingBusinessType.PRESCRIPTION
-                && request.amount().compareTo(remaining) != 0) {
+                && refundAmount.compareTo(remaining) != 0) {
             // A prescription is dispensed as a whole: partial refunds would leave the pharmacy return
             // flow unable to request the remaining amount. Force an all-or-nothing refund.
             throw new BusinessException(ErrorCode.STATE_CONFLICT,
@@ -879,7 +890,7 @@ public class BillingApplicationService {
         refund.setBusinessType(authority.businessType());
         refund.setBusinessId(authority.businessId());
         refund.setPatientId(bill.getPatientId());
-        refund.setAmount(request.amount());
+        refund.setAmount(refundAmount);
         refund.setReason(request.reason());
         refund.setOperatorId(authority.operatorId());
         refund.setStatus(RefundStatus.APPLIED);
