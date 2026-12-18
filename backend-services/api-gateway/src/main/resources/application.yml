@@ -6,6 +6,14 @@ spring:
     name: api-gateway
   main:
     web-application-type: reactive
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 1s
+      lettuce:
+        shutdown-timeout: 100ms
   cloud:
     gateway:
       server:
@@ -85,6 +93,9 @@ spring:
                 response-timeout: -1
 
 management:
+  health:
+    redis:
+      enabled: ${REDIS_HEALTH_ENABLED:false}
   endpoints:
     web:
       exposure:
@@ -101,6 +112,9 @@ cloudclinic:
   service-token:
     issuer: cloudclinic-service
     secret: ${SERVICE_TOKEN_SECRET:}
+  cache:
+    redis:
+      enabled: ${REDIS_ENABLED:false}
   gateway:
     auth:
       auth-service-base-url: ${AUTH_SERVICE_URL:http://127.0.0.1:8101}
