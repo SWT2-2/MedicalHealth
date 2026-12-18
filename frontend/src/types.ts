@@ -95,6 +95,8 @@ export interface PatientDraft {
   idDocumentNo: string
   address: string
   recordNo: string
+  emergencyContactName?: string
+  emergencyContactPhone?: string
 }
 
 export interface CaptchaChallenge {

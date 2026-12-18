@@ -32,9 +32,10 @@ public class DemoWriteGuardFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
         String method = request.getMethod();
-        boolean readOnly = "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)
-                || "OPTIONS".equalsIgnoreCase(method);
-        if (readOnly || !request.getRequestURI().startsWith("/api/kingbase/")) {
+        String uri = request.getRequestURI();
+        if ("OPTIONS".equalsIgnoreCase(method)
+                || !uri.startsWith("/api/kingbase/")
+                || "/api/kingbase/demo-config".equals(uri)) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -43,7 +44,7 @@ public class DemoWriteGuardFilter extends OncePerRequestFilter {
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
             response.setContentType("application/json");
             response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.getWriter().write("{\"status\":403,\"code\":\"FORBIDDEN\",\"message\":\"缺少演示写操作令牌\"}");
+            response.getWriter().write("{\"status\":403,\"code\":\"FORBIDDEN\",\"message\":\"缺少演示操作令牌\"}");
             return;
         }
         filterChain.doFilter(request, response);

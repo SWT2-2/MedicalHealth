@@ -183,19 +183,16 @@ public class PreConsultationApplicationService {
             PreConsultationSession created = createTempSession(patientId, request);
             return patientId == null ? triageAnonymous(created) : triage(currentUser, created.getId());
         }
-        PreConsultationSession session = sessionRepository.findById(request.sessionId())
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        if (patientId != null) {
-            if (session.getPatientId() == null || !session.getPatientId().equals(patientId)) {
-                throw new BusinessException(ErrorCode.FORBIDDEN);
-            }
-            return triage(currentUser, session.getId());
-        }
-        if (session.getPatientId() != null) {
-            // 匿名调用不能接管患者已登录创建的会话，否则可通过枚举 sessionId 读取/改写他人问诊。
+        if (patientId == null) {
+            // 匿名调用禁止按 sessionId 续聊/回读任何历史会话（含匿名会话），防止枚举窃取与覆写。
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
-        return triageAnonymous(session);
+        PreConsultationSession session = sessionRepository.findById(request.sessionId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (session.getPatientId() == null || !session.getPatientId().equals(patientId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        return triage(currentUser, session.getId());
     }
 
     private TriageResultResponse triageAnonymous(PreConsultationSession session) {

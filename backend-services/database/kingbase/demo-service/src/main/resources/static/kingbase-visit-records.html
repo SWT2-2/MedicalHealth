@@ -324,13 +324,16 @@
     }
 
     async function loadRecords() {
+      await demoConfigReady;
       const keyword = document.getElementById("keyword").value.trim();
       const status = document.getElementById("status").value;
       try {
         const params = new URLSearchParams();
         if (keyword) params.set("keyword", keyword.split("/")[0].trim());
         if (status) params.set("status", status);
-        const response = await fetch(`/api/kingbase/visit-records?${params.toString()}`);
+        const response = await fetch(`/api/kingbase/visit-records?${params.toString()}`, {
+          headers: demoWriteHeaders()
+        });
         if (!response.ok) throw new Error("api unavailable");
         records = await response.json();
       } catch {

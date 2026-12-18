@@ -121,8 +121,8 @@ export const patientApi = {
         idDocumentType: patient.idDocumentType,
         idDocumentNo: patient.idDocumentNo,
         address: patient.address,
-        emergencyContactName: "家属",
-        emergencyContactPhone: "13924000002",
+        emergencyContactName: patient.emergencyContactName?.trim() || undefined,
+        emergencyContactPhone: patient.emergencyContactPhone?.trim() || undefined,
         captchaId,
         captcha
       }
@@ -170,8 +170,8 @@ export const patientApi = {
         idDocumentType: patient.idDocumentType,
         idDocumentNo: patient.idDocumentNo,
         address: patient.address,
-        emergencyContactName: "家属",
-        emergencyContactPhone: "13924000002"
+        emergencyContactName: patient.emergencyContactName?.trim() || undefined,
+        emergencyContactPhone: patient.emergencyContactPhone?.trim() || undefined
       }
     });
   },
