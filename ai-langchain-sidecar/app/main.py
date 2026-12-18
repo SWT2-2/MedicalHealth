@@ -1,10 +1,12 @@
-"""FastAPI entrypoint for the optional Phase 2 LangGraph triage sidecar.
+"""FastAPI entrypoint for the optional LangGraph triage and prescription sidecar.
 
-Only two routes are exposed:
+Three routes are exposed:
 
 * ``GET /health`` - liveness probe used by the compose healthcheck.
 * ``POST /v1/langchain/triage-graph`` - the four-node LangGraph orchestration consumed by the
   ai-service ``LangChainSidecarClient``.
+* ``POST /v1/langchain/prescription-graph`` - the four-node LangGraph prescription safety
+  orchestration consumed by the same thin client (T4-2).
 
 The sidecar is internal infrastructure: it is published on the loopback interface only, carries no
 authentication of its own (the ai-service holds the ServiceToken boundary) and deliberately does
@@ -19,7 +21,13 @@ import os
 from fastapi import FastAPI
 
 from .graph import ORCHESTRATION_ENGINE, run_triage_graph
-from .schemas import TriageGraphRequest, TriageGraphResponse
+from .prescription_graph import run_prescription_graph
+from .schemas import (
+    PrescriptionGraphRequest,
+    PrescriptionGraphResponse,
+    TriageGraphRequest,
+    TriageGraphResponse,
+)
 
 logger = logging.getLogger("cloudclinic.ai.langchain_sidecar")
 
@@ -52,6 +60,23 @@ def triage_graph(request: TriageGraphRequest) -> TriageGraphResponse:
         request.traceId,
         response.mode,
         ",".join(response.recommendedDepartments),
+        ",".join(response.riskFlags) or "none",
+        ",".join(node.node for node in response.graphTrace),
+    )
+    return response
+
+
+@app.post("/v1/langchain/prescription-graph", response_model=PrescriptionGraphResponse)
+def prescription_graph(request: PrescriptionGraphRequest) -> PrescriptionGraphResponse:
+    """Run the four-node prescription safety graph and return the projected result."""
+    response = run_prescription_graph(request)
+    logger.info(
+        "langgraph prescription completed traceId=%s mode=%s riskLevel=%s items=%s "
+        "riskFlags=%s nodes=%s",
+        request.traceId,
+        response.mode,
+        response.riskLevel,
+        len(request.items),
         ",".join(response.riskFlags) or "none",
         ",".join(node.node for node in response.graphTrace),
     )

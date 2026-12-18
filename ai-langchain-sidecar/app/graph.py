@@ -15,13 +15,18 @@ rule set below and reports ``mode = DETERMINISTIC``. Red-flag symptoms always es
 
 from __future__ import annotations
 
-import os
 import time
 from typing import Any, TypedDict
 
 from langgraph.graph import END, StateGraph
 
 from .schemas import EngineMode, NodeTrace, TriageGraphRequest, TriageGraphResponse
+from .sidecar_llm import (
+    DEFAULT_DEEPSEEK_BASE_URL,
+    DEFAULT_DEEPSEEK_MODEL,
+    DEFAULT_LLM_TIMEOUT_SECONDS,
+    build_deepseek_llm,
+)
 
 GRAPH_NODE_ORDER: tuple[str, ...] = (
     "collect_intent",
@@ -37,9 +42,6 @@ DEFAULT_DEPARTMENT = "全科医学科"
 MAX_CHIEF_COMPLAINT_LENGTH = 255
 MAX_RECOMMENDED_DEPARTMENTS = 3
 MAX_FOLLOW_UP_QUESTIONS = 3
-DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
-DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
-DEFAULT_LLM_TIMEOUT_SECONDS = 5.0
 
 # Outpatient department routing rules. Order matters: it is the deterministic tie-breaker when two
 # departments match the same number of keywords.
@@ -189,31 +191,13 @@ def _match_red_flags(text: str) -> list[str]:
 
 
 def _llm_client() -> Any | None:
-    """Build the optional DeepSeek client; never called unless an API key is configured."""
-    api_key = (os.getenv("DEEPSEEK_API_KEY") or "").strip()
-    if not api_key:
-        return None
-    try:
-        from langchain_openai import ChatOpenAI
-    except ImportError:  # pragma: no cover - only when the optional package is missing
-        return None
-    extra_body: dict[str, Any] | None = None
-    thinking_env = (os.getenv("DEEPSEEK_THINKING_ENABLED") or "").strip().lower()
-    if thinking_env in ("false", "0", "off", "disabled"):
-        extra_body = {"thinking": {"type": "disabled"}}
-    elif thinking_env in ("true", "1", "on", "enabled"):
-        extra_body = {"thinking": {"type": "enabled"}}
-    kwargs: dict[str, Any] = {
-        "model": os.getenv("DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL),
-        "api_key": api_key,
-        "base_url": os.getenv("DEEPSEEK_BASE_URL", DEFAULT_DEEPSEEK_BASE_URL),
-        "temperature": 0.0,
-        "timeout": float(os.getenv("DEEPSEEK_TIMEOUT_SECONDS", str(DEFAULT_LLM_TIMEOUT_SECONDS))),
-        "max_retries": 0,
-    }
-    if extra_body is not None:
-        kwargs["extra_body"] = extra_body
-    return ChatOpenAI(**kwargs)
+    """Build the optional DeepSeek client; never called unless an API key is configured.
+
+    The name and the no-argument signature are part of the test contract: the triage suite patches
+    ``app.graph._llm_client`` directly, so the construction is delegated to the shared
+    :func:`app.sidecar_llm.build_deepseek_llm` factory without changing this symbol.
+    """
+    return build_deepseek_llm()
 
 
 def _llm_advice(llm: Any, text: str, keywords: list[str]) -> str:
