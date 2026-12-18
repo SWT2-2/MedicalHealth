@@ -12,6 +12,7 @@ import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
 import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
 import com.neusoft.cloudclinic.medicalrecord.domain.ArchiveIssue;
 import com.neusoft.cloudclinic.medicalrecord.domain.ArchiveIssueSeverity;
 import com.neusoft.cloudclinic.medicalrecord.domain.CaseArchive;
@@ -22,6 +23,9 @@ import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordDraft;
 import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordDraftStatus;
 import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordStatus;
 import com.neusoft.cloudclinic.medicalrecord.dto.AiStreamCompletedEventRequest;
+import com.neusoft.cloudclinic.medicalrecord.dto.AiSaveAndArchiveRequest;
+import com.neusoft.cloudclinic.medicalrecord.dto.AiSaveAndArchiveResponse;
+import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveReadinessPreviewResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.ApplyAiFinalRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ApplyCaseArchivedEventRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveCaseRequest;
@@ -567,6 +571,144 @@ public class MedicalRecordApplicationService {
                 () -> doArchive(currentUser, request));
     }
 
+    /**
+     * Pure read-only archive readiness preview for the T4-3 assistant.
+     *
+     * <p>Deliberately never touches {@code case_archive}: the existing {@code checkArchive} would
+     * persist a {@code CHECKED} row (and could flip an {@code ARCHIVED} row back), which made a
+     * "preview" mutating. The record state and the external blocking facts are returned separately
+     * so the agent can explain both dimensions.</p>
+     */
+    @Transactional(readOnly = true)
+    public ArchiveReadinessPreviewResponse previewArchiveReadiness(InternalActorEnvelope actor, Long visitCaseId) {
+        if (visitCaseId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "visitCaseId is required");
+        }
+        VisitCaseSnapshot visitCase = requireAiVisitCase(actor, visitCaseId);
+        requireAiVisitCaseAccess(actor, visitCase);
+        MedicalRecord record = recordRepository.findByVisitCaseId(visitCaseId).orElse(null);
+        CaseArchiveReadiness readiness = readinessRepository.findByVisitCaseId(visitCaseId).orElse(null);
+        CaseArchive archive = archiveRepository.findByVisitCaseId(visitCaseId).orElse(null);
+        return new ArchiveReadinessPreviewResponse(visitCaseId,
+                record != null,
+                record == null ? null : record.getId(),
+                record == null ? null : record.getRecordNo(),
+                record == null ? null : record.getStatus().name(),
+                archive == null ? null : archive.getStatus(),
+                archive == null ? null : archive.getId(),
+                archive == null ? null : archive.getArchiveNo(),
+                externalBlockingIssues(readiness, null),
+                warningIssues(null, record, visitCaseId));
+    }
+
+    /**
+     * State-driven T4-3 save-and-archive.
+     *
+     * <p>If no formal record exists yet it is confirmed first (derived idempotency sub-key
+     * {@code {key}:save}); an existing record for the same visit/patient/doctor is reused instead of
+     * failing with "medical record already confirmed" so the flow can be resumed after the external
+     * blocking facts clear. Archiving then runs under {@code {key}:archive} and returns the existing
+     * archive idempotently when it is already {@code ARCHIVED}.</p>
+     */
+    @Transactional
+    public AiSaveAndArchiveResponse saveAndArchiveForAi(InternalActorEnvelope actor,
+            AiSaveAndArchiveRequest request, String idempotencyKey) {
+        if (request == null || request.visitCaseId() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "visitCaseId is required");
+        }
+        VisitCaseSnapshot visitCase = requireAiVisitCase(actor, request.visitCaseId());
+        Long doctorStaffId = requireAiVisitCaseAccess(actor, visitCase);
+        CurrentUserInfo doctor = aiDoctor(actor, doctorStaffId, visitCase.departmentId());
+
+        MedicalRecord record = recordRepository.findByVisitCaseId(request.visitCaseId()).orElse(null);
+        boolean savedNow = false;
+        if (record == null) {
+            saveConfirmed(doctor, new SaveMedicalRecordRequest(null, request.visitCaseId(), visitCase.patientId(),
+                    visitCase.patientName(), doctorStaffId, visitCase.departmentId(), request.content()),
+                    idempotencyKey == null ? null : idempotencyKey + ":save");
+            record = recordRepository.findByVisitCaseId(request.visitCaseId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.INTERNAL_ERROR,
+                            "medical record was not persisted"));
+            savedNow = true;
+        } else {
+            requireRecordBelongsToVisitAndDoctor(record, visitCase, doctorStaffId);
+        }
+
+        // Short-circuit before the readiness re-check: doCheckArchive rewrites the archive status, and
+        // an already archived case must be replayed idempotently instead of firing a second archive event.
+        CaseArchive archive = archiveRepository.findByVisitCaseId(request.visitCaseId()).orElse(null);
+        if (archive != null && archive.getStatus() == CaseArchiveStatus.ARCHIVED) {
+            return new AiSaveAndArchiveResponse(AiSaveAndArchiveResponse.STATUS_ARCHIVED, request.visitCaseId(),
+                    record.getId(), record.getRecordNo(), archive.getId(), archive.getArchiveNo(), List.of(),
+                    readIssues(archive.getWarningJson()), savedNow);
+        }
+        CaseArchiveResponse checked = doCheckArchive(request.visitCaseId(), null);
+        if (!checked.blocking().isEmpty()) {
+            return new AiSaveAndArchiveResponse(AiSaveAndArchiveResponse.STATUS_SAVED_PENDING_ARCHIVE,
+                    request.visitCaseId(), record.getId(), record.getRecordNo(), checked.id(), checked.archiveNo(),
+                    checked.blocking(), checked.warnings(), savedNow);
+        }
+        CaseArchiveResponse archived = archive(doctor,
+                new ArchiveCaseRequest(request.visitCaseId(), null),
+                idempotencyKey == null ? null : idempotencyKey + ":archive");
+        return new AiSaveAndArchiveResponse(AiSaveAndArchiveResponse.STATUS_ARCHIVED, request.visitCaseId(),
+                record.getId(), record.getRecordNo(), archived.id(), archived.archiveNo(), archived.blocking(),
+                archived.warnings(), savedNow);
+    }
+
+    private VisitCaseSnapshot requireAiVisitCase(InternalActorEnvelope actor, Long visitCaseId) {
+        if (actor == null || actor.role() == null || actor.role().isBlank()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "缺少内部操作人身份信封（X-Actor-*）");
+        }
+        VisitCaseSnapshot visitCase = outpatientServiceClient.getVisitCase(visitCaseId,
+                "medical-record-ai-visit-" + visitCaseId);
+        if (visitCase == null || visitCase.id() == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "visit case not found");
+        }
+        return visitCase;
+    }
+
+    private Long requireAiVisitCaseAccess(InternalActorEnvelope actor, VisitCaseSnapshot visitCase) {
+        String role = actor.role().trim().toUpperCase(Locale.ROOT);
+        if ("PATIENT".equals(role)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "患者无权访问病历助手内部接口");
+        }
+        if ("DOCTOR".equals(role)) {
+            if (actor.staffId() == null
+                    || !java.util.Objects.equals(visitCase.doctorStaffId(), actor.staffId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "医生只能操作本人接诊的病历");
+            }
+            return actor.staffId();
+        }
+        if ("ADMIN".equals(role)) {
+            if (actor.targetDoctorStaffId() == null
+                    || !java.util.Objects.equals(visitCase.doctorStaffId(), actor.targetDoctorStaffId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "管理员必须显式指定接诊医生（targetDoctorStaffId）");
+            }
+            return actor.targetDoctorStaffId();
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "当前角色不允许操作病历助手内部接口");
+    }
+
+    private void requireRecordBelongsToVisitAndDoctor(MedicalRecord record, VisitCaseSnapshot visitCase,
+            Long doctorStaffId) {
+        // Only real stored fields are compared: an existing record may be reused, never hijacked.
+        if (record.getPatientId() != null
+                && !java.util.Objects.equals(record.getPatientId(), visitCase.patientId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "medical record belongs to another patient");
+        }
+        if (record.getDoctorStaffId() != null
+                && !java.util.Objects.equals(record.getDoctorStaffId(), doctorStaffId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "medical record belongs to another doctor");
+        }
+    }
+
+    private CurrentUserInfo aiDoctor(InternalActorEnvelope actor, Long doctorStaffId, Long departmentId) {
+        return new CurrentUserInfo(actor == null ? null : actor.accountId(), "DOCTOR",
+                java.util.Set.of("DOCTOR"), null, doctorStaffId, departmentId, null,
+                actor == null ? null : actor.tenantId(), 0L, 0L);
+    }
+
     private CaseArchiveResponse doArchive(CurrentUserInfo currentUser, ArchiveCaseRequest request) {
         CaseArchiveResponse checked = doCheckArchive(request.visitCaseId(), request.checklist());
         if (!checked.blocking().isEmpty()) {
@@ -594,6 +736,19 @@ public class MedicalRecordApplicationService {
 
     private List<ArchiveIssueResponse> blockingIssues(MedicalRecord record, CaseArchiveReadiness readiness,
             ArchiveChecklistRequest checklist) {
+        List<ArchiveIssueResponse> blocking = new ArrayList<>(externalBlockingIssues(readiness, checklist));
+        if (record == null) {
+            blocking.add(issue(ArchiveIssueSeverity.BLOCKING, "MEDICAL_RECORD_NOT_CONFIRMED", "病历未确认"));
+        }
+        return List.copyOf(blocking);
+    }
+
+    /**
+     * External facts that block archiving independently of the medical record itself (unpaid fees,
+     * refunds in progress, unfinished results and undispensed prescriptions).
+     */
+    private List<ArchiveIssueResponse> externalBlockingIssues(CaseArchiveReadiness readiness,
+            ArchiveChecklistRequest checklist) {
         boolean paid = requiredArchiveFact(readiness == null ? null : readiness.getPaymentCompleted(),
                 checklist == null || checklist.paymentCompleted(), "paymentCompleted");
         boolean refunding = blockingArchiveFact(readiness == null ? null : readiness.getRefundInProgress(),
@@ -608,8 +763,7 @@ public class MedicalRecordApplicationService {
                 !paid ? issue(ArchiveIssueSeverity.BLOCKING, "UNPAID", "未支付费用") : null,
                 refunding ? issue(ArchiveIssueSeverity.BLOCKING, "REFUND_IN_PROGRESS", "存在退款中费用") : null,
                 !resultDone ? issue(ArchiveIssueSeverity.BLOCKING, "RESULT_NOT_COMPLETED", "检查/检验/处置结果未完成") : null,
-                !dispensed ? issue(ArchiveIssueSeverity.BLOCKING, "DISPENSE_NOT_COMPLETED", "处方未发药") : null,
-                record == null ? issue(ArchiveIssueSeverity.BLOCKING, "MEDICAL_RECORD_NOT_CONFIRMED", "病历未确认") : null)
+                !dispensed ? issue(ArchiveIssueSeverity.BLOCKING, "DISPENSE_NOT_COMPLETED", "处方未发药") : null)
                 .filter(java.util.Objects::nonNull).toList();
     }
 

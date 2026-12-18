@@ -9,6 +9,7 @@ import com.neusoft.cloudclinic.common.domain.InboxStatus;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
 import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
 import com.neusoft.cloudclinic.prescription.domain.Prescription;
 import com.neusoft.cloudclinic.prescription.domain.PrescriptionAiReviewRecord;
@@ -21,6 +22,10 @@ import com.neusoft.cloudclinic.prescription.domain.PrescriptionStatus;
 import com.neusoft.cloudclinic.prescription.dto.ApplyPaymentSucceededEventRequest;
 import com.neusoft.cloudclinic.prescription.dto.ApplyPharmacyReturnCompletedEventRequest;
 import com.neusoft.cloudclinic.prescription.dto.ApplyRefundTerminalEventRequest;
+import com.neusoft.cloudclinic.prescription.dto.AiConfirmPrescriptionRequest;
+import com.neusoft.cloudclinic.prescription.dto.AiPrescriptionDraftResult;
+import com.neusoft.cloudclinic.prescription.dto.AiSavePrescriptionDraftRequest;
+import com.neusoft.cloudclinic.prescription.dto.AiSavePrescriptionReviewRequest;
 import com.neusoft.cloudclinic.prescription.dto.CancelChargeBillResult;
 import com.neusoft.cloudclinic.prescription.dto.ConfirmPrescriptionRequest;
 import com.neusoft.cloudclinic.prescription.dto.CreateAiReviewRequest;
@@ -358,6 +363,240 @@ public class PrescriptionApplicationService {
         payment.setChargeBillId(bill.chargeBillId());
         publishPrescriptionConfirmed(prescription, record, items(prescriptionId), payment);
         return toResponse(prescription, items(prescriptionId));
+    }
+
+    /**
+     * Internal T4-3 read: every prescription of one visit. Access is gated by the trusted
+     * {@link InternalActorEnvelope}, never by a caller supplied doctor id.
+     */
+    @Transactional(readOnly = true)
+    public List<PrescriptionResponse> listByVisitForAi(InternalActorEnvelope actor, Long visitCaseId) {
+        if (visitCaseId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "visitCaseId is required");
+        }
+        VisitCaseSnapshot visitCase = outpatientServiceClient.getVisitCase(visitCaseId);
+        if (visitCase == null || visitCase.id() == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "visit case not found");
+        }
+        requireAiVisitCaseAccess(actor, visitCase);
+        return prescriptionRepository.findByVisitCaseIdOrderByCreatedAtDesc(visitCaseId).stream()
+                .map(prescription -> toResponse(prescription, items(prescription.getId())))
+                .toList();
+    }
+
+    /**
+     * Internal T4-2 step 1: persist the AI drafted prescription. The patient/doctor/registration
+     * are resolved from the visit case, and every unit price is overwritten with the catalog price.
+     */
+    @Transactional
+    public AiPrescriptionDraftResult saveAiDraft(InternalActorEnvelope actor,
+            AiSavePrescriptionDraftRequest request, String idempotencyKey) {
+        if (request == null || request.visitCaseId() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "visitCaseId is required");
+        }
+        return idempotencyService.execute(idempotencyKey, "PRESCRIPTION_AI_SAVE_DRAFT",
+                "visit:" + request.visitCaseId(), request, AiPrescriptionDraftResult.class,
+                () -> doSaveAiDraft(actor, request));
+    }
+
+    private AiPrescriptionDraftResult doSaveAiDraft(InternalActorEnvelope actor,
+            AiSavePrescriptionDraftRequest request) {
+        VisitCaseSnapshot visitCase = outpatientServiceClient.getVisitCase(request.visitCaseId());
+        if (visitCase == null || visitCase.id() == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "visit case not found");
+        }
+        requireAiVisitCaseAccess(actor, visitCase);
+        PrescriptionResponse draft = createDraft(aiDoctor(actor, visitCase.doctorStaffId(), visitCase.departmentId()),
+                new CreatePrescriptionDraftRequest(request.medicalOrderId(), request.visitCaseId(),
+                        visitCase.registrationId(), visitCase.patientId(), visitCase.departmentId(),
+                        request.diagnosisSummary(), request.templateId(), request.items()));
+        return new AiPrescriptionDraftResult(draft.id(), draft.prescriptionNo(), draft.version(), draft.status());
+    }
+
+    /**
+     * Internal T4-2 step 2: persist the AI review record. The previous {@code READY_FOR_CONFIRM}
+     * record on the same prescription is superseded, the exact prescription version is pinned and
+     * the risk level is combined with the deterministic DDI risk. {@code ai-service} is never
+     * called back from here.
+     */
+    @Transactional
+    public PrescriptionAiReviewResponse saveAiReview(InternalActorEnvelope actor,
+            AiSavePrescriptionReviewRequest request, String idempotencyKey) {
+        if (request == null || request.prescriptionId() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "prescriptionId is required");
+        }
+        return idempotencyService.execute(idempotencyKey, "PRESCRIPTION_AI_SAVE_REVIEW",
+                "prescription:" + request.prescriptionId(), request, PrescriptionAiReviewResponse.class,
+                () -> doSaveAiReview(actor, request));
+    }
+
+    private PrescriptionAiReviewResponse doSaveAiReview(InternalActorEnvelope actor,
+            AiSavePrescriptionReviewRequest request) {
+        if (request.aiRecordId() == null || request.aiRecordId().isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "aiRecordId is required");
+        }
+        if (request.rawResult() == null || request.rawResult().isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "rawResult is required");
+        }
+        Prescription prescription = requirePrescription(request.prescriptionId());
+        requireAiPrescriptionAccess(actor, prescription);
+        requireStatus(prescription, PrescriptionStatus.DRAFT);
+        if (request.prescriptionVersion() == null
+                || !request.prescriptionVersion().equals(prescription.getVersion())) {
+            throw aiReviewRequired("prescription version changed since the review started");
+        }
+        // createAiReviewRecord supersedes every previous READY_FOR_CONFIRM record of this prescription.
+        PrescriptionAiReviewRecord record = createAiReviewRecord(prescription);
+        record.setPrescriptionVersion(prescription.getVersion());
+        record.setReviewStatus(PrescriptionAiReviewStatus.READY_FOR_CONFIRM);
+        record.setRiskLevel(resolveFinalRisk(request.deterministicDdiRisk(), request.riskLevel(), request.degraded()));
+        record.setMedicationSuggestions(blankToDefault(request.medicationSuggestions(),
+                "AI审核通过，可由医生确认后使用。"));
+        record.setInteractionWarnings(blankToDefault(request.interactionWarnings(),
+                "未发现明确药物相互作用风险。"));
+        record.setRawResult(writeAiReviewBinding(request, record.getRiskLevel()));
+        record.setReviewedAt(LocalDateTime.now());
+        return toAiReviewResponse(record);
+    }
+
+    /**
+     * Internal T4-2 step 3: confirm the AI reviewed prescription. Reuses the standard confirmation
+     * rules, including the {@code manualOverrideReason} requirement for high risk / degraded reviews.
+     */
+    @Transactional
+    public PrescriptionResponse confirmAi(InternalActorEnvelope actor, AiConfirmPrescriptionRequest request,
+            String idempotencyKey) {
+        if (request == null || request.prescriptionId() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "prescriptionId is required");
+        }
+        return idempotencyService.execute(idempotencyKey, "PRESCRIPTION_AI_CONFIRM",
+                "prescription:" + request.prescriptionId(), request, PrescriptionResponse.class,
+                () -> doConfirmAi(actor, request));
+    }
+
+    private PrescriptionResponse doConfirmAi(InternalActorEnvelope actor, AiConfirmPrescriptionRequest request) {
+        Prescription prescription = requirePrescription(request.prescriptionId());
+        requireAiPrescriptionAccess(actor, prescription);
+        PrescriptionAiReviewRecord record = aiReviewRecordRepository.findById(request.aiReviewRecordId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "AI review record not found"));
+        if (!prescription.getId().equals(record.getPrescriptionId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "AI review record does not belong to this prescription");
+        }
+        return confirm(aiDoctor(actor, prescription.getDoctorStaffId(), prescription.getDepartmentId()),
+                request.prescriptionId(), new ConfirmPrescriptionRequest(request.aiReviewRecordId(),
+                        request.manualOverrideReason(), null));
+    }
+
+    private void requireAiVisitCaseAccess(InternalActorEnvelope actor, VisitCaseSnapshot visitCase) {
+        String role = aiActorRole(actor);
+        if ("PATIENT".equals(role)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "患者无权访问处方助手内部接口");
+        }
+        if ("DOCTOR".equals(role)) {
+            if (actor.staffId() == null
+                    || !java.util.Objects.equals(visitCase.doctorStaffId(), actor.staffId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "医生只能操作本人接诊的处方");
+            }
+            return;
+        }
+        if ("ADMIN".equals(role)) {
+            if (actor.targetDoctorStaffId() == null
+                    || !java.util.Objects.equals(visitCase.doctorStaffId(), actor.targetDoctorStaffId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "管理员必须显式指定接诊医生（targetDoctorStaffId）");
+            }
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "当前角色不允许操作处方助手内部接口");
+    }
+
+    private void requireAiPrescriptionAccess(InternalActorEnvelope actor, Prescription prescription) {
+        String role = aiActorRole(actor);
+        if ("PATIENT".equals(role)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "患者无权访问处方助手内部接口");
+        }
+        if ("DOCTOR".equals(role)) {
+            if (actor.staffId() == null
+                    || !java.util.Objects.equals(prescription.getDoctorStaffId(), actor.staffId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "医生只能操作本人开具的处方");
+            }
+            return;
+        }
+        if ("ADMIN".equals(role)) {
+            if (actor.targetDoctorStaffId() == null
+                    || !java.util.Objects.equals(prescription.getDoctorStaffId(), actor.targetDoctorStaffId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "管理员必须显式指定开方医生（targetDoctorStaffId）");
+            }
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "当前角色不允许操作处方助手内部接口");
+    }
+
+    private String aiActorRole(InternalActorEnvelope actor) {
+        if (actor == null || actor.role() == null || actor.role().isBlank()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "缺少内部操作人身份信封（X-Actor-*）");
+        }
+        return actor.role().trim().toUpperCase(Locale.ROOT);
+    }
+
+    private CurrentUserInfo aiDoctor(InternalActorEnvelope actor, Long doctorStaffId, Long departmentId) {
+        return new CurrentUserInfo(actor == null ? null : actor.accountId(), "DOCTOR",
+                java.util.Set.of("DOCTOR"), null, doctorStaffId, departmentId, null,
+                actor == null ? null : actor.tenantId(), 0L, 0L);
+    }
+
+    private String resolveFinalRisk(String deterministicDdiRisk, String aiRiskLevel, boolean degraded) {
+        if (degraded) {
+            // A degraded/failed AI review must never fail open: it is treated as HIGH risk so that
+            // confirmation requires an explicit doctor override.
+            return "HIGH";
+        }
+        return riskRank(deterministicDdiRisk) >= riskRank(aiRiskLevel)
+                ? normalizeRisk(deterministicDdiRisk)
+                : normalizeRisk(aiRiskLevel);
+    }
+
+    private int riskRank(String riskLevel) {
+        String normalized = normalizeRisk(riskLevel);
+        return switch (normalized) {
+            case "LOW" -> 1;
+            case "MEDIUM" -> 2;
+            default -> 3;
+        };
+    }
+
+    private String normalizeRisk(String riskLevel) {
+        if (riskLevel == null || riskLevel.isBlank()) {
+            return "UNKNOWN";
+        }
+        String text = riskLevel.trim().toUpperCase(Locale.ROOT);
+        if (text.contains("CRITICAL") || text.contains("严重")) {
+            return "CRITICAL";
+        }
+        if (text.contains("HIGH") || text.contains("高风险")) {
+            return "HIGH";
+        }
+        if (text.contains("MEDIUM") || text.contains("中风险")) {
+            return "MEDIUM";
+        }
+        if (text.contains("LOW") || text.contains("低风险")) {
+            return "LOW";
+        }
+        return "UNKNOWN";
+    }
+
+    private String writeAiReviewBinding(AiSavePrescriptionReviewRequest request, String finalRisk) {
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("aiRecordId", request.aiRecordId());
+        raw.put("degraded", request.degraded());
+        raw.put("aiRiskLevel", normalizeRisk(request.riskLevel()));
+        raw.put("deterministicDdiRisk", normalizeRisk(request.deterministicDdiRisk()));
+        raw.put("finalRisk", finalRisk);
+        raw.put("result", request.rawResult());
+        try {
+            return objectMapper.writeValueAsString(raw);
+        } catch (JsonProcessingException e) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "AI review serialize failed");
+        }
     }
 
     @Transactional

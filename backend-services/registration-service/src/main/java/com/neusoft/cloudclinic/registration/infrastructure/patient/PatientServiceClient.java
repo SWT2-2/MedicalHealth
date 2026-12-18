@@ -1,5 +1,7 @@
 package com.neusoft.cloudclinic.registration.infrastructure.patient;
 
+import com.neusoft.cloudclinic.common.api.ErrorCode;
+import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import com.neusoft.cloudclinic.common.security.ServiceTokenProvider;
 import java.util.Map;
@@ -44,6 +46,71 @@ public class PatientServiceClient {
         }
     }
 
+    /**
+     * Strict variant used by the AI registration flow: failures are propagated so the caller can
+     * compensate (cancel the unpaid bill and release the schedule quota) instead of silently
+     * leaving an unbound registration behind.
+     */
+    public void bindPreConsultationToRegistrationStrict(Long sessionId, Long registrationId, Long patientId,
+            String traceId) {
+        if (sessionId == null) {
+            return;
+        }
+        String effectiveTraceId = ServiceTokenProvider.resolveTraceId(traceId);
+        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE,
+                "patient.preconsultation.bind", effectiveTraceId, null);
+        try {
+            patientRestClient.post()
+                    .uri("/api/internal/patient/pre-consultations/bind-registration")
+                    .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
+                    .header(SecurityConstants.X_TRACE_ID, effectiveTraceId)
+                    .body(new BindPreConsultationCommand(sessionId, registrationId, null, patientId))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
+                    "patient-service pre-consultation binding failed");
+        }
+    }
+
+    /**
+     * Read-only pre-check performed <em>before</em> the schedule quota is locked and the
+     * registration bill is created. A non-bindable session must be rejected with zero side effects.
+     */
+    public PreConsultationBindableCheck validatePreConsultationBindable(Long sessionId, Long patientId,
+            String traceId) {
+        if (sessionId == null || patientId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "sessionId 与 patientId 不能为空");
+        }
+        String effectiveTraceId = ServiceTokenProvider.resolveTraceId(traceId);
+        String token = serviceTokenProvider.generateToken(CALLER_SERVICE, TARGET_SERVICE,
+                "patient.summary.read", effectiveTraceId, null);
+        try {
+            Map<?, ?> response = patientRestClient.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .path("/api/internal/patient/pre-consultations/{sessionId}/validate-bindable")
+                            .queryParam("patientId", patientId)
+                            .build(sessionId))
+                    .header(HttpHeaders.AUTHORIZATION, SecurityConstants.BEARER_PREFIX + token)
+                    .header(SecurityConstants.X_TRACE_ID, effectiveTraceId)
+                    .retrieve()
+                    .body(Map.class);
+            Object data = response == null ? null : response.get("data");
+            if (!(data instanceof Map<?, ?> dataMap)) {
+                throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
+                        "patient-service validate-bindable returned empty response");
+            }
+            return new PreConsultationBindableCheck(asLong(dataMap.get("sessionId")),
+                    asLong(dataMap.get("patientId")),
+                    Boolean.TRUE.equals(dataMap.get("bindable")),
+                    stringValue(dataMap.get("reason")),
+                    asLong(dataMap.get("registrationId")));
+        } catch (RestClientException | IllegalArgumentException e) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
+                    "patient-service validate-bindable failed");
+        }
+    }
+
     public PatientSummary readPatientSummary(Long patientId, String traceId) {
         if (patientId == null) {
             return null;
@@ -84,6 +151,10 @@ public class PatientServiceClient {
 
     public record BindPreConsultationCommand(Long sessionId, Long registrationId, Long visitCaseId,
             Long patientId) {
+    }
+
+    public record PreConsultationBindableCheck(Long sessionId, Long patientId, boolean bindable, String reason,
+            Long registrationId) {
     }
 
     public record PatientSummary(Long patientId, String patientNo, String realName, String phone) {

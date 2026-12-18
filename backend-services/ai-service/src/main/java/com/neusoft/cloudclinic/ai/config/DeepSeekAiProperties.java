@@ -8,7 +8,7 @@ public class DeepSeekAiProperties {
     private String baseUrl = "https://api.deepseek.com";
     private String chatCompletionsPath = "/chat/completions";
     private String apiKey;
-    private String model = "deepseek-v4-flash";
+    private String model = "deepseek-chat";
     private Double temperature = 0.2;
     private Integer maxTokens = 1600;
 

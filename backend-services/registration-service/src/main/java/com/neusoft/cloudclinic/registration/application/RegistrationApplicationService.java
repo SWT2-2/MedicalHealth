@@ -6,12 +6,16 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
+import com.neusoft.cloudclinic.common.security.ServiceTokenProvider;
 import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
 import com.neusoft.cloudclinic.registration.domain.QueueTicket;
 import com.neusoft.cloudclinic.registration.domain.QueueTicketStatus;
 import com.neusoft.cloudclinic.registration.domain.Registration;
 import com.neusoft.cloudclinic.registration.domain.RegistrationPaymentStatus;
 import com.neusoft.cloudclinic.registration.domain.RegistrationStatus;
+import com.neusoft.cloudclinic.registration.dto.AiCreateRegistrationRequest;
+import com.neusoft.cloudclinic.registration.dto.AiRegistrationResult;
 import com.neusoft.cloudclinic.registration.dto.ApplyPaymentSucceededRequest;
 import com.neusoft.cloudclinic.registration.dto.ApplyRefundCommand;
 import com.neusoft.cloudclinic.registration.dto.ApplyRefundTerminalEventRequest;
@@ -35,9 +39,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -151,6 +157,197 @@ public class RegistrationApplicationService {
         patientServiceClient.bindPreConsultationToRegistration(registration.getPreConsultationSessionId(),
                 registration.getId(), registration.getPatientId(), traceId);
         return toRegistrationResponse(registration);
+    }
+
+    /**
+     * Internal AI registration entry point (Tool Calling).
+     *
+     * <p>Ordering is contract-critical: the pre-consultation bind-ability pre-check runs
+     * <em>before</em> the schedule quota is reserved and before the registration bill exists, so a
+     * rejected session leaves zero quota usage and zero bills behind.</p>
+     */
+    @Transactional
+    public AiRegistrationResult createForAi(InternalActorEnvelope actor, AiCreateRegistrationRequest request,
+            String idempotencyKey, String traceId) {
+        if (request == null || request.scheduleId() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "scheduleId is required");
+        }
+        Long patientId = resolveAiTargetPatientId(actor);
+        String effectiveTraceId = ServiceTokenProvider.resolveTraceId(traceId);
+        return idempotencyService.execute(idempotencyKey, "REGISTRATION_AI_CREATE",
+                "patient:" + patientId + ":schedule:" + request.scheduleId() + ":session:"
+                        + request.preConsultationSessionId(),
+                request, AiRegistrationResult.class,
+                () -> doCreateForAi(actor, request, patientId, idempotencyKey, effectiveTraceId));
+    }
+
+    private AiRegistrationResult doCreateForAi(InternalActorEnvelope actor, AiCreateRegistrationRequest request,
+            Long patientId, String idempotencyKey, String traceId) {
+        requirePreConsultationBindable(request.preConsultationSessionId(), patientId, traceId);
+        if (registrationRepository.existsByPatientIdAndScheduleIdAndStatusNotIn(patientId, request.scheduleId(),
+                List.of(RegistrationStatus.CANCELLED, RegistrationStatus.COMPLETED))) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "该患者已存在当前排班的有效挂号，请勿重复挂号");
+        }
+        long reservationRef = -Math.abs(UUID.randomUUID().getMostSignificantBits() >>> 1);
+        var reserveResult = catalogServiceClient.reserveSchedule(request.scheduleId(),
+                new ReserveCatalogScheduleCommand(patientId, reservationRef, actor == null ? null : actor.tenantId()),
+                traceId);
+        if (!Boolean.TRUE.equals(reserveResult.reserved()) || reserveResult.schedule() == null) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, reserveResult.unavailableReason());
+        }
+        Registration registration;
+        try {
+            registration = persistAiRegistration(actor, request, patientId, idempotencyKey, traceId,
+                    reserveResult.schedule());
+        } catch (RuntimeException ex) {
+            // The slot was already decremented remotely; hand it back before the transaction rolls back.
+            releaseReservationQuietly(request.scheduleId(), patientId, reservationRef);
+            throw ex;
+        }
+        if (request.preConsultationSessionId() != null) {
+            try {
+                patientServiceClient.bindPreConsultationToRegistrationStrict(request.preConsultationSessionId(),
+                        registration.getId(), patientId, traceId);
+            } catch (RuntimeException bindFailure) {
+                compensateFailedAiRegistration(registration, bindFailure, traceId);
+            }
+        }
+        return toAiRegistrationResult(registration);
+    }
+
+    private Registration persistAiRegistration(InternalActorEnvelope actor, AiCreateRegistrationRequest request,
+            Long patientId, String idempotencyKey, String traceId, CatalogScheduleSnapshot schedule) {
+        Registration registration = new Registration();
+        registration.setRegistrationNo("REG" + UUID.randomUUID().toString().replace("-", "").substring(0, 20));
+        registration.setPatientId(patientId);
+        registration.setPreConsultationSessionId(request.preConsultationSessionId());
+        registration.setScheduleId(schedule.scheduleId());
+        registration.setDepartmentId(schedule.departmentId());
+        registration.setDepartmentName(schedule.departmentName());
+        registration.setDoctorProfileId(schedule.doctorProfileId());
+        registration.setDoctorStaffId(schedule.staffId());
+        registration.setDoctorName(schedule.doctorName());
+        registration.setAppointmentDate(schedule.scheduleDate());
+        registration.setTimeSlot(schedule.timeSlot());
+        registration.setRegistrationFee(schedule.registrationFee());
+        registration.setStatus(RegistrationStatus.WAIT_PAY_BILL_PENDING);
+        registration.setPaymentStatus(RegistrationPaymentStatus.UNPAID);
+        registrationRepository.save(registration);
+        publishRegistrationCreated(registration);
+
+        var bill = billingServiceClient.createRegistrationBill(new CreateChargeBillCommand("REGISTRATION",
+                registration.getId(), patientId, registration.getRegistrationFee(), "挂号费",
+                null, null, null, null, null, null, null, null, "registration:" + registration.getId()), traceId);
+        if (bill.chargeBillId() != null) {
+            registration.setChargeBillId(bill.chargeBillId());
+            registration.setStatus(RegistrationStatus.WAITING_PAYMENT);
+            clearCompensation(registration);
+        } else {
+            markCompensation(registration, "CREATE_CHARGE_BILL", Map.of(
+                    "registrationId", registration.getId(),
+                    "patientId", patientId,
+                    "amount", registration.getRegistrationFee() == null ? BigDecimal.ZERO
+                            : registration.getRegistrationFee(),
+                    "idempotencyKey", idempotencyKey == null ? "" : idempotencyKey,
+                    "billStatus", bill.status() == null ? "" : bill.status()));
+        }
+        return registration;
+    }
+
+    /**
+     * Compensates a registration whose pre-consultation binding failed: the unpaid bill is
+     * cancelled and the schedule quota is released. If the bill cancellation cannot complete the
+     * registration keeps a retryable {@code CANCEL_UNPAID_CHARGE_BILL} compensation task (the
+     * scheduler releases the quota once the bill is cancelled), so no dirty bill is left behind.
+     */
+    private void compensateFailedAiRegistration(Registration registration, RuntimeException bindFailure,
+            String traceId) {
+        String failureReason = "预问诊会话绑定失败，挂号已回滚："
+                + (bindFailure.getMessage() == null ? bindFailure.getClass().getSimpleName()
+                        : bindFailure.getMessage());
+        boolean billCancelled = cancelUnpaidBillForAiCompensation(registration, traceId);
+        registration.setCancelReason(failureReason);
+        if (!billCancelled) {
+            markCompensation(registration, "CANCEL_UNPAID_CHARGE_BILL", Map.of(
+                    "registrationId", registration.getId(),
+                    "chargeBillId", registration.getChargeBillId() == null ? 0L : registration.getChargeBillId(),
+                    "cancelReason", failureReason,
+                    "bindError", bindFailure.getClass().getSimpleName()));
+            log.warn("AI registration binding failed and bill cancellation is pending registrationId={}",
+                    registration.getId(), bindFailure);
+            return;
+        }
+        registration.setStatus(RegistrationStatus.CANCELLED);
+        registration.setPaymentStatus(RegistrationPaymentStatus.CANCELLED);
+        registration.setCancelledAt(LocalDateTime.now());
+        publishRegistrationCancelled(registration);
+        // releaseScheduleQuota records a RELEASE_SCHEDULE_QUOTA compensation task when it fails.
+        releaseScheduleQuota(registration);
+        log.warn("AI registration rolled back after binding failure registrationId={} reason={}",
+                registration.getId(), failureReason, bindFailure);
+    }
+
+    private boolean cancelUnpaidBillForAiCompensation(Registration registration, String traceId) {
+        Long chargeBillId = registration.getChargeBillId();
+        if (chargeBillId == null) {
+            return true;
+        }
+        try {
+            CancelChargeBillResult result = billingServiceClient.cancelUnpaidChargeBill(chargeBillId,
+                    "预问诊会话绑定失败，回滚挂号费账单", traceId);
+            return result != null && "CANCELLED".equals(result.status());
+        } catch (RuntimeException ex) {
+            log.warn("Failed to cancel unpaid bill during AI registration compensation chargeBillId={}",
+                    chargeBillId, ex);
+            return false;
+        }
+    }
+
+    private void releaseReservationQuietly(Long scheduleId, Long patientId, long reservationRef) {
+        try {
+            catalogServiceClient.releaseSchedule(scheduleId, patientId, reservationRef,
+                    UUID.randomUUID().toString());
+        } catch (RuntimeException releaseFailure) {
+            log.warn("Failed to compensate catalog reservation after AI registration failure scheduleId={} patientId={}",
+                    scheduleId, patientId, releaseFailure);
+        }
+    }
+
+    private void requirePreConsultationBindable(Long sessionId, Long patientId, String traceId) {
+        if (sessionId == null) {
+            return;
+        }
+        PatientServiceClient.PreConsultationBindableCheck check =
+                patientServiceClient.validatePreConsultationBindable(sessionId, patientId, traceId);
+        if (check == null || !check.bindable()) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "预问诊会话不可绑定："
+                    + (check == null || check.reason() == null ? "UNKNOWN" : check.reason()));
+        }
+    }
+
+    private Long resolveAiTargetPatientId(InternalActorEnvelope actor) {
+        if (actor == null || actor.role() == null || actor.role().isBlank()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "缺少内部操作人身份信封（X-Actor-*）");
+        }
+        String role = actor.role().trim().toUpperCase(Locale.ROOT);
+        if ("PATIENT".equals(role)) {
+            if (actor.patientId() == null || !actor.patientId().equals(actor.targetPatientId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "患者只能为本人创建挂号");
+            }
+            return actor.patientId();
+        }
+        if ("ADMIN".equals(role)) {
+            if (actor.targetPatientId() == null) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "管理员代挂号必须显式指定 targetPatientId");
+            }
+            return actor.targetPatientId();
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "当前角色不允许通过 AI 创建挂号");
+    }
+
+    private AiRegistrationResult toAiRegistrationResult(Registration registration) {
+        return new AiRegistrationResult(registration.getId(), registration.getRegistrationNo(),
+                registration.getStatus(), registration.getRegistrationFee(), registration.getChargeBillId());
     }
 
     @Transactional(readOnly = true)

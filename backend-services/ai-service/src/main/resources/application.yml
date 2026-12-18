@@ -28,10 +28,27 @@ cloudclinic:
       enabled: true
       base-url: https://api.deepseek.com
       chat-completions-path: /chat/completions
-      model: deepseek-v4-flash
+      model: ${DEEPSEEK_MODEL:deepseek-chat}
       api-key: ${DEEPSEEK_API_KEY:}
       temperature: 0.2
       max-tokens: 1600
+    downstream:
+      connect-timeout-ms: 3000
+      read-timeout-ms: 8000
+      catalog:
+        base-url: ${CATALOG_SERVICE_URL:http://127.0.0.1:8102}
+      patient:
+        base-url: ${PATIENT_SERVICE_URL:http://127.0.0.1:8103}
+      outpatient:
+        base-url: ${OUTPATIENT_SERVICE_URL:http://127.0.0.1:8105}
+      medical-tech:
+        base-url: ${MEDICAL_TECH_SERVICE_URL:http://127.0.0.1:8106}
+      registration:
+        base-url: ${REGISTRATION_SERVICE_URL:http://127.0.0.1:8104}
+      prescription:
+        base-url: ${PRESCRIPTION_SERVICE_URL:http://127.0.0.1:8108}
+      medical-record:
+        base-url: ${MEDICAL_RECORD_SERVICE_URL:http://127.0.0.1:8111}
   medical-record:
     base-url: ${MEDICAL_RECORD_SERVICE_URL:http://127.0.0.1:8111}
   jwt:
