@@ -28,6 +28,7 @@ export type PageKind =
   | 'catalog-workspace'
   | 'ai-workspace'
   | 'ops-workspace'
+  | 'ai-ops-dashboard'
 
 export interface RoleOption {
   code: RoleCode
@@ -1138,4 +1139,90 @@ export interface MedicalRecordConfirmRequest {
   pendingActionId: string
   confirmationToken: string
   content?: MedicalRecordAgentContent | null
+}
+
+export interface AiOpsModeAndStatusSummary {
+  totalCalls: number
+  springAiCalls: number
+  degradedCalls: number
+  failedCalls: number
+  ragHitCount: number
+  ragHitRate: number
+  degradedRate: number
+  successRate: number
+}
+
+export interface AiOpsScenarioStat {
+  scenario: string
+  label: string
+  count: number
+  degradedCount: number
+}
+
+export interface AiOpsDrugSafetyRiskDistribution {
+  highRuleCount: number
+  mediumRuleCount: number
+  lowRuleCount: number
+  totalRuleCount: number
+  prescriptionReviewHighCount: number
+  prescriptionReviewMediumCount: number
+  prescriptionReviewLowCount: number
+}
+
+export interface AiOpsCircuitBreakerStat {
+  name: string
+  state: string
+  failureRate: number
+  bufferedCalls: number
+  failedCalls: number
+}
+
+export interface AiOpsRateLimiterStat {
+  name: string
+  availablePermissions: number
+  waitingThreads: number
+}
+
+export interface AiOpsGovernanceStatus {
+  circuitBreakers: AiOpsCircuitBreakerStat[]
+  rateLimiters: AiOpsRateLimiterStat[]
+  mcpServerEnabled: boolean
+  mcpToolCount: number
+  langchainSidecarEnabled: boolean
+}
+
+export interface AiOpsDepartmentItem {
+  id: number
+  code: string
+  name: string
+}
+
+export interface AiOpsDepartmentSummary {
+  catalogAvailable: boolean
+  totalDepartments: number
+  departments: AiOpsDepartmentItem[]
+}
+
+export interface AiOpsDashboardResponse {
+  generatedAt: string
+  modeAndStatusSummary: AiOpsModeAndStatusSummary
+  scenarioDistribution: AiOpsScenarioStat[]
+  drugSafetyRiskDistribution: AiOpsDrugSafetyRiskDistribution
+  governanceStatus: AiOpsGovernanceStatus
+  departmentSummary: AiOpsDepartmentSummary
+}
+
+export interface AiMcpToolDescriptor {
+  name: string
+  description: string
+  readOnly: boolean
+}
+
+export interface AiMcpToolsMetaResponse {
+  enabled: boolean
+  serverName: string
+  version: string
+  protocol: string
+  endpoint: string
+  tools: AiMcpToolDescriptor[]
 }

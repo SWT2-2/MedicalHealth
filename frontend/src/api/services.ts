@@ -1265,3 +1265,18 @@ export const opsApi = {
     });
   }
 };
+
+export const aiOpsApi = {
+  dashboard() {
+    return request<import("../types").AiOpsDashboardResponse>({
+      method: "GET",
+      url: "/api/ai/ops/dashboard"
+    });
+  },
+  mcpTools() {
+    return request<import("../types").AiMcpToolsMetaResponse>({
+      method: "GET",
+      url: "/api/ai/mcp/tools"
+    });
+  }
+};

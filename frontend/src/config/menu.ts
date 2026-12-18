@@ -12,6 +12,7 @@ import {
   List,
   Memo,
   Money,
+  Monitor,
   Notebook,
   Operation,
   Search,
@@ -83,6 +84,7 @@ export const menuItems: MenuItemConfig[] = [
   { key: "admin-knowledge", title: "知识库/RAG", path: "/app/admin-knowledge", role: "ADMIN", permission: "menu.admin.knowledge", group: "管理端", icon: DataLine, kind: "ai-workspace", serviceMode: "AI_KNOWLEDGE" },
   { key: "admin-prompts", title: "Prompt 模板", path: "/app/admin-prompts", role: "ADMIN", permission: "menu.admin.prompts", group: "管理端", icon: Memo, kind: "ai-workspace", serviceMode: "AI_PROMPTS" },
   { key: "admin-ai-scheduling", title: "AI 排班", path: "/app/admin-ai-scheduling", role: "ADMIN", permission: "menu.admin.ai-scheduling", group: "管理端", icon: Calendar, kind: "catalog-workspace", serviceMode: "AI_SCHEDULING" },
+  { key: "admin-ai-ops-dashboard", title: "AI 运营驾驶舱", path: "/app/admin-ai-ops-dashboard", role: "ADMIN", permission: "menu.admin.ops", group: "管理端", icon: Monitor, kind: "ai-ops-dashboard" },
   { key: "admin-ops", title: "运维事件", path: "/app/admin-ops", role: "ADMIN", permission: "menu.admin.ops", group: "管理端", icon: Operation, kind: "ops-workspace", serviceMode: "OPS" }
 ];
 

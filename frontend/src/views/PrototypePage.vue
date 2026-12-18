@@ -17,6 +17,7 @@ const TreatmentWorkspace = defineAsyncComponent(() => import("../components/work
 const CatalogWorkspace = defineAsyncComponent(() => import("../components/workspaces/CatalogWorkspace.vue"));
 const AiWorkspace = defineAsyncComponent(() => import("../components/workspaces/AiWorkspace.vue"));
 const OpsWorkspace = defineAsyncComponent(() => import("../components/workspaces/OpsWorkspace.vue"));
+const AiOpsDashboard = defineAsyncComponent(() => import("../components/workspaces/AiOpsDashboard.vue"));
 
 const route = useRoute();
 const menu = computed(() => findMenu(String(route.meta.menuKey || "cashier-register")));
@@ -69,6 +70,8 @@ const workspaceComponent = computed(() => {
       return AiWorkspace;
     case "ops-workspace":
       return OpsWorkspace;
+    case "ai-ops-dashboard":
+      return AiOpsDashboard;
     default:
       return PatientPortal;
   }
