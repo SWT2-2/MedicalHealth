@@ -1159,6 +1159,55 @@ export const aiApi = {
   }
 };
 
+export const aiAgentApi = {
+  triageChat(data: import("../types").TriageChatRequest, token?: string) {
+    return request<import("../types").AiAgentResponse>({
+      method: "POST",
+      url: "/api/ai/agent/triage/chat",
+      headers: withBearer(token),
+      data
+    });
+  },
+  triageConfirm(data: import("../types").TriageConfirmRequest, token?: string) {
+    return request<import("../types").AiAgentResponse>({
+      method: "POST",
+      url: "/api/ai/agent/triage/confirm",
+      headers: withBearer(token, { "Idempotency-Key": idempotency("agent-triage-confirm") }),
+      data
+    });
+  },
+  prescriptionAssist(data: import("../types").PrescriptionAssistRequest) {
+    return request<import("../types").AiAgentResponse>({
+      method: "POST",
+      url: "/api/ai/agent/prescription/assist",
+      data
+    });
+  },
+  prescriptionConfirm(data: import("../types").PrescriptionConfirmRequest) {
+    return request<import("../types").AiAgentResponse>({
+      method: "POST",
+      url: "/api/ai/agent/prescription/confirm",
+      headers: { "Idempotency-Key": idempotency("agent-rx-confirm") },
+      data
+    });
+  },
+  medicalRecordAssist(data: import("../types").MedicalRecordAssistRequest) {
+    return request<import("../types").AiAgentResponse>({
+      method: "POST",
+      url: "/api/ai/agent/medical-record/assist",
+      data
+    });
+  },
+  medicalRecordConfirm(data: import("../types").MedicalRecordConfirmRequest) {
+    return request<import("../types").AiAgentResponse>({
+      method: "POST",
+      url: "/api/ai/agent/medical-record/confirm",
+      headers: { "Idempotency-Key": idempotency("agent-emr-confirm") },
+      data
+    });
+  }
+};
+
 export const notificationApi = {
   list(params: Record<string, any> = {}, token?: string) {
     return request<NotificationItem[]>({

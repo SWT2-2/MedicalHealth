@@ -1040,3 +1040,102 @@ export interface PharmacyReturn {
   completedAt?: string
   version?: number
 }
+
+export interface ToolCallTrace {
+  toolName: string
+  argumentsSummary: string
+  resultSummary: string
+  success: boolean
+  durationMs: number
+}
+
+export interface AiPendingActionView {
+  pendingActionId: string
+  confirmationToken: string
+  actionType:
+    | 'CREATE_REGISTRATION'
+    | 'SAVE_PRESCRIPTION'
+    | 'CONFIRM_PRESCRIPTION_OVERRIDE'
+    | 'SAVE_AND_ARCHIVE_RECORD'
+    | 'ARCHIVE_EXISTING_RECORD'
+  expiresAt: string
+  payloadSummary: string
+}
+
+export interface AiAgentResponse {
+  recordId: number
+  scenario: string
+  stage: string
+  reply: string
+  structuredData: Record<string, any>
+  pendingAction?: AiPendingActionView | null
+  toolCalls: ToolCallTrace[]
+  ragHits: Array<Record<string, any>>
+  mode: 'SPRING_AI' | 'DEGRADED' | string
+}
+
+export interface TriageChatRequest {
+  sessionId?: number | null
+  targetPatientId?: number | null
+  message: string
+  chiefComplaint?: string
+  symptomDescription?: string
+  medicalHistory?: string
+  visitPurpose?: string
+  departmentId?: number | null
+  selectedScheduleId?: number | null
+}
+
+export interface TriageConfirmRequest {
+  pendingActionId: string
+  confirmationToken: string
+}
+
+export interface PrescriptionAssistRequest {
+  visitCaseId: number
+  targetDoctorStaffId?: number | null
+  doctorIntent?: string
+  templateId?: number | null
+}
+
+export interface PrescriptionAgentItem {
+  drugId?: number | null
+  drugName: string
+  dosage?: string
+  usageMethod?: string
+  frequency?: string
+  durationDays?: number | null
+  quantity: number
+  remarks?: string
+}
+
+export interface PrescriptionConfirmRequest {
+  pendingActionId: string
+  confirmationToken: string
+  manualOverrideReason?: string
+  items?: PrescriptionAgentItem[] | null
+}
+
+export interface MedicalRecordAssistRequest {
+  visitCaseId: number
+  targetDoctorStaffId?: number | null
+  clinicalRuleCode?: 'OUTPATIENT_FIRST_VISIT' | 'FOLLOW_UP_VISIT' | 'CHRONIC_DISEASE_MANAGEMENT' | string
+  doctorIntent?: string
+}
+
+export interface MedicalRecordAgentContent {
+  chiefComplaint?: string
+  presentIllness?: string
+  pastHistory?: string
+  physicalExam?: string
+  auxiliaryExamSummary?: string
+  treatmentSummary?: string
+  diagnosis?: string
+  treatmentAdvice?: string
+}
+
+export interface MedicalRecordConfirmRequest {
+  pendingActionId: string
+  confirmationToken: string
+  content?: MedicalRecordAgentContent | null
+}

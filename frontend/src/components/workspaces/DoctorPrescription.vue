@@ -9,6 +9,7 @@ import { useAuthStore } from "../../stores/auth";
 import { useWorkflowStore } from "../../stores/workflow";
 import DataTable from "../common/DataTable.vue";
 import PatientSummary from "../common/PatientSummary.vue";
+import PrescriptionAgentPanel from "../ai/PrescriptionAgentPanel.vue";
 import type {
   MedicineItem,
   PrescriptionAiReviewResponse,
@@ -673,6 +674,12 @@ async function viewPrescriptionBills() {
       <h2 class="section-title">患者信息</h2>
       <PatientSummary />
     </section>
+
+    <PrescriptionAgentPanel
+      :visit-case-id="workflow.visitCase?.id ?? null"
+      :target-doctor-staff-id="auth.role === 'ADMIN' ? (workflow.visitCase?.doctorStaffId ?? null) : null"
+      @saved="refreshPrescriptionHistory()"
+    />
 
     <section class="surface section">
       <div class="toolbar">

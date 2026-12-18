@@ -6,6 +6,8 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import dayjs from "dayjs";
 import { useWorkflowStore } from "../../stores/workflow";
 import PatientSummary from "../common/PatientSummary.vue";
+import MedicalRecordAgentPanel from "../ai/MedicalRecordAgentPanel.vue";
+import type { MedicalRecordAgentContent } from "../../types";
 
 const props = defineProps<{ mode: string }>();
 const workflow = useWorkflowStore();
@@ -983,6 +985,18 @@ async function openRecord(row: any) {
   recordDetailVisible.value = true;
 }
 
+function applyAgentMedicalRecordDraft(content: MedicalRecordAgentContent) {
+  if (content.chiefComplaint) form.chiefComplaint = content.chiefComplaint;
+  if (content.presentIllness) form.presentIllness = content.presentIllness;
+  if (content.pastHistory) form.pastHistory = content.pastHistory;
+  if (content.physicalExam) form.physicalExam = content.physicalExam;
+  if (content.auxiliaryExamSummary) form.auxiliaryExamSummary = content.auxiliaryExamSummary;
+  if (content.treatmentSummary) form.treatmentSummary = content.treatmentSummary;
+  if (content.diagnosis) form.diagnosis = content.diagnosis;
+  if (content.treatmentAdvice) form.treatmentAdvice = content.treatmentAdvice;
+  ElMessage.success("已将 AI 规范病历草稿回填至主表单");
+}
+
 function clear() {
   if (terminalLocked.value) {
     ElMessage.warning("病案已归档，不能清空已归档资料");
@@ -1022,7 +1036,16 @@ onMounted(load);
       <el-empty :description="loadError" />
     </section>
 
-    <section v-else v-loading="loading" class="surface section">
+    <MedicalRecordAgentPanel
+      v-else-if="workflow.visitCase?.id"
+      :visit-case-id="workflow.visitCase?.id ?? null"
+      :target-doctor-staff-id="home?.visitCase?.doctorStaffId ?? null"
+      :archived="archived"
+      @apply-draft="applyAgentMedicalRecordDraft"
+      @archived="load()"
+    />
+
+    <section v-if="!loadError" v-loading="loading" class="surface section">
       <div class="section-head">
         <h2 class="section-title">{{ isDiagnosis ? "确诊信息录入" : "病例首页" }}</h2>
         <el-tag v-if="archived" type="success">已归档</el-tag>

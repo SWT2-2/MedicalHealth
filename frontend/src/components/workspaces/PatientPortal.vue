@@ -19,6 +19,7 @@ import { useNotificationStore } from "../../stores/notification";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { ChargeBill, DispenseOrder, PrescriptionRecord, ScheduleItem } from "../../types";
 import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
+import TriageAgentPanel from "../ai/TriageAgentPanel.vue";
 
 const auth = useAuthStore();
 const route = useRoute();
@@ -915,6 +916,11 @@ function formatAiStatus(status: string | undefined, ready: boolean) {
   return map[status || ""] || "已生成";
 }
 
+async function handleAgentRegistered() {
+  await refreshAll();
+  activeTab.value = "register";
+}
+
 function selectSchedule(schedule: ScheduleItem) {
   workflow.selectedSchedule = schedule;
   ElMessage.success("已选择可挂号排班");
@@ -1102,9 +1108,10 @@ watch(activeTab, (tab) => {
       <el-tabs v-model="activeTab" stretch class="patient-tabs">
         <el-tab-pane label="问诊" name="triage">
           <div class="tab-body">
+            <TriageAgentPanel :token="workflow.patientToken || auth.token" @registered="handleAgentRegistered" />
             <div class="tab-section-head">
-              <h3>AI 预问诊与智能分诊</h3>
-              <span class="tab-section-sub">描述症状，由 AI 推荐科室与医生</span>
+              <h3>传统表单分诊（兼容入口）</h3>
+              <span class="tab-section-sub">如需手动填写完整表单分诊，可使用下方入口</span>
             </div>
             <div class="triage-form-card">
               <el-form label-position="top">
