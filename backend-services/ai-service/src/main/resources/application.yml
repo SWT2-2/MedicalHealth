@@ -21,6 +21,17 @@ spring:
     properties:
       hibernate:
         format_sql: true
+  # Phase 3: Spring AI MCP server, disabled by default and reachable only on the internal network.
+  ai:
+    mcp:
+      server:
+        enabled: ${MCP_SERVER_ENABLED:false}
+        name: cloudclinic-his-mcp-server
+        version: 1.0.0
+        type: SYNC
+        protocol: STREAMABLE
+        streamable-http:
+          mcp-endpoint: /mcp
 
 cloudclinic:
   ai:

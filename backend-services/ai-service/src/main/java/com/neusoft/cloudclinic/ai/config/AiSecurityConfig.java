@@ -25,11 +25,20 @@ public class AiSecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/doc.html",
                                 "/webjars/**", "/knife4j/**", "/actuator/health",
+                                // The container re-dispatches error pages to /error. The JWT filter is a
+                                // OncePerRequestFilter and the chain is stateless, so on that ERROR
+                                // dispatch there is no authentication and re-authorizing would replace
+                                // a real 403/404 with a misleading 401. /error exposes no business data.
+                                "/error",
                                 // Scraped by Prometheus over the Docker internal network only; the API
                                 // gateway never routes /actuator/**, so this is not publicly reachable.
                                 "/actuator/prometheus", "/api/internal/ai/**",
                                 "/api/ai/stream-sessions/*/events")
                         .permitAll()
+                        // The MCP transport endpoint is internal-network only, and every MCP
+                        // client must present a clinician token: the tools read catalog, drug and
+                        // clinical-rule data even though none of them can write to the HIS.
+                        .requestMatchers("/mcp", "/mcp/**", "/sse").hasAnyRole("ADMIN", "DOCTOR", "ROOT")
                         .anyRequest().authenticated())
                 .addFilterBefore(cleanupFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
