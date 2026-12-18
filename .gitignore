@@ -64,3 +64,5 @@ output/
 docs/foundation-readiness.md
 docs/runtime-validation.md
 SWT3-1/
+__pycache__/
+*.pyc
