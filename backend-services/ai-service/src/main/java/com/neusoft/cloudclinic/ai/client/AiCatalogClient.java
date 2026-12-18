@@ -25,6 +25,11 @@ public class AiCatalogClient extends AiDownstreamClient {
         super(restClient, serviceTokenProvider, objectMapper, "catalog-service");
     }
 
+    public List<Department> listDepartments(String traceId) {
+        JsonNode data = data(get("/api/internal/catalog/departments", "catalog.read", null, traceId));
+        return toList(data, Department.class);
+    }
+
     public List<Medicine> searchMedicines(String keyword, String dosageForm, Integer limit, String traceId) {
         Map<String, Object> query = new LinkedHashMap<>();
         query.put("keyword", keyword);
@@ -51,6 +56,12 @@ public class AiCatalogClient extends AiDownstreamClient {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Medicine(Long id, String medicineCode, String genericName, String tradeName,
             String specification, String dosageForm, String unit, BigDecimal price, String status) {
+    }
+
+    /** Fields strictly aligned with {@code DepartmentResponse} of catalog-service. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Department(Long id, String code, String name, String departmentType, String location,
+            Boolean triageEnabled, String triageKeywords, String status) {
     }
 
     /** Fields strictly aligned with {@code ScheduleSnapshotResponse} of catalog-service. */
