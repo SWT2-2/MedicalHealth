@@ -45,7 +45,7 @@ public class TcmRagController {
     static final List<String> DOCTOR_DEFAULT_SECTIONS = List.of("注意", "用法与用量");
     static final List<String> PHARMACIST_DEFAULT_SECTIONS = List.of("贮藏", "性状", "鉴别");
 
-    private static final Set<String> MONOGRAPH_ROLES = Set.of("DOCTOR", "PHARMACIST", "ADMIN", "ROOT");
+    private static final Set<String> MONOGRAPH_ROLES = Set.of("DOCTOR", "PHARMACY", "PHARMACIST", "ADMIN", "ROOT");
     private static final Set<String> STATUS_ROLES = Set.of("ADMIN", "ROOT");
     private static final Set<String> VIEW_ROLES = Set.of("DOCTOR", "PHARMACIST");
 
@@ -124,7 +124,7 @@ public class TcmRagController {
             return normalized;
         }
         String activeRole = currentUser == null ? null : currentUser.getActiveRole();
-        return "PHARMACIST".equals(activeRole) ? "PHARMACIST" : "DOCTOR";
+        return ("PHARMACIST".equals(activeRole) || "PHARMACY".equals(activeRole)) ? "PHARMACIST" : "DOCTOR";
     }
 
     private List<String> requestedSections(List<String> sections, String viewRole) {

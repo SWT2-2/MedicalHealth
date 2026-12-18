@@ -831,18 +831,18 @@ public class PrescriptionAgentService {
             }
         }
         List<RagSidecarClient.SearchHit> hits = List.of();
-        if (!herbs.isEmpty()) {
-            String query = firstNonBlank(diagnosisSummary, request.doctorIntent(), String.join(" ", herbs),
-                    "中药饮片");
-            try {
-                Optional<RagSidecarClient.SearchResponse> search = client.search(query, null, 3, herbs, traceId);
-                if (search != null && search.isPresent() && search.get().hits() != null) {
-                    hits = search.get().hits().stream().filter(java.util.Objects::nonNull).toList();
-                }
-            } catch (RuntimeException ex) {
-                log.warn("TCM pharmacopoeia search degraded traceId={} reason={}",
-                        ServiceTokenProvider.resolveTraceId(traceId), sanitize(ex));
+        String query = firstNonBlank(request == null ? null : request.doctorIntent(), diagnosisSummary,
+                herbs.isEmpty() ? null : String.join(" ", herbs), "中药饮片");
+        List<String> searchSections = herbs.isEmpty() ? List.of("功能与主治") : null;
+        List<String> herbFilter = herbs.isEmpty() ? null : herbs;
+        try {
+            Optional<RagSidecarClient.SearchResponse> search = client.search(query, searchSections, 3, herbFilter, traceId);
+            if (search != null && search.isPresent() && search.get().hits() != null) {
+                hits = search.get().hits().stream().filter(java.util.Objects::nonNull).toList();
             }
+        } catch (RuntimeException ex) {
+            log.warn("TCM pharmacopoeia search degraded traceId={} reason={}",
+                    ServiceTokenProvider.resolveTraceId(traceId), sanitize(ex));
         }
 
         List<Map<String, Object>> compatibilityViews = new ArrayList<>();

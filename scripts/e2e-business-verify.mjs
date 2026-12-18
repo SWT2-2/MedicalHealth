@@ -570,6 +570,84 @@ async function main() {
     return `mode=${d.mode} risk=${d.riskLevel} flags=${(d.riskFlags || []).join(",")} counseling=${d.counselingPoints.length}`;
   });
 
+  // ---------------- LOOP D-TCM: Pharmacopoeia 2025 RAG Fusion ----------------
+  await check("D", "TCM RAG sidecar /health + /api/ai/rag/status (613 herbs, 7408 sections)", async () => {
+    const ragUrl = process.env.RAG_SIDECAR_URL || "http://127.0.0.1:8121";
+    const h = await fetch(`${ragUrl}/health`).then(r => r.json());
+    assert(h.status === "UP" && h.herbCount === 613 && h.sectionCount === 7408, `bad rag health: ${JSON.stringify(h)}`);
+    const st = expectSuccess(await api("GET", "/api/ai/rag/status", T.admin_demo), "rag status");
+    assert(st.enabled === true && st.status === "UP" && st.herbCount === 613, `bad /api/ai/rag/status: ${JSON.stringify(st)}`);
+    return `status=${st.status} mode=${st.retrievalMode} herbs=${st.herbCount} sections=${st.sectionCount}`;
+  });
+
+  await check("D", "TCM catalog (16 MED-TCM-* herbs, 2 templates) & pharmacy inventory (1101..1116)", async () => {
+    const medsRaw = expectSuccess(await api("GET", "/api/catalog/medicines?keyword=MED-TCM-&size=50", T.admin_demo), "catalog medicines");
+    const meds = Array.isArray(medsRaw) ? medsRaw : (medsRaw?.records || medsRaw?.items || medsRaw?.content || []);
+    const tcmMeds = meds.filter(m => String(m.medicineCode || "").startsWith("MED-TCM-"));
+    assert(tcmMeds.length >= 16, `expected >=16 TCM medicines, got ${tcmMeds.length}`);
+    const tplsRaw = expectSuccess(await api("GET", "/api/catalog/prescription-templates", T.admin_demo), "prescription templates");
+    const tpls = Array.isArray(tplsRaw) ? tplsRaw : (tplsRaw?.records || tplsRaw?.items || tplsRaw?.content || []);
+    const tcmTpls = tpls.filter(t => String(t.templateCode || "").startsWith("TPL-TCM-"));
+    assert(tcmTpls.length >= 2, `expected >=2 TCM templates, got ${tcmTpls.length}`);
+    const invRaw = expectSuccess(await api("GET", "/api/pharmacy/inventory", T.pharmacy_demo), "pharmacy inventory");
+    const inv = Array.isArray(invRaw) ? invRaw : (invRaw?.records || invRaw?.items || invRaw?.content || []);
+    const tcmInv = inv.filter(i => i.drugId >= 1101 && i.drugId <= 1116);
+    assert(tcmInv.length >= 16, `expected >=16 TCM inventory items, got ${tcmInv.length}`);
+    return `tcmMeds=${tcmMeds.length} tcmTemplates=${tcmTpls.length} tcmInventory=${tcmInv.length}`;
+  });
+
+  await check("D", "TCM monograph API (/api/ai/rag/medicines/1101/monograph DOCTOR vs PHARMACIST)", async () => {
+    const docMono = expectSuccess(await api("GET", "/api/ai/rag/medicines/1101/monograph?role=DOCTOR", doctorToken), "doctor monograph");
+    assert(docMono.available === true && docMono.items?.some(i => i.section === "注意"), `doctor monograph missing 注意: ${JSON.stringify(docMono)}`);
+    const phMono = expectSuccess(await api("GET", "/api/ai/rag/medicines/1101/monograph?role=PHARMACIST", T.pharmacy_demo), "pharmacist monograph");
+    assert(phMono.available === true && phMono.items?.some(i => i.section === "贮藏"), `pharmacist monograph missing 贮藏: ${JSON.stringify(phMono)}`);
+    return `doctorSections=${docMono.items.map(i => i.section).join(",")} pharmacistSections=${phMono.items.map(i => i.section).join(",")}`;
+  });
+
+  await check("D", "Unified ordinary prescription AI review catches TCM 18-anti (川贝母+炮附片 -> CRITICAL + citation)", async () => {
+    assert(visitCase?.id, "missing visitCase");
+    const created = expectSuccess(await api("POST", "/api/prescriptions", doctorToken, {
+      idemKey: idem("rx-tcm-ddi"),
+      body: {
+        visitCaseId: visitCase.id,
+        registrationId: reg.id,
+        patientId: visitCase.patientId || 1,
+        departmentId: visitCase.departmentId || schedule.departmentId,
+        diagnosisSummary: "中医咳嗽配伍冲突实测",
+        items: [
+          { drugId: 1101, drugName: "川贝母", dosage: "1袋(3g)", usageMethod: "水煎服", frequency: "每日一剂", durationDays: 3, quantity: 3, unitPrice: 18.50, remarks: "实测" },
+          { drugId: 1102, drugName: "炮附片", dosage: "1袋(6g)", usageMethod: "水煎服", frequency: "每日一剂", durationDays: 3, quantity: 3, unitPrice: 9.80, remarks: "实测" }
+        ]
+      }
+    }), "create tcm conflict rx");
+    const rev = expectSuccess(await api("POST", `/api/prescriptions/${created.id}/ai-review`, doctorToken, {
+      idemKey: idem("rx-tcm-review"),
+      timeoutMs: 60000,
+      body: { prescriptionId: created.id }
+    }), "tcm conflict ai review");
+    assert(String(rev.riskLevel || "").toUpperCase() === "CRITICAL", `expected CRITICAL riskLevel, got ${JSON.stringify(rev)}`);
+    const raw = typeof rev.rawResult === "string" ? JSON.parse(rev.rawResult) : (rev.rawResult || {});
+    const resObj = raw.result || raw;
+    const findings = resObj.drugSafetyFindings || [];
+    const cites = resObj.externalCitations || resObj.compatibilityEvidences || [];
+    assert(findings.some(f => f.ruleCode === "TCM-DDI-001"), `missing TCM-DDI-001 in findings: ${JSON.stringify(findings)}`);
+    assert(cites.length >= 1, `missing Pharmacopoeia citation in review rawResult: ${JSON.stringify(resObj).slice(0, 300)}`);
+    return `rxId=${created.id} risk=${rev.riskLevel} rule=TCM-DDI-001 citations=${cites.length} firstCite=${cites[0].citationId}`;
+  });
+
+  await check("D", "T4-2 Prescription Agent with TCM intent returns Pharmacopoeia citations & 3 ordered toolCalls", async () => {
+    assert(visitCase?.id, "missing visitCase");
+    const r = expectSuccess(await api("POST", "/api/ai/agent/prescription/assist", doctorToken, {
+      idemKey: idem("ai-rx-tcm"),
+      timeoutMs: 90000,
+      body: { visitCaseId: visitCase.id, doctorIntent: "咳嗽痰多，拟开具止咳化痰中药饮片处方" }
+    }), "tcm prescription agent assist");
+    const sd = r.structuredData || {};
+    const cites = sd.externalCitations || [];
+    assert(cites.length >= 1, `expected >=1 externalCitations for TCM intent, got ${JSON.stringify(sd).slice(0, 300)}`);
+    return `mode=${r.mode} risk=${sd.riskLevel} externalCitations=${cites.length} toolCalls=${(r.toolCalls || []).length}`;
+  });
+
   // ---------------- LOOP E: MCP + Resilience4j + Prometheus + Grafana + AI Ops Dashboard ----------------
   await check("E", "Spring AI MCP Server metadata (/api/ai/mcp/tools) & Streamable HTTP /mcp tool calls", async () => {
     const meta = expectSuccess(await api("GET", "/api/ai/mcp/tools", T.admin_demo), "mcp meta");

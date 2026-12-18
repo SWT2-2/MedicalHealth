@@ -250,6 +250,8 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_ai?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
       LANGCHAIN_SIDECAR_ENABLED: ${LANGCHAIN_SIDECAR_ENABLED:-false}
       LANGCHAIN_SIDECAR_URL: ${LANGCHAIN_SIDECAR_URL:-http://ai-langchain-sidecar:8120}
+      RAG_SIDECAR_ENABLED: ${RAG_SIDECAR_ENABLED:-false}
+      RAG_SIDECAR_URL: ${RAG_SIDECAR_URL:-http://ai-rag-sidecar:8121}
       MCP_SERVER_ENABLED: ${MCP_SERVER_ENABLED:-false}
 
   notification-service:

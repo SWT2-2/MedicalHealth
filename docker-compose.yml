@@ -149,6 +149,24 @@ services:
     networks:
       - cloudclinic
 
+  # Optional TCM Pharmacopoeia 2025 hybrid RAG sidecar (BM25 default + optional BGE RRF).
+  # Starts with `docker compose --profile sidecar up`; ai-service calls it only when
+  # RAG_SIDECAR_ENABLED=true and gracefully degrades otherwise.
+  ai-rag-sidecar:
+    build:
+      context: ./ai-rag-sidecar
+      dockerfile: Dockerfile
+    image: cloudclinic/ai-rag-sidecar:latest
+    restart: unless-stopped
+    profiles: ["sidecar"]
+    environment:
+      RAG_BGE_MODEL_PATH: ${RAG_BGE_MODEL_PATH:-}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:8121:8121"
+    networks:
+      - cloudclinic
+
   notification-service:
     extends:
       file: backend-services/docker-compose.yml
