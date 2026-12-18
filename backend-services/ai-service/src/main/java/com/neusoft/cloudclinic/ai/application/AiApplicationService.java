@@ -48,9 +48,12 @@ import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
 import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
+import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -59,8 +62,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -71,6 +82,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class AiApplicationService {
 
     private static final Logger log = LoggerFactory.getLogger(AiApplicationService.class);
+
+    private static final int STREAM_EXECUTOR_CORE_POOL_SIZE = 4;
+    private static final int STREAM_EXECUTOR_MAX_POOL_SIZE = 16;
+    private static final int STREAM_EXECUTOR_QUEUE_CAPACITY = 64;
+    private static final long STREAM_EXECUTOR_KEEP_ALIVE_SECONDS = 60L;
+    private static final Duration STREAM_ACCESS_TOKEN_TTL = Duration.ofMinutes(15);
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
@@ -108,7 +125,8 @@ public class AiApplicationService {
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final NotificationPublishClient notificationPublishClient;
-    private final Executor streamExecutor;
+    private final ThreadPoolExecutor streamExecutor;
+    private final ConcurrentHashMap<String, Future<?>> activeStreams = new ConcurrentHashMap<>();
 
     public AiApplicationService(AiInteractionRecordRepository recordRepository,
             PromptTemplateDefinitionRepository templateRepository,
@@ -130,11 +148,31 @@ public class AiApplicationService {
         this.objectMapper = objectMapper;
         this.transactionTemplate = transactionTemplate;
         this.notificationPublishClient = notificationPublishClient;
-        this.streamExecutor = Executors.newCachedThreadPool(runnable -> {
-            Thread thread = new Thread(runnable, "ai-stream-worker");
+        this.streamExecutor = new ThreadPoolExecutor(
+                STREAM_EXECUTOR_CORE_POOL_SIZE,
+                STREAM_EXECUTOR_MAX_POOL_SIZE,
+                STREAM_EXECUTOR_KEEP_ALIVE_SECONDS,
+                TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(STREAM_EXECUTOR_QUEUE_CAPACITY),
+                daemonThreadFactory("ai-stream-worker"),
+                (runnable, executor) -> {
+                    throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
+                            "AI stream worker pool is saturated");
+                });
+    }
+
+    @PreDestroy
+    public void shutdownStreamExecutor() {
+        streamExecutor.shutdownNow();
+    }
+
+    private static ThreadFactory daemonThreadFactory(String namePrefix) {
+        AtomicInteger sequence = new AtomicInteger(1);
+        return runnable -> {
+            Thread thread = new Thread(runnable, namePrefix + "-" + sequence.getAndIncrement());
             thread.setDaemon(true);
             return thread;
-        });
+        };
     }
 
     @Transactional
@@ -546,7 +584,7 @@ public class AiApplicationService {
         session.setAiRecordId(record.getId());
         session.setScenario(request.scenario());
         session.setStatus(AiStreamStatus.OPEN);
-        session.setStreamAccessToken(UUID.randomUUID().toString().replace("-", ""));
+        session.setStreamAccessToken(issueStreamAccessToken());
         session.setBusinessType(request.businessType());
         session.setBusinessId(request.businessId());
         session.setPatientId(request.patientId());
@@ -589,14 +627,31 @@ public class AiApplicationService {
 
     private void startModelStream(String sessionNo, AiModelRequest modelRequest, List<String> ragWarnings,
             Map<String, Object> ragMetadata, Object ragHits, Map<String, Object> ragContext) {
-        streamExecutor.execute(() -> {
+        AtomicReference<Future<?>> self = new AtomicReference<>();
+        AtomicBoolean finished = new AtomicBoolean(false);
+        Future<?> future = streamExecutor.submit(() -> {
             try {
+                if (isStreamCancelled(sessionNo, self)) {
+                    return;
+                }
                 AiModelResult modelResult = aiModelAdapter.stream(modelRequest,
-                        chunk -> transactionTemplate.executeWithoutResult(status ->
-                                appendChunkInTransaction(sessionNo, chunk, false, null, false)));
+                        chunk -> {
+                            if (isStreamCancelled(sessionNo, self)) {
+                                throw new CancellationException("AI stream session cancelled: " + sessionNo);
+                            }
+                            transactionTemplate.executeWithoutResult(status ->
+                                    appendChunkInTransaction(sessionNo, chunk, false, null, false));
+                        });
+                if (isStreamCancelled(sessionNo, self)) {
+                    return;
+                }
                 transactionTemplate.executeWithoutResult(status ->
                         completeStreamFromModel(sessionNo, modelResult, ragWarnings, ragMetadata, ragHits, ragContext));
             } catch (RuntimeException ex) {
+                if (isStreamCancellation(sessionNo, self, ex)) {
+                    log.info("AI stream cancelled before completion session={}", sessionNo);
+                    return;
+                }
                 log.warn("AI stream unavailable, completing degraded stream session={} scenario={}",
                         sessionNo, modelRequest.scenario(), ex);
                 AiModelResult fallback = degradedModelResult(modelRequest, ex);
@@ -605,8 +660,41 @@ public class AiApplicationService {
                             false, null, false);
                     completeStreamFromModel(sessionNo, fallback, ragWarnings, ragMetadata, ragHits, ragContext);
                 });
+            } finally {
+                finished.set(true);
+                Future<?> current = self.get();
+                if (current == null) {
+                    activeStreams.remove(sessionNo);
+                } else {
+                    activeStreams.remove(sessionNo, current);
+                }
             }
         });
+        self.set(future);
+        activeStreams.put(sessionNo, future);
+        if (finished.get()) {
+            activeStreams.remove(sessionNo, future);
+        }
+    }
+
+    private boolean isStreamCancellation(String sessionNo, AtomicReference<Future<?>> self, RuntimeException ex) {
+        if (ex instanceof CancellationException) {
+            return true;
+        }
+        return isStreamCancelled(sessionNo, self);
+    }
+
+    private boolean isStreamCancelled(String sessionNo, AtomicReference<Future<?>> self) {
+        Future<?> current = self.get();
+        if (current != null && current.isCancelled()) {
+            return true;
+        }
+        if (Thread.currentThread().isInterrupted()) {
+            return true;
+        }
+        return streamSessionRepository.findBySessionNo(sessionNo)
+                .map(session -> session.getStatus() == AiStreamStatus.CANCELLED)
+                .orElse(false);
     }
 
     @Transactional
@@ -1031,7 +1119,7 @@ public class AiApplicationService {
                 throw new BusinessException(ErrorCode.STATE_CONFLICT, "stream session business id mismatch");
             }
         }
-        session.setStreamAccessToken(UUID.randomUUID().toString().replace("-", ""));
+        session.setStreamAccessToken(issueStreamAccessToken());
         return toStreamResponse(session);
     }
 
@@ -1054,6 +1142,10 @@ public class AiApplicationService {
         AiStreamSession session = requireSession(sessionNo);
         if (session.getStatus() == AiStreamStatus.COMPLETED) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "completed stream cannot be cancelled");
+        }
+        Future<?> active = activeStreams.remove(sessionNo);
+        if (active != null) {
+            active.cancel(true);
         }
         if (session.getStatus() != AiStreamStatus.CANCELLED) {
             session.setStatus(AiStreamStatus.CANCELLED);
@@ -1190,7 +1282,7 @@ public class AiApplicationService {
         authClaims.put("businessObjectType", session.getBusinessType());
         authClaims.put("businessObjectId", session.getBusinessId());
         authClaims.put("scope", "ai.stream.read");
-        authClaims.put("expiresAt", LocalDateTime.now().plusMinutes(30).toString());
+        authClaims.put("expiresAt", LocalDateTime.now().plus(STREAM_ACCESS_TOKEN_TTL).toString());
         return new AiStreamSessionResponse(record.getId(), record.getRecordNo(), session.getId(),
                 session.getSessionNo(), session.getStatus(), sseUrl, session.getStreamAccessToken(),
                 streamStatusUrl, finalResultUrl, session.getFinalResult(), chunks.size() + 1,
@@ -1253,7 +1345,34 @@ public class AiApplicationService {
         if (!streamAccessToken.equals(session.getStreamAccessToken())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "streamAccessToken mismatch");
         }
+        if (isStreamAccessTokenExpired(session, streamAccessToken)) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED, "streamAccessToken expired");
+        }
         return session;
+    }
+
+    private String issueStreamAccessToken() {
+        String rawToken = UUID.randomUUID().toString().replace("-", "");
+        long expiresAtEpochSeconds = Instant.now().plus(STREAM_ACCESS_TOKEN_TTL).getEpochSecond();
+        return rawToken + "." + expiresAtEpochSeconds;
+    }
+
+    private boolean isStreamAccessTokenExpired(AiStreamSession session, String streamAccessToken) {
+        int separator = streamAccessToken.lastIndexOf('.');
+        if (separator > 0 && separator < streamAccessToken.length() - 1) {
+            try {
+                long expiresAtEpochSeconds = Long.parseLong(streamAccessToken.substring(separator + 1));
+                return Instant.now().getEpochSecond() >= expiresAtEpochSeconds;
+            } catch (NumberFormatException ex) {
+                return isLegacyStreamAccessTokenExpired(session);
+            }
+        }
+        return isLegacyStreamAccessTokenExpired(session);
+    }
+
+    private boolean isLegacyStreamAccessTokenExpired(AiStreamSession session) {
+        LocalDateTime issuedAt = session.getUpdatedAt() != null ? session.getUpdatedAt() : session.getCreatedAt();
+        return issuedAt != null && LocalDateTime.now().isAfter(issuedAt.plus(STREAM_ACCESS_TOKEN_TTL));
     }
 
     private void requireStreamAccess(CurrentUserInfo currentUser, AiStreamSession session) {

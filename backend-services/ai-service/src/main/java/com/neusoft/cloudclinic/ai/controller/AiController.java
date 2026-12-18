@@ -27,10 +27,15 @@ import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUser;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
+import jakarta.annotation.PreDestroy;
 import jakarta.validation.Valid;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -48,15 +53,42 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/api/ai")
 public class AiController {
 
+    private static final long SSE_TIMEOUT_MILLIS = 120_000L;
+    private static final long SSE_POLL_INTERVAL_MILLIS = 250L;
+    private static final int SSE_EXECUTOR_CORE_POOL_SIZE = 4;
+    private static final int SSE_EXECUTOR_MAX_POOL_SIZE = 16;
+    private static final int SSE_EXECUTOR_QUEUE_CAPACITY = 64;
+    private static final long SSE_EXECUTOR_KEEP_ALIVE_SECONDS = 60L;
+
     private final AiApplicationService aiApplicationService;
-    private final ExecutorService sseExecutor = Executors.newCachedThreadPool(runnable -> {
-        Thread thread = new Thread(runnable, "ai-sse-emitter");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final ThreadPoolExecutor sseExecutor = new ThreadPoolExecutor(
+            SSE_EXECUTOR_CORE_POOL_SIZE,
+            SSE_EXECUTOR_MAX_POOL_SIZE,
+            SSE_EXECUTOR_KEEP_ALIVE_SECONDS,
+            TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(SSE_EXECUTOR_QUEUE_CAPACITY),
+            daemonThreadFactory("ai-sse-emitter"),
+            (runnable, executor) -> {
+                throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
+                        "AI SSE worker pool is saturated");
+            });
 
     public AiController(AiApplicationService aiApplicationService) {
         this.aiApplicationService = aiApplicationService;
+    }
+
+    @PreDestroy
+    public void shutdownSseExecutor() {
+        sseExecutor.shutdownNow();
+    }
+
+    private static ThreadFactory daemonThreadFactory(String namePrefix) {
+        AtomicInteger sequence = new AtomicInteger(1);
+        return runnable -> {
+            Thread thread = new Thread(runnable, namePrefix + "-" + sequence.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        };
     }
 
     @PostMapping("/scenes/invoke")
@@ -210,25 +242,50 @@ public class AiController {
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Result.failure(ex.getErrorCode(), ex.getDetailMessage()));
         }
-        SseEmitter emitter = new SseEmitter(120_000L);
-        sseExecutor.execute(() -> streamEvents(sessionNo, streamAccessToken, parseLastEventId(lastEventId), emitter));
+        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MILLIS);
+        AtomicBoolean disconnected = new AtomicBoolean(false);
+        emitter.onCompletion(() -> disconnected.set(true));
+        emitter.onTimeout(() -> {
+            disconnected.set(true);
+            emitter.complete();
+        });
+        emitter.onError(throwable -> disconnected.set(true));
+        try {
+            sseExecutor.execute(() -> streamEvents(sessionNo, streamAccessToken,
+                    parseLastEventId(lastEventId), emitter, disconnected));
+        } catch (BusinessException ex) {
+            return ResponseEntity.status(ex.getErrorCode().httpStatus())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Result.failure(ex.getErrorCode(), ex.getDetailMessage()));
+        }
         return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_EVENT_STREAM)
                 .body(emitter);
     }
 
-    private void streamEvents(String sessionNo, String streamAccessToken, int lastSequence, SseEmitter emitter) {
+    private void streamEvents(String sessionNo, String streamAccessToken, int lastSequence, SseEmitter emitter,
+            AtomicBoolean disconnected) {
         int cursor = Math.max(0, lastSequence);
-        long deadline = System.currentTimeMillis() + 120_000L;
+        long deadline = System.currentTimeMillis() + SSE_TIMEOUT_MILLIS;
         try {
-            while (System.currentTimeMillis() < deadline) {
+            while (!disconnected.get() && !Thread.currentThread().isInterrupted()
+                    && System.currentTimeMillis() < deadline) {
                 AiStreamSessionResponse status = aiApplicationService.streamStatusWithReadToken(sessionNo,
                         streamAccessToken);
+                if (disconnected.get() || Thread.currentThread().isInterrupted()) {
+                    return;
+                }
                 for (var chunk : aiApplicationService.streamChunksWithReadToken(sessionNo, streamAccessToken,
                         cursor)) {
+                    if (disconnected.get() || Thread.currentThread().isInterrupted()) {
+                        return;
+                    }
                     emitter.send(SseEmitter.event().id(String.valueOf(chunk.sequenceNo()))
                             .name(chunk.finalChunk() ? "final" : chunk.eventType()).data(chunk.content()));
                     cursor = Math.max(cursor, chunk.sequenceNo());
+                }
+                if (disconnected.get() || Thread.currentThread().isInterrupted()) {
+                    return;
                 }
                 if (status.finalResult() != null) {
                     emitter.send(SseEmitter.event().name("complete").data(status.finalResult()));
@@ -240,11 +297,17 @@ public class AiController {
                     emitter.complete();
                     return;
                 }
-                Thread.sleep(250L);
+                Thread.sleep(SSE_POLL_INTERVAL_MILLIS);
             }
-            emitter.complete();
+            if (!disconnected.get() && !Thread.currentThread().isInterrupted()) {
+                emitter.complete();
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
         } catch (Exception ex) {
-            emitter.completeWithError(ex);
+            if (!disconnected.get() && !Thread.currentThread().isInterrupted()) {
+                emitter.completeWithError(ex);
+            }
         }
     }
 
