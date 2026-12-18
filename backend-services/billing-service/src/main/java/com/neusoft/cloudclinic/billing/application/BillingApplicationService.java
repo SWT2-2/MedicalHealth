@@ -57,6 +57,8 @@ import java.util.UUID;
 @Service
 public class BillingApplicationService {
 
+    private static final String PHARMACY_SERVICE = "pharmacy-service";
+
     private final ChargeBillRepository chargeBillRepository;
     private final ChargeItemRepository chargeItemRepository;
     private final PaymentRecordRepository paymentRecordRepository;
@@ -284,16 +286,31 @@ public class BillingApplicationService {
     @Transactional
     public RefundResponse applyRefund(Long chargeBillId, ApplyRefundRequest request) {
         ChargeBill bill = requireBill(chargeBillId);
-        return applyRefundToBill(bill, request);
+        return applyRefundToBill(bill, request,
+                resolveRefundAuthority(bill, request, null, safeOperatorId(null)));
     }
 
     @Transactional
     public RefundResponse applyRefund(Long chargeBillId, ApplyRefundRequest request, String idempotencyKey) {
         return idempotencyService.execute(idempotencyKey, "BILLING_REFUND_APPLY",
-                "chargeBill:" + chargeBillId + ":operator:" + safeOperatorId(request == null ? null : request.operatorId()),
+                "chargeBill:" + chargeBillId + ":service:" + safeOperatorId(null),
                 request, RefundResponse.class, () -> {
                     ChargeBill bill = requireBill(chargeBillId);
-                    return applyRefundToBill(bill, request);
+                    return applyRefundToBill(bill, request,
+                            resolveRefundAuthority(bill, request, null, safeOperatorId(null)));
+                });
+    }
+
+    @Transactional
+    public RefundResponse applyRefund(Long chargeBillId, ApplyRefundRequest request, String idempotencyKey,
+            String callerService) {
+        String operatorId = requireServiceOperator(callerService);
+        return idempotencyService.execute(idempotencyKey, "BILLING_REFUND_APPLY",
+                "chargeBill:" + chargeBillId + ":service:" + operatorId,
+                request, RefundResponse.class, () -> {
+                    ChargeBill bill = requireBill(chargeBillId);
+                    return applyRefundToBill(bill, request,
+                            resolveRefundAuthority(bill, request, callerService, operatorId));
                 });
     }
 
@@ -301,13 +318,17 @@ public class BillingApplicationService {
     public RefundResponse applyRefundForCurrentPatient(CurrentUserInfo currentUser, Long chargeBillId,
             ApplyRefundRequest request) {
         if (isBillingOperator(currentUser)) {
+            String operatorId = requireBillingOperator(currentUser);
             ChargeBill bill = requireBill(chargeBillId);
-            return applyRefundToBill(bill, request);
+            return applyRefundToBill(bill, request,
+                    resolveRefundAuthority(bill, request, null, operatorId));
         }
         Long patientId = requirePatientId(currentUser);
         ChargeBill bill = requireBill(chargeBillId);
         requirePatientOwnership(bill, patientId);
-        return applyRefundToBill(bill, patientInitiatedRefund(request));
+        ApplyRefundRequest safeRequest = patientInitiatedRefund(request);
+        return applyRefundToBill(bill, safeRequest,
+                resolveRefundAuthority(bill, safeRequest, null, null));
     }
 
     @Transactional
@@ -319,7 +340,8 @@ public class BillingApplicationService {
                     "chargeBill:" + chargeBillId + ":operator:" + operatorId,
                     request, RefundResponse.class, () -> {
                         ChargeBill bill = requireBill(chargeBillId);
-                        return applyRefundToBill(bill, request);
+                        return applyRefundToBill(bill, request,
+                                resolveRefundAuthority(bill, request, null, operatorId));
                     });
         }
         Long patientId = requirePatientId(currentUser);
@@ -328,7 +350,9 @@ public class BillingApplicationService {
                 request, RefundResponse.class, () -> {
                     ChargeBill bill = requireBill(chargeBillId);
                     requirePatientOwnership(bill, patientId);
-                    return applyRefundToBill(bill, patientInitiatedRefund(request));
+                    ApplyRefundRequest safeRequest = patientInitiatedRefund(request);
+                    return applyRefundToBill(bill, safeRequest,
+                            resolveRefundAuthority(bill, safeRequest, null, null));
                 });
     }
 
@@ -825,7 +849,8 @@ public class BillingApplicationService {
         }
     }
 
-    private RefundResponse applyRefundToBill(ChargeBill bill, ApplyRefundRequest request) {
+    private RefundResponse applyRefundToBill(ChargeBill bill, ApplyRefundRequest request,
+            RefundAuthority authority) {
         if (bill.getStatus() != ChargeBillStatus.PAID && bill.getStatus() != ChargeBillStatus.REFUNDING) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "only paid bills can be refunded");
         }
@@ -851,13 +876,12 @@ public class BillingApplicationService {
         refund.setRefundNo("RF" + UUID.randomUUID().toString().replace("-", "").substring(0, 24));
         refund.setChargeBillId(bill.getId());
         refund.setPaymentRecordId(payment == null ? null : payment.getId());
-        BillingBusinessType refundBusinessType = refundBusinessType(request, bill);
-        refund.setBusinessType(refundBusinessType);
-        refund.setBusinessId(request.businessId() == null ? bill.getBusinessId() : request.businessId());
+        refund.setBusinessType(authority.businessType());
+        refund.setBusinessId(authority.businessId());
         refund.setPatientId(bill.getPatientId());
         refund.setAmount(request.amount());
         refund.setReason(request.reason());
-        refund.setOperatorId(request.operatorId());
+        refund.setOperatorId(authority.operatorId());
         refund.setStatus(RefundStatus.APPLIED);
         refund.setAppliedAt(LocalDateTime.now());
         refundRecordRepository.save(refund);
@@ -873,11 +897,49 @@ public class BillingApplicationService {
         return new ApplyRefundRequest(request.amount(), request.reason(), null, null, null);
     }
 
-    private BillingBusinessType refundBusinessType(ApplyRefundRequest request, ChargeBill bill) {
-        if (request.businessType() == null || request.businessType().isBlank()) {
-            return bill.getBusinessType();
+    private RefundAuthority resolveRefundAuthority(ChargeBill bill, ApplyRefundRequest request,
+            String callerService, String operatorId) {
+        BillingBusinessType requestedType = requestedBusinessType(request);
+        Long requestedBusinessId = request == null ? null : request.businessId();
+        if (isPharmacyPrescriptionReturn(callerService, bill, requestedType, requestedBusinessId)) {
+            return new RefundAuthority(BillingBusinessType.PHARMACY_RETURN, requestedBusinessId, operatorId);
+        }
+        if (requestedType != null && requestedType != bill.getBusinessType()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "refund businessType must match the charge bill");
+        }
+        if (requestedBusinessId != null && !requestedBusinessId.equals(bill.getBusinessId())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "refund businessId must match the charge bill");
+        }
+        return new RefundAuthority(bill.getBusinessType(), bill.getBusinessId(), operatorId);
+    }
+
+    private BillingBusinessType requestedBusinessType(ApplyRefundRequest request) {
+        if (request == null || request.businessType() == null || request.businessType().isBlank()) {
+            return null;
         }
         return parseBusinessType(request.businessType());
+    }
+
+    private boolean isPharmacyPrescriptionReturn(String callerService, ChargeBill bill,
+            BillingBusinessType requestedType, Long requestedBusinessId) {
+        // Pharmacy return is the only case where the request may route the refund away from the
+        // bill's own business type: the pharmacy return record must receive the terminal event.
+        return PHARMACY_SERVICE.equals(callerService)
+                && bill.getBusinessType() == BillingBusinessType.PRESCRIPTION
+                && requestedType == BillingBusinessType.PHARMACY_RETURN
+                && requestedBusinessId != null;
+    }
+
+    private String requireServiceOperator(String callerService) {
+        if (callerService == null || callerService.isBlank()) {
+            throw new BusinessException(ErrorCode.SERVICE_AUTH_REQUIRED);
+        }
+        return callerService;
+    }
+
+    private record RefundAuthority(BillingBusinessType businessType, Long businessId, String operatorId) {
     }
 
     private void voidIssuedInvoices(ChargeBill bill) {

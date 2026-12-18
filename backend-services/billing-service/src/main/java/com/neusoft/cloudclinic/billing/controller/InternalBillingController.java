@@ -72,8 +72,9 @@ public class InternalBillingController {
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody ApplyRefundRequest request) {
-        serviceTokenGuard.requireScope(authorization, "billing.refund.apply", traceId);
-        return Result.success(billingApplicationService.applyRefund(chargeBillId, request, idempotencyKey));
+        Claims claims = serviceTokenGuard.requireScope(authorization, "billing.refund.apply", traceId);
+        return Result.success(billingApplicationService.applyRefund(chargeBillId, request, idempotencyKey,
+                claims.getSubject()));
     }
 
     @PostMapping("/refunds/{refundId}/approve")

@@ -562,12 +562,17 @@ public class PrescriptionApplicationService {
         if (!BUSINESS_TYPE.equals(request.businessType())) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "unsupported prescription refund type");
         }
+        Prescription prescription = requirePrescription(request.businessId());
+        if (prescription.getChargeBillId() != null
+                && !prescription.getChargeBillId().equals(request.chargeBillId())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "refund event chargeBillId does not match the prescription charge bill");
+        }
         if (isDuplicateEvent(request.eventId())) {
-            return toResponse(requirePrescription(request.businessId()), items(request.businessId()));
+            return toResponse(prescription, items(request.businessId()));
         }
         recordInboxIfNew(request.eventId(), request.businessId(), request.traceId(),
                 request.eventType(), "prescription.apply-refund-terminal");
-        Prescription prescription = requirePrescription(request.businessId());
         if (!prescription.getPatientId().equals(request.patientId())) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "refund event patient mismatch");
         }
