@@ -3,6 +3,7 @@ package com.neusoft.cloudclinic.notification.application;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
 import com.neusoft.cloudclinic.notification.domain.NotificationCursor;
 import com.neusoft.cloudclinic.notification.domain.NotificationDelivery;
 import com.neusoft.cloudclinic.notification.domain.NotificationDeliveryStatus;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -197,7 +199,8 @@ public class NotificationApplicationService {
     }
 
     private void markDeliveryRead(Long notificationId, String readTopic) {
-        NotificationDelivery delivery = deliveryRepository.findByNotificationIdAndTopic(notificationId, readTopic)
+        NotificationDelivery delivery = deliveryRepository
+                .findFirstByNotificationIdAndTopicOrderByIdAsc(notificationId, readTopic)
                 .orElseGet(() -> {
                     NotificationDelivery newDelivery = new NotificationDelivery();
                     newDelivery.setNotificationId(notificationId);
@@ -206,7 +209,18 @@ public class NotificationApplicationService {
                 });
         delivery.setStatus(NotificationDeliveryStatus.READ);
         delivery.setReadAt(LocalDateTime.now());
-        deliveryRepository.save(delivery);
+        try {
+            deliveryRepository.save(delivery);
+        } catch (DataIntegrityViolationException ex) {
+            // A concurrent read receipt inserted the same (notification_id, topic) row between the
+            // lookup and the write. Re-read the winner and update it so both requests are idempotent.
+            NotificationDelivery existing = deliveryRepository
+                    .findFirstByNotificationIdAndTopicOrderByIdAsc(notificationId, readTopic)
+                    .orElseThrow(() -> ex);
+            existing.setStatus(NotificationDeliveryStatus.READ);
+            existing.setReadAt(LocalDateTime.now());
+            deliveryRepository.save(existing);
+        }
     }
 
     private NotificationPublishResult createAndPush(NotificationRequestedEventRequest request,
@@ -234,9 +248,9 @@ public class NotificationApplicationService {
 
         topics.forEach(topic -> saveDelivery(record.getId(), topic));
         NotificationResponse response = toResponse(record, topics);
-        int delivered = sessionRegistry.push(topics, new NotificationWebSocketMessage(
-                "NOTIFICATION", response, topics));
-        return new NotificationPublishResult(record.getId(), true, topics, delivered);
+        NotificationWebSocketMessage message = new NotificationWebSocketMessage("NOTIFICATION", response, topics);
+        AfterCommitExecutor.run(() -> sessionRegistry.push(topics, message));
+        return new NotificationPublishResult(record.getId(), true, topics, 0);
     }
 
     private void saveDelivery(Long notificationId, String topic) {
@@ -397,14 +411,14 @@ public class NotificationApplicationService {
     private NotificationResponse toResponse(NotificationRecord record, CurrentUserInfo currentUser) {
         String readTopic = accountReadTopic(currentUser.getAccountId());
         List<String> topics = topicsFor(record);
-        boolean readForAccount = deliveryRepository.findByNotificationIdAndTopic(record.getId(), readTopic)
-                .map(delivery -> delivery.getStatus() == NotificationDeliveryStatus.READ)
-                .orElse(false);
+        NotificationDelivery accountRead = deliveryRepository
+                .findFirstByNotificationIdAndTopicOrderByIdAsc(record.getId(), readTopic)
+                .orElse(null);
+        boolean readForAccount = accountRead != null
+                && accountRead.getStatus() == NotificationDeliveryStatus.READ;
         NotificationStatus status = readForAccount ? NotificationStatus.READ : record.getStatus();
         LocalDateTime readAt = readForAccount
-                ? deliveryRepository.findByNotificationIdAndTopic(record.getId(), readTopic)
-                        .map(NotificationDelivery::getReadAt)
-                        .orElse(record.getReadAt())
+                ? (accountRead.getReadAt() != null ? accountRead.getReadAt() : record.getReadAt())
                 : record.getReadAt();
         return new NotificationResponse(record.getId(), record.getId(), record.getTitle(), record.getContent(),
                 record.getSeverity(), status, record.getBusinessType(), record.getBusinessId(),

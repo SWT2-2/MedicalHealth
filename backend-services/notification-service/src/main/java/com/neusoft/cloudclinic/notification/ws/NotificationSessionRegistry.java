@@ -34,7 +34,7 @@ public class NotificationSessionRegistry {
         String payload = write(message);
         int delivered = 0;
         for (NotificationSession notificationSession : sessions.values()) {
-            if (matches(notificationSession, topics) && send(notificationSession.session(), payload)) {
+            if (matches(notificationSession, topics) && sendText(notificationSession.session(), payload)) {
                 delivered++;
             }
         }
@@ -53,19 +53,19 @@ public class NotificationSessionRegistry {
         return topics.stream().anyMatch(session.topics()::contains);
     }
 
-    private boolean send(WebSocketSession session, String payload) {
-        if (!session.isOpen()) {
-            unregister(session.getId());
-            return false;
-        }
-        try {
-            synchronized (session) {
-                session.sendMessage(new TextMessage(payload));
+    public boolean sendText(WebSocketSession session, String payload) {
+        synchronized (session) {
+            if (!session.isOpen()) {
+                unregister(session.getId());
+                return false;
             }
-            return true;
-        } catch (IOException e) {
-            unregister(session.getId());
-            return false;
+            try {
+                session.sendMessage(new TextMessage(payload));
+                return true;
+            } catch (IOException e) {
+                unregister(session.getId());
+                return false;
+            }
         }
     }
 

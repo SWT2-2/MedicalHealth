@@ -11,5 +11,5 @@ public interface NotificationDeliveryRepository extends JpaRepository<Notificati
 
     List<NotificationDelivery> findByNotificationId(Long notificationId);
 
-    Optional<NotificationDelivery> findByNotificationIdAndTopic(Long notificationId, String topic);
+    Optional<NotificationDelivery> findFirstByNotificationIdAndTopicOrderByIdAsc(Long notificationId, String topic);
 }
