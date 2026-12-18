@@ -5,6 +5,7 @@ import com.neusoft.cloudclinic.ai.security.AiJwtAuthenticationFilter;
 import com.neusoft.cloudclinic.ai.security.CurrentUserHolderCleanupFilter;
 import com.neusoft.cloudclinic.ai.security.JsonAuthenticationEntryPoint;
 import com.neusoft.cloudclinic.common.security.JwtTokenProvider;
+import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -23,6 +24,7 @@ public class AiSecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint))
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/doc.html",
                                 "/webjars/**", "/knife4j/**", "/actuator/health",
                                 // The container re-dispatches error pages to /error. The JWT filter is a

@@ -578,7 +578,7 @@ export interface ScheduleItem {
   departmentName: string
   doctorProfileId: number
   staffId?: number
-  doctorStaffId: number
+  doctorStaffId?: number
   doctorName: string
   doctorTitle?: string
   scheduleDate: string

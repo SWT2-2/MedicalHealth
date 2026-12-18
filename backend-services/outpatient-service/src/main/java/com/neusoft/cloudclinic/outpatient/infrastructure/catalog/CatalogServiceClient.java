@@ -1,5 +1,6 @@
 package com.neusoft.cloudclinic.outpatient.infrastructure.catalog;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
@@ -56,6 +57,7 @@ public class CatalogServiceClient {
         }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record MedicalItemSnapshot(Long id, String name, String itemType, BigDecimal price, String status) {
     }
 }

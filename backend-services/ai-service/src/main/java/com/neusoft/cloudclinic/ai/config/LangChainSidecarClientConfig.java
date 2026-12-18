@@ -24,6 +24,9 @@ public class LangChainSidecarClientConfig {
     @Qualifier("langchainSidecarRestClient")
     public RestClient langchainSidecarRestClient(LangChainSidecarProperties properties) {
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
+                // Force HTTP/1.1: Java HttpClient defaults to HTTP/2 h2c upgrade on plain http://,
+                // which Python uvicorn rejects and drops the POST JSON body with 422.
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofMillis(properties.getConnectTimeoutMs()))
                 .build());
         requestFactory.setReadTimeout(Duration.ofMillis(properties.getReadTimeoutMs()));
