@@ -11,7 +11,10 @@ public class Knife4jConfig {
 
     @Bean
     public OpenAPI registrationOpenApi() {
-        return new OpenAPI().info(new Info().title("registration-service API").version("v1"));
+        return new OpenAPI().info(new Info()
+                .title("registration-service API")
+                .description("Registration, cancellation, waiting queue calling and compensation APIs")
+                .version("v1"));
     }
 
     @Bean

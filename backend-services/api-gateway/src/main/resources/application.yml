@@ -121,6 +121,7 @@ cloudclinic:
       notification-web-socket-path: /ws/notifications
       session-control-web-socket-path: /ws/session-control
   openapi:
+    enabled: ${OPENAPI_ENABLED:false}
     services:
       - name: auth
         display-name: 认证服务

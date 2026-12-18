@@ -11,8 +11,8 @@ public class Knife4jConfig {
     @Bean
     public OpenAPI medicalrecordOpenApi() {
         return new OpenAPI().info(new Info()
-                .title("CloudClinic MedicalRecord Service")
-                .description("MedicalRecord draft, AI review, confirmation and payment read model APIs")
+                .title("CloudClinic Medical Record Service")
+                .description("Medical record draft generation, confirmation, query, archive check and case archive APIs")
                 .version("0.0.1"));
     }
 }

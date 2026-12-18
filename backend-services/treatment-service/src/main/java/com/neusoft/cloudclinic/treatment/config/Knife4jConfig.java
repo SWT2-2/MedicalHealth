@@ -12,7 +12,7 @@ public class Knife4jConfig {
     public OpenAPI treatmentOpenApi() {
         return new OpenAPI().info(new Info()
                 .title("CloudClinic Treatment Service")
-                .description("Examination, lab test, AI preliminary report review and final result APIs")
+                .description("Treatment task acceptance, execution records, correction, manual review and completion APIs")
                 .version("0.0.1"));
     }
 }

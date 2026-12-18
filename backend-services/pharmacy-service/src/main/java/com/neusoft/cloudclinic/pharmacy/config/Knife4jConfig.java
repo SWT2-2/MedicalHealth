@@ -12,7 +12,7 @@ public class Knife4jConfig {
     public OpenAPI pharmacyOpenApi() {
         return new OpenAPI().info(new Info()
                 .title("CloudClinic Pharmacy Service")
-                .description("Pharmacy draft, AI review, confirmation and payment read model APIs")
+                .description("Pharmacy inventory maintenance, dispense preparation, dispensing, return and transaction APIs")
                 .version("0.0.1"));
     }
 }

@@ -7,7 +7,16 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "cloudclinic.openapi")
 public class OpenApiAggregationProperties {
 
+    private boolean enabled = false;
     private List<ServiceDoc> services = new ArrayList<>();
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
 
     public List<ServiceDoc> getServices() {
         return services;
