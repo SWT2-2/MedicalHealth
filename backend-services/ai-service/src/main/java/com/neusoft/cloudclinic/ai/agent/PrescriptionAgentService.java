@@ -14,6 +14,10 @@ import com.neusoft.cloudclinic.ai.application.KnowledgeApplicationService;
 import com.neusoft.cloudclinic.ai.client.AiCatalogClient;
 import com.neusoft.cloudclinic.ai.client.AiOutpatientClient;
 import com.neusoft.cloudclinic.ai.client.AiPrescriptionClient;
+import com.neusoft.cloudclinic.ai.client.LangChainPrescriptionRequest;
+import com.neusoft.cloudclinic.ai.client.LangChainPrescriptionResult;
+import com.neusoft.cloudclinic.ai.client.LangChainSidecarClient;
+import com.neusoft.cloudclinic.ai.client.LangChainTriageResult;
 import com.neusoft.cloudclinic.ai.domain.AiCallMode;
 import com.neusoft.cloudclinic.ai.domain.AiCallStatus;
 import com.neusoft.cloudclinic.ai.domain.AiInteractionRecord;
@@ -47,11 +51,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
@@ -100,6 +106,9 @@ public class PrescriptionAgentService {
     /** Machine-readable result code persisted when a saved draft waits for a doctor override. */
     public static final String RESULT_DRAFT_REQUIRES_OVERRIDE = "DRAFT_REQUIRES_OVERRIDE";
 
+    /** Orchestration marker written when the LangGraph prescription sidecar contributed. */
+    public static final String ORCHESTRATION_ENGINE_LANGGRAPH_SIDECAR = "SPRING_AI+LANGGRAPH_SIDECAR";
+
     private static final AiScenario SCENARIO = AiScenario.PRESCRIPTION_ASSISTANT;
     private static final Set<String> AGENT_ROLES = Set.of("DOCTOR", "ADMIN");
     private static final Set<AiPendingActionType> CONFIRM_TYPES = Set.of(
@@ -138,6 +147,7 @@ public class PrescriptionAgentService {
     private final AiPendingActionService pendingActionService;
     private final AiPendingActionRepository pendingActionRepository;
     private final ObjectMapper objectMapper;
+    private final ObjectProvider<LangChainSidecarClient> langChainSidecarClientProvider;
 
     public PrescriptionAgentService(AiOutpatientClient outpatientClient, AiCatalogClient catalogClient,
             AiPrescriptionClient prescriptionClient, VisitClinicalBundleLoader clinicalBundleLoader,
@@ -145,7 +155,8 @@ public class PrescriptionAgentService {
             KnowledgeApplicationService knowledgeApplicationService, AgentToolFactory toolFactory,
             DegradedAgentToolOrchestrator toolOrchestrator, AiAgentRecordSupport recordSupport,
             AiPendingActionService pendingActionService, AiPendingActionRepository pendingActionRepository,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ObjectProvider<LangChainSidecarClient> langChainSidecarClientProvider) {
         this.outpatientClient = outpatientClient;
         this.catalogClient = catalogClient;
         this.prescriptionClient = prescriptionClient;
@@ -158,6 +169,7 @@ public class PrescriptionAgentService {
         this.pendingActionService = pendingActionService;
         this.pendingActionRepository = pendingActionRepository;
         this.objectMapper = objectMapper;
+        this.langChainSidecarClientProvider = langChainSidecarClientProvider;
     }
 
     // --------------------------------------------------------------- assist
@@ -207,6 +219,17 @@ public class PrescriptionAgentService {
                 text(modelResult.result().get("interactionWarnings")),
                 defaultInteractionWarnings(toolState.findings.get()));
 
+        // Phase 2: the LangGraph prescription sidecar is always invoked, including an empty draft
+        // (the Python risk_gate still returns the generic counselling points in that case). Its
+        // risk level is a fail-closed floor: CRITICAL > UNKNOWN > HIGH > MEDIUM > LOW.
+        String allergyHistory = clinical == null ? null : clinical.allergyHistory();
+        String pastMedicalHistory = clinical == null ? null : clinical.pastMedicalHistory();
+        PrescriptionSidecarSnapshot sidecar = invokePrescriptionSidecar(request.doctorIntent(),
+                diagnosisSummary, allergyHistory, pastMedicalHistory, draftLines, effectiveTraceId);
+        if (sidecar != null) {
+            finalRiskLevel = riskLevelName(elevateRisk(parseRisk(finalRiskLevel), parseRisk(sidecar.riskLevel())));
+        }
+
         Map<String, Object> structuredData = new LinkedHashMap<>();
         structuredData.put("visitCaseId", scope.visitCaseId());
         putIfPresent(structuredData, "patientName", scope.patientName());
@@ -223,10 +246,10 @@ public class PrescriptionAgentService {
         structuredData.put("degraded", degraded);
         structuredData.put("medicationSuggestions", medicationSuggestions);
         structuredData.put("interactionWarnings", interactionWarnings);
-        putIfPresent(structuredData, "allergyHistory", clinical == null ? null : clinical.allergyHistory());
-        putIfPresent(structuredData, "pastMedicalHistory",
-                clinical == null ? null : clinical.pastMedicalHistory());
+        putIfPresent(structuredData, "allergyHistory", allergyHistory);
+        putIfPresent(structuredData, "pastMedicalHistory", pastMedicalHistory);
         structuredData.put("ragHit", rag.hit());
+        applySidecarView(structuredData, sidecar);
         if (!toolState.warnings.isEmpty()) {
             structuredData.put("toolWarnings", List.copyOf(toolState.warnings));
         }
@@ -247,7 +270,7 @@ public class PrescriptionAgentService {
             if (!draftLines.isEmpty()) {
                 Map<String, Object> payload = prescriptionPayload(scope, request, diagnosisSummary, draftLines,
                         toolState.findings.get(), finalRiskLevel, degraded, medicationSuggestions,
-                        interactionWarnings, clinical);
+                        interactionWarnings, clinical, sidecar);
                 IssuedPendingAction issued = pendingActionService.createPendingAction(currentUser,
                         AiPendingActionType.SAVE_PRESCRIPTION, null, scope.patientId(), scope.visitCaseId(),
                         scope.doctorStaffId(), payload);
@@ -363,6 +386,19 @@ public class PrescriptionAgentService {
         boolean degraded = draftRound.mode() == AiCallMode.DEGRADED;
         String riskLevel = riskLevelName(resolveRisk(findings, parseRisk(
                 firstNonBlank(text(draftRound.result().get("riskLevel")), text(payload.get("riskLevel")))), degraded));
+        // Phase 2: an unchanged draft reuses the signed sidecar snapshot as the hard, non
+        // downgradable floor (a model LOW in this round must never bypass the override gate);
+        // a doctor adjusted draft re-runs the sidecar on the final lines instead of trusting a
+        // stale snapshot, because the changed items are exactly what the Python double check saw.
+        PrescriptionSidecarSnapshot sidecar = itemsChanged
+                ? invokePrescriptionSidecar(text(payload.get("doctorIntent")),
+                        text(payload.get("diagnosisSummary")), text(payload.get("allergyHistory")),
+                        text(payload.get("pastMedicalHistory")), finalLines,
+                        executionContext.getTraceId())
+                : sidecarFromPayload(payload);
+        if (sidecar != null) {
+            riskLevel = riskLevelName(elevateRisk(parseRisk(riskLevel), parseRisk(sidecar.riskLevel())));
+        }
         writeContext.riskLevel = riskLevel;
         writeContext.degraded = degraded;
         writeContext.rawReviewJson = recordSupport.write(reviewRawResult(writeContext, draftRound, draft,
@@ -391,7 +427,7 @@ public class PrescriptionAgentService {
             invokeToolRequired(confirmTools, TOOL_CONFIRM, Map.of(), executionContext);
             AiPrescriptionClient.PrescriptionView prescription = requirePrescription(toolState);
             Map<String, Object> result = confirmedResult(claim, prescription, finalLines, riskLevel,
-                    request.manualOverrideReason(), itemsChanged, scope);
+                    request.manualOverrideReason(), itemsChanged, scope, sidecar);
             boolean finalized = pendingActionService.completeExecution(claim.pendingActionId(),
                     claim.attemptId(), recordSupport.write(result));
             if (!finalized) {
@@ -412,12 +448,12 @@ public class PrescriptionAgentService {
         // Draft saved but blocked: the original action is consumed before the follow-up exists, so a
         // replayed token can never create a second draft.
         Map<String, Object> followUpPayload = overridePayload(scope, draft, review, finalLines, riskLevel,
-                writeContext);
+                writeContext, sidecar);
         IssuedPendingAction followUp = pendingActionService.createPendingAction(currentUser,
                 AiPendingActionType.CONFIRM_PRESCRIPTION_OVERRIDE, claim.pendingActionId(), scope.patientId(),
                 scope.visitCaseId(), scope.doctorStaffId(), followUpPayload);
         Map<String, Object> result = overrideRequiredResult(claim, draft, review, finalLines, riskLevel,
-                followUp.pendingActionId(), itemsChanged, degraded);
+                followUp.pendingActionId(), itemsChanged, degraded, sidecar);
         boolean finalized = pendingActionService.completeExecution(claim.pendingActionId(), claim.attemptId(),
                 recordSupport.write(result));
         if (!finalized) {
@@ -455,7 +491,12 @@ public class PrescriptionAgentService {
         }
         List<DraftLine> lines = linesOf(payload);
         List<DrugSafetyFinding> findings = checkMedications(lines, text(payload.get("allergyHistory")));
-        String riskLevel = riskLevelName(resolveRisk(findings, parseRisk(text(payload.get("riskLevel"))), false));
+        // Phase 2: the override confirmation keeps the same non downgradable sidecar floor that the
+        // blocked draft carried in its signed payload.
+        PrescriptionSidecarSnapshot sidecar = sidecarFromPayload(payload);
+        String riskLevel = riskLevelName(elevateRisk(
+                resolveRisk(findings, parseRisk(text(payload.get("riskLevel"))), false),
+                parseRisk(sidecar == null ? null : sidecar.riskLevel())));
         WriteContext writeContext = new WriteContext(claim, scope, payload, lines, findings,
                 text(payload.get("medicationSuggestions")), text(payload.get("interactionWarnings")),
                 request.manualOverrideReason(), optionalLong(payload.get("templateId")), false,
@@ -479,7 +520,7 @@ public class PrescriptionAgentService {
             throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "ai-confirm returned no prescription");
         }
         Map<String, Object> result = confirmedResult(claim, prescription, lines, riskLevel,
-                request.manualOverrideReason(), false, scope);
+                request.manualOverrideReason(), false, scope, sidecar);
         boolean finalized = pendingActionService.completeExecution(claim.pendingActionId(), claim.attemptId(),
                 recordSupport.write(result));
         if (!finalized) {
@@ -499,6 +540,114 @@ public class PrescriptionAgentService {
     }
 
     // -------------------------------------------------------------- tooling
+
+    // --------------------------------------- optional LangGraph prescription sidecar
+
+    /**
+     * Calls the LangGraph prescription sidecar through the optional client provider.
+     *
+     * <p>The sidecar is pure enrichment, never a dependency: the {@link ObjectProvider} resolves to
+     * {@code null} when the client bean is absent, {@link LangChainSidecarClient} already folds
+     * provider failures, timeouts and an open breaker into {@link Optional#empty()}, and the guard
+     * below keeps even an unexpected runtime failure from breaking the prescription flow.</p>
+     *
+     * @return the sidecar snapshot, or {@code null} when the sidecar is absent or degraded
+     */
+    private PrescriptionSidecarSnapshot invokePrescriptionSidecar(String doctorIntent, String diagnosisSummary,
+            String allergyHistory, String pastMedicalHistory, List<DraftLine> lines, String traceId) {
+        LangChainSidecarClient sidecarClient = langChainSidecarClientProvider == null ? null
+                : langChainSidecarClientProvider.getIfAvailable();
+        if (sidecarClient == null) {
+            return null;
+        }
+        try {
+            LangChainPrescriptionRequest sidecarRequest = new LangChainPrescriptionRequest(
+                    blankToNull(diagnosisSummary), blankToNull(doctorIntent), blankToNull(allergyHistory),
+                    blankToNull(pastMedicalHistory), sidecarItems(lines));
+            Optional<LangChainPrescriptionResult> result = sidecarClient.prescriptionGraph(sidecarRequest, traceId);
+            return result.map(this::sidecarSnapshot).orElse(null);
+        } catch (RuntimeException ex) {
+            log.warn("LangGraph sidecar prescription skipped traceId={} reason={}",
+                    ServiceTokenProvider.resolveTraceId(traceId), sanitize(ex));
+            return null;
+        }
+    }
+
+    /** Projects the AI draft lines onto the sidecar contract: no patient id, no invented fields. */
+    private List<LangChainPrescriptionRequest.DraftItem> sidecarItems(List<DraftLine> lines) {
+        List<LangChainPrescriptionRequest.DraftItem> items = new ArrayList<>();
+        for (DraftLine line : lines) {
+            items.add(new LangChainPrescriptionRequest.DraftItem(line.drugName(), null, null, line.dosage(),
+                    line.frequency(), line.durationDays(), line.quantity()));
+        }
+        return items;
+    }
+
+    private PrescriptionSidecarSnapshot sidecarSnapshot(LangChainPrescriptionResult result) {
+        List<String> alerts = new ArrayList<>(result.ddiAlerts());
+        alerts.addAll(result.allergyAlerts());
+        return new PrescriptionSidecarSnapshot(ORCHESTRATION_ENGINE_LANGGRAPH_SIDECAR, result.mode(),
+                result.riskLevel(), result.riskFlags(), result.graphTrace(), blankToNull(result.summary()),
+                result.counselingPoints(), List.copyOf(alerts));
+    }
+
+    /**
+     * Rehydrates the sidecar snapshot that was frozen in the signed pending action payload.
+     *
+     * @return the snapshot, or {@code null} when no sidecar contributed to the assist phase
+     */
+    private PrescriptionSidecarSnapshot sidecarFromPayload(Map<String, Object> payload) {
+        if (payload == null) {
+            return null;
+        }
+        String riskLevel = blankToNull(text(payload.get("sidecarRiskLevel")));
+        String mode = blankToNull(text(payload.get("langGraphMode")));
+        if (riskLevel == null && mode == null) {
+            return null;
+        }
+        return new PrescriptionSidecarSnapshot(
+                firstNonBlank(text(payload.get("orchestrationEngine")),
+                        ORCHESTRATION_ENGINE_LANGGRAPH_SIDECAR),
+                mode, riskLevel, stringList(payload.get("langGraphRiskFlags")),
+                nodeTraces(payload.get("langGraphTrace")),
+                blankToNull(text(payload.get("langGraphSummary"))), stringList(payload.get("counselingPoints")),
+                stringList(payload.get("langGraphAlerts")));
+    }
+
+    /** Rebuilds the typed node trace out of the signed payload JSON so the view type never varies. */
+    private List<LangChainTriageResult.NodeTrace> nodeTraces(Object value) {
+        if (!(value instanceof List<?> list)) {
+            return List.of();
+        }
+        List<LangChainTriageResult.NodeTrace> traces = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof LangChainTriageResult.NodeTrace trace) {
+                traces.add(trace);
+            } else if (item instanceof Map<?, ?> map) {
+                traces.add(new LangChainTriageResult.NodeTrace(text(map.get("node")), text(map.get("status")),
+                        text(map.get("detail")), optionalInt(map.get("elapsedMs"))));
+            }
+        }
+        return List.copyOf(traces);
+    }
+
+    /**
+     * Publishes the sidecar snapshot into a structured data / signed payload / confirm result map.
+     * A {@code null} snapshot leaves the map completely untouched (the pure Spring AI path).
+     */
+    private void applySidecarView(Map<String, Object> target, PrescriptionSidecarSnapshot sidecar) {
+        if (sidecar == null) {
+            return;
+        }
+        target.put("orchestrationEngine", sidecar.orchestrationEngine());
+        putIfPresent(target, "langGraphMode", sidecar.mode());
+        putIfPresent(target, "langGraphRiskLevel", sidecar.riskLevel());
+        target.put("langGraphRiskFlags", sidecar.riskFlags());
+        putIfPresent(target, "langGraphTrace", sidecar.graphTrace());
+        putIfPresent(target, "langGraphSummary", sidecar.summary());
+        target.put("counselingPoints", sidecar.counselingPoints());
+        target.put("langGraphAlerts", sidecar.alerts());
+    }
 
     private List<ToolCallback> readOnlyTools(PrescriptionToolState toolState, PrescriptionScope scope,
             String effectiveTraceId) {
@@ -850,7 +999,7 @@ public class PrescriptionAgentService {
     private Map<String, Object> prescriptionPayload(PrescriptionScope scope, PrescriptionAssistRequest request,
             String diagnosisSummary, List<DraftLine> lines, List<DrugSafetyFinding> findings, String riskLevel,
             boolean degraded, String medicationSuggestions, String interactionWarnings,
-            VisitClinicalBundleLoader.VisitClinicalContext clinical) {
+            VisitClinicalBundleLoader.VisitClinicalContext clinical, PrescriptionSidecarSnapshot sidecar) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("visitCaseId", scope.visitCaseId());
         payload.put("patientId", scope.patientId());
@@ -867,12 +1016,16 @@ public class PrescriptionAgentService {
         putIfPresent(payload, "pastMedicalHistory", clinical == null ? null : clinical.pastMedicalHistory());
         putIfPresent(payload, "patientName", scope.patientName());
         putIfPresent(payload, "departmentName", scope.departmentName());
+        // Phase 2: the signed payload freezes the sidecar snapshot under the SHA-256 signature so
+        // the confirmation phase can honour it as a non-downgradable risk floor.
+        applySidecarView(payload, sidecar);
+        putIfPresent(payload, "sidecarRiskLevel", sidecar == null ? null : sidecar.riskLevel());
         return payload;
     }
 
     private Map<String, Object> overridePayload(PrescriptionScope scope, AiPrescriptionClient.DraftResult draft,
             AiPrescriptionClient.ReviewView review, List<DraftLine> lines, String riskLevel,
-            WriteContext writeContext) {
+            WriteContext writeContext, PrescriptionSidecarSnapshot sidecar) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("visitCaseId", scope.visitCaseId());
         payload.put("patientId", scope.patientId());
@@ -889,12 +1042,18 @@ public class PrescriptionAgentService {
         payload.put("interactionWarnings", writeContext.interactionWarnings);
         putIfPresent(payload, "diagnosisSummary", writeContext.diagnosisSummary);
         putIfPresent(payload, "allergyHistory", text(writeContext.payload.get("allergyHistory")));
+        putIfPresent(payload, "pastMedicalHistory", text(writeContext.payload.get("pastMedicalHistory")));
+        // The follow-up confirmation must keep showing the same four node trace and counselling
+        // points, so the sidecar snapshot travels inside the signed follow-up payload as well.
+        applySidecarView(payload, sidecar);
+        putIfPresent(payload, "sidecarRiskLevel", sidecar == null ? null : sidecar.riskLevel());
         return payload;
     }
 
     private Map<String, Object> confirmedResult(ClaimedPendingAction claim,
             AiPrescriptionClient.PrescriptionView prescription, List<DraftLine> lines, String riskLevel,
-            String manualOverrideReason, boolean itemsChanged, PrescriptionScope scope) {
+            String manualOverrideReason, boolean itemsChanged, PrescriptionScope scope,
+            PrescriptionSidecarSnapshot sidecar) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("pendingActionId", claim.pendingActionId());
         result.put("actionType", claim.actionType().name());
@@ -914,12 +1073,15 @@ public class PrescriptionAgentService {
         result.put("itemCount", lines.size());
         result.put("items", draftLineViews(lines));
         result.put("saved", true);
+        applySidecarView(result, sidecar);
+        putIfPresent(result, "sidecarRiskLevel", sidecar == null ? null : sidecar.riskLevel());
         return result;
     }
 
     private Map<String, Object> overrideRequiredResult(ClaimedPendingAction claim,
             AiPrescriptionClient.DraftResult draft, AiPrescriptionClient.ReviewView review, List<DraftLine> lines,
-            String riskLevel, String followUpPendingActionId, boolean itemsChanged, boolean degraded) {
+            String riskLevel, String followUpPendingActionId, boolean itemsChanged, boolean degraded,
+            PrescriptionSidecarSnapshot sidecar) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("pendingActionId", claim.pendingActionId());
         result.put("actionType", claim.actionType().name());
@@ -937,6 +1099,8 @@ public class PrescriptionAgentService {
         result.put("followUpPendingActionId", followUpPendingActionId);
         result.put("overrideReasonRequired", true);
         result.put("saved", false);
+        applySidecarView(result, sidecar);
+        putIfPresent(result, "sidecarRiskLevel", sidecar == null ? null : sidecar.riskLevel());
         return result;
     }
 
@@ -1413,6 +1577,42 @@ public class PrescriptionAgentService {
         return first.rank() >= second.rank() ? first : second;
     }
 
+    /**
+     * Explicit fail-closed severity order: {@code CRITICAL(5) > UNKNOWN(4) > HIGH(3) > MEDIUM(2) >
+     * LOW(1) > null(0)}.
+     *
+     * <p>{@link DrugRiskLevel#rank()} deliberately collapses CRITICAL/HIGH/UNKNOWN to the same
+     * rank for the deterministic rule engine. The sidecar merge needs the finer order: an
+     * {@code UNKNOWN} Java verdict must survive a sidecar {@code LOW}, and a {@code CRITICAL}
+     * allergy block must survive a sidecar {@code HIGH}.</p>
+     */
+    private int severityOrder(DrugRiskLevel risk) {
+        if (risk == null) {
+            return 0;
+        }
+        return switch (risk) {
+            case CRITICAL -> 5;
+            case UNKNOWN -> 4;
+            case HIGH -> 3;
+            case MEDIUM -> 2;
+            case LOW -> 1;
+        };
+    }
+
+    /**
+     * Sidecar risk can only ever raise the Java risk level, never lower it: the Python double check
+     * is an additive safety net, so a returned {@code LOW} must not bypass the fail-closed gate.
+     */
+    private DrugRiskLevel elevateRisk(DrugRiskLevel base, DrugRiskLevel candidate) {
+        if (base == null) {
+            return candidate;
+        }
+        if (candidate == null) {
+            return base;
+        }
+        return severityOrder(base) >= severityOrder(candidate) ? base : candidate;
+    }
+
     private String riskLevelName(DrugRiskLevel risk) {
         return risk == null ? DrugRiskLevel.LOW.name() : risk.name();
     }
@@ -1775,6 +1975,16 @@ public class PrescriptionAgentService {
 
     private record DraftLine(Long drugId, String drugName, String dosage, String usageMethod, String frequency,
                              Integer durationDays, Integer quantity, String remarks) {
+    }
+
+    /**
+     * Read-only LangGraph prescription snapshot shared by {@code structuredData}, the signed
+     * pending action payload and every confirm response builder.
+     */
+    private record PrescriptionSidecarSnapshot(String orchestrationEngine, String mode, String riskLevel,
+                                               List<String> riskFlags,
+                                               List<LangChainTriageResult.NodeTrace> graphTrace, String summary,
+                                               List<String> counselingPoints, List<String> alerts) {
     }
 
     private static final class WriteContext {

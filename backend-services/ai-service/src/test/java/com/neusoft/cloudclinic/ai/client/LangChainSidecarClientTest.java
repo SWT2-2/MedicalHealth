@@ -10,6 +10,8 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import com.neusoft.cloudclinic.ai.config.LangChainSidecarProperties;
 import com.neusoft.cloudclinic.ai.dto.TriageChatRequest;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
@@ -24,14 +26,19 @@ import io.github.resilience4j.spring6.ratelimiter.configure.RateLimiterAspect;
 import io.github.resilience4j.spring6.ratelimiter.configure.RateLimiterConfigurationProperties;
 import io.github.resilience4j.spring6.spelresolver.SpelResolver;
 import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -68,6 +75,7 @@ class LangChainSidecarClientTest {
     static final int MINIMUM_NUMBER_OF_CALLS = 3;
     static final float FAILURE_RATE_THRESHOLD = 50.0f;
     static final String BREAKER_NAME = "langchainSidecar";
+    static final String PRESCRIPTION_BREAKER_NAME = "langchainSidecarPrescription";
 
     private static final String BASE_URL = "http://langchain-sidecar.test";
     private static final String TRACE_ID = "trace-sidecar-test-1";
@@ -92,12 +100,18 @@ class LangChainSidecarClientTest {
         server.reset();
         properties.setEnabled(false);
         circuitBreakerRegistry.circuitBreaker(BREAKER_NAME).reset();
+        circuitBreakerRegistry.circuitBreaker(PRESCRIPTION_BREAKER_NAME).reset();
         HTTP_ATTEMPTS.set(0);
     }
 
     private TriageChatRequest request() {
         return new TriageChatRequest(null, null, "咳嗽三天，早上有痰", "咳嗽", "干咳三天，晨起黄痰", null,
                 "门诊就诊", null, null);
+    }
+
+    private LangChainPrescriptionRequest prescriptionRequest(List<LangChainPrescriptionRequest.DraftItem> items) {
+        return new LangChainPrescriptionRequest("急性支气管炎（J20.900）", "开具止咳化痰与抗感染处方",
+                "青霉素过敏", "高血压病史 6 年", items);
     }
 
     @Test
@@ -202,6 +216,199 @@ class LangChainSidecarClientTest {
     }
 
     @Test
+    void disabledPrescriptionSidecarReturnsEmptyWithoutAnyHttpRequest() {
+        properties.setEnabled(false);
+
+        Optional<LangChainPrescriptionResult> result = client.prescriptionGraph(
+                prescriptionRequest(List.of(new LangChainPrescriptionRequest.DraftItem("华法林钠片", null, null,
+                        "3mg", "每日一次", 7, 1))), TRACE_ID);
+
+        assertThat(result).isEmpty();
+        // No expectation was registered: any request would fail the mock server.
+        server.verify();
+        assertThat(HTTP_ATTEMPTS.get()).isZero();
+    }
+
+    @Test
+    void prescriptionGraphParsesTheFourNodeSafetyResult() {
+        properties.setEnabled(true);
+        server.expect(requestTo(containsString("/v1/langchain/prescription-graph")))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(request -> assertThat(request.getHeaders().getFirst("X-Trace-Id"))
+                        .isEqualTo(TRACE_ID))
+                .andRespond(withSuccess("""
+                        {"engine":"langgraph","mode":"DETERMINISTIC","riskLevel":"HIGH",
+                         "riskFlags":["DDI:华法林+阿司匹林"],
+                         "ddiAlerts":["华法林钠片与阿司匹林肠溶片联用显著增加出血风险"],
+                         "allergyAlerts":[],
+                         "counselingPoints":["请按医嘱服用华法林钠片并定期监测 INR。"],
+                         "summary":"LangGraph 处方安全评估：风险等级 HIGH。",
+                         "graphTrace":[
+                           {"node":"collect_context","status":"OK","detail":"items=2","elapsedMs":1},
+                           {"node":"ddi_allergy_screen","status":"OK","detail":"riskFlags=1","elapsedMs":2},
+                           {"node":"dosage_llm_review","status":"OK","detail":"llm=not_configured; mode=DETERMINISTIC","elapsedMs":1},
+                           {"node":"risk_gate","status":"OK","detail":"riskLevel=HIGH","elapsedMs":1}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        Optional<LangChainPrescriptionResult> result = client.prescriptionGraph(
+                prescriptionRequest(List.of(
+                        new LangChainPrescriptionRequest.DraftItem("华法林钠片", null, null, "3mg", "每日一次", 7, 1),
+                        new LangChainPrescriptionRequest.DraftItem("阿司匹林肠溶片", null, null, "100mg",
+                                "每日一次", 7, 1))),
+                TRACE_ID);
+
+        assertThat(result).isPresent();
+        LangChainPrescriptionResult prescription = result.get();
+        assertThat(prescription.engine()).isEqualTo("langgraph");
+        assertThat(prescription.mode()).isEqualTo("DETERMINISTIC");
+        assertThat(prescription.riskLevel()).isEqualTo("HIGH");
+        assertThat(prescription.riskFlags()).containsExactly("DDI:华法林+阿司匹林");
+        assertThat(prescription.ddiAlerts()).hasSize(1);
+        assertThat(prescription.allergyAlerts()).isEmpty();
+        assertThat(prescription.counselingPoints()).hasSize(1);
+        assertThat(prescription.summary()).contains("HIGH");
+        assertThat(prescription.graphTrace()).extracting(LangChainTriageResult.NodeTrace::node)
+                .containsExactly("collect_context", "ddi_allergy_screen", "dosage_llm_review", "risk_gate");
+        server.verify();
+        System.out.println("[phase2-sidecar] prescription path parsed riskLevel=" + prescription.riskLevel()
+                + " mode=" + prescription.mode()
+                + " nodes=" + prescription.graphTrace().stream()
+                        .map(LangChainTriageResult.NodeTrace::node).toList()
+                + " counselingPoints=" + prescription.counselingPoints().size());
+    }
+
+    @Test
+    void prescriptionGraphTruncatesAndClampsTheUnvalidatedModelDraft() throws Exception {
+        properties.setEnabled(true);
+        AtomicReference<String> capturedBody = new AtomicReference<>();
+        server.expect(requestTo(containsString(LangChainSidecarClient.PRESCRIPTION_GRAPH_PATH)))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(request -> capturedBody.set(
+                        ((ByteArrayOutputStream) request.getBody()).toString(StandardCharsets.UTF_8)))
+                .andRespond(withSuccess("""
+                        {"engine":"langgraph","mode":"DETERMINISTIC","riskLevel":"MEDIUM",
+                         "riskFlags":["HIGH_QUANTITY"],"ddiAlerts":[],"allergyAlerts":[],
+                         "counselingPoints":["请核对单次剂量与疗程。"],
+                         "summary":"LangGraph 处方安全评估：风险等级 MEDIUM。",
+                         "graphTrace":[{"node":"collect_context","status":"OK","detail":"items=50","elapsedMs":1},
+                           {"node":"ddi_allergy_screen","status":"OK","detail":"riskFlags=1","elapsedMs":1},
+                           {"node":"dosage_llm_review","status":"OK","detail":"llm=not_configured","elapsedMs":1},
+                           {"node":"risk_gate","status":"OK","detail":"riskLevel=MEDIUM","elapsedMs":1}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        LangChainPrescriptionRequest oversized = new LangChainPrescriptionRequest(
+                "诊".repeat(2500), "意".repeat(4500), "过".repeat(4500), "史".repeat(4500), oversizedItems());
+
+        Optional<LangChainPrescriptionResult> result = client.prescriptionGraph(oversized, TRACE_ID);
+
+        assertThat(result).isPresent();
+        server.verify();
+        JsonNode body = new ObjectMapper().readTree(capturedBody.get());
+        assertThat(body.has("patientId"))
+                .as("the sidecar must never receive a patientId")
+                .isFalse();
+        assertThat(body.get("traceId").asText()).isEqualTo(TRACE_ID);
+        assertThat(body.get("diagnosisSummary").asText()).hasSize(2000);
+        assertThat(body.get("doctorIntent").asText()).hasSize(4000);
+        assertThat(body.get("allergyHistory").asText()).hasSize(4000);
+        assertThat(body.get("pastMedicalHistory").asText()).hasSize(4000);
+        JsonNode items = body.get("items");
+        assertThat(items).hasSize(50);
+        JsonNode first = items.get(0);
+        assertThat(first.get("drugName").asText()).hasSize(200).startsWith("华法林钠片");
+        assertThat(first.get("quantity").asInt()).isEqualTo(10000);
+        assertThat(first.get("durationDays").asInt()).isEqualTo(3650);
+        JsonNode second = items.get(1);
+        assertThat(second.get("drugName").asText()).isEqualTo("阿司匹林肠溶片");
+        assertThat(second.get("quantity").asInt()).isEqualTo(1);
+        assertThat(second.get("durationDays").asInt()).isEqualTo(1);
+        assertThat(items.get(2).get("drugName").asText())
+                .as("the blank drugName line must be dropped instead of triggering a Python 422")
+                .isEqualTo("重复药品0");
+        System.out.println("[phase2-sidecar] prescription clamp: diagnosisLen="
+                + body.get("diagnosisSummary").asText().length() + ", intentLen="
+                + body.get("doctorIntent").asText().length() + ", items=" + items.size()
+                + ", firstQuantity=" + first.get("quantity").asInt() + ", firstDurationDays="
+                + first.get("durationDays").asInt() + ", secondQuantity=" + second.get("quantity").asInt()
+                + ", patientIdPresent=" + body.has("patientId"));
+    }
+
+    @Test
+    void prescriptionServerErrorAndTimeoutDegradeToEmptyWithoutBreakingTheCaller() throws Exception {
+        properties.setEnabled(true);
+        CircuitBreaker breaker = circuitBreakerRegistry.circuitBreaker(PRESCRIPTION_BREAKER_NAME);
+        assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        server.expect(requestTo(containsString(LangChainSidecarClient.PRESCRIPTION_GRAPH_PATH)))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+        server.expect(requestTo(containsString(LangChainSidecarClient.PRESCRIPTION_GRAPH_PATH)))
+                .andRespond(request -> {
+                    throw new SocketTimeoutException("Read timed out");
+                });
+
+        Optional<LangChainPrescriptionResult> serverError = client.prescriptionGraph(
+                prescriptionRequest(List.of()), "trace-rx-5xx");
+        Optional<LangChainPrescriptionResult> timeout = client.prescriptionGraph(
+                prescriptionRequest(List.of()), "trace-rx-timeout");
+
+        assertThat(serverError).isEmpty();
+        assertThat(timeout).isEmpty();
+        server.verify();
+        assertThat(HTTP_ATTEMPTS.get()).isEqualTo(2);
+        assertThat(breaker.getMetrics().getNumberOfFailedCalls()).isEqualTo(2);
+        assertThat(circuitBreakerRegistry.circuitBreaker(BREAKER_NAME).getMetrics().getNumberOfFailedCalls())
+                .as("a prescription failure must never be counted by the triage breaker")
+                .isZero();
+        System.out.println("[phase2-sidecar] prescription degradation: 5xx=empty timeout=empty"
+                + " prescriptionFailedCalls=" + breaker.getMetrics().getNumberOfFailedCalls()
+                + " triageFailedCalls="
+                + circuitBreakerRegistry.circuitBreaker(BREAKER_NAME).getMetrics().getNumberOfFailedCalls());
+    }
+
+    @Test
+    void prescriptionGraphDeclaresItsOwnBreakerAndRateLimiter() throws Exception {
+        Method entryPoint = LangChainSidecarClient.class.getMethod("prescriptionGraph",
+                LangChainPrescriptionRequest.class, String.class);
+
+        io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker circuitBreaker = entryPoint
+                .getAnnotation(io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker.class);
+        assertThat(circuitBreaker).isNotNull();
+        assertThat(circuitBreaker.name()).isEqualTo(PRESCRIPTION_BREAKER_NAME);
+        assertThat(circuitBreaker.fallbackMethod()).isEqualTo("fallbackPrescriptionGraph");
+        assertThat(PRESCRIPTION_BREAKER_NAME).isEqualTo("langchainSidecarPrescription");
+        assertThat(LangChainSidecarClient.PRESCRIPTION_INSTANCE).isEqualTo(PRESCRIPTION_BREAKER_NAME);
+
+        RateLimiter rateLimiter = entryPoint.getAnnotation(RateLimiter.class);
+        assertThat(rateLimiter).isNotNull();
+        assertThat(rateLimiter.name()).isEqualTo(PRESCRIPTION_BREAKER_NAME);
+        assertThat(rateLimiter.fallbackMethod()).isEmpty();
+
+        Method fallback = LangChainSidecarClient.class.getDeclaredMethod("fallbackPrescriptionGraph",
+                LangChainPrescriptionRequest.class, String.class, Throwable.class);
+        assertThat(fallback.getReturnType()).isEqualTo(Optional.class);
+
+        Method triageEntryPoint = LangChainSidecarClient.class.getMethod("triageGraph", TriageChatRequest.class,
+                String.class);
+        assertThat(triageEntryPoint
+                .getAnnotation(io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker.class).name())
+                .as("the two sidecar graphs must stay on fully isolated Resilience4j instances")
+                .isNotEqualTo(PRESCRIPTION_BREAKER_NAME);
+    }
+
+    private List<LangChainPrescriptionRequest.DraftItem> oversizedItems() {
+        List<LangChainPrescriptionRequest.DraftItem> items = new ArrayList<>();
+        items.add(new LangChainPrescriptionRequest.DraftItem("华法林钠片" + "x".repeat(260), null, null,
+                "3mg", "每日一次", 9999, 99999));
+        items.add(new LangChainPrescriptionRequest.DraftItem("阿司匹林肠溶片", null, null, "100mg",
+                "每日一次", 0, 0));
+        items.add(new LangChainPrescriptionRequest.DraftItem("   ", null, null, null, null, null, null));
+        for (int index = 0; index < 50; index++) {
+            items.add(new LangChainPrescriptionRequest.DraftItem("重复药品" + index, null, null, null, null,
+                    null, 1));
+        }
+        return items;
+    }
+
+    @Test
     void circuitBreakerKeepsTheFallbackWhileRateLimiterDeclaresNone() throws Exception {
         Method entryPoint = LangChainSidecarClient.class.getMethod("triageGraph", TriageChatRequest.class,
                 String.class);
@@ -268,6 +475,27 @@ class LangChainSidecarClientTest {
         Map<String, Object> limiter = asMap(asMap(asMap(resilience4j.get("ratelimiter")).get("instances"))
                 .get(BREAKER_NAME));
         assertThat(limiter).containsKeys("limitForPeriod", "limitRefreshPeriod", "timeoutDuration");
+
+        // Phase 2: the prescription sidecar owns its own instance with the same thresholds and the
+        // RequestNotPermitted ignore list, so rate limiting never counts as a provider failure.
+        Map<String, Object> prescriptionBreaker = asMap(
+                asMap(asMap(resilience4j.get("circuitbreaker")).get("instances")).get(PRESCRIPTION_BREAKER_NAME));
+        assertThat(prescriptionBreaker).isNotNull();
+        assertThat(prescriptionBreaker.get("slidingWindowSize")).isEqualTo(SLIDING_WINDOW_SIZE);
+        assertThat(prescriptionBreaker.get("minimumNumberOfCalls")).isEqualTo(MINIMUM_NUMBER_OF_CALLS);
+        assertThat(((Number) prescriptionBreaker.get("failureRateThreshold")).floatValue())
+                .isEqualTo(FAILURE_RATE_THRESHOLD);
+        assertThat(prescriptionBreaker.get("waitDurationInOpenState")).isEqualTo("20s");
+        List<?> ignoredExceptions = (List<?>) prescriptionBreaker.get("ignoreExceptions");
+        assertThat(ignoredExceptions).hasSize(1);
+        assertThat(ignoredExceptions.get(0))
+                .isEqualTo("io.github.resilience4j.ratelimiter.RequestNotPermitted");
+
+        Map<String, Object> prescriptionLimiter = asMap(
+                asMap(asMap(resilience4j.get("ratelimiter")).get("instances")).get(PRESCRIPTION_BREAKER_NAME));
+        assertThat(prescriptionLimiter).containsEntry("limitForPeriod", 20)
+                .containsEntry("limitRefreshPeriod", "1m")
+                .containsEntry("timeoutDuration", "500ms");
     }
 
     private Map<String, Object> readApplicationYml() throws Exception {
@@ -345,6 +573,7 @@ class LangChainSidecarClientTest {
             // 100/100 window and never allowed the breaker to open.
             CircuitBreakerRegistry registry = CircuitBreakerRegistry.ofDefaults();
             registry.circuitBreaker(BREAKER_NAME, config);
+            registry.circuitBreaker(PRESCRIPTION_BREAKER_NAME, config);
             return registry;
         }
 
@@ -357,6 +586,7 @@ class LangChainSidecarClientTest {
                     .build();
             RateLimiterRegistry registry = RateLimiterRegistry.ofDefaults();
             registry.rateLimiter(BREAKER_NAME, config);
+            registry.rateLimiter(PRESCRIPTION_BREAKER_NAME, config);
             return registry;
         }
 
