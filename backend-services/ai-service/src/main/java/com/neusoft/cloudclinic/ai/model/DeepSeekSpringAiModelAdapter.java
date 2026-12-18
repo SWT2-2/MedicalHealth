@@ -98,11 +98,15 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
     }
 
     private static OpenAiChatOptions chatOptions(DeepSeekAiProperties properties) {
-        return OpenAiChatOptions.builder()
+        OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder()
                 .model(properties.getModel())
                 .temperature(properties.getTemperature())
-                .maxTokens(properties.getMaxTokens())
-                .build();
+                .maxTokens(properties.getMaxTokens());
+        if (properties.getThinkingEnabled() != null) {
+            builder.extraBody(Map.of("thinking", Map.of(
+                    "type", properties.getThinkingEnabled() ? "enabled" : "disabled")));
+        }
+        return builder.build();
     }
 
     @Override

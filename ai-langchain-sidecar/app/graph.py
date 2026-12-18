@@ -197,14 +197,23 @@ def _llm_client() -> Any | None:
         from langchain_openai import ChatOpenAI
     except ImportError:  # pragma: no cover - only when the optional package is missing
         return None
-    return ChatOpenAI(
-        model=os.getenv("DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL),
-        api_key=api_key,
-        base_url=os.getenv("DEEPSEEK_BASE_URL", DEFAULT_DEEPSEEK_BASE_URL),
-        temperature=0.0,
-        timeout=float(os.getenv("DEEPSEEK_TIMEOUT_SECONDS", str(DEFAULT_LLM_TIMEOUT_SECONDS))),
-        max_retries=0,
-    )
+    extra_body: dict[str, Any] | None = None
+    thinking_env = (os.getenv("DEEPSEEK_THINKING_ENABLED") or "").strip().lower()
+    if thinking_env in ("false", "0", "off", "disabled"):
+        extra_body = {"thinking": {"type": "disabled"}}
+    elif thinking_env in ("true", "1", "on", "enabled"):
+        extra_body = {"thinking": {"type": "enabled"}}
+    kwargs: dict[str, Any] = {
+        "model": os.getenv("DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL),
+        "api_key": api_key,
+        "base_url": os.getenv("DEEPSEEK_BASE_URL", DEFAULT_DEEPSEEK_BASE_URL),
+        "temperature": 0.0,
+        "timeout": float(os.getenv("DEEPSEEK_TIMEOUT_SECONDS", str(DEFAULT_LLM_TIMEOUT_SECONDS))),
+        "max_retries": 0,
+    }
+    if extra_body is not None:
+        kwargs["extra_body"] = extra_body
+    return ChatOpenAI(**kwargs)
 
 
 def _llm_advice(llm: Any, text: str, keywords: list[str]) -> str:

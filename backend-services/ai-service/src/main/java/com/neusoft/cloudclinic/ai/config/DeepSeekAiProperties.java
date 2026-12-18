@@ -11,6 +11,7 @@ public class DeepSeekAiProperties {
     private String model = "deepseek-chat";
     private Double temperature = 0.2;
     private Integer maxTokens = 1600;
+    private Boolean thinkingEnabled;
 
     public boolean isEnabled() {
         return enabled;
@@ -66,5 +67,13 @@ public class DeepSeekAiProperties {
 
     public void setMaxTokens(Integer maxTokens) {
         this.maxTokens = maxTokens;
+    }
+
+    public Boolean getThinkingEnabled() {
+        return thinkingEnabled;
+    }
+
+    public void setThinkingEnabled(Boolean thinkingEnabled) {
+        this.thinkingEnabled = thinkingEnabled;
     }
 }

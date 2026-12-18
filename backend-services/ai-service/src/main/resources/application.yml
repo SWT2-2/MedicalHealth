@@ -43,6 +43,7 @@ cloudclinic:
       api-key: ${DEEPSEEK_API_KEY:}
       temperature: 0.2
       max-tokens: 1600
+      thinking-enabled: ${DEEPSEEK_THINKING_ENABLED:}
     # Optional Phase 2 Python LangGraph triage sidecar (docker compose --profile sidecar up).
     # Disabled by default: when off, LangChainSidecarClient returns Optional.empty() without I/O.
     langchain-sidecar:
