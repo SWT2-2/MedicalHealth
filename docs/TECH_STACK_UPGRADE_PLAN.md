@@ -1,5 +1,12 @@
 # MedicalHealth 轻量高级技术栈扩展需求清单（面向答辩 PPT 与演示加分）
 
+> **当前状态：✅ 全部 4 项技术栈已实施、通过真环境全栈联调验收并推送远程（2026-12-18）**
+> - Phase 1（Resilience4j 熔断限流 + Prometheus & Grafana）：`c696259`
+> - Phase 2（Python FastAPI + LangChain/LangGraph 4 节点侧车）：`cc34c8b`
+> - Phase 3（Spring AI 1.1.8 MCP Server Streamable HTTP `/mcp`）：`a8e6764`
+> - Phase 4（Apache ECharts 5.6 AI 运营驾驶舱 + `/api/ai/ops/dashboard`）：`3a6bc4c`
+> - 真环境全链路联调与反“假绿”修复（`deepseek-flash` 关闭思考链、侧车 HTTP/1.1、MCP ASYNC 分发、全链路 23 项 E2E 全绿）：`15d32c7` .. `07afe66`
+
 - **基线提交**：`534c67b`（`main` 分支，SWT3-1 全部 6 个 Phase 与 Redis 7 缓存均已完成并通过全仓 18 模块 Maven 测试与前端生产构建）
 - **核心原则（硬约束）**：
   1. **轻量外挂、零侵入核心主链路**：不得破坏已验收通过的 T4-1/T4-2/T4-3 Spring AI Tool Calling 闭环、Redis 缓存、JWT/ServiceToken 鉴权及前端三大工作台。

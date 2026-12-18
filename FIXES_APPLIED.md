@@ -302,3 +302,24 @@ P1-03（幂等键仍全局唯一，未按账号隔离）、P1-04（前端仍复�
 - **Compose 校验**：根目录与 `backend-services/` 两份 `docker-compose.yml` 均通过 `docker compose config -q`。
 - **新增迁移**：`notification V9_2_0__notification_delivery_unique_topic.sql`、`billing V9_2_0__widen_charge_item_name.sql`、`outpatient V9_2_0__widen_ai_suggestion_content.sql`、`medical-tech V9_2_0__widen_ai_report_content.sql`、`medical-record V9_2_0__widen_chief_complaint.sql`。
 - **部署注意**：OpenAPI 文档现默认关闭，本地或演示需查看 `/doc.html` 时请设置 `OPENAPI_ENABLED=true`；前端容器默认仅绑定 `127.0.0.1:5173`，需对外暴露时可配置 `FRONTEND_BIND_ADDRESS=0.0.0.0`。
+
+---
+
+## 十五、技术栈升级与全链路真环境反“假绿”专项修复（`534c67b` → `07afe66`）
+
+在完成基础修复后，项目进一步完成了 **Redis 7 缓存接入、SWT3 三大 AI Agent 两阶段闭环、4 项轻量高级技术栈升级**，并在 21 容器真实 MySQL 8 + Redis 7 + 真实 DeepSeek `deepseek-flash` 环境下开展全链路 0-Mock E2E 排雷，累计闭环以下真实缺陷与能力增强：
+
+1. **Redis 7 缓存与高阶技术栈落地**（`c696259`、`cc34c8b`、`a8e6764`、`3a6bc4c`）：
+   - 接入 Redis 7 覆盖验证码、账号版本校验与目录高频缓存；
+   - 接入 Resilience4j `@CircuitBreaker` + `@RateLimiter` 与 Prometheus/Grafana 监控栈；
+   - 新增 Python FastAPI + LangGraph 4 节点分诊侧车（`ai-langchain-sidecar/`）；
+   - 新增 Spring AI 1.1.8 MCP Server（`/mcp` Streamable HTTP，4 个只读医疗工具）；
+   - 新增管理员 Apache ECharts 5.6 AI 运营驾驶舱（`AiOpsDashboard.vue` + `/api/ai/ops/dashboard`）。
+2. **真环境全栈联调揪出并修复的 7 处“假绿”缺陷**（`15d32c7`、`95295c7`、`7559275`、`07afe66`）：
+   - **Docker 内网 Redis 端口泄漏**：`backend-services/docker-compose.yml` 拆分为 `${REDIS_INTERNAL_PORT:-6379}`，避免宿主机避让端口影响容器内网连接；
+   - **Java `HttpClient` HTTP/2 `h2c` 导致侧车全量 422**：`LangChainSidecarClientConfig` 显式强制 `HttpClient.Version.HTTP_1_1`；
+   - **Spring AI MCP `/mcp` `tools/call` 异步分发 500 断流**：`AiSecurityConfig` 放行 `DispatcherType.ASYNC` 与 `DispatcherType.ERROR`；
+   - **门诊开立医嘱跨服务反序列化必炸 500**：`outpatient-service` 的 `CatalogServiceClient$MedicalItemSnapshot` 补充 `@JsonIgnoreProperties(ignoreUnknown = true)`；
+   - **监控配置文件权限 0600 致容器重启**：修复 `monitoring/` 目录读权限，Prometheus 7/7 抓点 `up`、Grafana 正常加载大盘；
+   - **异常映射与类型对齐**：`GlobalExceptionHandler` 新增 `MethodArgumentTypeMismatchException` → HTTP `400 VALIDATION_FAILED`；`frontend/src/types.ts` 将 `ScheduleItem.doctorStaffId` 调整为可选；
+   - **测试补齐与 E2E 固化**：补齐 `ops-service`（30 条）与挂号/药房边界单测（21 条），新增 `scripts/e2e-business-verify.mjs`（23/23 全绿），支持 `DEEPSEEK_THINKING_ENABLED=false` 关闭 `deepseek-flash` 默认思考链。

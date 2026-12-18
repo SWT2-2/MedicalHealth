@@ -1,9 +1,9 @@
 # 未闭环缺陷清单（PENDING_FIXES）
 
-> 基线：`07ad8a5`（第三轮答辩主线 1–5 组修复完成后）
+> 基线：`07afe66`（在 `07ad8a5` 基础上已完成 Redis 7、SWT3 AI Agents、4 项技术栈升级与全链路真环境 E2E 反“假绿”修复）
 > 来源：[code_review_audit_report.md](code_review_audit_report.md)，共 84 项
-> 当前覆盖：**已修 50 / 部分修复 17 / 完全未修 17** —— 本清单记录「部分修复 + 完全未修」共 **34 项**
-> 判定方式：逐项静态对照源码与单测/构建验证；已修项见 [FIXES_APPLIED.md](FIXES_APPLIED.md) 第十二、十三、十四节
+> 当前覆盖：**已修 50 / 部分修复 17 / 完全未修 17** —— 本清单记录历史审计中「部分修复 + 完全未修」共 **34 项**（其中真环境全栈联调新发现的 7 处 P0/P1“假绿”缺陷均已闭环，见 [FIXES_APPLIED.md](FIXES_APPLIED.md) 第十五节）
+> 判定方式：逐项静态对照源码与单测/构建/全栈真环境 E2E 验证；已修项见 [FIXES_APPLIED.md](FIXES_APPLIED.md) 第十二至十五节
 
 ## 一、P0 剩余（1 项，为「部分修复」，无完全未修）
 
@@ -63,7 +63,7 @@
 | 8 | `medical-tech` `V9_0_0` 漏删 `image_ai_analysis_record`；outpatient 生产代码残留 `"test"`/`"persist-test-"` 过滤；允许多条主诊断 |
 | 9 | `SettlementStatus.CONFIRMED` 为不可达死状态；`Pharmacy/PrescriptionAuthenticationToken` 丢弃 Authorities |
 | 10 | 缺关键复合索引（`knowledge_chunk(index_version,scenario,enabled)`、`ai_interaction_record(patient_id)`；`notification_delivery(notification_id,topic)` 唯一约束已在 P1-28 补齐） |
-| 11（部分修复） | 后端单测文件已由 16 个扩充至 **40 个**（覆盖资金/药房/账号/AI/通知/OpenAPI/精度等核心链路）；前端仍缺 Vitest 单测 |
+| 11（部分修复） | 后端单测文件已扩充至 **70+ 个**（覆盖全部 18 模块含 `ops-service`、资金/药房/挂号状态机/Redis/Resilience4j/MCP/AI 驾驶舱），另新增 Python 侧车 `pytest`（11 条）与真环境全链路 E2E 脚本 `scripts/e2e-business-verify.mjs`（23 项）；前端仍缺 Vitest 单测 |
 
 ## 六、原建议处理顺序完成情况（答辩视角）
 
