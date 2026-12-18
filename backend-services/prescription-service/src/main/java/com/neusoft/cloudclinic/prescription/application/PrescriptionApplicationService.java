@@ -239,8 +239,15 @@ public class PrescriptionApplicationService {
                     "AI_REVIEW_REQUIRED: review record is no longer active, please generate a new review");
         }
         List<PrescriptionItem> prescriptionItems = items(prescriptionId);
+        // The internal AI call carries the real authenticated actor envelope and trace id, so the
+        // ai-service review enricher can read the patient allergy history with the caller's real
+        // identity instead of an anonymous / fabricated role.
+        InternalActorEnvelope aiActor = new InternalActorEnvelope(currentUser.getAccountId(),
+                currentUser.getActiveRole(), currentUser.getStaffId(), currentUser.getPatientId(),
+                prescription.getPatientId(), prescription.getDoctorStaffId(), currentUser.getTenant());
+        String aiTraceId = UUID.randomUUID().toString();
         AiSceneClient.AiSceneInvokeResponse aiResponse = invokeAiReviewWithFallback(prescription, prescriptionItems,
-                request);
+                request, aiActor, aiTraceId);
         Map<String, Object> result = aiResponse.result() == null ? Map.of() : aiResponse.result();
         boolean degraded = isDegradedReview(aiResponse, result);
         record.setReviewStatus(PrescriptionAiReviewStatus.READY_FOR_CONFIRM);
@@ -259,11 +266,13 @@ public class PrescriptionApplicationService {
     }
 
     private AiSceneClient.AiSceneInvokeResponse invokeAiReviewWithFallback(Prescription prescription,
-            List<PrescriptionItem> prescriptionItems, CreateAiReviewRequest request) {
+            List<PrescriptionItem> prescriptionItems, CreateAiReviewRequest request,
+            InternalActorEnvelope actor, String traceId) {
         try {
             return aiSceneClient.invoke("PRESCRIPTION_REVIEW", BUSINESS_TYPE,
                     String.valueOf(prescription.getId()), prescription.getPatientId(),
-                    prescription.getDoctorStaffId(), aiReviewInput(prescription, prescriptionItems, request));
+                    prescription.getDoctorStaffId(), aiReviewInput(prescription, prescriptionItems, request),
+                    actor, traceId);
         } catch (RuntimeException ex) {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("riskLevel", "HIGH");

@@ -80,7 +80,9 @@ public record AiOpsDashboardResponse(
             List<RateLimiterStat> rateLimiters,
             boolean mcpServerEnabled,
             int mcpToolCount,
-            boolean langchainSidecarEnabled
+            boolean langchainSidecarEnabled,
+            boolean ragSidecarEnabled,
+            RagSidecarStatusResponse ragSidecarStatus
     ) {
     }
 

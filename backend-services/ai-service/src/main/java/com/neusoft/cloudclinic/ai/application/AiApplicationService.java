@@ -48,6 +48,7 @@ import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
 import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
 import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
 import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
@@ -92,6 +93,8 @@ public class AiApplicationService {
     private static final int STREAM_EXECUTOR_QUEUE_CAPACITY = 64;
     private static final long STREAM_EXECUTOR_KEEP_ALIVE_SECONDS = 60L;
     private static final Duration STREAM_ACCESS_TOKEN_TTL = Duration.ofMinutes(15);
+    private static final int DIAGNOSTIC_RAG_EVIDENCE_LIMIT = 3;
+    private static final int DIAGNOSTIC_RAG_EVIDENCE_CONTENT_LIMIT = 600;
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
@@ -138,6 +141,7 @@ public class AiApplicationService {
     private final NotificationPublishClient notificationPublishClient;
     private final ThreadPoolExecutor streamExecutor;
     private final AiMetricsRecorder aiMetricsRecorder;
+    private final PrescriptionReviewEnricher prescriptionReviewEnricher;
     private final ConcurrentHashMap<String, Future<?>> activeStreams = new ConcurrentHashMap<>();
 
     public AiApplicationService(AiInteractionRecordRepository recordRepository,
@@ -151,14 +155,13 @@ public class AiApplicationService {
         this(recordRepository, templateRepository, templateVersionRepository, streamSessionRepository,
                 streamFragmentRepository, knowledgeApplicationService, aiModelAdapter, outboxEventPublisher,
                 idempotencyService, objectMapper, transactionTemplate, notificationPublishClient,
-                AiMetricsRecorder.noop());
+                AiMetricsRecorder.noop(), null);
     }
 
     /**
      * Production constructor. The recorder is optional so the existing unit tests that build this
      * service directly keep compiling and running unchanged.
      */
-    @Autowired
     public AiApplicationService(AiInteractionRecordRepository recordRepository,
             PromptTemplateDefinitionRepository templateRepository,
             PromptTemplateVersionRepository templateVersionRepository,
@@ -171,7 +174,47 @@ public class AiApplicationService {
         this(recordRepository, templateRepository, templateVersionRepository, streamSessionRepository,
                 streamFragmentRepository, knowledgeApplicationService, aiModelAdapter, outboxEventPublisher,
                 idempotencyService, objectMapper, transactionTemplate, notificationPublishClient,
-                aiMetricsRecorderProvider.getIfAvailable(AiMetricsRecorder::noop));
+                aiMetricsRecorderProvider.getIfAvailable(AiMetricsRecorder::noop), null);
+    }
+
+    /**
+     * Convenience constructor for unit tests that wire the real prescription review enricher.
+     */
+    public AiApplicationService(AiInteractionRecordRepository recordRepository,
+            PromptTemplateDefinitionRepository templateRepository,
+            PromptTemplateVersionRepository templateVersionRepository,
+            AiStreamSessionRepository streamSessionRepository,
+            AiStreamFragmentRepository streamFragmentRepository, KnowledgeApplicationService knowledgeApplicationService,
+            AiModelAdapter aiModelAdapter, AiOutboxEventPublisher outboxEventPublisher,
+            IdempotencyService idempotencyService, ObjectMapper objectMapper, TransactionTemplate transactionTemplate,
+            NotificationPublishClient notificationPublishClient, PrescriptionReviewEnricher prescriptionReviewEnricher) {
+        this(recordRepository, templateRepository, templateVersionRepository, streamSessionRepository,
+                streamFragmentRepository, knowledgeApplicationService, aiModelAdapter, outboxEventPublisher,
+                idempotencyService, objectMapper, transactionTemplate, notificationPublishClient,
+                AiMetricsRecorder.noop(), prescriptionReviewEnricher);
+    }
+
+    /**
+     * Production constructor: the review enricher and the metrics recorder are resolved through
+     * providers so existing unit tests that instantiate this service directly keep compiling.
+     */
+    @Autowired
+    public AiApplicationService(AiInteractionRecordRepository recordRepository,
+            PromptTemplateDefinitionRepository templateRepository,
+            PromptTemplateVersionRepository templateVersionRepository,
+            AiStreamSessionRepository streamSessionRepository,
+            AiStreamFragmentRepository streamFragmentRepository, KnowledgeApplicationService knowledgeApplicationService,
+            AiModelAdapter aiModelAdapter, AiOutboxEventPublisher outboxEventPublisher,
+            IdempotencyService idempotencyService, ObjectMapper objectMapper, TransactionTemplate transactionTemplate,
+            NotificationPublishClient notificationPublishClient,
+            ObjectProvider<AiMetricsRecorder> aiMetricsRecorderProvider,
+            ObjectProvider<PrescriptionReviewEnricher> prescriptionReviewEnricherProvider) {
+        this(recordRepository, templateRepository, templateVersionRepository, streamSessionRepository,
+                streamFragmentRepository, knowledgeApplicationService, aiModelAdapter, outboxEventPublisher,
+                idempotencyService, objectMapper, transactionTemplate, notificationPublishClient,
+                aiMetricsRecorderProvider.getIfAvailable(AiMetricsRecorder::noop),
+                prescriptionReviewEnricherProvider == null ? null
+                        : prescriptionReviewEnricherProvider.getIfAvailable());
     }
 
     private AiApplicationService(AiInteractionRecordRepository recordRepository,
@@ -181,7 +224,8 @@ public class AiApplicationService {
             AiStreamFragmentRepository streamFragmentRepository, KnowledgeApplicationService knowledgeApplicationService,
             AiModelAdapter aiModelAdapter, AiOutboxEventPublisher outboxEventPublisher,
             IdempotencyService idempotencyService, ObjectMapper objectMapper, TransactionTemplate transactionTemplate,
-            NotificationPublishClient notificationPublishClient, AiMetricsRecorder aiMetricsRecorder) {
+            NotificationPublishClient notificationPublishClient, AiMetricsRecorder aiMetricsRecorder,
+            PrescriptionReviewEnricher prescriptionReviewEnricher) {
         this.recordRepository = recordRepository;
         this.templateRepository = templateRepository;
         this.templateVersionRepository = templateVersionRepository;
@@ -195,6 +239,7 @@ public class AiApplicationService {
         this.transactionTemplate = transactionTemplate;
         this.notificationPublishClient = notificationPublishClient;
         this.aiMetricsRecorder = aiMetricsRecorder == null ? AiMetricsRecorder.noop() : aiMetricsRecorder;
+        this.prescriptionReviewEnricher = prescriptionReviewEnricher;
         this.streamExecutor = new ThreadPoolExecutor(
                 STREAM_EXECUTOR_CORE_POOL_SIZE,
                 STREAM_EXECUTOR_MAX_POOL_SIZE,
@@ -225,15 +270,32 @@ public class AiApplicationService {
     @Transactional
     public AiSceneResponse invoke(AiSceneRequest request, String idempotencyKey) {
         return idempotencyService.execute(idempotencyKey, "AI_SCENE_INVOKE", businessKey(request),
-                request, AiSceneResponse.class, () -> doInvoke(request));
+                request, AiSceneResponse.class, () -> doInvoke(request, null, null));
     }
 
     @Transactional
     public AiSceneResponse invoke(CurrentUserInfo currentUser, AiSceneRequest request, String idempotencyKey) {
         requireScenarioAccess(currentUser, request.scenario());
         AiSceneRequest scoped = scopeSceneRequest(currentUser, request);
+        InternalActorEnvelope actor = new InternalActorEnvelope(currentUser.getAccountId(),
+                currentUser.getActiveRole(), currentUser.getStaffId(), currentUser.getPatientId(),
+                scoped.patientId(), scoped.operatorStaffId(), currentUser.getTenant());
         return idempotencyService.execute(idempotencyKey, "AI_SCENE_INVOKE", businessKey(scoped),
-                scoped, AiSceneResponse.class, () -> doInvoke(scoped));
+                scoped, AiSceneResponse.class, () -> doInvoke(scoped, actor, null));
+    }
+
+    /**
+     * Internal service-to-service entry point. Carries the trusted {@link InternalActorEnvelope}
+     * parsed from the {@code X-Actor-*} headers and the propagated {@code X-Trace-Id}, so the
+     * prescription review enricher can read the real patient allergy history with the actor the
+     * caller was authenticated as (never a fabricated role) and the pharmacopoeia sidecar call
+     * stays traceable.
+     */
+    @Transactional
+    public AiSceneResponse invokeInternal(AiSceneRequest request, String idempotencyKey,
+            InternalActorEnvelope actor, String traceId) {
+        return idempotencyService.execute(idempotencyKey, "AI_SCENE_INVOKE", businessKey(request),
+                request, AiSceneResponse.class, () -> doInvoke(request, actor, traceId));
     }
 
     public void requireScenarioAccess(CurrentUserInfo currentUser, AiScenario scenario) {
@@ -250,7 +312,7 @@ public class AiApplicationService {
         }
     }
 
-    private AiSceneResponse doInvoke(AiSceneRequest request) {
+    private AiSceneResponse doInvoke(AiSceneRequest request, InternalActorEnvelope actor, String traceId) {
         PromptTemplateDefinition template = templateFor(request.scenario());
         var rag = knowledgeApplicationService.query(request.scenario(), ragKeyword(request), 3);
         Map<String, Object> ragContext = ragContext(rag);
@@ -266,6 +328,22 @@ public class AiApplicationService {
             modelResult = degradedModelResult(modelRequest, ex);
         }
 
+        // Phase 2 (T4-2): deterministic TCM rule enrichment is merged into the model result before
+        // the interaction record is persisted, so the returned scene response and the stored
+        // raw_result JSON are guaranteed to agree.
+        Map<String, Object> sceneResult = new LinkedHashMap<>(modelResult.result());
+        if (request.scenario() == AiScenario.PRESCRIPTION_REVIEW && prescriptionReviewEnricher != null) {
+            Map<String, Object> enriched = prescriptionReviewEnricher.enrich(request, sceneResult, actor, traceId);
+            if (enriched != null) {
+                sceneResult = enriched;
+            }
+        }
+        // Phase 2 (T4-2): diagnostic evidence expansion is bounded server-side so a large RAG chunk
+        // can never exceed the TEXT (64KB) capacity of ai_suggestion_draft.content_json.
+        if (request.scenario() == AiScenario.DIAGNOSTIC_ASSIST && rag.hit()) {
+            sceneResult.put("ragEvidences", diagnosticRagEvidences(rag));
+        }
+
         AiInteractionRecord record = new AiInteractionRecord();
         record.setRecordNo(nextNo("AIR"));
         record.setScenario(request.scenario());
@@ -277,7 +355,7 @@ public class AiApplicationService {
         record.setMode(modelResult.mode());
         record.setStatus(modelResult.status());
         record.setInputSnapshot(write(request.input() == null ? Map.of() : request.input()));
-        record.setResultJson(write(modelResult.result()));
+        record.setResultJson(write(sceneResult));
         List<String> warnings = new ArrayList<>(modelResult.warnings());
         warnings.addAll(rag.warnings().stream().filter(warning -> !warnings.contains(warning)).toList());
         Map<String, Object> metadata = new LinkedHashMap<>(modelResult.metadata());
@@ -293,10 +371,43 @@ public class AiApplicationService {
                 : "RAG_MISSED: active vector index returned no knowledge chunks");
         record.setCompletedAt(LocalDateTime.now());
         recordRepository.save(record);
-        publishHighRiskNotificationIfNeeded(request, record, modelResult.result());
+        publishHighRiskNotificationIfNeeded(request, record, sceneResult);
         aiMetricsRecorder.record(request.scenario(), modelResult.mode(), modelResult.status());
 
         return toSceneResponse(record);
+    }
+
+    /**
+     * Builds the bounded {@code ragEvidences} list for a diagnostic assist response: at most three
+     * chunks, each {@code content} truncated to at most 600 characters.
+     */
+    private List<Map<String, Object>> diagnosticRagEvidences(RagQueryResponse rag) {
+        List<Map<String, Object>> evidences = new ArrayList<>();
+        if (rag == null || rag.hits() == null) {
+            return evidences;
+        }
+        for (RagChunkHitResponse hit : rag.hits()) {
+            if (evidences.size() >= DIAGNOSTIC_RAG_EVIDENCE_LIMIT) {
+                break;
+            }
+            if (hit == null) {
+                continue;
+            }
+            Map<String, Object> evidence = new LinkedHashMap<>();
+            evidence.put("chunkId", hit.chunkId());
+            evidence.put("documentTitle", hit.documentTitle());
+            evidence.put("content", truncateForTextColumn(hit.content(),
+                    DIAGNOSTIC_RAG_EVIDENCE_CONTENT_LIMIT));
+            evidences.add(evidence);
+        }
+        return evidences;
+    }
+
+    private String truncateForTextColumn(String value, int maxLength) {
+        if (value == null || value.length() <= maxLength) {
+            return value;
+        }
+        return value.substring(0, maxLength);
     }
 
     private void publishHighRiskNotificationIfNeeded(AiSceneRequest request, AiInteractionRecord record,

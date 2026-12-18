@@ -18,6 +18,8 @@ import com.neusoft.cloudclinic.ai.client.LangChainPrescriptionRequest;
 import com.neusoft.cloudclinic.ai.client.LangChainPrescriptionResult;
 import com.neusoft.cloudclinic.ai.client.LangChainSidecarClient;
 import com.neusoft.cloudclinic.ai.client.LangChainTriageResult;
+import com.neusoft.cloudclinic.ai.client.RagSidecarClient;
+import com.neusoft.cloudclinic.ai.config.TcmCatalogMappingRegistry;
 import com.neusoft.cloudclinic.ai.domain.AiCallMode;
 import com.neusoft.cloudclinic.ai.domain.AiCallStatus;
 import com.neusoft.cloudclinic.ai.domain.AiInteractionRecord;
@@ -58,6 +60,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
@@ -131,6 +134,9 @@ public class PrescriptionAgentService {
     private static final int DEFAULT_SEARCH_LIMIT = 5;
     private static final int MAX_DRAFT_LINES = 5;
     private static final int DEGRADED_DRAFT_LINES = 3;
+    private static final Set<Long> TCM_TEMPLATE_IDS = Set.of(3101L, 3102L);
+    private static final List<String> TCM_INTENT_KEYWORDS = List.of(
+            "中医", "中药", "中草药", "草药", "饮片", "药典", "汤剂", "煎剂", "方剂", "辨证", "丸散膏丹");
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
@@ -148,6 +154,8 @@ public class PrescriptionAgentService {
     private final AiPendingActionRepository pendingActionRepository;
     private final ObjectMapper objectMapper;
     private final ObjectProvider<LangChainSidecarClient> langChainSidecarClientProvider;
+    private final ObjectProvider<RagSidecarClient> ragSidecarClientProvider;
+    private final ObjectProvider<TcmCatalogMappingRegistry> tcmCatalogMappingRegistryProvider;
 
     public PrescriptionAgentService(AiOutpatientClient outpatientClient, AiCatalogClient catalogClient,
             AiPrescriptionClient prescriptionClient, VisitClinicalBundleLoader clinicalBundleLoader,
@@ -157,6 +165,22 @@ public class PrescriptionAgentService {
             AiPendingActionService pendingActionService, AiPendingActionRepository pendingActionRepository,
             ObjectMapper objectMapper,
             ObjectProvider<LangChainSidecarClient> langChainSidecarClientProvider) {
+        this(outpatientClient, catalogClient, prescriptionClient, clinicalBundleLoader, drugSafetyRuleService,
+                knowledgeApplicationService, toolFactory, toolOrchestrator, recordSupport, pendingActionService,
+                pendingActionRepository, objectMapper, langChainSidecarClientProvider, null, null);
+    }
+
+    @Autowired
+    public PrescriptionAgentService(AiOutpatientClient outpatientClient, AiCatalogClient catalogClient,
+            AiPrescriptionClient prescriptionClient, VisitClinicalBundleLoader clinicalBundleLoader,
+            DrugSafetyRuleService drugSafetyRuleService,
+            KnowledgeApplicationService knowledgeApplicationService, AgentToolFactory toolFactory,
+            DegradedAgentToolOrchestrator toolOrchestrator, AiAgentRecordSupport recordSupport,
+            AiPendingActionService pendingActionService, AiPendingActionRepository pendingActionRepository,
+            ObjectMapper objectMapper,
+            ObjectProvider<LangChainSidecarClient> langChainSidecarClientProvider,
+            ObjectProvider<RagSidecarClient> ragSidecarClientProvider,
+            ObjectProvider<TcmCatalogMappingRegistry> tcmCatalogMappingRegistryProvider) {
         this.outpatientClient = outpatientClient;
         this.catalogClient = catalogClient;
         this.prescriptionClient = prescriptionClient;
@@ -170,6 +194,8 @@ public class PrescriptionAgentService {
         this.pendingActionRepository = pendingActionRepository;
         this.objectMapper = objectMapper;
         this.langChainSidecarClientProvider = langChainSidecarClientProvider;
+        this.ragSidecarClientProvider = ragSidecarClientProvider;
+        this.tcmCatalogMappingRegistryProvider = tcmCatalogMappingRegistryProvider;
     }
 
     // --------------------------------------------------------------- assist
@@ -183,12 +209,18 @@ public class PrescriptionAgentService {
         PrescriptionScope scope = resolveScope(currentUser, request.visitCaseId(),
                 request.targetDoctorStaffId(), effectiveTraceId);
         PromptTemplateDefinition template = recordSupport.requireActiveTemplate(SCENARIO);
+        PrescriptionToolState toolState = new PrescriptionToolState();
+        toolState.doctorIntent.set(request.doctorIntent());
+        // Phase 2 (T4-2): prefetch the clinical bundle without the auditing tool callback. The single
+        // audited `getVisitClinicalBundle` trace is still emitted by the model / degraded plan, but its
+        // handler now short-circuits on this cached context so the downstream HTTP calls happen once
+        // and the ordered three-tool trajectory is preserved.
+        prefetchClinicalContext(scope, effectiveTraceId, toolState);
+
         RagQueryResponse rag = knowledgeApplicationService.query(SCENARIO, ragKeyword(request), 3);
 
         ToolExecutionContext executionContext = new ToolExecutionContext(currentUser, effectiveTraceId,
                 "agent:rx:assist:" + UUID.randomUUID(), null);
-        PrescriptionToolState toolState = new PrescriptionToolState();
-        toolState.doctorIntent.set(request.doctorIntent());
         List<ToolCallback> toolCallbacks = readOnlyTools(toolState, scope, effectiveTraceId);
 
         AiModelRequest modelRequest = new AiModelRequest(SCENARIO, template.getTemplateBody(),
@@ -218,6 +250,16 @@ public class PrescriptionAgentService {
         String interactionWarnings = firstNonBlank(
                 text(modelResult.result().get("interactionWarnings")),
                 defaultInteractionWarnings(toolState.findings.get()));
+
+        // Phase 2 (T4-2): TCM pharmacopoeia consultation. Pure western prescriptions skip the sidecar
+        // completely; a mapped herbal piece / TCM intent / herb template triggers compatibility
+        // evidence and monograph citations, which become part of the fail-closed risk floor.
+        TcmRagEnrichment tcmRag = enrichTcmPharmacopoeia(request, toolState, draftLines, diagnosisSummary,
+                effectiveTraceId);
+        if (tcmRag != null) {
+            finalRiskLevel = riskLevelName(elevateRisk(parseRisk(finalRiskLevel),
+                    parseRisk(tcmRag.highestRisk())));
+        }
 
         // Phase 2: the LangGraph prescription sidecar is always invoked, including an empty draft
         // (the Python risk_gate still returns the generic counselling points in that case). Its
@@ -249,6 +291,11 @@ public class PrescriptionAgentService {
         putIfPresent(structuredData, "allergyHistory", allergyHistory);
         putIfPresent(structuredData, "pastMedicalHistory", pastMedicalHistory);
         structuredData.put("ragHit", rag.hit());
+        if (tcmRag != null) {
+            structuredData.put("externalCitations", tcmRag.externalCitations());
+            structuredData.put("itemReasons", tcmRag.itemReasons());
+            structuredData.put("compatibilityEvidences", tcmRag.compatibilityEvidences());
+        }
         applySidecarView(structuredData, sidecar);
         if (!toolState.warnings.isEmpty()) {
             structuredData.put("toolWarnings", List.copyOf(toolState.warnings));
@@ -656,10 +703,12 @@ public class PrescriptionAgentService {
                         "读取本次就诊的真实临床资料聚合：门诊病历、诊断、医嘱、患者过敏史/既往史与检查检验最终结果。",
                         AgentToolFactory.EMPTY_OBJECT_SCHEMA,
                         (arguments, context) -> {
-                            VisitClinicalBundleLoader.VisitClinicalContext clinical = clinicalBundleLoader.load(
-                                    scope.visitCaseId(), scope.actor(), scope.patientId(),
-                                    traceIdOf(context, effectiveTraceId));
-                            toolState.clinicalContext.set(clinical);
+                            VisitClinicalBundleLoader.VisitClinicalContext clinical = toolState.clinicalContext.get();
+                            if (clinical == null) {
+                                clinical = clinicalBundleLoader.load(scope.visitCaseId(), scope.actor(),
+                                        scope.patientId(), traceIdOf(context, effectiveTraceId));
+                                toolState.clinicalContext.set(clinical);
+                            }
                             return toolFactory.toJson(clinicalBundleView(scope, clinical));
                         }),
                 toolFactory.functionalTool(TOOL_SEARCH_MEDICINES,
@@ -708,6 +757,256 @@ public class PrescriptionAgentService {
                 .toList());
         result.put("allergyHistoryChecked", !isBlank(allergyHistory));
         return toolFactory.toJson(result);
+    }
+
+    // ------------------------------------------- TCM pharmacopoeia enrichment
+
+    /**
+     * Prefetches the clinical bundle through the non-auditing loader before any RAG query.
+     *
+     * <p>The auditing tool callback only records the one ordered `getVisitClinicalBundle` trace; it
+     * must not trigger a second downstream HTTP round. A prefetch failure is logged and left to the
+     * audited tool / fail-closed {@code ensureClinicalBundle} path.</p>
+     */
+    private void prefetchClinicalContext(PrescriptionScope scope, String traceId, PrescriptionToolState toolState) {
+        try {
+            VisitClinicalBundleLoader.VisitClinicalContext clinical = clinicalBundleLoader.load(
+                    scope.visitCaseId(), scope.actor(), scope.patientId(), traceId);
+            if (clinical != null) {
+                toolState.clinicalContext.set(clinical);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("AI prescription clinical prefetch failed visitCaseId={} reason={}",
+                    scope.visitCaseId(), sanitize(ex));
+        }
+    }
+
+    /**
+     * Runs the TCM pharmacopoeia sidecar only for a TCM-intent / herb-template / herbal-piece
+     * prescription. Pure western prescriptions return {@code null} before any sidecar interaction.
+     */
+    private TcmRagEnrichment enrichTcmPharmacopoeia(PrescriptionAssistRequest request,
+            PrescriptionToolState toolState, List<DraftLine> lines, String diagnosisSummary, String traceId) {
+        RagSidecarClient client = ragSidecarClientProvider == null ? null
+                : ragSidecarClientProvider.getIfAvailable();
+        if (client == null) {
+            return null;
+        }
+        TcmCatalogMappingRegistry registry = tcmMappingRegistry();
+        if (!shouldUseTcmRag(request, toolState, lines, registry)) {
+            return null;
+        }
+
+        Map<Integer, TcmCatalogMappingRegistry.Entry> lineEntries = new LinkedHashMap<>();
+        Set<String> herbNames = new LinkedHashSet<>();
+        for (int index = 0; index < lines.size(); index++) {
+            TcmCatalogMappingRegistry.Entry entry = resolveTcmEntry(registry, lines.get(index));
+            if (entry != null) {
+                lineEntries.put(index, entry);
+                addHerbName(herbNames, herbalName(entry));
+            }
+        }
+        for (AiCatalogClient.Medicine medicine : toolState.medicines.get()) {
+            if (medicine == null) {
+                continue;
+            }
+            TcmCatalogMappingRegistry.Entry entry = resolveTcmEntry(registry, medicine);
+            if (entry != null) {
+                addHerbName(herbNames, herbalName(entry));
+            } else if (isTcmMedicine(medicine, registry)) {
+                addHerbName(herbNames, firstNonBlank(medicine.genericName(), medicine.tradeName(),
+                        medicine.medicineCode()));
+            }
+        }
+
+        List<String> herbs = List.copyOf(herbNames);
+        List<RagSidecarClient.CompatibilityPair> pairs = List.of();
+        if (!herbs.isEmpty()) {
+            try {
+                List<RagSidecarClient.CompatibilityPair> sidecarPairs = client.compatibilityEvidence(herbs, traceId);
+                pairs = sidecarPairs == null ? List.of() : sidecarPairs;
+            } catch (RuntimeException ex) {
+                log.warn("TCM pharmacopoeia compatibility evidence degraded traceId={} reason={}",
+                        ServiceTokenProvider.resolveTraceId(traceId), sanitize(ex));
+            }
+        }
+        List<RagSidecarClient.SearchHit> hits = List.of();
+        if (!herbs.isEmpty()) {
+            String query = firstNonBlank(diagnosisSummary, request.doctorIntent(), String.join(" ", herbs),
+                    "中药饮片");
+            try {
+                Optional<RagSidecarClient.SearchResponse> search = client.search(query, null, 3, herbs, traceId);
+                if (search != null && search.isPresent() && search.get().hits() != null) {
+                    hits = search.get().hits().stream().filter(java.util.Objects::nonNull).toList();
+                }
+            } catch (RuntimeException ex) {
+                log.warn("TCM pharmacopoeia search degraded traceId={} reason={}",
+                        ServiceTokenProvider.resolveTraceId(traceId), sanitize(ex));
+            }
+        }
+
+        List<Map<String, Object>> compatibilityViews = new ArrayList<>();
+        Set<String> externalCitations = new LinkedHashSet<>();
+        Map<String, List<String>> citationsByHerb = new LinkedHashMap<>();
+        Map<String, String> snippetByHerb = new LinkedHashMap<>();
+        DrugRiskLevel highestRisk = null;
+        for (RagSidecarClient.CompatibilityPair pair : pairs) {
+            if (pair == null) {
+                continue;
+            }
+            Map<String, Object> view = new LinkedHashMap<>();
+            putIfPresent(view, "herbA", pair.herbA());
+            putIfPresent(view, "herbB", pair.herbB());
+            putIfPresent(view, "severity", pair.severity());
+            putIfPresent(view, "citationId", pair.citationId());
+            putIfPresent(view, "source", pair.source());
+            putIfPresent(view, "section", pair.section());
+            putIfPresent(view, "page", pair.page());
+            putIfPresent(view, "snippet", pair.snippet());
+            compatibilityViews.add(view);
+            if (!isBlank(pair.citationId())) {
+                externalCitations.add(pair.citationId().trim());
+            }
+            addHerbCitation(citationsByHerb, pair.herbA(), pair.citationId());
+            addHerbCitation(citationsByHerb, pair.herbB(), pair.citationId());
+            if (!isBlank(pair.snippet())) {
+                snippetByHerb.putIfAbsent(text(pair.herbA()), pair.snippet().trim());
+                snippetByHerb.putIfAbsent(text(pair.herbB()), pair.snippet().trim());
+            }
+            highestRisk = elevateRisk(highestRisk, parseRisk(pair.severity()));
+        }
+        for (RagSidecarClient.SearchHit hit : hits) {
+            if (!isBlank(hit.citationId())) {
+                externalCitations.add(hit.citationId().trim());
+            }
+            addHerbCitation(citationsByHerb, hit.herbName(), hit.citationId());
+            if (!isBlank(hit.snippet())) {
+                snippetByHerb.putIfAbsent(text(hit.herbName()), hit.snippet().trim());
+            }
+        }
+
+        List<Map<String, Object>> itemReasons = new ArrayList<>();
+        for (Map.Entry<Integer, TcmCatalogMappingRegistry.Entry> lineEntry : lineEntries.entrySet()) {
+            DraftLine line = lines.get(lineEntry.getKey());
+            TcmCatalogMappingRegistry.Entry entry = lineEntry.getValue();
+            String herbName = herbalName(entry);
+            Map<String, Object> reason = new LinkedHashMap<>();
+            putIfPresent(reason, "drugId", line.drugId());
+            putIfPresent(reason, "drugName", line.drugName());
+            putIfPresent(reason, "herbName", herbName);
+            putIfPresent(reason, "variant", entry.variant());
+            List<String> citations = citationsByHerb.getOrDefault(herbName, List.of());
+            if (citations.isEmpty() && entry.variant() != null) {
+                citations = citationsByHerb.getOrDefault(entry.variant(), List.of());
+            }
+            List<String> snippetCandidates = new ArrayList<>();
+            if (!isBlank(snippetByHerb.get(herbName))) {
+                snippetCandidates.add(snippetByHerb.get(herbName));
+            }
+            String snippet = snippetCandidates.isEmpty() ? null : snippetCandidates.get(0);
+            reason.put("reason", snippet != null ? snippet
+                    : "药典检索暂不可用，请人工核对《中国药典》2025年版一部原文");
+            reason.put("citationIds", List.copyOf(citations));
+            itemReasons.add(reason);
+        }
+
+        return new TcmRagEnrichment(List.copyOf(externalCitations), List.copyOf(itemReasons),
+                List.copyOf(compatibilityViews),
+                highestRisk == null ? null : highestRisk.name());
+    }
+
+    private boolean shouldUseTcmRag(PrescriptionAssistRequest request, PrescriptionToolState toolState,
+            List<DraftLine> lines, TcmCatalogMappingRegistry registry) {
+        if (request != null) {
+            if (containsTcmKeyword(request.doctorIntent())) {
+                return true;
+            }
+            if (request.templateId() != null && TCM_TEMPLATE_IDS.contains(request.templateId())) {
+                return true;
+            }
+        }
+        for (AiCatalogClient.Medicine medicine : toolState.medicines.get()) {
+            if (isTcmMedicine(medicine, registry)) {
+                return true;
+            }
+        }
+        for (DraftLine line : lines) {
+            if (resolveTcmEntry(registry, line) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean containsTcmKeyword(String intent) {
+        if (isBlank(intent)) {
+            return false;
+        }
+        for (String keyword : TCM_INTENT_KEYWORDS) {
+            if (intent.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isTcmMedicine(AiCatalogClient.Medicine medicine, TcmCatalogMappingRegistry registry) {
+        if (medicine == null) {
+            return false;
+        }
+        if (registry != null && registry.isTcmDosageForm(medicine.dosageForm())) {
+            return true;
+        }
+        if (medicine.medicineCode() != null
+                && medicine.medicineCode().trim().toUpperCase(Locale.ROOT).startsWith("MED-TCM-")) {
+            return true;
+        }
+        return registry != null && registry.findByMedicineId(medicine.id()).isPresent();
+    }
+
+    private TcmCatalogMappingRegistry.Entry resolveTcmEntry(TcmCatalogMappingRegistry registry, DraftLine line) {
+        if (registry == null || line == null) {
+            return null;
+        }
+        Optional<TcmCatalogMappingRegistry.Entry> byId = registry.findByMedicineId(line.drugId());
+        if (byId.isPresent()) {
+            return byId.get();
+        }
+        return registry.findByName(line.drugName()).orElse(null);
+    }
+
+    private TcmCatalogMappingRegistry.Entry resolveTcmEntry(TcmCatalogMappingRegistry registry,
+            AiCatalogClient.Medicine medicine) {
+        if (registry == null || medicine == null) {
+            return null;
+        }
+        return registry.resolve(medicine.id(), medicine.medicineCode(), medicine.genericName(),
+                medicine.tradeName()).orElse(null);
+    }
+
+    private String herbalName(TcmCatalogMappingRegistry.Entry entry) {
+        return firstNonBlank(entry.herbName(), entry.genericName(), entry.tradeName());
+    }
+
+    private void addHerbName(Set<String> target, String value) {
+        if (!isBlank(value)) {
+            target.add(value.trim());
+        }
+    }
+
+    private void addHerbCitation(Map<String, List<String>> target, String herb, String citationId) {
+        if (isBlank(herb) || isBlank(citationId)) {
+            return;
+        }
+        List<String> citations = target.computeIfAbsent(herb.trim(), ignored -> new ArrayList<>());
+        if (!citations.contains(citationId.trim())) {
+            citations.add(citationId.trim());
+        }
+    }
+
+    private TcmCatalogMappingRegistry tcmMappingRegistry() {
+        return tcmCatalogMappingRegistryProvider == null ? null
+                : tcmCatalogMappingRegistryProvider.getIfAvailable();
     }
 
     private ToolCallback saveDraftTool(WriteContext context, ConfirmToolState toolState) {
@@ -1152,9 +1451,13 @@ public class PrescriptionAgentService {
 
     private List<DrugSafetyFinding> checkMedications(List<DraftLine> lines, String allergyHistory) {
         List<MedicationItem> items = new ArrayList<>();
+        TcmCatalogMappingRegistry registry = tcmMappingRegistry();
         for (DraftLine line : lines) {
-            items.add(new MedicationItem(line.drugId() == null ? null : String.valueOf(line.drugId()),
-                    line.drugName()));
+            TcmCatalogMappingRegistry.Entry entry = resolveTcmEntry(registry, line);
+            String medicineCode = entry != null ? entry.medicineCode()
+                    : (line.drugId() == null ? null : String.valueOf(line.drugId()));
+            String genericName = entry != null ? entry.genericName() : line.drugName();
+            items.add(new MedicationItem(medicineCode, genericName));
         }
         return drugSafetyRuleService.checkMedications(items, allergyHistory);
     }
@@ -1164,11 +1467,17 @@ public class PrescriptionAgentService {
             return List.of();
         }
         List<MedicationItem> items = new ArrayList<>();
+        TcmCatalogMappingRegistry registry = tcmMappingRegistry();
         for (String code : stringList(arguments.get("medicineCodes"))) {
-            items.add(new MedicationItem(code, null));
+            TcmCatalogMappingRegistry.Entry entry = registry == null ? null
+                    : registry.findByMedicineCode(code).orElse(null);
+            items.add(new MedicationItem(code, entry == null ? null : entry.genericName()));
         }
         for (String name : stringList(arguments.get("genericNames"))) {
-            items.add(new MedicationItem(null, name));
+            TcmCatalogMappingRegistry.Entry entry = registry == null ? null
+                    : registry.findByName(name).orElse(null);
+            items.add(new MedicationItem(entry == null ? null : entry.medicineCode(),
+                    entry == null ? name : entry.genericName()));
         }
         return items;
     }
@@ -1176,12 +1485,18 @@ public class PrescriptionAgentService {
     private List<MedicationItem> defaultMedicationItems(PrescriptionToolState toolState) {
         List<MedicationItem> items = new ArrayList<>();
         List<AiCatalogClient.Medicine> medicines = toolState.medicines.get();
+        TcmCatalogMappingRegistry registry = tcmMappingRegistry();
         int limit = Math.min(medicines.size(), DEGRADED_DRAFT_LINES);
         for (int index = 0; index < limit; index++) {
             AiCatalogClient.Medicine medicine = medicines.get(index);
             if (medicine != null) {
-                items.add(new MedicationItem(medicine.id() == null ? null : String.valueOf(medicine.id()),
-                        firstNonBlank(medicine.genericName(), medicine.tradeName(), medicine.medicineCode())));
+                TcmCatalogMappingRegistry.Entry entry = resolveTcmEntry(registry, medicine);
+                String medicineCode = entry != null ? entry.medicineCode()
+                        : firstNonBlank(blankToNull(medicine.medicineCode()),
+                                medicine.id() == null ? null : String.valueOf(medicine.id()));
+                String genericName = entry != null ? entry.genericName()
+                        : firstNonBlank(medicine.genericName(), medicine.tradeName(), medicine.medicineCode());
+                items.add(new MedicationItem(medicineCode, genericName));
             }
         }
         return items;
@@ -1985,6 +2300,11 @@ public class PrescriptionAgentService {
                                                List<String> riskFlags,
                                                List<LangChainTriageResult.NodeTrace> graphTrace, String summary,
                                                List<String> counselingPoints, List<String> alerts) {
+    }
+
+    /** Read-only TCM pharmacopoeia enrichment surfaced in {@code structuredData}. */
+    private record TcmRagEnrichment(List<String> externalCitations, List<Map<String, Object>> itemReasons,
+                                    List<Map<String, Object>> compatibilityEvidences, String highestRisk) {
     }
 
     private static final class WriteContext {

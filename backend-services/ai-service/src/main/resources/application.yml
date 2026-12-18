@@ -51,6 +51,13 @@ cloudclinic:
       base-url: ${LANGCHAIN_SIDECAR_URL:http://127.0.0.1:8120}
       connect-timeout-ms: 1500
       read-timeout-ms: 5000
+    # Optional Phase 2 TCM Pharmacopoeia RAG sidecar (ai-rag-sidecar:8121).
+    # Disabled by default: when off, RagSidecarClient returns an empty result without any I/O.
+    rag-sidecar:
+      enabled: ${RAG_SIDECAR_ENABLED:false}
+      base-url: ${RAG_SIDECAR_URL:http://127.0.0.1:8121}
+      connect-timeout-ms: 1000
+      read-timeout-ms: 2000
     downstream:
       connect-timeout-ms: 3000
       read-timeout-ms: 8000
@@ -115,6 +122,17 @@ resilience4j:
         permittedNumberOfCallsInHalfOpenState: 3
         ignoreExceptions:
           - io.github.resilience4j.ratelimiter.RequestNotPermitted
+      # Phase 2 (T4-2): read-only TCM Pharmacopoeia RAG sidecar. Fully isolated from the two
+      # LangGraph instances so a pharmacopoeia outage can never trip the prescription graph.
+      ragSidecar:
+        slidingWindowType: COUNT_BASED
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 3
+        failureRateThreshold: 50
+        waitDurationInOpenState: 20s
+        permittedNumberOfCallsInHalfOpenState: 3
+        ignoreExceptions:
+          - io.github.resilience4j.ratelimiter.RequestNotPermitted
   ratelimiter:
     instances:
       deepseekAi:
@@ -126,6 +144,10 @@ resilience4j:
         limitRefreshPeriod: 1m
         timeoutDuration: 500ms
       langchainSidecarPrescription:
+        limitForPeriod: 20
+        limitRefreshPeriod: 1m
+        timeoutDuration: 500ms
+      ragSidecar:
         limitForPeriod: 20
         limitRefreshPeriod: 1m
         timeoutDuration: 500ms

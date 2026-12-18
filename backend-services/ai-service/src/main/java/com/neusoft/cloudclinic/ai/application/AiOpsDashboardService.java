@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neusoft.cloudclinic.ai.client.AiCatalogClient;
+import com.neusoft.cloudclinic.ai.client.RagSidecarClient;
 import com.neusoft.cloudclinic.ai.config.LangChainSidecarProperties;
 import com.neusoft.cloudclinic.ai.domain.AiCallMode;
 import com.neusoft.cloudclinic.ai.domain.AiCallStatus;
@@ -19,6 +20,7 @@ import com.neusoft.cloudclinic.ai.dto.AiOpsDashboardResponse.DrugSafetyRiskDistr
 import com.neusoft.cloudclinic.ai.dto.AiOpsDashboardResponse.GovernanceStatus;
 import com.neusoft.cloudclinic.ai.dto.AiOpsDashboardResponse.ModeAndStatusSummary;
 import com.neusoft.cloudclinic.ai.dto.AiOpsDashboardResponse.RateLimiterStat;
+import com.neusoft.cloudclinic.ai.dto.RagSidecarStatusResponse;
 import com.neusoft.cloudclinic.ai.dto.AiOpsDashboardResponse.ScenarioStat;
 import com.neusoft.cloudclinic.ai.repository.AiDrugSafetyRuleRepository;
 import com.neusoft.cloudclinic.ai.repository.AiInteractionRecordRepository;
@@ -37,6 +39,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,10 +73,12 @@ public class AiOpsDashboardService {
     /** Circuit breakers the dashboard must always show, even before the first call is recorded. */
     private static final String DEEPSEEK_CIRCUIT_BREAKER = "deepseekAi";
     private static final String SIDECAR_CIRCUIT_BREAKER = "langchainSidecar";
+    private static final String RAG_SIDECAR_CIRCUIT_BREAKER = "ragSidecar";
 
     /** Rate limiters the dashboard must always show, even before the first call is recorded. */
     private static final String DEEPSEEK_RATE_LIMITER = "deepseekAi";
     private static final String SIDECAR_RATE_LIMITER = "langchainSidecar";
+    private static final String RAG_SIDECAR_RATE_LIMITER = "ragSidecar";
 
     /** Scenarios whose interaction records carry the prescription review {@code riskLevel}. */
     private static final Set<AiScenario> PRESCRIPTION_SCENARIOS =
@@ -90,6 +95,9 @@ public class AiOpsDashboardService {
     private final ObjectProvider<RateLimiterRegistry> rateLimiterRegistryProvider;
     private final ObjectProvider<ToolCallbackProvider> toolCallbackProvider;
     private final LangChainSidecarProperties langChainSidecarProperties;
+    private final ObjectProvider<RagSidecarClient> ragSidecarClientProvider;
+    private final boolean ragSidecarEnabled;
+    private final String ragSidecarBaseUrl;
     private final boolean mcpServerEnabled;
     private final AiCatalogClient aiCatalogClient;
     private final ObjectMapper objectMapper;
@@ -100,6 +108,9 @@ public class AiOpsDashboardService {
             ObjectProvider<RateLimiterRegistry> rateLimiterRegistryProvider,
             ObjectProvider<ToolCallbackProvider> toolCallbackProvider,
             LangChainSidecarProperties langChainSidecarProperties,
+            ObjectProvider<RagSidecarClient> ragSidecarClientProvider,
+            @Value("${cloudclinic.ai.rag-sidecar.enabled:false}") boolean ragSidecarEnabled,
+            @Value("${cloudclinic.ai.rag-sidecar.base-url:http://127.0.0.1:8121}") String ragSidecarBaseUrl,
             @Value("${spring.ai.mcp.server.enabled:false}") boolean mcpServerEnabled,
             AiCatalogClient aiCatalogClient,
             ObjectMapper objectMapper) {
@@ -109,6 +120,9 @@ public class AiOpsDashboardService {
         this.rateLimiterRegistryProvider = rateLimiterRegistryProvider;
         this.toolCallbackProvider = toolCallbackProvider;
         this.langChainSidecarProperties = langChainSidecarProperties;
+        this.ragSidecarClientProvider = ragSidecarClientProvider;
+        this.ragSidecarEnabled = ragSidecarEnabled;
+        this.ragSidecarBaseUrl = ragSidecarBaseUrl;
         this.mcpServerEnabled = mcpServerEnabled;
         this.aiCatalogClient = aiCatalogClient;
         this.objectMapper = objectMapper;
@@ -121,7 +135,7 @@ public class AiOpsDashboardService {
                 modeAndStatusSummary(records),
                 scenarioDistribution(records),
                 drugSafetyRiskDistribution(records),
-                governanceStatus(),
+                governanceStatus(traceId),
                 departmentSummary(traceId));
     }
 
@@ -258,9 +272,32 @@ public class AiOpsDashboardService {
         }
     }
 
-    private GovernanceStatus governanceStatus() {
+    private GovernanceStatus governanceStatus(String traceId) {
         return new GovernanceStatus(circuitBreakers(), rateLimiters(), mcpServerEnabled, mcpToolCount(),
-                langChainSidecarProperties.isEnabled());
+                langChainSidecarProperties.isEnabled(), ragSidecarEnabled, ragSidecarStatus(traceId));
+    }
+
+    private RagSidecarStatusResponse ragSidecarStatus(String traceId) {
+        if (!ragSidecarEnabled) {
+            return new RagSidecarStatusResponse(false, "DISABLED", ragSidecarBaseUrl, null, null, null,
+                    null, null, "中医药 RAG 侧车未启用");
+        }
+        RagSidecarClient client = ragSidecarClientProvider == null ? null
+                : ragSidecarClientProvider.getIfAvailable();
+        if (client == null) {
+            return new RagSidecarStatusResponse(true, "DOWN", ragSidecarBaseUrl, null, null, null, null,
+                    null, "中医药 RAG 侧车客户端不可用");
+        }
+        Optional<RagSidecarClient.HealthResponse> health = client.health(traceId);
+        if (health.isEmpty()) {
+            return new RagSidecarStatusResponse(true, "DOWN", ragSidecarBaseUrl, null, null, null, null,
+                    null, "中医药 RAG 侧车不可用，已降级");
+        }
+        RagSidecarClient.HealthResponse payload = health.get();
+        return new RagSidecarStatusResponse(true,
+                payload.status() == null ? "UP" : payload.status(), ragSidecarBaseUrl,
+                payload.retrievalMode(), payload.corpusVersion(), payload.herbCount(), payload.sectionCount(),
+                payload.bgeLoaded(), null);
     }
 
     private List<CircuitBreakerStat> circuitBreakers() {
@@ -271,7 +308,8 @@ public class AiOpsDashboardService {
         Map<String, CircuitBreaker> breakers = new LinkedHashMap<>();
         // Resolve the two governed AI clients up front so the cockpit always shows them, even on a
         // freshly started instance that has not served its first call yet.
-        for (String name : List.of(DEEPSEEK_CIRCUIT_BREAKER, SIDECAR_CIRCUIT_BREAKER)) {
+        for (String name : List.of(DEEPSEEK_CIRCUIT_BREAKER, SIDECAR_CIRCUIT_BREAKER,
+                RAG_SIDECAR_CIRCUIT_BREAKER)) {
             breakers.put(name, registry.circuitBreaker(name));
         }
         for (CircuitBreaker breaker : registry.getAllCircuitBreakers()) {
@@ -293,7 +331,7 @@ public class AiOpsDashboardService {
             return List.of();
         }
         Map<String, RateLimiter> limiters = new LinkedHashMap<>();
-        for (String name : List.of(DEEPSEEK_RATE_LIMITER, SIDECAR_RATE_LIMITER)) {
+        for (String name : List.of(DEEPSEEK_RATE_LIMITER, SIDECAR_RATE_LIMITER, RAG_SIDECAR_RATE_LIMITER)) {
             limiters.put(name, registry.rateLimiter(name));
         }
         for (RateLimiter limiter : registry.getAllRateLimiters()) {

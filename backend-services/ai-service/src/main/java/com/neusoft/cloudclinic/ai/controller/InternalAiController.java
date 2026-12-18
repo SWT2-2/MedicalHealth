@@ -8,8 +8,11 @@ import com.neusoft.cloudclinic.ai.dto.AiStreamCreateRequest;
 import com.neusoft.cloudclinic.ai.dto.AiStreamSessionResponse;
 import com.neusoft.cloudclinic.ai.security.ServiceTokenGuard;
 import com.neusoft.cloudclinic.common.api.Result;
+import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
+import com.neusoft.cloudclinic.common.security.InternalActorHeaders;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -33,9 +36,11 @@ public class InternalAiController {
     public Result<AiSceneResponse> invoke(@RequestHeader("Authorization") String authorization,
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestHeader HttpHeaders headers,
             @Valid @RequestBody AiSceneRequest request) {
         serviceTokenGuard.requireScope(authorization, "ai.scene.invoke", traceId);
-        return Result.success(aiApplicationService.invoke(request, idempotencyKey));
+        InternalActorEnvelope actor = InternalActorHeaders.fromHeaders(headers);
+        return Result.success(aiApplicationService.invokeInternal(request, idempotencyKey, actor, traceId));
     }
 
     @PostMapping("/stream-sessions")
