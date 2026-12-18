@@ -11,11 +11,14 @@ import com.neusoft.cloudclinic.ai.tool.ToolCallTrace;
 import com.neusoft.cloudclinic.ai.tool.ToolExecutionContext;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.ratelimiter.annotation.RateLimiter;
 import io.micrometer.observation.ObservationRegistry;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -103,6 +106,8 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
     }
 
     @Override
+    @CircuitBreaker(name = "deepseekAi")
+    @RateLimiter(name = "deepseekAi")
     public AiModelResult generate(AiModelRequest request) {
         if (chatClient == null) {
             throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
@@ -113,6 +118,8 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
     }
 
     @Override
+    @CircuitBreaker(name = "deepseekAi")
+    @RateLimiter(name = "deepseekAi")
     public AiModelResult generateWithTools(AiModelRequest request, List<ToolCallback> toolCallbacks,
             Map<String, Object> toolContext) {
         if (chatClient == null) {
@@ -149,6 +156,8 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
     }
 
     @Override
+    @CircuitBreaker(name = "deepseekAi")
+    @RateLimiter(name = "deepseekAi")
     public AiModelResult stream(AiModelRequest request, Consumer<String> chunkConsumer) {
         if (chatClient == null) {
             throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
@@ -205,7 +214,9 @@ public class DeepSeekSpringAiModelAdapter implements AiModelAdapter {
         normalizeScenarioResult(request, result);
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("provider", "deepseek");
-        metadata.put("springAiBoundary", springAiBoundary.metadata(getClass().getSimpleName()));
+        // AOP proxying wraps this bean in a CGLIB subclass; report the target class so the audit
+        // metadata never leaks a generated proxy name into stored records.
+        metadata.put("springAiBoundary", springAiBoundary.metadata(AopUtils.getTargetClass(this).getSimpleName()));
         metadata.put("model", properties.getModel());
         metadata.put("baseUrl", properties.getBaseUrl());
         metadata.put("promptVersion", request.promptVersion());

@@ -24,7 +24,10 @@ public class OpsSecurityConfig {
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/doc.html",
-                                "/webjars/**", "/knife4j/**", "/actuator/health", "/api/internal/ops/**")
+                                "/webjars/**", "/knife4j/**", "/actuator/health",
+                                // Prometheus scrapes this over the Docker internal network only; the API
+                                // gateway never routes /actuator/**, so it is not publicly exposed.
+                                "/actuator/prometheus", "/api/internal/ops/**")
                         .permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(cleanupFilter, UsernamePasswordAuthenticationFilter.class)

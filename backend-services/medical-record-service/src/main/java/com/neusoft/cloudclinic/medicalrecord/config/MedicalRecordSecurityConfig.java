@@ -25,7 +25,10 @@ public class MedicalRecordSecurityConfig {
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/doc.html",
-                                "/webjars/**", "/knife4j/**", "/actuator/health", "/api/internal/medical-record/**")
+                                "/webjars/**", "/knife4j/**", "/actuator/health",
+                                // Prometheus scrapes this over the Docker internal network only; the API
+                                // gateway never routes /actuator/**, so it is not publicly exposed.
+                                "/actuator/prometheus", "/api/internal/medical-record/**")
                         .permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(cleanupFilter, UsernamePasswordAuthenticationFilter.class)

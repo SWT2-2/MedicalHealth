@@ -1,0 +1,34 @@
+# Prometheus scrape configuration for the CloudClinic HIS stack.
+#
+# Every business service exposes the Micrometer Prometheus endpoint at
+# /actuator/prometheus on the internal `cloudclinic` Docker network only. The API gateway never
+# routes /actuator/**, so these endpoints are unreachable from the host or the browser.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    stack: cloudclinic
+
+scrape_configs:
+  - job_name: cloudclinic-services
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - auth-service:8101
+          - catalog-service:8102
+          - registration-service:8104
+          - prescription-service:8108
+          - medical-record-service:8111
+          - ops-service:8114
+        labels:
+          tier: business-service
+      - targets:
+          - ai-service:8112
+        labels:
+          tier: ai-service
+
+  # Prometheus scraping itself keeps the monitoring stack observable without extra exporters.
+  - job_name: prometheus
+    static_configs:
+      - targets:
+          - 127.0.0.1:9090

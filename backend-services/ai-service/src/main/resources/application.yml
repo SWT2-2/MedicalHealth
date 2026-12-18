@@ -60,11 +60,52 @@ cloudclinic:
     secret: ${SERVICE_TOKEN_SECRET:}
     ttl-seconds: 300
 
+resilience4j:
+  circuitbreaker:
+    instances:
+      deepseekAi:
+        slidingWindowType: COUNT_BASED
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 5
+        failureRateThreshold: 50
+        waitDurationInOpenState: 30s
+        permittedNumberOfCallsInHalfOpenState: 3
+        # A cancelled stream is a user action, and a rate-limit rejection must not count as a
+        # provider failure; both are ignored so a healthy provider is never tripped open by them.
+        ignoreExceptions:
+          - java.util.concurrent.CancellationException
+          - io.github.resilience4j.ratelimiter.RequestNotPermitted
+      langchainSidecar:
+        slidingWindowType: COUNT_BASED
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 3
+        failureRateThreshold: 50
+        waitDurationInOpenState: 20s
+        permittedNumberOfCallsInHalfOpenState: 3
+        ignoreExceptions:
+          - io.github.resilience4j.ratelimiter.RequestNotPermitted
+  ratelimiter:
+    instances:
+      deepseekAi:
+        limitForPeriod: 30
+        limitRefreshPeriod: 1m
+        timeoutDuration: 500ms
+      langchainSidecar:
+        limitForPeriod: 20
+        limitRefreshPeriod: 1m
+        timeoutDuration: 500ms
+
 management:
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus,circuitbreakers,ratelimiters
 
 springdoc:
   api-docs:

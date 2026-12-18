@@ -1,0 +1,16 @@
+# Grafana dashboard provisioning: dashboards are read from the mounted
+# /var/lib/grafana/dashboards directory (see docker-compose.yml).
+apiVersion: 1
+
+providers:
+  - name: CloudClinic
+    orgId: 1
+    folder: CloudClinic
+    folderUid: cloudclinic
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

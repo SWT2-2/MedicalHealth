@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neusoft.cloudclinic.ai.domain.AiCallMode;
 import com.neusoft.cloudclinic.ai.domain.AiCallStatus;
+import com.neusoft.cloudclinic.ai.metrics.AiMetricsRecorder;
 import com.neusoft.cloudclinic.ai.model.AiModelAdapter;
 import com.neusoft.cloudclinic.ai.model.AiModelRequest;
 import com.neusoft.cloudclinic.ai.model.AiModelResult;
@@ -16,6 +17,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -37,10 +40,28 @@ public class DegradedAgentToolOrchestrator {
 
     private final AiModelAdapter aiModelAdapter;
     private final ObjectMapper objectMapper;
+    private final AiMetricsRecorder aiMetricsRecorder;
 
     public DegradedAgentToolOrchestrator(AiModelAdapter aiModelAdapter, ObjectMapper objectMapper) {
+        this(aiModelAdapter, objectMapper, AiMetricsRecorder.noop());
+    }
+
+    /**
+     * Production constructor. The recorder is optional so the {@code @DataJpaTest} + {@code @Import}
+     * slices that import this class directly keep working and simply fall back to a no-op recorder.
+     */
+    @Autowired
+    public DegradedAgentToolOrchestrator(AiModelAdapter aiModelAdapter, ObjectMapper objectMapper,
+            ObjectProvider<AiMetricsRecorder> aiMetricsRecorderProvider) {
+        this(aiModelAdapter, objectMapper,
+                aiMetricsRecorderProvider.getIfAvailable(AiMetricsRecorder::noop));
+    }
+
+    private DegradedAgentToolOrchestrator(AiModelAdapter aiModelAdapter, ObjectMapper objectMapper,
+            AiMetricsRecorder aiMetricsRecorder) {
         this.aiModelAdapter = aiModelAdapter;
         this.objectMapper = objectMapper;
+        this.aiMetricsRecorder = aiMetricsRecorder == null ? AiMetricsRecorder.noop() : aiMetricsRecorder;
     }
 
     /** One deterministic tool invocation used when the provider round is unavailable. */
@@ -66,6 +87,7 @@ public class DegradedAgentToolOrchestrator {
             AiModelResult result = aiModelAdapter.generateWithTools(request, callbacks,
                     context.asToolContextMap());
             if (result != null) {
+                aiMetricsRecorder.record(request.scenario(), result.mode(), result.status());
                 return result;
             }
             failureReason = "model adapter returned no result";
@@ -76,7 +98,9 @@ public class DegradedAgentToolOrchestrator {
             log.warn("AI tool-calling failed, using deterministic degraded tool plan scenario={} reason={}",
                     request.scenario(), failureReason);
         }
-        return degradedResult(request, callbacks, context, plan, failureReason);
+        AiModelResult degraded = degradedResult(request, callbacks, context, plan, failureReason);
+        aiMetricsRecorder.record(request.scenario(), degraded.mode(), degraded.status());
+        return degraded;
     }
 
     private AiModelResult degradedResult(AiModelRequest request, List<ToolCallback> callbacks,

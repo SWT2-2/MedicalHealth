@@ -24,7 +24,10 @@ public class AiSecurityConfig {
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/doc.html",
-                                "/webjars/**", "/knife4j/**", "/actuator/health", "/api/internal/ai/**",
+                                "/webjars/**", "/knife4j/**", "/actuator/health",
+                                // Scraped by Prometheus over the Docker internal network only; the API
+                                // gateway never routes /actuator/**, so this is not publicly reachable.
+                                "/actuator/prometheus", "/api/internal/ai/**",
                                 "/api/ai/stream-sessions/*/events")
                         .permitAll()
                         .anyRequest().authenticated())

@@ -1,0 +1,15 @@
+# Grafana datasource provisioning: the Prometheus instance started by
+# `docker compose --profile monitoring up` is the only data source of the CloudClinic overview.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: cloudclinic-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s
+      httpMethod: POST

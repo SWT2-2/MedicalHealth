@@ -34,6 +34,9 @@ public class CatalogSecurityConfig {
                                 "/webjars/**",
                                 "/knife4j/**",
                                 "/actuator/health",
+                                // Prometheus scrapes this over the Docker internal network only; the
+                                // API gateway never routes /actuator/**, so it is not publicly exposed.
+                                "/actuator/prometheus",
                                 "/api/internal/catalog/**")
                         .permitAll()
                         .anyRequest()

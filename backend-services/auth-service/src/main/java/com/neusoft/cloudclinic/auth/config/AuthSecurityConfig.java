@@ -39,7 +39,10 @@ public class AuthSecurityConfig {
                                 "/doc.html",
                                 "/webjars/**",
                                 "/knife4j/**",
-                                "/actuator/health")
+                                "/actuator/health",
+                                // Prometheus scrapes this over the Docker internal network only; the
+                                // API gateway never routes /actuator/**, so it is not publicly exposed.
+                                "/actuator/prometheus")
                         .permitAll()
                         .anyRequest()
                         .authenticated())

@@ -33,6 +33,7 @@ import com.neusoft.cloudclinic.ai.dto.PromptTemplateRollbackRequest;
 import com.neusoft.cloudclinic.ai.dto.PromptTemplateVersionResponse;
 import com.neusoft.cloudclinic.ai.dto.RagChunkHitResponse;
 import com.neusoft.cloudclinic.ai.dto.RagQueryResponse;
+import com.neusoft.cloudclinic.ai.metrics.AiMetricsRecorder;
 import com.neusoft.cloudclinic.ai.model.AiModelAdapter;
 import com.neusoft.cloudclinic.ai.model.AiModelRequest;
 import com.neusoft.cloudclinic.ai.model.AiModelResult;
@@ -74,6 +75,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -133,6 +137,7 @@ public class AiApplicationService {
     private final TransactionTemplate transactionTemplate;
     private final NotificationPublishClient notificationPublishClient;
     private final ThreadPoolExecutor streamExecutor;
+    private final AiMetricsRecorder aiMetricsRecorder;
     private final ConcurrentHashMap<String, Future<?>> activeStreams = new ConcurrentHashMap<>();
 
     public AiApplicationService(AiInteractionRecordRepository recordRepository,
@@ -143,6 +148,40 @@ public class AiApplicationService {
             AiModelAdapter aiModelAdapter, AiOutboxEventPublisher outboxEventPublisher,
             IdempotencyService idempotencyService, ObjectMapper objectMapper, TransactionTemplate transactionTemplate,
             NotificationPublishClient notificationPublishClient) {
+        this(recordRepository, templateRepository, templateVersionRepository, streamSessionRepository,
+                streamFragmentRepository, knowledgeApplicationService, aiModelAdapter, outboxEventPublisher,
+                idempotencyService, objectMapper, transactionTemplate, notificationPublishClient,
+                AiMetricsRecorder.noop());
+    }
+
+    /**
+     * Production constructor. The recorder is optional so the existing unit tests that build this
+     * service directly keep compiling and running unchanged.
+     */
+    @Autowired
+    public AiApplicationService(AiInteractionRecordRepository recordRepository,
+            PromptTemplateDefinitionRepository templateRepository,
+            PromptTemplateVersionRepository templateVersionRepository,
+            AiStreamSessionRepository streamSessionRepository,
+            AiStreamFragmentRepository streamFragmentRepository, KnowledgeApplicationService knowledgeApplicationService,
+            AiModelAdapter aiModelAdapter, AiOutboxEventPublisher outboxEventPublisher,
+            IdempotencyService idempotencyService, ObjectMapper objectMapper, TransactionTemplate transactionTemplate,
+            NotificationPublishClient notificationPublishClient,
+            ObjectProvider<AiMetricsRecorder> aiMetricsRecorderProvider) {
+        this(recordRepository, templateRepository, templateVersionRepository, streamSessionRepository,
+                streamFragmentRepository, knowledgeApplicationService, aiModelAdapter, outboxEventPublisher,
+                idempotencyService, objectMapper, transactionTemplate, notificationPublishClient,
+                aiMetricsRecorderProvider.getIfAvailable(AiMetricsRecorder::noop));
+    }
+
+    private AiApplicationService(AiInteractionRecordRepository recordRepository,
+            PromptTemplateDefinitionRepository templateRepository,
+            PromptTemplateVersionRepository templateVersionRepository,
+            AiStreamSessionRepository streamSessionRepository,
+            AiStreamFragmentRepository streamFragmentRepository, KnowledgeApplicationService knowledgeApplicationService,
+            AiModelAdapter aiModelAdapter, AiOutboxEventPublisher outboxEventPublisher,
+            IdempotencyService idempotencyService, ObjectMapper objectMapper, TransactionTemplate transactionTemplate,
+            NotificationPublishClient notificationPublishClient, AiMetricsRecorder aiMetricsRecorder) {
         this.recordRepository = recordRepository;
         this.templateRepository = templateRepository;
         this.templateVersionRepository = templateVersionRepository;
@@ -155,6 +194,7 @@ public class AiApplicationService {
         this.objectMapper = objectMapper;
         this.transactionTemplate = transactionTemplate;
         this.notificationPublishClient = notificationPublishClient;
+        this.aiMetricsRecorder = aiMetricsRecorder == null ? AiMetricsRecorder.noop() : aiMetricsRecorder;
         this.streamExecutor = new ThreadPoolExecutor(
                 STREAM_EXECUTOR_CORE_POOL_SIZE,
                 STREAM_EXECUTOR_MAX_POOL_SIZE,
@@ -254,6 +294,7 @@ public class AiApplicationService {
         record.setCompletedAt(LocalDateTime.now());
         recordRepository.save(record);
         publishHighRiskNotificationIfNeeded(request, record, modelResult.result());
+        aiMetricsRecorder.record(request.scenario(), modelResult.mode(), modelResult.status());
 
         return toSceneResponse(record);
     }
@@ -654,6 +695,7 @@ public class AiApplicationService {
                 }
                 transactionTemplate.executeWithoutResult(status ->
                         completeStreamFromModel(sessionNo, modelResult, ragWarnings, ragMetadata, ragHits, ragContext));
+                aiMetricsRecorder.record(modelRequest.scenario(), modelResult.mode(), modelResult.status());
             } catch (RuntimeException ex) {
                 if (isStreamCancellation(sessionNo, self, ex)) {
                     log.info("AI stream cancelled before completion session={}", sessionNo);
@@ -667,6 +709,7 @@ public class AiApplicationService {
                             false, null, false);
                     completeStreamFromModel(sessionNo, fallback, ragWarnings, ragMetadata, ragHits, ragContext);
                 });
+                aiMetricsRecorder.record(modelRequest.scenario(), fallback.mode(), fallback.status());
             } finally {
                 finished.set(true);
                 Future<?> current = self.get();
@@ -1256,9 +1299,12 @@ public class AiApplicationService {
     }
 
     private Map<String, Object> springAiBoundaryMetadata() {
-        String adapterName = aiModelAdapter.getClass().getSimpleName();
+        // Report the target class: a proxied adapter would otherwise leak a CGLIB-generated name
+        // into the persisted audit metadata.
+        Class<?> targetClass = AopUtils.getTargetClass(aiModelAdapter);
+        String adapterName = targetClass.getSimpleName();
         if (adapterName == null || adapterName.isBlank()) {
-            adapterName = aiModelAdapter.getClass().getName();
+            adapterName = targetClass.getName();
         }
         return Map.of(
                 "adapter", adapterName,

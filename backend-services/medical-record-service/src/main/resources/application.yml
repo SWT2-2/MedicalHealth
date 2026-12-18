@@ -37,10 +37,16 @@ services:
     base-url: ${OUTPATIENT_SERVICE_URL:http://127.0.0.1:8105}
 
 management:
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
 
 springdoc:
   api-docs:
