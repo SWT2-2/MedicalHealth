@@ -4,6 +4,11 @@ services:
       file: backend-services/docker-compose.yml
       service: mysql
 
+  redis:
+    extends:
+      file: backend-services/docker-compose.yml
+      service: redis
+
   auth-service:
     extends:
       file: backend-services/docker-compose.yml

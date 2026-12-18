@@ -5,6 +5,10 @@ x-backend-env: &backend-env
   CLOUDCLINIC_SERVICE_TOKEN_SECRET: ${SERVICE_TOKEN_SECRET:?set SERVICE_TOKEN_SECRET in .env}
   CLOUDCLINIC_AI_DEEPSEEK_ENABLED: ${CLOUDCLINIC_AI_DEEPSEEK_ENABLED:-true}
   DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  REDIS_HOST: ${REDIS_HOST:-redis}
+  REDIS_PORT: ${REDIS_PORT:-6379}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-cloudclinic_redis}
+  REDIS_ENABLED: ${REDIS_ENABLED:-true}
   AUTH_SERVICE_URL: ${AUTH_SERVICE_URL:-http://auth-service:8101}
   CATALOG_SERVICE_URL: ${CATALOG_SERVICE_URL:-http://catalog-service:8102}
   PATIENT_SERVICE_URL: ${PATIENT_SERVICE_URL:-http://patient-service:8103}
@@ -72,6 +76,23 @@ services:
     networks:
       - cloudclinic
 
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--requirepass", "${REDIS_PASSWORD:-cloudclinic_redis}"]
+    environment:
+      REDISCLI_AUTH: "${REDIS_PASSWORD:-cloudclinic_redis}"
+    ports:
+      - "${REDIS_BIND_ADDRESS:-127.0.0.1}:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - cloudclinic
+
   auth-service:
     <<: *service-defaults
     build:
@@ -83,6 +104,11 @@ services:
       <<: *backend-env
       SERVER_PORT: 8101
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_auth?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   catalog-service:
     <<: *service-defaults
@@ -95,6 +121,11 @@ services:
       <<: *backend-env
       SERVER_PORT: 8102
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_catalog?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   patient-service:
     <<: *service-defaults
@@ -255,20 +286,36 @@ services:
     healthcheck:
       <<: *service-healthcheck
     depends_on:
-      - auth-service
-      - catalog-service
-      - patient-service
-      - registration-service
-      - outpatient-service
-      - medical-tech-service
-      - treatment-service
-      - prescription-service
-      - billing-service
-      - pharmacy-service
-      - medical-record-service
-      - ai-service
-      - notification-service
-      - ops-service
+      auth-service:
+        condition: service_started
+      catalog-service:
+        condition: service_started
+      patient-service:
+        condition: service_started
+      registration-service:
+        condition: service_started
+      outpatient-service:
+        condition: service_started
+      medical-tech-service:
+        condition: service_started
+      treatment-service:
+        condition: service_started
+      prescription-service:
+        condition: service_started
+      billing-service:
+        condition: service_started
+      pharmacy-service:
+        condition: service_started
+      medical-record-service:
+        condition: service_started
+      ai-service:
+        condition: service_started
+      notification-service:
+        condition: service_started
+      ops-service:
+        condition: service_started
+      redis:
+        condition: service_healthy
     ports:
       - "${GATEWAY_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_PORT:-8080}:8080"
     networks:

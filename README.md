@@ -202,6 +202,9 @@ openssl rand -hex 32   # 分别生成两个不同的值
 | `MYSQL_ROOT_PASSWORD` | MySQL root 密码 |
 | `MYSQL_USERNAME` / `MYSQL_PASSWORD` | 后端服务连接 MySQL 的账号密码 |
 | `MYSQL_BIND_ADDRESS` / `MYSQL_PORT` | MySQL 暴露地址和端口，默认仅绑定 `127.0.0.1:3306` |
+| `REDIS_BIND_ADDRESS` / `REDIS_PORT` | Redis 暴露地址和端口，默认仅绑定 `127.0.0.1:6379` |
+| `REDIS_PASSWORD` | Redis 访问密码；默认 `cloudclinic_redis`，生产环境请替换为强密码 |
+| `REDIS_ENABLED` | 是否启用 Redis 缓存，默认 `true` |
 | `GATEWAY_BIND_ADDRESS` / `GATEWAY_PORT` | API 网关暴露地址和端口，默认 `127.0.0.1:8080` |
 | `FRONTEND_BIND_ADDRESS` / `FRONTEND_PORT` | 前端 Nginx 容器暴露地址和端口，默认 `127.0.0.1:5173` |
 | `OPENAPI_ENABLED` | 是否开启网关及各服务 OpenAPI/Knife4j 文档，默认 `false`（生产关闭） |
