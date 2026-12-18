@@ -63,6 +63,10 @@ public class PatientProfile extends BaseEntity {
     private AccountBindingStatus accountBindingStatus;
     @Column(name = "binding_failure_reason", length = 255)
     private String bindingFailureReason;
+    @Column(name = "allergy_history", length = 500)
+    private String allergyHistory;
+    @Column(name = "past_medical_history", length = 1000)
+    private String pastMedicalHistory;
     @Column(name = "last_login_at")
     private LocalDateTime lastLoginAt;
 
@@ -100,6 +104,10 @@ public class PatientProfile extends BaseEntity {
     public void setAccountBindingStatus(AccountBindingStatus accountBindingStatus) { this.accountBindingStatus = accountBindingStatus; }
     public String getBindingFailureReason() { return bindingFailureReason; }
     public void setBindingFailureReason(String bindingFailureReason) { this.bindingFailureReason = bindingFailureReason; }
+    public String getAllergyHistory() { return allergyHistory; }
+    public void setAllergyHistory(String allergyHistory) { this.allergyHistory = allergyHistory; }
+    public String getPastMedicalHistory() { return pastMedicalHistory; }
+    public void setPastMedicalHistory(String pastMedicalHistory) { this.pastMedicalHistory = pastMedicalHistory; }
     public LocalDateTime getLastLoginAt() { return lastLoginAt; }
     public void setLastLoginAt(LocalDateTime lastLoginAt) { this.lastLoginAt = lastLoginAt; }
 }

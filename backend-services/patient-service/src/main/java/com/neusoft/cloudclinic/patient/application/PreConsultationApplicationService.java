@@ -3,8 +3,10 @@ package com.neusoft.cloudclinic.patient.application;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
+import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
 import com.neusoft.cloudclinic.patient.domain.AiCallStatus;
 import com.neusoft.cloudclinic.patient.domain.BindingTargetType;
 import com.neusoft.cloudclinic.patient.domain.MessageRole;
@@ -16,6 +18,8 @@ import com.neusoft.cloudclinic.patient.domain.PreConsultationStatus;
 import com.neusoft.cloudclinic.patient.domain.TriageResult;
 import com.neusoft.cloudclinic.patient.domain.TriageUrgency;
 import com.neusoft.cloudclinic.patient.dto.AppendPreConsultationMessageRequest;
+import com.neusoft.cloudclinic.patient.dto.AiAgentTurnRequest;
+import com.neusoft.cloudclinic.patient.dto.AiAgentTurnResponse;
 import com.neusoft.cloudclinic.patient.dto.BindPreConsultationRequest;
 import com.neusoft.cloudclinic.patient.dto.CreatePreConsultationSessionRequest;
 import com.neusoft.cloudclinic.patient.dto.InternalDoctorInitialSummaryResponse;
@@ -24,6 +28,7 @@ import com.neusoft.cloudclinic.patient.dto.PreConsultationSessionResponse;
 import com.neusoft.cloudclinic.patient.dto.RecommendedDoctorSnapshot;
 import com.neusoft.cloudclinic.patient.dto.TriageConsultRequest;
 import com.neusoft.cloudclinic.patient.dto.TriageResultResponse;
+import com.neusoft.cloudclinic.patient.dto.ValidatePreConsultationBindableResponse;
 import com.neusoft.cloudclinic.patient.infrastructure.ai.PreConsultationAiClient;
 import com.neusoft.cloudclinic.patient.infrastructure.catalog.CatalogClient;
 import com.neusoft.cloudclinic.patient.repository.PatientProfileRepository;
@@ -39,6 +44,7 @@ import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -54,6 +60,7 @@ public class PreConsultationApplicationService {
     private final PreConsultationAiClient aiClient;
     private final ObjectMapper objectMapper;
     private final PatientOutboxEventPublisher outboxEventPublisher;
+    private final IdempotencyService idempotencyService;
 
     public PreConsultationApplicationService(PatientProfileRepository patientProfileRepository,
             PreConsultationSessionRepository sessionRepository,
@@ -64,6 +71,21 @@ public class PreConsultationApplicationService {
             PreConsultationAiClient aiClient,
             ObjectMapper objectMapper,
             PatientOutboxEventPublisher outboxEventPublisher) {
+        this(patientProfileRepository, sessionRepository, messageRepository, triageResultRepository,
+                bindingRepository, catalogClient, aiClient, objectMapper, outboxEventPublisher, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PreConsultationApplicationService(PatientProfileRepository patientProfileRepository,
+            PreConsultationSessionRepository sessionRepository,
+            PreConsultationMessageRepository messageRepository,
+            TriageResultRepository triageResultRepository,
+            PreConsultationBindingRepository bindingRepository,
+            CatalogClient catalogClient,
+            PreConsultationAiClient aiClient,
+            ObjectMapper objectMapper,
+            PatientOutboxEventPublisher outboxEventPublisher,
+            IdempotencyService idempotencyService) {
         this.patientProfileRepository = patientProfileRepository;
         this.sessionRepository = sessionRepository;
         this.messageRepository = messageRepository;
@@ -73,6 +95,7 @@ public class PreConsultationApplicationService {
         this.aiClient = aiClient;
         this.objectMapper = objectMapper;
         this.outboxEventPublisher = outboxEventPublisher;
+        this.idempotencyService = idempotencyService;
     }
 
     @Transactional
@@ -391,9 +414,209 @@ public class PreConsultationApplicationService {
 
     @Transactional(readOnly = true)
     public InternalDoctorInitialSummaryResponse getDoctorInitialSummaryByVisitCase(Long visitCaseId) {
+        return getDoctorInitialSummaryByVisitCase(visitCaseId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public InternalDoctorInitialSummaryResponse getDoctorInitialSummaryByVisitCase(Long visitCaseId,
+            InternalActorEnvelope actor) {
         PreConsultationSession session = sessionRepository.findByVisitCaseId(visitCaseId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (actor != null) {
+            requireSummaryAccess(session, actor);
+        }
         return toInternalSummary(session);
+    }
+
+    @Transactional(readOnly = true)
+    public ValidatePreConsultationBindableResponse validateBindable(Long sessionId, Long patientId) {
+        if (sessionId == null || patientId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "sessionId 与 patientId 不能为空");
+        }
+        PreConsultationSession session = sessionRepository.findById(sessionId).orElse(null);
+        if (session == null) {
+            return ValidatePreConsultationBindableResponse.notBindable(sessionId, patientId,
+                    "SESSION_NOT_FOUND", null, null);
+        }
+        if (session.getPatientId() == null || !session.getPatientId().equals(patientId)) {
+            return ValidatePreConsultationBindableResponse.notBindable(sessionId, patientId,
+                    "PATIENT_MISMATCH", session.getRegistrationId(), session.getStatus());
+        }
+        if (session.getRegistrationId() != null) {
+            return ValidatePreConsultationBindableResponse.notBindable(sessionId, patientId,
+                    "ALREADY_BOUND", session.getRegistrationId(), session.getStatus());
+        }
+        if (session.getStatus() == PreConsultationStatus.CLOSED) {
+            return ValidatePreConsultationBindableResponse.notBindable(sessionId, patientId,
+                    "SESSION_CLOSED", session.getRegistrationId(), session.getStatus());
+        }
+        return ValidatePreConsultationBindableResponse.bindable(sessionId, patientId, session.getStatus());
+    }
+
+    /**
+     * Pure-persistence AI agent turn recorder. This method must never call
+     * {@link PreConsultationAiClient} (or the catalog client) and never reuses
+     * {@link #appendMessage(CurrentUserInfo, Long, AppendPreConsultationMessageRequest)}.
+     */
+    @Transactional
+    public AiAgentTurnResponse recordAiAgentTurn(InternalActorEnvelope actor, AiAgentTurnRequest request,
+            String idempotencyKey) {
+        if (request == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "请求体不能为空");
+        }
+        Long patientId = resolveAgentTurnPatientId(actor);
+        if (idempotencyService == null) {
+            return recordAiAgentTurnInternal(actor, request, patientId);
+        }
+        String businessKey = "patient:" + patientId + ":session:"
+                + (request.sessionId() == null ? "new" : request.sessionId());
+        return idempotencyService.execute(idempotencyKey, "PATIENT_PRECONSULTATION_AI_TURN", businessKey,
+                request, AiAgentTurnResponse.class,
+                () -> recordAiAgentTurnInternal(actor, request, patientId));
+    }
+
+    @Transactional
+    public AiAgentTurnResponse recordAiAgentTurn(InternalActorEnvelope actor, AiAgentTurnRequest request) {
+        if (request == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "请求体不能为空");
+        }
+        Long patientId = resolveAgentTurnPatientId(actor);
+        return recordAiAgentTurnInternal(actor, request, patientId);
+    }
+
+    private Long resolveAgentTurnPatientId(InternalActorEnvelope actor) {
+        if (actor == null || actor.role() == null || actor.role().isBlank()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "缺少内部操作人身份信封");
+        }
+        String role = actor.role().trim().toUpperCase(Locale.ROOT);
+        if ("PATIENT".equals(role)) {
+            if (actor.patientId() == null || actor.targetPatientId() == null
+                    || !actor.patientId().equals(actor.targetPatientId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "患者只能为本人记录预问诊 AI 对话");
+            }
+            return actor.patientId();
+        }
+        if ("ADMIN".equals(role)) {
+            if (actor.targetPatientId() == null) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "管理员必须指定已核验的目标患者");
+            }
+            return actor.targetPatientId();
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "仅患者或管理员可记录预问诊 AI 对话");
+    }
+
+    private AiAgentTurnResponse recordAiAgentTurnInternal(InternalActorEnvelope actor, AiAgentTurnRequest request,
+            Long patientId) {
+        PatientProfile profile = patientProfileRepository.findById(patientId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        String userMessage = trimToNull(request.userMessage());
+        String assistantMessage = trimToNull(request.assistantMessage());
+        String summary = firstNonBlank(request.conversationSummary(), request.triageSummary());
+        if (userMessage == null && assistantMessage == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "userMessage 或 assistantMessage 至少提供一条");
+        }
+        PreConsultationSession session;
+        if (request.sessionId() == null) {
+            session = new PreConsultationSession();
+            session.setPatientId(profile.getId());
+            session.setSessionNo("PCS" + UUID.randomUUID().toString().replace("-", "").substring(0, 20));
+            session.setStatus(PreConsultationStatus.COLLECTING);
+            session.setChiefComplaint(firstNonBlank(request.chiefComplaint(), truncate(userMessage, 255)));
+            session.setSymptomDescription(request.symptomDescription());
+            session.setMedicalHistory(request.medicalHistory());
+            session.setVisitPurpose(request.visitPurpose());
+            session.setPromptVersion(firstNonBlank(request.promptVersion(), "patient-preconsultation-v1"));
+            session.setAiCallStatus(AiCallStatus.NOT_CALLED);
+            if (summary != null) {
+                session.setConversationSummary(summary);
+            }
+            sessionRepository.save(session);
+        } else {
+            session = sessionRepository.findById(request.sessionId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+            if (session.getPatientId() == null || !session.getPatientId().equals(patientId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "预问诊会话不属于目标患者");
+            }
+            if (session.getStatus() == PreConsultationStatus.CLOSED) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT, "问诊会话已关闭，无法追加 AI 对话");
+            }
+            if (trimToNull(request.chiefComplaint()) != null) {
+                session.setChiefComplaint(request.chiefComplaint().trim());
+            }
+            if (trimToNull(request.symptomDescription()) != null) {
+                session.setSymptomDescription(request.symptomDescription());
+            }
+            if (trimToNull(request.medicalHistory()) != null) {
+                session.setMedicalHistory(request.medicalHistory());
+            }
+            if (trimToNull(request.visitPurpose()) != null) {
+                session.setVisitPurpose(request.visitPurpose().trim());
+            }
+            if (trimToNull(request.promptVersion()) != null) {
+                session.setPromptVersion(request.promptVersion().trim());
+            }
+            if (summary != null) {
+                session.setConversationSummary(summary);
+            }
+        }
+        if (trimToNull(request.aiRecordId()) != null) {
+            session.setAiRecordId(request.aiRecordId().trim());
+        }
+        if (trimToNull(request.ragHitSummary()) != null) {
+            session.setRagHitSummary(request.ragHitSummary());
+        }
+        int turnNo = messageRepository.countBySessionId(session.getId()) + 1;
+        if (userMessage != null) {
+            saveMessage(session.getId(), MessageRole.PATIENT, userMessage, turnNo++, session.getPromptVersion(),
+                    null, null);
+        }
+        if (assistantMessage != null) {
+            saveMessage(session.getId(), MessageRole.AI, assistantMessage, turnNo, session.getPromptVersion(),
+                    trimToNull(request.aiRecordId()), trimToNull(request.ragHitSummary()));
+            if (session.getStatus() == PreConsultationStatus.CREATED
+                    || session.getStatus() == PreConsultationStatus.COLLECTING
+                    || session.getStatus() == PreConsultationStatus.AI_CHAT_RUNNING) {
+                session.setStatus(PreConsultationStatus.TRIAGE_READY);
+            }
+        }
+        sessionRepository.save(session);
+        return new AiAgentTurnResponse(session.getId(), session.getSessionNo(), session.getPatientId(),
+                session.getStatus(), session.getConversationSummary(), loadMessages(session.getId()));
+    }
+
+    private void requireSummaryAccess(PreConsultationSession session, InternalActorEnvelope actor) {
+        String role = actor.role() == null ? null : actor.role().trim().toUpperCase(Locale.ROOT);
+        if ("PATIENT".equals(role)) {
+            if (actor.patientId() == null || session.getPatientId() == null
+                    || !actor.patientId().equals(session.getPatientId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "患者只能读取本人预问诊摘要");
+            }
+            return;
+        }
+        if ("DOCTOR".equals(role) || "ADMIN".equals(role)) {
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "当前角色无权读取预问诊内部摘要");
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private String firstNonBlank(String first, String second) {
+        String trimmedFirst = trimToNull(first);
+        return trimmedFirst != null ? trimmedFirst : trimToNull(second);
+    }
+
+    private String truncate(String value, int maxLength) {
+        if (value == null || value.length() <= maxLength) {
+            return value;
+        }
+        return value.substring(0, maxLength);
     }
 
     private void requireSessionOwnership(PreConsultationSession session, Long expectedPatientId) {

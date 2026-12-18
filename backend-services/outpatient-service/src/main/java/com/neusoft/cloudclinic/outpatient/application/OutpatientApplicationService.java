@@ -4,6 +4,7 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
 import com.neusoft.cloudclinic.outpatient.domain.AiSuggestionDraft;
 import com.neusoft.cloudclinic.outpatient.domain.AiSuggestionStatus;
 import com.neusoft.cloudclinic.outpatient.domain.DiagnosisRecord;
@@ -16,6 +17,7 @@ import com.neusoft.cloudclinic.outpatient.dto.AiSuggestionDraftResponse;
 import com.neusoft.cloudclinic.outpatient.dto.ApplyCaseArchivedEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ApplyQueueChangedEventRequest;
 import com.neusoft.cloudclinic.outpatient.dto.ApplyRegistrationPaidEventRequest;
+import com.neusoft.cloudclinic.outpatient.dto.ClinicalBundleResponse;
 import com.neusoft.cloudclinic.outpatient.dto.ConfirmMedicalOrderRequest;
 import com.neusoft.cloudclinic.outpatient.dto.CompleteRegistrationVisitCommand;
 import com.neusoft.cloudclinic.outpatient.dto.CreateAiSuggestionDraftRequest;
@@ -160,6 +162,57 @@ public class OutpatientApplicationService {
     @Transactional(readOnly = true)
     public VisitCaseResponse getVisitCaseForService(Long visitCaseId) {
         return toVisitCaseResponse(requireVisitCase(visitCaseId));
+    }
+
+    @Transactional(readOnly = true)
+    public ClinicalBundleResponse getClinicalBundle(Long visitCaseId, InternalActorEnvelope actor) {
+        VisitCase visitCase = requireVisitCase(visitCaseId);
+        requireClinicalBundleAccess(visitCase, actor);
+        PatientSummaryResponse patientSummary = summaryFor(visitCase);
+        ClinicalBundleResponse.InitialConsultationSummary initial = initialRepository.findByVisitCaseId(visitCaseId)
+                .map(record -> new ClinicalBundleResponse.InitialConsultationSummary(
+                        clinicalText(record.getChiefComplaint()),
+                        clinicalText(record.getPresentIllness()),
+                        clinicalText(record.getPhysicalExam())))
+                .orElse(null);
+        List<ClinicalBundleResponse.DiagnosisSummary> diagnoses = diagnosisRepository
+                .findByVisitCaseIdOrderByIdAsc(visitCaseId).stream()
+                .filter(diagnosis -> diagnosis.getDiagnosisName() != null)
+                .map(diagnosis -> new ClinicalBundleResponse.DiagnosisSummary(
+                        clinicalText(diagnosis.getDiagnosisCode()),
+                        clinicalText(diagnosis.getDiagnosisName()),
+                        diagnosis.isPrimaryDiagnosis()))
+                .toList();
+        List<ClinicalBundleResponse.MedicalOrderSummary> medicalOrders = medicalOrderRepository
+                .findByVisitCaseIdOrderByIdAsc(visitCaseId).stream()
+                .map(order -> new ClinicalBundleResponse.MedicalOrderSummary(
+                        order.getOrderType(), order.getItemName(), order.getQuantity(), order.getInstructions()))
+                .toList();
+        return new ClinicalBundleResponse(visitCase.getId(), visitCase.getPatientId(),
+                patientSummary == null ? null : patientSummary.patientName(), visitCase.getDoctorStaffId(),
+                visitCase.getDepartmentId(), visitCase.getStatus(), initial, diagnoses, medicalOrders);
+    }
+
+    private void requireClinicalBundleAccess(VisitCase visitCase, InternalActorEnvelope actor) {
+        if (actor == null || actor.role() == null || actor.role().isBlank()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "缺少内部操作人身份信封");
+        }
+        String role = actor.role().trim().toUpperCase(Locale.ROOT);
+        if ("DOCTOR".equals(role)) {
+            if (actor.staffId() == null || visitCase.getDoctorStaffId() == null
+                    || !actor.staffId().equals(visitCase.getDoctorStaffId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "医生只能读取本人就诊的临床数据");
+            }
+            return;
+        }
+        if ("ADMIN".equals(role)) {
+            if (actor.targetDoctorStaffId() == null || visitCase.getDoctorStaffId() == null
+                    || !actor.targetDoctorStaffId().equals(visitCase.getDoctorStaffId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "管理员必须指定与就诊医生一致的目标医生");
+            }
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "仅医生或管理员可读取就诊临床数据");
     }
 
     @Transactional(readOnly = true)

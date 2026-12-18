@@ -8,6 +8,7 @@ import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
 import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventRequest;
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
 import com.neusoft.cloudclinic.medicaltech.domain.AiPreliminaryReport;
 import com.neusoft.cloudclinic.medicaltech.domain.AiReportStatus;
 import com.neusoft.cloudclinic.medicaltech.domain.FinalResult;
@@ -27,6 +28,7 @@ import com.neusoft.cloudclinic.medicaltech.dto.MedicalTechTaskResponse;
 import com.neusoft.cloudclinic.medicaltech.dto.RequestAiReportRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.ReviewAiAnalysisRequest;
 import com.neusoft.cloudclinic.medicaltech.dto.ReviewAiReportRequest;
+import com.neusoft.cloudclinic.medicaltech.dto.VisitFinalResultResponse;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneClient;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.ai.AiSceneInvokeResponse;
 import com.neusoft.cloudclinic.medicaltech.infrastructure.medicalrecord.MedicalRecordArchiveReadinessClient;
@@ -40,7 +42,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -170,6 +174,43 @@ public class MedicalTechApplicationService {
             requireVisitResultsOwner(currentUser, tasks);
         }
         return tasks.stream().map(this::toTaskResponse).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<VisitFinalResultResponse> getVisitFinalResults(Long visitCaseId, InternalActorEnvelope actor) {
+        if (visitCaseId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "visitCaseId is required");
+        }
+        if (actor == null || actor.role() == null || actor.role().isBlank()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "缺少内部操作人身份信封");
+        }
+        String role = actor.role().trim().toUpperCase(Locale.ROOT);
+        Long expectedDoctorStaffId;
+        if ("DOCTOR".equals(role)) {
+            if (actor.staffId() == null) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "医生身份缺少 staffId");
+            }
+            expectedDoctorStaffId = actor.staffId();
+        } else if ("ADMIN".equals(role)) {
+            if (actor.targetDoctorStaffId() == null) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "管理员必须指定目标就诊医生");
+            }
+            expectedDoctorStaffId = actor.targetDoctorStaffId();
+        } else {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅医生或管理员可读取就诊最终结果");
+        }
+        List<MedicalTechTask> tasks = taskRepository.findByVisitCaseIdOrderByCreatedAtDesc(visitCaseId);
+        for (MedicalTechTask task : tasks) {
+            if (task.getDoctorStaffId() == null || !task.getDoctorStaffId().equals(expectedDoctorStaffId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "医生只能读取本人就诊的检查检验结果");
+            }
+        }
+        return tasks.stream()
+                .map(task -> finalResultRepository.findByTaskId(task.getId())
+                        .map(result -> toVisitFinalResultResponse(task, result))
+                        .orElse(null))
+                .filter(Objects::nonNull)
+                .toList();
     }
 
     @Transactional
@@ -808,5 +849,10 @@ public class MedicalTechApplicationService {
         return new FinalResultResponse(result.getId(), result.getTaskId(), result.getResultContent(),
                 result.getConclusion(), result.getConfirmedByStaffId(), result.getConfirmedAt(),
                 result.getVersion());
+    }
+
+    private VisitFinalResultResponse toVisitFinalResultResponse(MedicalTechTask task, FinalResult result) {
+        return new VisitFinalResultResponse(task.getId(), task.getTaskNo(), task.getItemName(), task.getTaskType(),
+                result.getResultContent(), result.getConclusion(), result.getConfirmedAt());
     }
 }

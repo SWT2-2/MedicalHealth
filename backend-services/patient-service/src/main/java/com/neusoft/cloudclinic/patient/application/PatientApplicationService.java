@@ -3,6 +3,7 @@ package com.neusoft.cloudclinic.patient.application;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
 import com.neusoft.cloudclinic.patient.domain.AccountBindingStatus;
 import com.neusoft.cloudclinic.patient.domain.IdDocumentType;
 import com.neusoft.cloudclinic.patient.domain.PatientProfile;
@@ -27,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -203,6 +205,8 @@ public class PatientApplicationService {
         profile.setAddress(request.address());
         profile.setEmergencyContactName(request.emergencyContactName());
         profile.setEmergencyContactPhone(request.emergencyContactPhone());
+        profile.setAllergyHistory(request.allergyHistory());
+        profile.setPastMedicalHistory(request.pastMedicalHistory());
         profile.setProfileStatus(resolveProfileStatus(profile));
         return toProfileResponse(patientProfileRepository.save(profile));
     }
@@ -220,10 +224,34 @@ public class PatientApplicationService {
 
     @Transactional(readOnly = true)
     public InternalPatientSummaryResponse getInternalSummary(Long patientId) {
+        return getInternalSummary(patientId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public InternalPatientSummaryResponse getInternalSummary(Long patientId, InternalActorEnvelope actor) {
+        if (actor != null) {
+            requireInternalSummaryAccess(patientId, actor);
+        }
         PatientProfile profile = patientProfileRepository.findById(patientId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         return new InternalPatientSummaryResponse(profile.getId(), profile.getPatientNo(), profile.getRealName(),
-                profile.getPhone());
+                profile.getPhone(), profile.getAllergyHistory(), profile.getPastMedicalHistory());
+    }
+
+    private void requireInternalSummaryAccess(Long patientId, InternalActorEnvelope actor) {
+        String role = actor.role() == null ? null : actor.role().trim().toUpperCase(Locale.ROOT);
+        if ("PATIENT".equals(role)) {
+            if (actor.patientId() == null || !actor.patientId().equals(patientId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "患者只能读取本人摘要");
+            }
+            return;
+        }
+        if ("DOCTOR".equals(role) || "ADMIN".equals(role)) {
+            // The caller (ai-service) has already verified visit-case ownership through
+            // clinical-bundle before resolving this patient id.
+            return;
+        }
+        throw new BusinessException(ErrorCode.FORBIDDEN, "当前角色无权读取患者内部摘要");
     }
 
     PatientProfile loadCurrentProfile(CurrentUserInfo currentUser) {
@@ -253,7 +281,8 @@ public class PatientApplicationService {
                 profile.getGender(), profile.getBirthDate(), profile.getPhone(), profile.getEmail(),
                 profile.getIdDocumentType(), profile.getIdDocumentNo(), profile.getAddress(),
                 profile.getEmergencyContactName(), profile.getEmergencyContactPhone(), profile.getStatus(),
-                profile.getProfileStatus(), profile.getAccountBindingStatus(), profile.getVersion());
+                profile.getProfileStatus(), profile.getAccountBindingStatus(), profile.getVersion(),
+                profile.getAllergyHistory(), profile.getPastMedicalHistory());
     }
 
     private ProfileStatus resolveProfileStatus(PatientProfile profile) {

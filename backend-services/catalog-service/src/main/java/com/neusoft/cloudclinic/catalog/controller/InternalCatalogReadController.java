@@ -1,6 +1,7 @@
 package com.neusoft.cloudclinic.catalog.controller;
 
 import com.neusoft.cloudclinic.catalog.application.CatalogMaintenanceService;
+import com.neusoft.cloudclinic.catalog.application.CatalogQueryService;
 import com.neusoft.cloudclinic.catalog.application.DepartmentApplicationService;
 import com.neusoft.cloudclinic.catalog.application.DoctorQueryService;
 import com.neusoft.cloudclinic.catalog.domain.CatalogStatus;
@@ -28,14 +29,16 @@ public class InternalCatalogReadController {
     private final DepartmentApplicationService departmentApplicationService;
     private final DoctorQueryService doctorQueryService;
     private final CatalogMaintenanceService catalogMaintenanceService;
+    private final CatalogQueryService catalogQueryService;
     private final ServiceTokenGuard serviceTokenGuard;
 
     public InternalCatalogReadController(DepartmentApplicationService departmentApplicationService,
             DoctorQueryService doctorQueryService, CatalogMaintenanceService catalogMaintenanceService,
-            ServiceTokenGuard serviceTokenGuard) {
+            CatalogQueryService catalogQueryService, ServiceTokenGuard serviceTokenGuard) {
         this.departmentApplicationService = departmentApplicationService;
         this.doctorQueryService = doctorQueryService;
         this.catalogMaintenanceService = catalogMaintenanceService;
+        this.catalogQueryService = catalogQueryService;
         this.serviceTokenGuard = serviceTokenGuard;
     }
 
@@ -67,6 +70,17 @@ public class InternalCatalogReadController {
             return Result.success(catalogMaintenanceService.findMedicine(medicineId));
         }
         return Result.success(catalogMaintenanceService.findEnabledMedicineByName(name));
+    }
+
+    @GetMapping("/medicines/search")
+    public Result<List<MedicineResponse>> searchMedicines(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String dosageForm,
+            @RequestParam(required = false) Integer limit,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId) {
+        serviceTokenGuard.requireScope(authorization, "catalog.read", traceId);
+        return Result.success(catalogQueryService.searchEnabledMedicines(keyword, dosageForm, limit));
     }
 
     @GetMapping("/doctors")

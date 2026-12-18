@@ -23,6 +23,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class CatalogQueryService {
@@ -58,6 +59,38 @@ public class CatalogQueryService {
         }, PageSupport.toPageable(pageRequest));
         return PageResult.of(page.map(CatalogMappingSupport::toMedicineResponse).getContent(), page.getTotalElements(),
                 pageRequest == null ? 1 : pageRequest.getPage(), pageRequest == null ? 20 : pageRequest.getSize());
+    }
+
+    /**
+     * Internal read-side medicine search. Only enabled medicines are returned, and every item is
+     * mapped through {@link CatalogMappingSupport#toMedicineResponse} so the real catalog
+     * {@code price} is kept intact for downstream prescription tooling.
+     */
+    public List<MedicineResponse> searchEnabledMedicines(String keyword, String dosageForm, Integer limit) {
+        int effectiveLimit = limit == null ? 20 : limit;
+        if (effectiveLimit < 1 || effectiveLimit > 100) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "limit 需在 1-100 之间");
+        }
+        String trimmedKeyword = keyword == null ? null : keyword.trim();
+        String trimmedDosageForm = dosageForm == null ? null : dosageForm.trim();
+        Page<MedicineCatalog> page = medicineCatalogRepository.findAll((root, query, cb) -> {
+            var predicates = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();
+            predicates.add(cb.equal(root.get("status"), CatalogStatus.ENABLED));
+            if (trimmedKeyword != null && !trimmedKeyword.isEmpty()) {
+                String like = "%" + trimmedKeyword.toLowerCase(Locale.ROOT) + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("medicineCode")), like),
+                        cb.like(cb.lower(root.get("genericName")), like),
+                        cb.like(cb.lower(root.get("tradeName")), like)));
+            }
+            if (trimmedDosageForm != null && !trimmedDosageForm.isEmpty()) {
+                predicates.add(cb.equal(cb.lower(root.get("dosageForm")),
+                        trimmedDosageForm.toLowerCase(Locale.ROOT)));
+            }
+            return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
+        }, org.springframework.data.domain.PageRequest.of(0, effectiveLimit,
+                org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.ASC, "id")));
+        return page.getContent().stream().map(CatalogMappingSupport::toMedicineResponse).toList();
     }
 
     public PageResult<MedicalItemResponse> listMedicalItems(MedicalItemType itemType, String keyword,

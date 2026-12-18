@@ -5,16 +5,21 @@ import com.neusoft.cloudclinic.catalog.dto.ReservePreviewRequest;
 import com.neusoft.cloudclinic.catalog.dto.ReservePreviewResponse;
 import com.neusoft.cloudclinic.catalog.dto.ReleaseScheduleResponse;
 import com.neusoft.cloudclinic.catalog.dto.ReserveScheduleResponse;
+import com.neusoft.cloudclinic.catalog.dto.ScheduleSnapshotResponse;
 import com.neusoft.cloudclinic.catalog.security.ServiceTokenGuard;
 import com.neusoft.cloudclinic.common.api.Result;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import jakarta.validation.Valid;
+import java.time.LocalDate;
+import java.util.List;
 import org.springframework.http.HttpHeaders;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -28,6 +33,19 @@ public class InternalScheduleController {
             ServiceTokenGuard serviceTokenGuard) {
         this.applicationService = applicationService;
         this.serviceTokenGuard = serviceTokenGuard;
+    }
+
+    @GetMapping("/available")
+    public Result<List<ScheduleSnapshotResponse>> available(
+            @RequestParam(required = false) Long departmentId,
+            @RequestParam(required = false) Long doctorProfileId,
+            @RequestParam(required = false) LocalDate startDate,
+            @RequestParam(required = false) LocalDate endDate,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId) {
+        serviceTokenGuard.requireScope(authorization, "catalog.read", traceId);
+        return Result.success(applicationService.findAvailableSchedules(departmentId, doctorProfileId,
+                startDate, endDate));
     }
 
     @PostMapping("/{id}/reserve-preview")
