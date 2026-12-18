@@ -690,13 +690,16 @@ function openPrescriptionDetail(item: PrescriptionRecord) {
         title: "药品明细",
         table: {
           title: "药品明细",
-          rows: (item.items || []) as any[],
+          rows: (item.items || []).map((row: any) => ({
+            ...row,
+            quantityDisplay: `${row.quantity ?? 0}${Number(row.drugId) >= 1101 && Number(row.drugId) <= 1116 ? " 袋" : ""}`
+          })) as any[],
           columns: [
             { prop: "drugName", label: "药品" },
-            { prop: "dosage", label: "剂量" },
+            { prop: "dosage", label: "规格/剂量" },
             { prop: "usageMethod", label: "用法" },
             { prop: "frequency", label: "频次" },
-            { prop: "quantity", label: "数量", width: 90 },
+            { prop: "quantityDisplay", label: "数量/单位", width: 100 },
             { prop: "amount", label: "金额", width: 100 },
             { prop: "remarks", label: "备注" }
           ],
@@ -727,13 +730,16 @@ function openDispenseDetail(item: DispenseOrder) {
       title: "发药药品明细",
       table: {
         title: "发药药品明细",
-        rows: (item.items || []) as any[],
+        rows: (item.items || []).map((row: any) => ({
+          ...row,
+          quantityDisplay: `${row.quantity ?? 0}${Number(row.drugId) >= 1101 && Number(row.drugId) <= 1116 ? " 袋" : ""}`
+        })) as any[],
         columns: [
           { prop: "drugName", label: "药品" },
-          { prop: "dosage", label: "剂量" },
+          { prop: "dosage", label: "规格/剂量" },
           { prop: "usageMethod", label: "用法" },
           { prop: "frequency", label: "频次" },
-          { prop: "quantity", label: "数量", width: 90 },
+          { prop: "quantityDisplay", label: "数量/单位", width: 100 },
           { prop: "amount", label: "金额", width: 100 },
           { prop: "remarks", label: "备注" }
         ],

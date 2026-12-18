@@ -41,6 +41,13 @@ const conflictResult = ref<any>(null);
 const conflictDraftId = ref<number | null>(null);
 
 const catalogTab = ref<"departments" | "medicines" | "medicalItems">("departments");
+const onlyTcmCatalog = ref(false);
+const filteredCatalogMedicines = computed(() => {
+  if (!onlyTcmCatalog.value) return medicines.value;
+  return medicines.value.filter(
+    (item) => item.dosageForm === "中药饮片" || String(item.medicineCode || "").startsWith("MED-TCM-")
+  );
+});
 const dialogVisible = ref(false);
 const dialogKind = ref<"department" | "medicine" | "medicalItem" | "staff" | "template">("department");
 const editingId = ref<number | null>(null);
@@ -866,10 +873,28 @@ onMounted(load);
           </el-table>
         </el-tab-pane>
         <el-tab-pane label="药品" name="medicines">
-          <el-table :data="medicines" empty-text="暂无药品">
+          <div style="margin-bottom: 10px">
+            <el-checkbox v-model="onlyTcmCatalog" border size="small">仅看中药饮片（《中国药典》关联）</el-checkbox>
+          </div>
+          <el-table :data="filteredCatalogMedicines" empty-text="暂无药品">
             <el-table-column prop="medicineCode" label="编码" width="130" />
             <el-table-column prop="genericName" label="通用名" />
-            <el-table-column prop="specification" label="规格" />
+            <el-table-column prop="specification" label="规格" width="120" />
+            <el-table-column prop="dosageForm" label="剂型" width="100" />
+            <el-table-column prop="unit" label="单位" width="70" />
+            <el-table-column label="药典关联" width="120">
+              <template #default="{ row }">
+                <el-tag
+                  v-if="row.dosageForm === '中药饮片' || String(row.medicineCode || '').startsWith('MED-TCM-')"
+                  type="success"
+                  size="small"
+                  effect="plain"
+                >
+                  已关联药典
+                </el-tag>
+                <span v-else style="color: #94a3b8; font-size: 12px">-</span>
+              </template>
+            </el-table-column>
             <el-table-column prop="price" label="价格" width="100" />
             <el-table-column prop="status" label="状态" width="110">
               <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ displayStatus(row.status) }}</el-tag></template>

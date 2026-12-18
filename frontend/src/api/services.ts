@@ -1280,3 +1280,22 @@ export const aiOpsApi = {
     });
   }
 };
+
+export const tcmRagApi = {
+  monograph(medicineId: number, role: "DOCTOR" | "PHARMACIST" = "DOCTOR", sections?: string[]) {
+    return request<import("../types").RagMonographResponse>({
+      method: "GET",
+      url: `/api/ai/rag/medicines/${medicineId}/monograph`,
+      params: {
+        role,
+        ...(sections && sections.length ? { sections: sections.join(",") } : {})
+      }
+    });
+  },
+  status() {
+    return request<import("../types").RagSidecarStatusResponse>({
+      method: "GET",
+      url: "/api/ai/rag/status"
+    });
+  }
+};

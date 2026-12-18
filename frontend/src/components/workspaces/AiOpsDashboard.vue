@@ -396,6 +396,12 @@ onBeforeUnmount(() => {
           <el-tag :type="governance?.langchainSidecarEnabled ? 'success' : 'info'" size="small">
             LangGraph: {{ governance?.langchainSidecarEnabled ? "启用" : "关闭" }}
           </el-tag>
+          <el-tag
+            :type="governance?.ragSidecarEnabled ? (governance?.ragSidecarStatus?.status === 'UP' ? 'success' : 'warning') : 'info'"
+            size="small"
+          >
+            TCM RAG: {{ governance?.ragSidecarEnabled ? (governance?.ragSidecarStatus?.retrievalMode || governance?.ragSidecarStatus?.status || "启用") : "关闭" }}
+          </el-tag>
         </div>
         <div class="kpi-note">支持零侵入热开关回退</div>
       </el-card>

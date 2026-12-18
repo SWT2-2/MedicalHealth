@@ -43,8 +43,8 @@
         </div>
       </div>
 
-      <div v-if="safetyWarnings.length" class="sub-block">
-        <div class="sub-label">2. 药物相互作用（DDI）与过敏禁忌提示</div>
+      <div v-if="safetyWarnings.length || compatibilityEvidences.length" class="sub-block">
+        <div class="sub-label">2. 药物相互作用（DDI）、过敏禁忌与药典依据</div>
         <el-alert
           v-for="(w, idx) in safetyWarnings"
           :key="idx"
@@ -54,12 +54,29 @@
           show-icon
           class="warn-alert"
         />
+        <div
+          v-for="(pair, idx) in compatibilityEvidences"
+          :key="pair.citationId || idx"
+          class="tcm-evidence-card tcm-evidence-card--danger"
+        >
+          <div class="tcm-evidence-head">
+            <strong>配伍冲突：{{ pair.herbA }} × {{ pair.herbB }}（{{ pair.severity || "CRITICAL" }}）</strong>
+            <span>{{ pair.source || "《中国药典》2025年版一部" }} · 【{{ pair.section || "注意" }}】<template v-if="pair.page"> · P{{ pair.page }}</template></span>
+          </div>
+          <p class="tcm-evidence-text">{{ pair.snippet }}</p>
+          <div v-if="pair.citationId" class="tcm-evidence-id">条文编号：{{ pair.citationId }}</div>
+        </div>
       </div>
 
       <div v-if="editableItems.length" class="sub-block">
-        <div class="sub-label">3. 个性化处方草案（医生可微调，修改后服务端自动重算 DDI 安全规则）</div>
+        <div class="sub-label">3. 个性化处方草案（医生可微调，修改后服务端自动重算 DDI 安全规则与药典依据）</div>
         <el-table :data="editableItems" size="small" border>
-          <el-table-column prop="drugName" label="药品名称" min-width="140" />
+          <el-table-column prop="drugName" label="药品名称" min-width="140">
+            <template #default="{ row }">
+              <div><strong>{{ row.drugName }}</strong></div>
+              <div v-if="reasonForItem(row)" class="item-reason-text">推荐理由：{{ reasonForItem(row) }}</div>
+            </template>
+          </el-table-column>
           <el-table-column label="单次剂量" width="120">
             <template #default="{ row }">
               <el-input v-model="row.dosage" size="small" />
@@ -80,12 +97,36 @@
               <el-input-number v-model="row.quantity" :min="1" :max="100" size="small" controls-position="right" style="width: 72px" />
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="70">
-            <template #default="{ $index }">
+          <el-table-column label="操作" width="120">
+            <template #default="{ row, $index }">
+              <el-button
+                v-if="row.drugId && row.drugId >= 1101 && row.drugId <= 1116"
+                link
+                type="success"
+                size="small"
+                @click="openMonograph(row.drugId, row.drugName)"
+              >
+                查看依据
+              </el-button>
               <el-button link type="danger" size="small" @click="editableItems.splice($index, 1)">移除</el-button>
             </template>
           </el-table-column>
         </el-table>
+      </div>
+
+      <div v-if="externalCitations.length" class="sub-block">
+        <el-collapse>
+          <el-collapse-item :title="`《中国药典》原文依据（${externalCitations.length} 条）`" name="tcm-citations">
+            <div v-for="(cite, idx) in externalCitations" :key="cite.citationId || idx" class="tcm-evidence-card">
+              <div class="tcm-evidence-head">
+                <strong>{{ cite.herbName }}<template v-if="cite.variant">（{{ cite.variant }}）</template> · 【{{ cite.section }}】</strong>
+                <span>{{ cite.source || "《中国药典》2025年版一部" }}<template v-if="cite.page"> · P{{ cite.page }}</template></span>
+              </div>
+              <p class="tcm-evidence-text">{{ cite.snippet }}</p>
+              <div v-if="cite.citationId" class="tcm-evidence-id">条文编号：{{ cite.citationId }}</div>
+            </div>
+          </el-collapse-item>
+        </el-collapse>
       </div>
 
       <div v-if="counselingPoints.length" class="sub-block counseling-card">
@@ -166,6 +207,13 @@
       :record-id="lastRecordId"
       :default-expanded="lastToolCalls.length > 0"
     />
+
+    <HerbMonographDrawer
+      v-model="monographVisible"
+      :medicine-id="monographMedicineId"
+      :medicine-name="monographMedicineName"
+      default-role="DOCTOR"
+    />
   </section>
 </template>
 
@@ -173,8 +221,17 @@
 import { computed, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { aiAgentApi } from "../../api/services";
-import type { AiAgentResponse, AiPendingActionView, LangGraphNodeTrace, PrescriptionAgentItem, ToolCallTrace } from "../../types";
+import type {
+  AiAgentResponse,
+  AiPendingActionView,
+  LangGraphNodeTrace,
+  PrescriptionAgentItem,
+  TcmCompatibilityEvidence,
+  TcmExternalCitation,
+  ToolCallTrace
+} from "../../types";
 import AiToolTracePanel from "../common/AiToolTracePanel.vue";
+import HerbMonographDrawer from "../common/HerbMonographDrawer.vue";
 
 const props = defineProps<{
   visitCaseId?: number | null;
@@ -196,8 +253,36 @@ const lastToolCalls = ref<ToolCallTrace[]>([]);
 const lastMode = ref("SPRING_AI");
 const lastRecordId = ref<number | null>(null);
 const savedSummary = ref("");
+const monographVisible = ref(false);
+const monographMedicineId = ref<number | null>(null);
+const monographMedicineName = ref("");
 
 const structured = computed<Record<string, any>>(() => lastResponse.value?.structuredData || {});
+const externalCitations = computed<TcmExternalCitation[]>(() => {
+  const list = structured.value.externalCitations;
+  return Array.isArray(list) ? list : [];
+});
+const compatibilityEvidences = computed<TcmCompatibilityEvidence[]>(() => {
+  const list = structured.value.compatibilityEvidences;
+  return Array.isArray(list) ? list : [];
+});
+const itemReasonsMap = computed<Record<string, string>>(() => {
+  const raw = structured.value.itemReasons;
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+});
+
+function reasonForItem(row: PrescriptionAgentItem): string {
+  const byName = row.drugName ? itemReasonsMap.value[row.drugName] : "";
+  const byId = row.drugId ? itemReasonsMap.value[String(row.drugId)] : "";
+  return String(byName || byId || row.remarks || "").trim();
+}
+
+function openMonograph(drugId?: number, drugName?: string) {
+  if (!drugId) return;
+  monographMedicineId.value = drugId;
+  monographMedicineName.value = drugName || "";
+  monographVisible.value = true;
+}
 const riskLevel = computed(() => String(structured.value.riskLevel || structured.value.safetyEvaluation?.riskLevel || ""));
 const isDualEngine = computed(() => structured.value.orchestrationEngine === "SPRING_AI+LANGGRAPH_SIDECAR");
 const langGraphMode = computed(() => String(structured.value.langGraphMode || ""));
@@ -401,6 +486,49 @@ async function confirmSave() {
 
 .warn-alert {
   margin-top: 6px;
+}
+
+.item-reason-text {
+  font-size: 12px;
+  color: #475569;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+
+.tcm-evidence-card {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+}
+
+.tcm-evidence-card--danger {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.tcm-evidence-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #0f172a;
+  margin-bottom: 4px;
+}
+
+.tcm-evidence-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #334155;
+}
+
+.tcm-evidence-id {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #94a3b8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .confirm-banner {

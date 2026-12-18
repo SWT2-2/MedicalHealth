@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { CirclePlus, Delete, DocumentChecked, MagicStick, Money, Refresh, Remove } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -8,6 +8,7 @@ import { catalogApi } from "../../api/services";
 import { useAuthStore } from "../../stores/auth";
 import { useWorkflowStore } from "../../stores/workflow";
 import DataTable from "../common/DataTable.vue";
+import HerbMonographDrawer from "../common/HerbMonographDrawer.vue";
 import PatientSummary from "../common/PatientSummary.vue";
 import PrescriptionAgentPanel from "../ai/PrescriptionAgentPanel.vue";
 import type {
@@ -16,7 +17,9 @@ import type {
   PrescriptionItemDraft,
   PrescriptionRecord,
   PrescriptionTemplateCatalogItem,
-  PrescriptionTemplateDrugItem
+  PrescriptionTemplateDrugItem,
+  TcmCompatibilityEvidence,
+  TcmExternalCitation
 } from "../../types";
 
 const auth = useAuthStore();
@@ -33,6 +36,45 @@ const selectedTemplate = ref<PrescriptionTemplateCatalogItem>();
 const selectedPrescriptionId = ref<number>();
 const templateLoading = ref(false);
 const historyLoading = ref(false);
+const onlyTcmMedicines = ref(false);
+const draftDirtyAfterReview = ref(false);
+const monographVisible = ref(false);
+const monographMedicineId = ref<number | null>(null);
+const monographMedicineName = ref("");
+
+const filteredMedicines = computed(() => {
+  if (!onlyTcmMedicines.value) return workflow.medicines;
+  return workflow.medicines.filter((item) => isTcmMedicine(item));
+});
+
+function isTcmMedicine(item?: { dosageForm?: string; medicineCode?: string } | null) {
+  if (!item) return false;
+  return item.dosageForm === "中药饮片" || String(item.medicineCode || "").startsWith("MED-TCM-");
+}
+
+function medicineMetaById(drugId?: number) {
+  if (!drugId) return undefined;
+  return workflow.medicines.find((m) => m.id === drugId);
+}
+
+function openMonograph(drugId?: number, drugName?: string) {
+  if (!drugId) {
+    ElMessage.warning("请先选择一味中药饮片");
+    return;
+  }
+  monographMedicineId.value = drugId;
+  monographMedicineName.value = drugName || medicineMetaById(drugId)?.genericName || "";
+  monographVisible.value = true;
+}
+
+watch(
+  () => prescriptionItems.map((i) => `${i.drugId}|${i.drugName}|${i.dosage}|${i.quantity}|${i.durationDays}`).join(";"),
+  () => {
+    if (review.value?.id) {
+      draftDirtyAfterReview.value = true;
+    }
+  }
+);
 const hasPrescriptionItems = computed(() => prescriptionItems.length > 0);
 const draftTotal = computed(() => prescriptionItems.reduce((sum, item) => {
   return sum + Number(item.quantity || 0) * Number(item.unitPrice || 0);
@@ -441,6 +483,7 @@ async function generateReview() {
     );
     prescriptionAction.value = "review";
     const result = await workflow.generatePrescriptionAiReview();
+    draftDirtyAfterReview.value = false;
     pushPrescriptionEvidence(`AI 辅助审核已生成：${riskText(result.riskLevel)}，${reviewStatusText(result.reviewStatus)}`);
     reviewVisible.value = true;
     await refreshPrescriptionHistory();
@@ -544,6 +587,26 @@ function reviewRagHits(reviewRecord?: PrescriptionAiReviewResponse): string[] {
   }
   if (raw?.ragHit) return ["AI 调用记录标记已命中 RAG 知识片段"];
   return [];
+}
+
+function reviewDrugSafetyFindings(reviewRecord?: PrescriptionAiReviewResponse): any[] {
+  const result = reviewResult(reviewRecord);
+  const list = result?.drugSafetyFindings || result?.findings;
+  return Array.isArray(list) ? list : [];
+}
+
+function reviewExternalCitations(reviewRecord?: PrescriptionAiReviewResponse): (TcmExternalCitation & TcmCompatibilityEvidence)[] {
+  const result = reviewResult(reviewRecord);
+  const cites = Array.isArray(result?.externalCitations) ? result.externalCitations : [];
+  const compat = Array.isArray(result?.compatibilityEvidences) ? result.compatibilityEvidences : [];
+  const merged = [...compat, ...cites];
+  const seen = new Set<string>();
+  return merged.filter((item: any) => {
+    const key = String(item?.citationId || `${item?.herbA || item?.herbName || ""}-${item?.section || ""}-${item?.snippet || ""}`);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function riskTagType(risk?: string) {
@@ -787,18 +850,27 @@ async function viewPrescriptionBills() {
         </el-form-item>
         <el-form-item label="选择药品">
           <div class="medicine-picker">
+            <el-checkbox v-model="onlyTcmMedicines" border size="small">仅看中药饮片</el-checkbox>
             <el-select v-model="selectedMedicineId" filterable placeholder="请选择药品" class="medicine-select" popper-class="doctor-glass-popper">
               <el-option
-                v-for="item in workflow.medicines"
+                v-for="item in filteredMedicines"
                 :key="item.id"
-                :label="`${item.genericName}${item.specification ? `（${item.specification}）` : ''}`"
+                :label="`${item.genericName}${item.specification ? `（${item.specification}/${item.unit || '件'}）` : ''}`"
                 :value="item.id"
               >
                 <span>{{ item.genericName }}</span>
-                <span class="option-meta">{{ item.specification || item.dosageForm || "" }} {{ item.price ? `￥${Number(item.price).toFixed(2)}` : "" }}</span>
+                <span class="option-meta">{{ item.dosageForm || "" }} {{ item.specification || "" }}/{{ item.unit || "件" }} {{ item.price ? `￥${Number(item.price).toFixed(2)}` : "" }}</span>
               </el-option>
             </el-select>
             <el-button :icon="CirclePlus" type="primary" plain @click="addMedicine">新增药品</el-button>
+            <el-button
+              plain
+              type="success"
+              :disabled="!isTcmMedicine(medicineMetaById(selectedMedicineId))"
+              @click="openMonograph(selectedMedicineId)"
+            >
+              药典信息
+            </el-button>
           </div>
         </el-form-item>
       </el-form>
@@ -866,8 +938,17 @@ async function viewPrescriptionBills() {
             <el-input v-model="row.remarks" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="90" fixed="right">
-          <template #default="{ $index }">
+        <el-table-column label="操作" width="140" fixed="right">
+          <template #default="{ row, $index }">
+            <el-button
+              v-if="isTcmMedicine(medicineMetaById(row.drugId))"
+              link
+              type="success"
+              size="small"
+              @click="openMonograph(row.drugId, row.drugName)"
+            >
+              药典
+            </el-button>
             <el-button :icon="Delete" circle text type="danger" @click="removePrescriptionItem($index)" />
           </template>
         </el-table-column>
@@ -908,6 +989,14 @@ async function viewPrescriptionBills() {
           <el-button size="small" plain :disabled="!review" @click="reviewVisible = true">审核详情</el-button>
         </el-descriptions-item>
       </el-descriptions>
+      <el-alert
+        v-if="draftDirtyAfterReview && review"
+        class="review-alert"
+        type="warning"
+        :closable="false"
+        title="药单已修改 · 原审核结果标记为「待复核」"
+        description="您已调整处方药品、剂量或数量，请重新保存草稿并点击「AI 辅助审核」以更新配伍风险与药典依据。"
+      />
       <el-alert
         v-if="review"
         class="review-alert"
@@ -998,6 +1087,16 @@ async function viewPrescriptionBills() {
         <section class="surface section">
           <h2 class="section-title">检测项与依据</h2>
           <el-alert
+            v-for="(finding, idx) in reviewDrugSafetyFindings(review)"
+            :key="finding.ruleCode || idx"
+            :title="`[${finding.riskLevel || 'WARN'}] ${finding.warningMessage || finding.ruleCode}`"
+            :description="finding.clinicalAdvice || ''"
+            :type="['HIGH', 'CRITICAL'].includes(String(finding.riskLevel || '').toUpperCase()) ? 'error' : 'warning'"
+            :closable="false"
+            show-icon
+            class="evidence-alert"
+          />
+          <el-alert
             v-for="item in reviewChecks(review)"
             :key="item"
             :title="item"
@@ -1005,8 +1104,25 @@ async function viewPrescriptionBills() {
             :closable="false"
             class="evidence-alert"
           />
-          <el-empty v-if="!reviewChecks(review).length" description="AI 未返回额外检测项" />
-          <el-divider />
+          <el-empty v-if="!reviewDrugSafetyFindings(review).length && !reviewChecks(review).length" description="AI 未返回额外检测项" />
+          <el-divider content-position="left">《中国药典》配伍与原文依据</el-divider>
+          <div
+            v-for="(cite, idx) in reviewExternalCitations(review)"
+            :key="cite.citationId || idx"
+            style="padding: 10px 12px; margin-bottom: 8px; border-radius: 8px; background: #fffbeb; border: 1px solid #f59e0b"
+          >
+            <div style="display: flex; justify-content: space-between; font-weight: 600; color: #92400e; margin-bottom: 4px">
+              <span>
+                {{ cite.herbA && cite.herbB ? `${cite.herbA} × ${cite.herbB}` : (cite.herbName || "中药饮片") }}
+                · 【{{ cite.section || "注意" }}】
+              </span>
+              <span style="font-size: 12px; font-weight: 400">
+                {{ cite.source || "《中国药典》2025年版一部" }}<template v-if="cite.page"> · P{{ cite.page }}</template>
+              </span>
+            </div>
+            <div style="font-size: 13px; line-height: 1.55; color: #1e293b">{{ cite.snippet || "-" }}</div>
+            <div v-if="cite.citationId" style="font-size: 11px; color: #94a3b8; margin-top: 4px">条文编号：{{ cite.citationId }}</div>
+          </div>
           <el-alert
             v-for="item in reviewRagHits(review)"
             :key="item"
@@ -1015,7 +1131,7 @@ async function viewPrescriptionBills() {
             :closable="false"
             class="evidence-alert"
           />
-          <el-empty v-if="!reviewRagHits(review).length" description="暂无 RAG 命中明细" />
+          <el-empty v-if="!reviewExternalCitations(review).length && !reviewRagHits(review).length" description="暂无对应药典条文" />
         </section>
 
         <section class="surface section">
@@ -1035,6 +1151,13 @@ async function viewPrescriptionBills() {
         </section>
       </div>
     </el-drawer>
+
+    <HerbMonographDrawer
+      v-model="monographVisible"
+      :medicine-id="monographMedicineId"
+      :medicine-name="monographMedicineName"
+      default-role="DOCTOR"
+    />
 
     <el-drawer v-model="billsVisible" size="58%" title="处方待缴费">
       <div class="page">

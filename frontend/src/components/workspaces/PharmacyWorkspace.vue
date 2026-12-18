@@ -6,6 +6,7 @@ import { pharmacyApi } from "../../api/services";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { DispenseOrder, PharmacyInventory, PharmacyInventoryDraft, PharmacyReturn } from "../../types";
 import EvidenceDrawer from "../common/EvidenceDrawer.vue";
+import HerbMonographDrawer from "../common/HerbMonographDrawer.vue";
 import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
 
 const props = defineProps<{ pageKey: string }>();
@@ -23,6 +24,22 @@ const patientIdQuery = ref("");
 const patientNameQuery = ref("");
 const inventoryDialogVisible = ref(false);
 const editingInventoryId = ref<number>();
+const onlyTcmInventory = ref(false);
+const monographVisible = ref(false);
+const monographMedicineId = ref<number | null>(null);
+const monographMedicineName = ref("");
+
+function isTcmInventoryRow(row?: { drugId?: number; unit?: string } | null) {
+  if (!row) return false;
+  return (Number(row.drugId) >= 1101 && Number(row.drugId) <= 1116) || row.unit === "袋";
+}
+
+function openHerbMonograph(drugId?: number, drugName?: string) {
+  if (!drugId) return;
+  monographMedicineId.value = drugId;
+  monographMedicineName.value = drugName || "";
+  monographVisible.value = true;
+}
 const detailVisible = ref(false);
 const detailTitle = ref("详情");
 const detailSubtitle = ref("");
@@ -872,6 +889,7 @@ onMounted(refresh);
           </span>
         </el-tooltip>
         <el-button v-if="isReturnPage" :icon="Refresh" :disabled="loading" @click="refreshReturnTerminal">刷新退药终态</el-button>
+        <el-checkbox v-if="isInventoryPage" v-model="onlyTcmInventory" border size="small">仅看中药饮片</el-checkbox>
         <el-button v-if="isInventoryPage" :icon="Plus" type="primary" :disabled="loading" @click="openCreateInventory">新增库存</el-button>
       </div>
 
@@ -966,7 +984,7 @@ onMounted(refresh);
 
       <el-table
         v-else
-        :data="inventoryRows"
+        :data="onlyTcmInventory ? inventoryRows.filter((r) => isTcmInventoryRow(r)) : inventoryRows"
         :empty-text="tableEmptyText"
         :max-height="mainTableMaxHeight"
         class="full-width pharmacy-table"
@@ -983,9 +1001,10 @@ onMounted(refresh);
             <span class="pharmacy-status" :class="`is-${statusTone(row.status)}`">{{ row.statusText }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="188" fixed="right">
+        <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
             <div class="pharmacy-actions">
+              <el-button v-if="isTcmInventoryRow(row)" text type="success" @click="openHerbMonograph(row.drugId, row.drugName)">药典信息</el-button>
               <el-button text type="primary" @click="openInventoryDetail(row)">详情</el-button>
               <el-button :icon="Edit" text type="primary" :disabled="loading" @click="openEditInventory(row)">编辑</el-button>
               <el-button text type="danger" :loading="actionInProgress === `disable-${row.id}`" :disabled="loading || row.status === 'DISABLED'" @click="disableInventory(row)">停用</el-button>
@@ -994,6 +1013,13 @@ onMounted(refresh);
         </el-table-column>
       </el-table>
     </section>
+
+    <HerbMonographDrawer
+      v-model="monographVisible"
+      :medicine-id="monographMedicineId"
+      :medicine-name="monographMedicineName"
+      default-role="PHARMACIST"
+    />
 
     <section v-if="pharmacyEvidence.length" class="surface section">
       <h2 class="section-title">药房异常处理证据</h2>

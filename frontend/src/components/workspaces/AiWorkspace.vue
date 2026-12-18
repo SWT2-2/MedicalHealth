@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { Check, Edit, Plus, Refresh, Remove, Search, Upload } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { aiApi } from "../../api/services";
+import { aiApi, tcmRagApi } from "../../api/services";
 import { useAuthStore } from "../../stores/auth";
 import type {
   KnowledgeChunkItem,
@@ -10,6 +10,7 @@ import type {
   PromptTemplateItem,
   PromptTemplateVersionItem,
   RagQueryResult,
+  RagSidecarStatusResponse,
   VectorIndexItem
 } from "../../types";
 
@@ -26,6 +27,7 @@ const documents = ref<KnowledgeDocumentItem[]>([]);
 const chunks = ref<KnowledgeChunkItem[]>([]);
 const chunkDrawer = ref(false);
 const vectorIndexes = ref<VectorIndexItem[]>([]);
+const tcmRagStatus = ref<RagSidecarStatusResponse | null>(null);
 const ragResult = ref<RagQueryResult | null>(null);
 const ragForm = reactive({ scenario: "TRIAGE", keyword: "咳嗽 咽痛 低热", topK: 3 });
 
@@ -149,7 +151,14 @@ async function runAction(key: string, fn: () => Promise<void>, success?: string)
 }
 
 async function loadKnowledge() {
-  [documents.value, vectorIndexes.value] = await Promise.all([aiApi.knowledgeDocs(), aiApi.vectorIndexes()]);
+  const [docs, indexes, ragStatus] = await Promise.all([
+    aiApi.knowledgeDocs(),
+    aiApi.vectorIndexes(),
+    tcmRagApi.status().catch(() => null)
+  ]);
+  documents.value = docs;
+  vectorIndexes.value = indexes;
+  tcmRagStatus.value = ragStatus;
 }
 
 async function loadPrompts() {
@@ -490,6 +499,37 @@ onMounted(load);
           <el-button :icon="Upload" type="primary" @click="openImport">导入文档</el-button>
         </div>
       </div>
+      <el-card
+        v-if="tcmRagStatus"
+        shadow="never"
+        style="margin-bottom: 14px; border: 1px solid #cbd5e1; background: #f8fafc"
+      >
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px">
+          <div>
+            <strong>《中国药典》2025 只读知识源（ai-rag-sidecar）</strong>
+            <span style="margin-left: 10px; font-size: 12px; color: #475569">
+              {{ tcmRagStatus.corpusVersion || "中国药典 2025 年版一部" }}
+            </span>
+          </div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap">
+            <el-tag :type="tcmRagStatus.status === 'UP' ? 'success' : tcmRagStatus.enabled ? 'danger' : 'info'" size="small">
+              状态：{{ tcmRagStatus.status }}
+            </el-tag>
+            <el-tag v-if="tcmRagStatus.retrievalMode" type="primary" size="small" effect="plain">
+              检索模式：{{ tcmRagStatus.retrievalMode }}
+            </el-tag>
+            <el-tag v-if="tcmRagStatus.herbCount != null" type="success" size="small" effect="plain">
+              药材数：{{ tcmRagStatus.herbCount }}
+            </el-tag>
+            <el-tag v-if="tcmRagStatus.sectionCount != null" type="info" size="small" effect="plain">
+              小节数：{{ tcmRagStatus.sectionCount }}
+            </el-tag>
+          </div>
+        </div>
+        <div v-if="tcmRagStatus.message" style="margin-top: 6px; font-size: 12px; color: #64748b">
+          {{ tcmRagStatus.message }}
+        </div>
+      </el-card>
       <el-table :data="documents" empty-text="暂无知识文档" :max-height="560">
         <el-table-column prop="documentNo" label="文档号" width="150" />
         <el-table-column prop="title" label="标题" />

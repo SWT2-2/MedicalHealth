@@ -1328,6 +1328,27 @@ onMounted(load);
             </div>
           </div>
 
+          <el-collapse
+            v-if="Array.isArray(latestAiResult?.ragEvidences) && latestAiResult.ragEvidences.length"
+            class="ai-evidence-collapse"
+            style="margin-bottom: 12px"
+          >
+            <el-collapse-item :title="`参考临床依据（${latestAiResult.ragEvidences.length} 条）`" name="clinical-rag-evidences">
+              <div
+                v-for="(ev, idx) in latestAiResult.ragEvidences"
+                :key="ev.chunkId ?? idx"
+                style="padding: 8px 10px; margin-bottom: 8px; border-radius: 8px; background: #f8fafc; border: 1px solid #dbe4ee"
+              >
+                <div style="font-weight: 600; color: #0f172a; margin-bottom: 4px">
+                  {{ ev.documentTitle || `知识片段 #${ev.chunkId ?? Number(idx) + 1}` }}
+                </div>
+                <div style="font-size: 13px; line-height: 1.55; color: #334155; white-space: pre-wrap">
+                  {{ ev.content || "-" }}
+                </div>
+              </div>
+            </el-collapse-item>
+          </el-collapse>
+
           <div v-if="latestAiSuggestion.suggestionType === 'DIAGNOSIS' && (diagnosisSuggestionSummary.diagnosisName || diagnosisSuggestionSummary.treatmentAdvice || diagnosisSuggestionSummary.basis)" class="ai-readable-grid">
             <div v-if="diagnosisSuggestionSummary.diagnosisName" class="ai-readable-card">
               <span>建议诊断</span>

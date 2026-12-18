@@ -1196,6 +1196,8 @@ export interface AiOpsGovernanceStatus {
   mcpServerEnabled: boolean
   mcpToolCount: number
   langchainSidecarEnabled: boolean
+  ragSidecarEnabled?: boolean
+  ragSidecarStatus?: RagSidecarStatusResponse | null
 }
 
 export interface AiOpsDepartmentItem {
@@ -1232,4 +1234,74 @@ export interface AiMcpToolsMetaResponse {
   protocol: string
   endpoint: string
   tools: AiMcpToolDescriptor[]
+}
+
+export interface RagMonographSection {
+  citationId: string
+  source: string
+  herbName: string
+  variant?: string | null
+  part?: string | null
+  section: string
+  page?: number | null
+  snippet: string
+}
+
+export interface RagMonographResponse {
+  medicineId: number
+  medicineCode?: string | null
+  genericName?: string | null
+  tradeName?: string | null
+  herbName: string
+  variant?: string | null
+  specification?: string | null
+  dosageForm?: string | null
+  unit?: string | null
+  role: string
+  requestedSections: string[]
+  available: boolean
+  message?: string | null
+  retrievalMode?: string | null
+  elapsedMs?: number | null
+  items: RagMonographSection[]
+}
+
+export interface RagSidecarStatusResponse {
+  enabled: boolean
+  status: string
+  baseUrl?: string | null
+  retrievalMode?: string | null
+  corpusVersion?: string | null
+  herbCount?: number | null
+  sectionCount?: number | null
+  bgeLoaded?: boolean | null
+  message?: string | null
+}
+
+export interface TcmExternalCitation {
+  citationId?: string
+  source?: string
+  herbName?: string
+  variant?: string | null
+  section?: string
+  page?: number | null
+  snippet?: string
+  retrievalMode?: string | null
+}
+
+export interface TcmCompatibilityEvidence {
+  herbA?: string
+  herbB?: string
+  severity?: string
+  citationId?: string
+  source?: string
+  section?: string
+  page?: number | null
+  snippet?: string
+}
+
+export interface RagClinicalEvidence {
+  chunkId?: number
+  documentTitle?: string
+  content?: string
 }
