@@ -2,12 +2,12 @@
 
 开源仓库完整地址：https://github.com/SWT2-2/MedicalHealth
 
-本文档面向课程评审和项目交接，基于当前代码仓库整理项目简介、功能说明、安装部署指南、使用说明、开发成员及分工。
+本文档面向课程评审和项目交接，基于当前代码仓库整理项目简介、功能说明、安装部署指南与使用说明。
 
 相关文档：
 
-- 开发指南：`docs/development-guide.md`
-- 使用说明：`docs/user-guide.md`
+- 修复记录：[FIXES_APPLIED.md](FIXES_APPLIED.md)
+- 待处理清单：[PENDING_FIXES.md](PENDING_FIXES.md)
 
 ## 1. 项目简介
 
@@ -31,10 +31,10 @@ MedicalHealth
 │   ├── common-lib-core/     通用响应、异常、安全、OpenAPI、通知客户端
 │   ├── common-lib/          JPA、幂等、outbox/inbox 事件、运维事件模型
 │   ├── api-gateway/         统一网关、路由、鉴权、OpenAPI 聚合
+│   ├── database/kingbase/   KingbaseES SQL 与示例服务
 │   └── *-service/           各业务微服务
 ├── frontend/                Vue 3 Web 前端
-├── harmony/                 HarmonyOS ArkTS 患者挂号模块
-├── database/kingbase/       KingbaseES SQL 与示例服务
+│   └── harmony/             HarmonyOS ArkTS 患者挂号模块
 ├── .github/                 GitHub 配置
 ├── docker-compose.yml       根目录一键部署入口
 └── .env.example             部署环境变量模板
@@ -134,7 +134,7 @@ MedicalHealth
 
 ### 3.9 HarmonyOS 患者挂号模块
 
-`harmony/CloudClinicHarmonyModule` 是患者挂号场景的鸿蒙端示例，覆盖：
+`frontend/harmony/CloudClinicHarmonyModule` 是患者挂号场景的鸿蒙端示例，覆盖：
 
 - 患者登录入口。
 - AI 预问诊与智能分诊。
@@ -145,7 +145,7 @@ MedicalHealth
 
 ### 3.10 KingbaseES 国产数据库适配
 
-`database/kingbase` 用于展示患者预问诊与挂号记录维护在 KingbaseES 中的落地：
+`backend-services/database/kingbase` 用于展示患者预问诊与挂号记录维护在 KingbaseES 中的落地：
 
 - `mh_kb_patient`：患者档案。
 - `mh_kb_triage_session`：预问诊和分诊会话。
@@ -203,7 +203,8 @@ openssl rand -hex 32   # 分别生成两个不同的值
 | `MYSQL_USERNAME` / `MYSQL_PASSWORD` | 后端服务连接 MySQL 的账号密码 |
 | `MYSQL_BIND_ADDRESS` / `MYSQL_PORT` | MySQL 暴露地址和端口，默认仅绑定 `127.0.0.1:3306` |
 | `GATEWAY_BIND_ADDRESS` / `GATEWAY_PORT` | API 网关暴露地址和端口，默认 `127.0.0.1:8080` |
-| `FRONTEND_PORT` | 前端 Nginx 容器端口，默认 `5173` |
+| `FRONTEND_BIND_ADDRESS` / `FRONTEND_PORT` | 前端 Nginx 容器暴露地址和端口，默认 `127.0.0.1:5173` |
+| `OPENAPI_ENABLED` | 是否开启网关及各服务 OpenAPI/Knife4j 文档，默认 `false`（生产关闭） |
 | `JWT_SIGNING_SECRET` | **必填**：JWT 签名密钥，随机且至少 32 字节；留空或使用示例值会导致服务启动失败（`openssl rand -hex 32`） |
 | `SERVICE_TOKEN_SECRET` | **必填**：服务间调用 token 密钥，随机且至少 32 字节；留空或使用示例值会导致服务启动失败 |
 | `CLOUDCLINIC_AI_DEEPSEEK_ENABLED` | 是否启用 DeepSeek AI 调用 |
@@ -236,7 +237,7 @@ docker compose logs -f frontend
 
 - Web 前端：http://localhost:5173
 - API 网关：http://localhost:8080
-- API 文档：http://localhost:8080/doc.html
+- API 文档：http://localhost:8080/doc.html（默认关闭，需设置 `OPENAPI_ENABLED=true` 后启用）
 
 停止服务：
 
@@ -257,21 +258,21 @@ docker compose up -d --build
 
 ```bash
 cd backend-services
-./mvnw clean test
+mvn clean test
 ```
 
 Windows PowerShell：
 
 ```powershell
 cd backend-services
-.\mvnw.cmd clean test
+mvn clean test
 ```
 
 如果只希望编译打包、不运行测试：
 
 ```bash
 cd backend-services
-./mvnw -DskipTests package
+mvn -DskipTests package
 ```
 
 后端本地运行单个服务时，需要先准备 MySQL 和相关服务地址。推荐先用 Docker Compose 启动 MySQL 和依赖服务，再运行目标服务的 Spring Boot 主类。
@@ -304,7 +305,7 @@ npm run build
 
 ### 4.7 HarmonyOS 模块运行
 
-1. 使用 DevEco Studio 打开 `harmony/CloudClinicHarmonyModule`。
+1. 使用 DevEco Studio 打开 `frontend/harmony/CloudClinicHarmonyModule`。
 2. 安装或配置 HarmonyOS SDK。
 3. 打开页面 `Index`、`PatientLogin`、`TriageConsult`、`VisitTimeline`、`WidgetDesign`、`MultiDevicePreview` 进行预览。
 4. 万能卡片代码位于 `entry/src/main/ets/widget/pages/ClinicCardWidget.ets`。
@@ -317,9 +318,9 @@ npm run build
 2. 依次执行：
 
 ```text
-database/kingbase/sql/V1__cloudclinic_kingbase_schema.sql
-database/kingbase/sql/V2__cloudclinic_kingbase_seed.sql
-database/kingbase/sql/V3__cloudclinic_kingbase_crud_examples.sql
+backend-services/database/kingbase/sql/V1__cloudclinic_kingbase_schema.sql
+backend-services/database/kingbase/sql/V2__cloudclinic_kingbase_seed.sql
+backend-services/database/kingbase/sql/V3__cloudclinic_kingbase_crud_examples.sql
 ```
 
 3. 如 Maven 无法解析 Kingbase JDBC 驱动，请从课程环境或 Kingbase 安装目录安装驱动到本地仓库：
@@ -336,7 +337,7 @@ mvn install:install-file `
 4. 启动示例服务：
 
 ```powershell
-cd database\kingbase\demo-service
+cd backend-services\database\kingbase\demo-service
 mvn spring-boot:run -Dspring-boot.run.profiles=kingbase
 ```
 
@@ -437,7 +438,7 @@ http://localhost:8188/kingbase-visit-records.html
 
 ```bash
 cd backend-services
-./mvnw clean test
+mvn clean test
 ```
 
 ```bash
@@ -460,7 +461,7 @@ docker compose ps
 ## 7. 注意事项
 
 - `.env` 中的密钥和 API Key 请通过环境变量注入。
-- `frontend/node_modules`、`frontend/dist`、`backend-services/**/target`、`harmony/**/build` 等构建产物不应进入源码提交。
+- `frontend/node_modules`、`frontend/dist`、`backend-services/**/target`、`frontend/harmony/**/build` 等构建产物不应进入源码提交。
 - 若 DeepSeek API Key 未配置，AI 场景可能使用降级结果或演示结果，演示真实模型调用前需检查 `.env`。
 - 若 Docker 首次启动慢，可先查看 MySQL 健康检查和各服务 Flyway 迁移日志。
 - 如果评审直接访问 GitHub 仓库，请确保远程仓库已推送最新文档和代码。

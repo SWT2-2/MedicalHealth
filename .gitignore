@@ -24,13 +24,14 @@ frontend/node_modules/
 frontend/.vite/
 frontend/coverage/
 frontend/.nyc_output/
-harmony/**/build/
-harmony/**/node_modules/
-harmony/**/.hvigor/
-harmony/**/.preview/
-harmony/**/.appanalyzer/
-harmony/**/local.properties
-database/**/target/
+**/harmony/**/build/
+**/harmony/**/node_modules/
+**/harmony/**/.hvigor/
+**/harmony/**/.preview/
+**/harmony/**/.appanalyzer/
+**/local.properties
+**/database/**/target/
+frontend/_*_verify.mjs
 deliverables/*.zip
 deliverables/*.tar.gz
 

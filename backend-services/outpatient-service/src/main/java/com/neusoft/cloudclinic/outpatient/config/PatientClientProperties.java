@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "cloudclinic.outpatient.patient")
 public class PatientClientProperties {
 
-    private String baseUrl = "http://127.0.0.1:8104";
+    private String baseUrl = "http://127.0.0.1:8103";
 
     public String getBaseUrl() {
         return baseUrl;
