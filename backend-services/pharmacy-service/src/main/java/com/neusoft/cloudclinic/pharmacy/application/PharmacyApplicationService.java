@@ -41,6 +41,7 @@ import com.neusoft.cloudclinic.pharmacy.repository.PharmacyInventoryItemReposito
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -210,7 +211,7 @@ public class PharmacyApplicationService {
     public PharmacyInventoryResponse updateInventory(CurrentUserInfo currentUser, Long inventoryId,
             PharmacyInventoryRequest request) {
         requirePharmacyOperator(currentUser);
-        PharmacyInventoryItem item = inventoryRepository.findById(inventoryId)
+        PharmacyInventoryItem item = inventoryRepository.findByIdForUpdate(inventoryId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (!java.util.Objects.equals(item.getDrugId(), request.drugId())) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT,
@@ -231,7 +232,7 @@ public class PharmacyApplicationService {
     @Transactional
     public PharmacyInventoryResponse disableInventory(CurrentUserInfo currentUser, Long inventoryId) {
         requirePharmacyOperator(currentUser);
-        PharmacyInventoryItem item = inventoryRepository.findById(inventoryId)
+        PharmacyInventoryItem item = inventoryRepository.findByIdForUpdate(inventoryId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (safeQuantity(item.getLockedQuantity()) > 0) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "inventory has locked quantity and cannot be disabled");
@@ -568,7 +569,7 @@ public class PharmacyApplicationService {
     }
 
     private void lockInventory(List<DispenseItem> orderItems) {
-        for (DispenseItem orderItem : orderItems) {
+        for (DispenseItem orderItem : sortedByDrugId(orderItems)) {
             PharmacyInventoryItem inventory = requireActiveInventory(orderItem);
             int available = safeQuantity(inventory.getStockQuantity()) - safeQuantity(inventory.getLockedQuantity());
             if (available < orderItem.getQuantity()) {
@@ -580,24 +581,27 @@ public class PharmacyApplicationService {
     }
 
     private void releaseLockedInventory(List<DispenseItem> orderItems) {
-        for (DispenseItem orderItem : orderItems) {
-            inventoryRepository.findByDrugId(orderItem.getDrugId()).ifPresent(inventory ->
+        for (DispenseItem orderItem : sortedByDrugId(orderItems)) {
+            inventoryRepository.findByDrugIdForUpdate(orderItem.getDrugId()).ifPresent(inventory ->
                     inventory.setLockedQuantity(
                             Math.max(0, safeQuantity(inventory.getLockedQuantity()) - orderItem.getQuantity())));
         }
     }
 
     private void consumeLockedInventory(List<DispenseItem> orderItems) {
-        for (DispenseItem orderItem : orderItems) {
-            PharmacyInventoryItem inventory = requireActiveInventory(orderItem);
-            inventory.setLockedQuantity(Math.max(0, safeQuantity(inventory.getLockedQuantity()) - orderItem.getQuantity()));
-            inventory.setStockQuantity(Math.max(0, safeQuantity(inventory.getStockQuantity()) - orderItem.getQuantity()));
+        for (DispenseItem orderItem : sortedByDrugId(orderItems)) {
+            int updated = inventoryRepository.consumeLockedStock(orderItem.getDrugId(),
+                    safeQuantity(orderItem.getQuantity()));
+            if (updated != 1) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                        "pharmacy inventory is disabled or insufficient for " + orderItem.getDrugName());
+            }
         }
     }
 
     private void restoreReturnedInventory(List<DispenseItem> orderItems) {
-        for (DispenseItem orderItem : orderItems) {
-            PharmacyInventoryItem inventory = inventoryRepository.findByDrugId(orderItem.getDrugId())
+        for (DispenseItem orderItem : sortedByDrugId(orderItems)) {
+            PharmacyInventoryItem inventory = inventoryRepository.findByDrugIdForUpdate(orderItem.getDrugId())
                     .orElseThrow(() -> new BusinessException(ErrorCode.STATE_CONFLICT,
                             "pharmacy inventory missing for " + orderItem.getDrugName()));
             inventory.setStockQuantity(safeQuantity(inventory.getStockQuantity()) + orderItem.getQuantity());
@@ -605,7 +609,7 @@ public class PharmacyApplicationService {
     }
 
     private PharmacyInventoryItem requireActiveInventory(DispenseItem orderItem) {
-        PharmacyInventoryItem inventory = inventoryRepository.findByDrugId(orderItem.getDrugId())
+        PharmacyInventoryItem inventory = inventoryRepository.findByDrugIdForUpdate(orderItem.getDrugId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.STATE_CONFLICT,
                         "pharmacy inventory missing for " + orderItem.getDrugName()));
         if (!"ACTIVE".equalsIgnoreCase(inventory.getStatus())) {
@@ -615,6 +619,13 @@ public class PharmacyApplicationService {
         return inventory;
     }
 
+    private List<DispenseItem> sortedByDrugId(List<DispenseItem> orderItems) {
+        return orderItems.stream()
+                .sorted(Comparator.comparing(DispenseItem::getDrugId,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+    }
+
     private int safeQuantity(Integer quantity) {
         return quantity == null ? 0 : quantity;
     }
@@ -622,6 +633,11 @@ public class PharmacyApplicationService {
     private void applyInventory(PharmacyInventoryItem item, PharmacyInventoryRequest request) {
         int locked = safeQuantity(item.getLockedQuantity());
         int stock = request.stockQuantity() == null ? 0 : request.stockQuantity();
+        String status = normalizeInventoryStatus(request.status());
+        if (!"ACTIVE".equals(status) && locked > 0) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT,
+                    "inventory has locked quantity and cannot be disabled");
+        }
         if (stock < locked) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT,
                     "库存数量不能小于已锁定数量（" + locked + "），请先处理锁定的发药单");
@@ -633,7 +649,19 @@ public class PharmacyApplicationService {
         item.setLockedQuantity(locked);
         item.setUnit(request.unit() == null || request.unit().isBlank() ? "盒" : request.unit().trim());
         item.setAutoDispenseEnabled(!Boolean.FALSE.equals(request.autoDispenseEnabled()));
-        item.setStatus(request.status() == null || request.status().isBlank() ? "ACTIVE" : request.status().trim());
+        item.setStatus(status);
+    }
+
+    private String normalizeInventoryStatus(String rawStatus) {
+        if (rawStatus == null || rawStatus.isBlank()) {
+            return "ACTIVE";
+        }
+        String status = rawStatus.trim().toUpperCase();
+        if (!"ACTIVE".equals(status) && !"DISABLED".equals(status)) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "inventory status must be ACTIVE or DISABLED");
+        }
+        return status;
     }
 
     private PharmacyInventoryResponse toInventoryResponse(PharmacyInventoryItem item) {
