@@ -24,32 +24,42 @@ import com.neusoft.cloudclinic.common.api.PageRequest;
 import com.neusoft.cloudclinic.common.api.PageResult;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.util.Map;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 public class StaffApplicationService {
+
+    private static final Logger log = LoggerFactory.getLogger(StaffApplicationService.class);
 
     private final StaffProfileRepository staffRepository;
     private final DepartmentRepository departmentRepository;
     private final DoctorProfileRepository doctorProfileRepository;
     private final AuthServiceClient authServiceClient;
+    private final StaffAccountBindingStateWriter bindingStateWriter;
 
     public StaffApplicationService(StaffProfileRepository staffRepository,
             DepartmentRepository departmentRepository,
             DoctorProfileRepository doctorProfileRepository,
-            AuthServiceClient authServiceClient) {
+            AuthServiceClient authServiceClient,
+            StaffAccountBindingStateWriter bindingStateWriter) {
         this.staffRepository = staffRepository;
         this.departmentRepository = departmentRepository;
         this.doctorProfileRepository = doctorProfileRepository;
         this.authServiceClient = authServiceClient;
+        this.bindingStateWriter = bindingStateWriter;
     }
 
     public PageResult<StaffResponse> listStaff(StaffRole role, StaffStatus status, Long departmentId,
@@ -119,6 +129,9 @@ public class StaffApplicationService {
     @Transactional
     public StaffResponse disableStaff(Long id, String reason, CurrentUserInfo operator, String traceId) {
         CatalogAuthorizationSupport.requireAdmin(operator);
+        if (!StringUtils.hasText(reason)) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "停用原因不能为空");
+        }
         StaffProfile staff = staffRepository.findById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         staff.setStatus(StaffStatus.INACTIVE);
@@ -191,25 +204,69 @@ public class StaffApplicationService {
 
     private void bindAccountIfNeeded(StaffProfile staff, StaffRequest request, Long profileId, String traceId) {
         Long authAccountId = request.getAuthAccountId();
+        Long createdAuthAccountId = null;
+        AtomicBoolean compensationTriggered = new AtomicBoolean(false);
         if (authAccountId == null && StringUtils.hasText(request.getAccountUsername())) {
             authAccountId = createAuthAccount(staff, request, profileId, traceId);
+            createdAuthAccountId = authAccountId;
+            registerRollbackCompensation(createdAuthAccountId, request.getTenant(), traceId,
+                    compensationTriggered);
         }
         if (authAccountId == null) {
             return;
         }
-        if (request.getRoles() == null || request.getRoles().isEmpty()) {
-            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "绑定账号时 roles 必填");
+        try {
+            if (request.getRoles() == null || request.getRoles().isEmpty()) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED, "绑定账号时 roles 必填");
+            }
+            if (!StringUtils.hasText(request.getDefaultRole())) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED, "绑定账号时 defaultRole 必填");
+            }
+            if (staffRepository.existsByAuthAccountIdAndIdNot(authAccountId, staff.getId())) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT, "账号已绑定其他员工");
+            }
+            staff.setAuthAccountId(authAccountId);
+            staff.setTenant(request.getTenant());
+            flushStaffBinding();
+            bindAccountRoles(staff, request, authAccountId, profileId, traceId);
+        } catch (RuntimeException ex) {
+            compensateOrphanAccount(createdAuthAccountId, request.getTenant(), traceId, compensationTriggered);
+            throw ex;
         }
-        if (!StringUtils.hasText(request.getDefaultRole())) {
-            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "绑定账号时 defaultRole 必填");
+    }
+
+    private void registerRollbackCompensation(Long createdAuthAccountId, String tenant, String traceId,
+            AtomicBoolean compensationTriggered) {
+        if (createdAuthAccountId == null
+                || !TransactionSynchronizationManager.isActualTransactionActive()
+                || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
         }
-        if (staffRepository.existsByAuthAccountIdAndIdNot(authAccountId, staff.getId())) {
-            throw new BusinessException(ErrorCode.STATE_CONFLICT, "账号已绑定其他员工");
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
+                    compensateOrphanAccount(createdAuthAccountId, tenant, traceId, compensationTriggered);
+                }
+            }
+        });
+    }
+
+    private void compensateOrphanAccount(Long createdAuthAccountId, String tenant, String traceId,
+            AtomicBoolean compensationTriggered) {
+        if (createdAuthAccountId == null || !compensationTriggered.compareAndSet(false, true)) {
+            return;
         }
-        staff.setAuthAccountId(authAccountId);
-        staff.setTenant(request.getTenant());
-        flushStaffBinding();
-        bindAccountRoles(staff, request, authAccountId, profileId, traceId);
+        try {
+            authServiceClient.disableAccount(createdAuthAccountId,
+                    new DisableAccountCommand("catalog staff binding rollback compensation", tenant),
+                    traceId);
+            log.warn("Disabled orphan auth account [{}] after staff account binding rolled back",
+                    createdAuthAccountId);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to disable orphan auth account [{}] after staff account binding rolled back: {}",
+                    createdAuthAccountId, ex.getMessage());
+        }
     }
 
     private Long createAuthAccount(StaffProfile staff, StaffRequest request, Long profileId, String traceId) {
@@ -232,12 +289,26 @@ public class StaffApplicationService {
             staff.setBindingFailureReason(null);
             return account.accountId();
         } catch (BusinessException ex) {
-            staff.setBindingFailureReason(ex.getMessage());
-            staff.setAccountBindingStatus(ex.getErrorCode() == ErrorCode.DOWNSTREAM_UNAVAILABLE
+            AccountBindingStatus failureStatus = ex.getErrorCode() == ErrorCode.DOWNSTREAM_UNAVAILABLE
                     ? AccountBindingStatus.AUTH_TIMEOUT_RETRYABLE
-                    : AccountBindingStatus.ACCOUNT_BIND_FAILED);
+                    : AccountBindingStatus.ACCOUNT_BIND_FAILED;
+            staff.setBindingFailureReason(ex.getMessage());
+            staff.setAccountBindingStatus(failureStatus);
+            recordBindingFailure(staff.getId(), failureStatus, ex.getMessage());
             staffRepository.saveAndFlush(staff);
             throw ex;
+        }
+    }
+
+    private void recordBindingFailure(Long staffId, AccountBindingStatus status, String failureReason) {
+        if (staffId == null) {
+            return;
+        }
+        try {
+            bindingStateWriter.recordBindingFailure(staffId, status, failureReason);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to persist account binding failure state for staff [{}]: {}", staffId,
+                    ex.getMessage());
         }
     }
 

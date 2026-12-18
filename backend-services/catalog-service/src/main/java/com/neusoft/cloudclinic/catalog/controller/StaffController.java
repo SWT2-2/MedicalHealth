@@ -62,7 +62,7 @@ public class StaffController {
 
     @PostMapping("/{id}/disable")
     public Result<StaffResponse> disable(@PathVariable Long id,
-            @RequestBody DisableStaffRequest request,
+            @RequestBody @Valid DisableStaffRequest request,
             @CurrentUser CurrentUserInfo currentUser,
             @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
         return Result.success(applicationService.disableStaff(id, request.getReason(), currentUser, traceId));
