@@ -12,7 +12,10 @@ FROM eclipse-temurin:17-jre
 
 ARG SERVICE_DIR
 WORKDIR /app
-COPY --from=build /workspace/${SERVICE_DIR}/target/*.jar /app/app.jar
+RUN groupadd --system appuser \
+    && useradd --system --gid appuser --no-create-home appuser
+COPY --chown=appuser:appuser --from=build /workspace/${SERVICE_DIR}/target/*.jar /app/app.jar
 
+USER appuser
 ENV JAVA_OPTS=""
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar /app/app.jar"]
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

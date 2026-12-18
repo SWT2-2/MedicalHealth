@@ -23,7 +23,15 @@ x-backend-env: &backend-env
   SERVICES_AI_BASE_URL: ${AI_SERVICE_URL:-http://ai-service:8112}
   SERVICES_MEDICAL_RECORD_BASE_URL: ${MEDICAL_RECORD_SERVICE_URL:-http://medical-record-service:8111}
   OPS_SERVICE_URL: ${OPS_SERVICE_URL:-http://ops-service:8114}
+  OPENAPI_ENABLED: ${OPENAPI_ENABLED:-false}
   TZ: Asia/Shanghai
+
+x-service-healthcheck: &service-healthcheck
+  test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${SERVER_PORT:-8080}/actuator/health | grep -q '\"status\":\"UP\"'"]
+  interval: 15s
+  timeout: 5s
+  retries: 10
+  start_period: 40s
 
 x-service-defaults: &service-defaults
   restart: unless-stopped
@@ -32,6 +40,8 @@ x-service-defaults: &service-defaults
   depends_on:
     mysql:
       condition: service_healthy
+  healthcheck:
+    <<: *service-healthcheck
   networks:
     - cloudclinic
 
@@ -71,6 +81,7 @@ services:
     image: cloudclinic/auth-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8101
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_auth?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   catalog-service:
@@ -82,6 +93,7 @@ services:
     image: cloudclinic/catalog-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8102
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_catalog?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   patient-service:
@@ -93,6 +105,7 @@ services:
     image: cloudclinic/patient-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8103
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_patient?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   registration-service:
@@ -104,6 +117,7 @@ services:
     image: cloudclinic/registration-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8104
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_registration?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   outpatient-service:
@@ -115,6 +129,7 @@ services:
     image: cloudclinic/outpatient-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8105
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_outpatient?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   medical-tech-service:
@@ -126,6 +141,7 @@ services:
     image: cloudclinic/medical-tech-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8106
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_medical_tech?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   treatment-service:
@@ -137,6 +153,7 @@ services:
     image: cloudclinic/treatment-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8107
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_treatment?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   prescription-service:
@@ -148,6 +165,7 @@ services:
     image: cloudclinic/prescription-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8108
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_prescription?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   billing-service:
@@ -159,6 +177,7 @@ services:
     image: cloudclinic/billing-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8109
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_billing?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   pharmacy-service:
@@ -170,6 +189,7 @@ services:
     image: cloudclinic/pharmacy-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8110
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_pharmacy?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   medical-record-service:
@@ -181,6 +201,7 @@ services:
     image: cloudclinic/medical-record-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8111
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_medical_record?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   ai-service:
@@ -192,6 +213,7 @@ services:
     image: cloudclinic/ai-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8112
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_ai?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   notification-service:
@@ -203,6 +225,7 @@ services:
     image: cloudclinic/notification-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8113
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_notification?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   ops-service:
@@ -214,6 +237,7 @@ services:
     image: cloudclinic/ops-service:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8114
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/his_ops?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
 
   api-gateway:
@@ -225,8 +249,11 @@ services:
     image: cloudclinic/api-gateway:latest
     environment:
       <<: *backend-env
+      SERVER_PORT: 8080
       JAVA_TOOL_OPTIONS: ${API_GATEWAY_JAVA_TOOL_OPTIONS:--Dsun.net.inetaddr.ttl=5 -Dsun.net.inetaddr.negative.ttl=1}
       CLOUDCLINIC_GATEWAY_AUTH_PUBLIC_PATHS: /actuator/health,/doc.html,/swagger-ui/**,/webjars/**,/v3/api-docs,/v3/api-docs/**,/api/auth/login,/api/auth/captcha,/api/auth/refresh,/api/patient/login,/api/patient/register
+    healthcheck:
+      <<: *service-healthcheck
     depends_on:
       - auth-service
       - catalog-service
