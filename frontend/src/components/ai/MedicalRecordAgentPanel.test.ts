@@ -128,3 +128,43 @@ it("已有病历仅展示正式回读，续接响应丢失后通过只读查询�
   expect(confirm).toHaveBeenCalledTimes(1);
   wrapper.unmount();
 });
+
+it("规则接口失败且病历已保存待归档时，ruleReview 提供兜底选项并可确认继续", async () => {
+  vi.mocked(aiAgentApi.medicalRecordRules).mockRejectedValueOnce(new Error("rules offline"));
+  const { wrapper, click, refresh } = panel();
+  await wrapper.setProps({ snapshot: saved });
+  assist.mockResolvedValueOnce({ ...base, stage: "MEDICAL_RECORD_RULE_REVIEW", reply: "请确认规则",
+    structuredData: { visitCaseId: 12, selectedRuleCode: "OUTPATIENT_FIRST_VISIT", suggestedRuleCode: "FOLLOW_UP_VISIT" } })
+    .mockResolvedValueOnce({ ...generated, pendingAction: followUp,
+      structuredData: { ...generated.structuredData, archivePreview: { available: true, ...saved.status } } });
+  refresh.mockResolvedValueOnce(saved);
+  await flushPromises();
+  expect(wrapper.text()).toContain("规则列表不可用");
+  await click("重新核对正式病历");
+  expect(assist.mock.calls[0]![0]).not.toHaveProperty("clinicalRuleCode");
+  expect(wrapper.text()).toContain("请确认规则");
+  expect(wrapper.text()).toContain("规则列表不可用");
+  const select = wrapper.getComponent(ElSelect);
+  await select.find(".el-select__wrapper").trigger("click");
+  await flushPromises();
+  expect(document.body.textContent).toContain("门诊初诊诊疗规则");
+  expect(document.body.textContent).toContain("门诊复诊诊疗规则");
+  select.vm.$emit("update:modelValue", "FOLLOW_UP_VISIT");
+  await flushPromises();
+  await click("确认规则并继续");
+  expect(assist.mock.calls[1]![0]).toMatchObject({ clinicalRuleCode: "FOLLOW_UP_VISIT", ruleConfirmed: true });
+  wrapper.unmount();
+});
+
+it("已归档态下的 ruleReview 只展示只读引导，不出现请在上方选择的死路提示", async () => {
+  const { wrapper, click } = panel();
+  assist.mockResolvedValueOnce({ ...base, stage: "MEDICAL_RECORD_RULE_REVIEW", reply: "请确认规则",
+    structuredData: { visitCaseId: 12, selectedRuleCode: "OUTPATIENT_FIRST_VISIT", suggestedRuleCode: "FOLLOW_UP_VISIT" } });
+  await click("生成草稿");
+  expect(wrapper.text()).toContain("请确认规则");
+  await wrapper.setProps({ archived: true });
+  expect(wrapper.text()).toContain("病案已归档，无需确认规则，请点击上方只读回查核对正式病历");
+  expect(wrapper.text()).not.toContain("请在上方选择");
+  expect(wrapper.findComponent(ElSelect).exists()).toBe(false);
+  wrapper.unmount();
+});

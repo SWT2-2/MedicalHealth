@@ -51,8 +51,12 @@ import com.neusoft.cloudclinic.common.config.JpaAutoConfiguration;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -411,6 +415,17 @@ class MedicalRecordAgentServiceTest {
         assertThat(archiveRow.getActionType()).isEqualTo(AiPendingActionType.ARCHIVE_EXISTING_RECORD);
         assertThat(archiveRow.getNormalizedPayloadJson()).contains("\"recordId\":6001",
                 "\"recordNo\":\"MR2026122000000001\"", "\"clinicalRuleCode\":\"OUTPATIENT_FIRST_VISIT\"");
+        // The pending action result_json and the AI audit result_json are written with the same
+        // reply and follow-up pending fields that the HTTP response exposes.
+        assertThat(readMap(original.getResultJson())).containsEntry("reply", savedPendingArchive.reply())
+                .containsEntry("pendingActionId", archivePendingAction.pendingActionId())
+                .containsEntry("pendingActionType", AiPendingActionType.ARCHIVE_EXISTING_RECORD.name())
+                .containsEntry("pendingActionExpiresAt", archivePendingAction.expiresAt().toString());
+        AiInteractionRecord savedAudit = recordRepository.findById(savedPendingArchive.recordId()).orElseThrow();
+        assertThat(readMap(savedAudit.getResultJson())).containsEntry("reply", savedPendingArchive.reply())
+                .containsEntry("pendingActionId", archivePendingAction.pendingActionId())
+                .containsEntry("pendingActionType", AiPendingActionType.ARCHIVE_EXISTING_RECORD.name())
+                .containsEntry("pendingActionExpiresAt", archivePendingAction.expiresAt().toString());
 
         // The blocking fact is cleared downstream: resuming archives the existing record.
         String resumeTrace = "trace-emr-resume-1";
@@ -435,6 +450,8 @@ class MedicalRecordAgentServiceTest {
         verify(medicalRecordClient, times(2)).saveAndArchive(any(), anyString(), anyString());
         assertThat(pendingActionRepository.findByPendingActionId(archivePendingAction.pendingActionId())
                 .orElseThrow().getStatus()).isEqualTo(AiPendingActionStatus.CONSUMED);
+        AiInteractionRecord archivedAudit = recordRepository.findById(archived.recordId()).orElseThrow();
+        assertThat(readMap(archivedAudit.getResultJson())).containsEntry("reply", archived.reply());
 
         // No new record was saved: the downstream received exactly the same visit case twice with
         // two independent derived idempotency keys, and reused the stored record both times.
@@ -525,6 +542,178 @@ class MedicalRecordAgentServiceTest {
                 .getStatus()).isEqualTo(AiPendingActionStatus.PENDING);
     }
 
+    @Test
+    void oversizedClinicalTextKeepsFullHttpResponseButBoundsPersistedAssistResult() throws Exception {
+        String traceId = "trace-emr-oversize-assist";
+        stubVisitContext(traceId);
+        String huge = "咳".repeat(5000);
+        when(outpatientClient.getVisitClinicalBundle(eq(8001L), any(), anyString()))
+                .thenReturn(new AiOutpatientClient.ClinicalBundle(8001L, 7001L, "张明", 77L, 2L, "IN_CONSULTATION",
+                        new AiOutpatientClient.InitialConsultation(huge, huge, huge),
+                        List.of(new AiOutpatientClient.Diagnosis("J20.900", "急性支气管炎", true)),
+                        List.of(new AiOutpatientClient.MedicalOrder("TREATMENT", "换药", 1, "保持干燥"))));
+        when(patientClient.getPatientSummary(eq(7001L), any(), anyString()))
+                .thenReturn(new AiPatientClient.PatientSummary(7001L, "P2026122000000001", "张明", "13800008000",
+                        "青霉素过敏", huge));
+        when(medicalTechClient.getVisitFinalResults(eq(8001L), any(), anyString()))
+                .thenReturn(List.of(new AiMedicalTechClient.VisitFinalResult(9001L, "MT2026122000000001",
+                        "胸部 X 线正位片", "IMAGE", huge, huge, LocalDateTime.of(2026, 12, 18, 9, 30))));
+        when(prescriptionClient.getPrescriptionsByVisit(eq(8001L), any(), anyString()))
+                .thenReturn(manyPrescriptions(80, 10, 60));
+        stubChatRound("{\"reply\":\"已按规则生成病历草案。\"}", MedicalRecordAgentService.DEFAULT_CLINICAL_RULE_CODE);
+
+        AiAgentResponse response = medicalRecordAgentService.assist(doctor(3001L, 77L),
+                new MedicalRecordAssistRequest(8001L, null, null, "重点核对本次用药"), traceId);
+
+        Map<String, Object> structuredData = response.structuredData();
+        assertThat(structuredData).containsKeys("archivePreview", "fieldEvidence", "workflowTrace",
+                "qualityIssues", "medicalRecordContent", "pendingActionId", "pendingActionType");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> prescriptions = (List<Map<String, Object>>) structuredData.get("prescriptions");
+        assertThat(prescriptions).hasSize(80);
+        assertThat((List<?>) prescriptions.get(0).get("items")).hasSize(10);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> content = (Map<String, Object>) structuredData.get("medicalRecordContent");
+        assertThat(((String) content.get("chiefComplaint")).length()).isEqualTo(2000);
+        assertThat(bytes((String) content.get("chiefComplaint"))).isLessThanOrEqualTo(6000);
+        assertThat(((String) content.get("treatmentAdvice")).length()).isEqualTo(1500);
+        assertThat(bytes((String) content.get("treatmentAdvice"))).isLessThanOrEqualTo(4500);
+        @SuppressWarnings("unchecked")
+        List<MedicalRecordEvidenceService.Issue> issues =
+                (List<MedicalRecordEvidenceService.Issue>) structuredData.get("qualityIssues");
+        assertThat(issues).extracting(MedicalRecordEvidenceService.Issue::code).contains("TOO_LONG");
+        assertThat(objectMapper.writeValueAsString(structuredData).getBytes(StandardCharsets.UTF_8).length)
+                .isGreaterThan(60_000);
+
+        AiInteractionRecord record = recordRepository.findById(response.recordId()).orElseThrow();
+        assertThat(bytes(record.getResultJson())).isLessThan(60_000);
+        Map<String, Object> persisted = readMap(record.getResultJson());
+        assertThat(persisted).containsKeys("visitCaseId", "clinicalRule", "medicalRecordContent", "missingFields",
+                "archivePreview", "workflowTrace", "fieldEvidence", "qualityIssues", "pendingActionId",
+                "pendingActionType");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> persistedContent = (Map<String, Object>) persisted.get("medicalRecordContent");
+        assertThat(persistedContent.get("chiefComplaint")).isEqualTo(content.get("chiefComplaint"));
+        assertThat(response.pendingAction()).isNotNull();
+    }
+
+    @Test
+    void pendingActionPayloadIsValidJsonWithinSixtyKilobytesAndMatchesPayloadSha256() throws Exception {
+        String traceId = "trace-emr-payload-hash";
+        stubVisitContext(traceId);
+        stubChatRound("{\"reply\":\"病历草案已生成。\",\"medicalRecordContent\":{\"chiefComplaint\":\"咳嗽伴喘息三天\"}}",
+                MedicalRecordAgentService.DEFAULT_CLINICAL_RULE_CODE);
+
+        AiAgentResponse response = medicalRecordAgentService.assist(doctor(3001L, 77L),
+                new MedicalRecordAssistRequest(8001L, null, null, "重点核对本次用药"), traceId);
+
+        PendingActionView pending = response.pendingAction();
+        assertThat(pending).isNotNull();
+        AiPendingAction stored = pendingActionRepository.findByPendingActionId(pending.pendingActionId())
+                .orElseThrow();
+        String normalizedJson = stored.getNormalizedPayloadJson();
+        assertThat(bytes(normalizedJson)).isLessThan(60_000);
+        assertThat(objectMapper.readValue(normalizedJson, MAP_TYPE)).containsKeys("visitCaseId", "patientId",
+                "doctorStaffId", "clinicalRuleCode", "content");
+        assertThat(sha256Hex(normalizedJson)).isEqualTo(stored.getPayloadSha256());
+    }
+
+    @Test
+    void maxLengthFieldsKeepConfirmResultJsonWithinSixtyKilobytesForPendingActionAndAudit() throws Exception {
+        String traceId = "trace-emr-confirm-oversize";
+        stubVisitContext(traceId);
+        when(outpatientClient.getVisitClinicalBundle(eq(8001L), any(), anyString()))
+                .thenReturn(new AiOutpatientClient.ClinicalBundle(8001L, 7001L, "张明", 77L, 2L, "IN_CONSULTATION",
+                        new AiOutpatientClient.InitialConsultation("咳".repeat(2200), "诉".repeat(1700),
+                                "查".repeat(1700)),
+                        List.of(new AiOutpatientClient.Diagnosis("J20.900", "诊".repeat(700), true)),
+                        List.of(new AiOutpatientClient.MedicalOrder("TREATMENT", "嘱".repeat(1700), 1,
+                                "医".repeat(1700)))));
+        when(patientClient.getPatientSummary(eq(7001L), any(), anyString()))
+                .thenReturn(new AiPatientClient.PatientSummary(7001L, "P2026122000000001", "张明", "13800008000",
+                        "青霉素过敏", "史".repeat(1700)));
+        when(medicalTechClient.getVisitFinalResults(eq(8001L), any(), anyString()))
+                .thenReturn(List.of(new AiMedicalTechClient.VisitFinalResult(9001L, "MT2026122000000001",
+                        "胸部 X 线正位片", "IMAGE", "报".repeat(1700), null,
+                        LocalDateTime.of(2026, 12, 18, 9, 30))));
+        when(prescriptionClient.getPrescriptionsByVisit(eq(8001L), any(), anyString())).thenReturn(List.of());
+        stubChatRound("{\"reply\":\"已生成病历草案。\"}", MedicalRecordAgentService.DEFAULT_CLINICAL_RULE_CODE);
+
+        AiAgentResponse assist = medicalRecordAgentService.assist(doctor(3001L, 77L),
+                new MedicalRecordAssistRequest(8001L, null, null, "重点核对本次用药"), traceId);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> content = (Map<String, Object>) assist.structuredData().get("medicalRecordContent");
+        assertThat(((String) content.get("chiefComplaint")).length()).isEqualTo(2000);
+        assertThat(((String) content.get("presentIllness")).length()).isEqualTo(1500);
+        assertThat(((String) content.get("diagnosis")).length()).isEqualTo(512);
+        PendingActionView pending = assist.pendingAction();
+        assertThat(pending).isNotNull();
+
+        List<AiMedicalRecordClient.ArchiveIssue> warnings = new ArrayList<>();
+        for (int index = 0; index < 15; index++) {
+            warnings.add(new AiMedicalRecordClient.ArchiveIssue("WARN", "W" + index, "警".repeat(1000)));
+        }
+        when(medicalRecordClient.saveAndArchive(any(), anyString(), anyString()))
+                .thenReturn(new AiMedicalRecordClient.SaveAndArchiveResult(
+                        MedicalRecordAgentService.STATUS_SAVED_PENDING_ARCHIVE, 8001L, 6001L,
+                        "MR2026122000000001", 9101L, "ARCV2026122000000001", List.of(), warnings, true, 0L));
+
+        AiAgentResponse confirmed = medicalRecordAgentService.confirm(doctor(3001L, 77L),
+                new MedicalRecordConfirmRequest(pending.pendingActionId(), pending.confirmationToken(), null),
+                "idem-emr-oversize-1", "trace-emr-confirm-oversize-2");
+
+        assertThat(confirmed.stage())
+                .isEqualTo(MedicalRecordAgentService.STAGE_MEDICAL_RECORD_SAVED_PENDING_ARCHIVE);
+        assertThat(confirmed.pendingAction()).isNotNull();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> responseContent = (Map<String, Object>) confirmed.structuredData().get("content");
+        assertThat(((String) responseContent.get("chiefComplaint")).length()).isEqualTo(2000);
+        assertThat(((String) responseContent.get("presentIllness")).length()).isEqualTo(1500);
+        assertThat(confirmed.structuredData()).containsEntry("reply", confirmed.reply());
+
+        AiPendingAction original = pendingActionRepository.findByPendingActionId(pending.pendingActionId())
+                .orElseThrow();
+        assertThat(bytes(original.getResultJson())).isLessThan(60_000);
+        Map<String, Object> persisted = readMap(original.getResultJson());
+        assertThat(persisted).containsKeys("visitCaseId", "status", "archived", "recordId", "recordNo",
+                "recordVersion", "archiveId", "archiveNo", "savedNow", "blocking", "warnings", "content", "reply",
+                "pendingActionId", "pendingActionType", "pendingActionExpiresAt");
+        assertThat(persisted.get("pendingActionId")).isEqualTo(confirmed.pendingAction().pendingActionId());
+        assertThat(persisted.get("reply")).isEqualTo(confirmed.reply());
+
+        AiInteractionRecord audit = recordRepository.findById(confirmed.recordId()).orElseThrow();
+        assertThat(bytes(audit.getResultJson())).isLessThan(60_000);
+        Map<String, Object> auditResult = readMap(audit.getResultJson());
+        assertThat(auditResult).containsKeys("visitCaseId", "status", "archived", "recordId", "recordNo",
+                "recordVersion", "archiveId", "archiveNo", "savedNow", "blocking", "warnings", "content", "reply",
+                "pendingActionId", "pendingActionType", "pendingActionExpiresAt");
+        assertThat(auditResult.get("pendingActionId")).isEqualTo(persisted.get("pendingActionId"));
+        assertThat(auditResult.get("reply")).isEqualTo(confirmed.reply());
+    }
+
+    @Test
+    void archivedVisitWithConflictingIntentSkipsRuleReviewAndReturnsReadOnlyArchive() {
+        String traceId = "trace-emr-archived-conflict";
+        stubVisitContext(traceId);
+        when(medicalRecordClient.previewArchiveReadiness(eq(8001L), any(), anyString()))
+                .thenReturn(new AiMedicalRecordClient.ArchiveReadinessPreview(8001L, true, 6001L,
+                        "MR2026122000000001", "CONFIRMED", "ARCHIVED", 9101L, "ARCV2026122000000001",
+                        List.of(), List.of(), 1L));
+        stubChatRound("{\"reply\":\"病案已归档。\"}", MedicalRecordAgentService.DEFAULT_CLINICAL_RULE_CODE);
+
+        AiAgentResponse response = medicalRecordAgentService.assist(doctor(3001L, 77L),
+                new MedicalRecordAssistRequest(8001L, null, "OUTPATIENT_FIRST_VISIT", "按复诊整理"), traceId);
+
+        assertThat(response.stage()).isEqualTo(MedicalRecordAgentService.STAGE_MEDICAL_RECORD_ASSIST);
+        assertThat(response.pendingAction()).isNull();
+        assertThat(response.structuredData()).containsKeys("medicalRecordContent", "fieldEvidence",
+                "workflowTrace", "archivePreview", "qualityIssues");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> preview = (Map<String, Object>) response.structuredData().get("archivePreview");
+        assertThat(preview).containsEntry("archiveStatus", "ARCHIVED");
+        assertThat(pendingActionRepository.count()).isZero();
+    }
+
     // ------------------------------------------------------------- fixtures
 
     private void stubVisitContext(String traceId) {
@@ -603,6 +792,32 @@ class MedicalRecordAgentServiceTest {
         rule.setPromptFragment(promptFragment);
         rule.setEnabled(true);
         return rule;
+    }
+
+    private List<AiPrescriptionClient.PrescriptionView> manyPrescriptions(int count, int linesPerPrescription,
+            int nameLength) {
+        List<AiPrescriptionClient.PrescriptionView> prescriptions = new ArrayList<>();
+        for (int index = 1; index <= count; index++) {
+            List<AiPrescriptionClient.PrescriptionLine> lines = new ArrayList<>();
+            for (int line = 1; line <= linesPerPrescription; line++) {
+                lines.add(new AiPrescriptionClient.PrescriptionLine((long) line, (long) line,
+                        "药".repeat(nameLength), "20mg", "口服", "每日一次", 7, 1,
+                        new BigDecimal("18.00"), new BigDecimal("18.00"), null));
+            }
+            prescriptions.add(new AiPrescriptionClient.PrescriptionView(5000L + index, "RX" + index, "CONFIRMED",
+                    6001L, 8001L, 4001L, 7001L, 77L, 2L, "急性支气管炎", null, new BigDecimal("36.00"),
+                    7001L, null, null, 5000L + index, 0L, lines, null));
+        }
+        return prescriptions;
+    }
+
+    private int bytes(String value) {
+        return value == null ? 0 : value.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private String sha256Hex(String value) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(value.getBytes(StandardCharsets.UTF_8)));
     }
 
     private String text(Object value) {

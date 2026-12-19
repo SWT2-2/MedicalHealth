@@ -85,9 +85,27 @@ function evidence(key: RecordField) {
     return item.ref?.includes(source) ? item.ref : `${source} ${item.ref || ""}`;
   }).join("、");
 }
+const fallbackRuleNames: Record<string, string> = {
+  OUTPATIENT_FIRST_VISIT: "门诊初诊诊疗规则",
+  FOLLOW_UP_VISIT: "门诊复诊诊疗规则",
+  CHRONIC_DISEASE_MANAGEMENT: "慢性病管理诊疗规则"
+};
 function ruleName(code?: string) {
-  return rules.value.find(item => item.ruleCode === code)?.name || code || "自动匹配";
+  return rules.value.find(item => item.ruleCode === code)?.name
+    || (code ? fallbackRuleNames[code] : undefined) || code || "自动匹配";
 }
+// Even when the rules endpoint fails, a rule-review response always offers its selected and
+// suggested rule codes, so the doctor can confirm the rule and continue instead of deadlocking.
+const ruleOptions = computed(() => {
+  const options = [...rules.value];
+  if (!ruleReview.value) return options;
+  for (const code of [data.value?.selectedRuleCode, data.value?.suggestedRuleCode]) {
+    if (code && !options.some(item => item.ruleCode === code)) {
+      options.push({ ruleCode: code, name: ruleName(code), version: "", requiredFields: [], workflowSteps: [] });
+    }
+  }
+  return options;
+});
 
 watch(busy, value => emit("busy", Boolean(value)), { flush: "sync" });
 watch(() => !locked.value && (edited.value || Boolean(intent.value.trim())), value => emit("dirty", value));
@@ -280,13 +298,15 @@ async function submit(final: MedicalRecordAgentContent) {
     <div v-if="!archived && !verifying && (!locked || ruleReview)" class="row">
       <el-select v-model="ruleCode" aria-label="诊疗规则" :disabled="disabled" style="width: 230px" :placeholder="ruleReview ? '选择诊疗规则' : '自动匹配规则'">
         <el-option v-if="!ruleReview" value="" label="自动匹配规则" />
-        <el-option v-for="rule in rules" :key="rule.ruleCode" :value="rule.ruleCode" :label="rule.name" />
+        <el-option v-for="rule in ruleOptions" :key="rule.ruleCode" :value="rule.ruleCode" :label="rule.name" />
       </el-select>
       <el-input v-model="intent" class="intent" maxlength="2000" clearable :disabled="disabled || ruleReview" aria-label="书写重点" placeholder="书写重点（选填），如核对本次用药与复查结果" />
       <el-button type="primary" :loading="busy === 'assist'" :disabled="disabled || (ruleReview && !ruleCode)" @click="runAssist">{{ ruleReview ? '确认规则并继续' : draft ? '重新生成草稿' : '生成草稿' }}</el-button>
     </div>
-    <div v-if="ruleError && !locked" class="warn">规则列表不可用，可使用自动匹配或手工填写。<el-button link type="primary" @click="loadRules">重新读取</el-button></div>
-    <el-alert v-if="ruleReview" type="warning" :closable="false" :title="assist?.reply || '请确认诊疗规则'"
+    <div v-if="ruleError && !archived && !verifying" class="warn">规则列表不可用，可使用自动匹配或手工填写。<el-button link type="primary" @click="loadRules">重新读取</el-button></div>
+    <el-alert v-if="ruleReview && archived" type="info" :closable="false"
+      title="病案已归档，无需确认规则，请点击上方只读回查核对正式病历" />
+    <el-alert v-else-if="ruleReview && !archived && !verifying" type="warning" :closable="false" :title="assist?.reply || '请确认诊疗规则'"
       :description="`原选择：${ruleName(data?.selectedRuleCode)}；建议：${ruleName(data?.suggestedRuleCode)}。请在上方选择。`" />
     <el-alert v-if="notice" type="warning" show-icon :closable="false" :title="notice" />
     <template v-if="data && !ruleReview && !locked">

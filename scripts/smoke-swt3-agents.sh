@@ -18,6 +18,7 @@
 #
 # Usage:
 #   bash scripts/smoke-swt3-agents.sh --dry-run        # print the plan, no network access
+#   DRY_RUN=1 bash scripts/smoke-swt3-agents.sh        # same, via environment variable
 #   bash scripts/smoke-swt3-agents.sh                  # run the full chain
 #   SMOKE_PATIENT_TOKEN=... SMOKE_DOCTOR_TOKEN=... bash scripts/smoke-swt3-agents.sh
 #
@@ -48,7 +49,7 @@ SMOKE_DOCTOR_USERNAME="${SMOKE_DOCTOR_USERNAME:-doctor_resp_demo}"
 SMOKE_DOCTOR_PASSWORD="${SMOKE_DOCTOR_PASSWORD:-password}"
 SMOKE_SKIP_CLEANUP="${SMOKE_SKIP_CLEANUP:-0}"
 
-DRY_RUN=0
+DRY_RUN="${DRY_RUN:-0}"
 RUN_TRIAGE=1
 RUN_PRESCRIPTION=1
 RUN_RECORD=1
@@ -332,9 +333,15 @@ Planned calls:
   9. POST /api/ai/agent/medical-record/assist  (visitCaseId=$VISIT_CASE_ID)
      assert stage=MEDICAL_RECORD_ASSIST, toolCalls includes resolveClinicalRule/getVisitClinicalBundle/
             getVisitPrescriptions/previewArchiveReadiness
- 10. POST /api/ai/agent/medical-record/confirm (Idempotency-Key: smoke-emr-$TS)
-     assert mode=DIRECT_TOOL, stage=MEDICAL_RECORD_ARCHIVED, recordNo/archiveNo present,
-            toolCalls includes saveAndArchiveMedicalRecord; GET formal record and archive-status to verify
+ 10. T4-3 confirmation branches by the assist response:
+     a. archivePreview.archiveStatus=ARCHIVED -> assert pendingAction is null, then verify
+        archive-status (ARCHIVED + non-empty archiveNo) and the formal record readback
+     b. pendingAction.actionType=ARCHIVE_EXISTING_RECORD -> confirm WITHOUT content,
+        assert mode=DIRECT_TOOL and savedNow=false, stage=MEDICAL_RECORD_ARCHIVED then readbacks
+     c. pendingAction.actionType=SAVE_AND_ARCHIVE_RECORD -> confirm with content; when the record is
+        SAVED_PENDING_ARCHIVE, resume with {pendingActionId, confirmationToken} only, assert
+        savedNow=false, stage=MEDICAL_RECORD_ARCHIVED, then verify record readback and archive-status
+        (every write confirmation asserts toolCalls includes saveAndArchiveMedicalRecord)
  11. Negative checks (always executed):
      a. POST /api/ai/agent/triage/chat with blank message -> HTTP 400 / VALIDATION_FAILED
      b. POST /api/ai/agent/prescription/assist with a PATIENT token -> HTTP 403 / FORBIDDEN
@@ -524,42 +531,89 @@ run_record() {
         and (.workflowTrace | length) > 0 and .archivePreview.available' <<<"$HTTP_BODY" >/dev/null \
         || fail "medical-record draft, evidence or preview missing"
     RECORD_AI_RECORD_ID="$(jq_body '.data.recordId')"
+    local preview_status pending_type
+    preview_status="$(jq_body '.data.structuredData.archivePreview.archiveStatus // empty')"
+    pending_type="$(jq_body '.data.pendingAction.actionType // empty')"
+
+    # Branch 1: the visit is already archived. Assist is read-only and must not issue a write
+    # pending action (the service skips the rule-conflict review and returns the archived preview).
+    if [[ "$preview_status" == "ARCHIVED" ]]; then
+        log "visit case is already archived; verifying read-only archive state"
+        jq -e '.data.pendingAction == null' <<<"$HTTP_BODY" >/dev/null \
+            || fail "archived visit case returned a pending action: $(jq_body '.data.pendingAction.actionType // "unknown"')"
+        RECORD_ID="$(jq_body '.data.structuredData.archivePreview.recordId // empty')"
+        RECORD_NO="$(jq_body '.data.structuredData.archivePreview.recordNo // empty')"
+        ARCHIVE_NO="$(jq_body '.data.structuredData.archivePreview.archiveNo // empty')"
+        [[ -n "$RECORD_ID" ]] || fail "archived preview returned no recordId"
+        [[ -n "$ARCHIVE_NO" ]] || fail "archived preview returned no archiveNo"
+        http_call GET "/api/medical-records/visit-cases/$VISIT_CASE_ID/archive-status" "$DOCTOR_TOKEN"
+        assert_business_success "archive status readback"
+        [[ "$(jq_body '.data.archiveStatus')" == "ARCHIVED" && -n "$(jq_body '.data.archiveNo // empty')" ]] \
+            || fail "archived archive status does not match the assist preview"
+        http_call GET "/api/medical-records/$RECORD_ID" "$DOCTOR_TOKEN"
+        assert_business_success "medical-record readback"
+        log "recordId=$RECORD_ID recordNo=$RECORD_NO archiveNo=$ARCHIVE_NO (already archived, no write)"
+        return 0
+    fi
+
+    [[ -n "$pending_type" ]] || fail "medical-record assist returned neither an archived preview nor a pending action"
     assert_field '.data.pendingAction.pendingActionId' "medical-record assist pendingAction"
-    [[ "$(jq_body '.data.pendingAction.actionType')" == "SAVE_AND_ARCHIVE_RECORD" ]] \
-        || fail "medical-record assist pendingAction actionType=$(jq_body '.data.pendingAction.actionType')"
     PENDING_ID="$(jq_body '.data.pendingAction.pendingActionId')"
     CONFIRM_TOKEN="$(jq_body '.data.pendingAction.confirmationToken')"
-    local content confirm_body first_record_id
     assert_field '.data.structuredData.medicalRecordContent.chiefComplaint' "use an independent demo visit with a chief complaint"
     assert_field '.data.structuredData.medicalRecordContent.diagnosis' "use a demo visit with a confirmed diagnosis"
+
+    local content confirm_body first_record_id stage sent_content=0
     content="$(jq -c '.data.structuredData.medicalRecordContent
         + {diagnosis: (((.data.structuredData.medicalRecordContent.diagnosis // "") + "；smoke_'$TS' 复核诊断"))}' <<<"$HTTP_BODY")"
-    confirm_body="$(jq -n --arg id "$PENDING_ID" --arg token "$CONFIRM_TOKEN" --argjson content "$content" \
-        '{pendingActionId:$id,confirmationToken:$token,content:$content}')"
-    http_call POST "/api/ai/agent/medical-record/confirm" "$DOCTOR_TOKEN" "$confirm_body" "smoke-emr-confirm-$TS"
-    assert_business_success "medical-record confirm"
-    [[ "$(jq_body '.data.mode')" == "DIRECT_TOOL" ]] || fail "medical-record confirmation must bypass LLM"
-    assert_tool_success "saveAndArchiveMedicalRecord" "medical-record first confirmation"
-    first_record_id="$(jq_body '.data.structuredData.recordId')"
-    local stage
-    stage="$(jq_body '.data.stage')"
-    if [[ "$stage" == "MEDICAL_RECORD_SAVED_PENDING_ARCHIVE" ]]; then
-        jq -e '.data.structuredData | (.recordVersion != null) and (.blocking | length > 0)' <<<"$HTTP_BODY" >/dev/null \
-            || fail "blocked medical-record missing version or reasons"
-        log "record saved but archive is blocked by downstream documents; resuming the archive step"
-        PENDING_ID="$(jq_body '.data.pendingAction.pendingActionId')"
-        CONFIRM_TOKEN="$(jq_body '.data.pendingAction.confirmationToken')"
-        assert_field '.data.pendingAction.pendingActionId' "medical-record follow-up pendingAction"
-        local follow_body
-        follow_body="$(jq -n --arg id "$PENDING_ID" --arg token "$CONFIRM_TOKEN" \
+
+    if [[ "$pending_type" == "ARCHIVE_EXISTING_RECORD" ]]; then
+        # Branch 2: an existing formal record only needs the archive step. Sending content here is
+        # forbidden, so the confirmation carries nothing but the one-time id/token pair.
+        log "existing formal record requires archive-only confirmation; sending no content"
+        local archive_body
+        archive_body="$(jq -n --arg id "$PENDING_ID" --arg token "$CONFIRM_TOKEN" \
             '{pendingActionId:$id,confirmationToken:$token}')"
-        http_call POST "/api/ai/agent/medical-record/confirm" "$DOCTOR_TOKEN" "$follow_body" "smoke-emr-archive-$TS"
+        http_call POST "/api/ai/agent/medical-record/confirm" "$DOCTOR_TOKEN" "$archive_body" "smoke-emr-confirm-$TS"
         assert_business_success "medical-record archive confirm"
         jq -e '.data.mode == "DIRECT_TOOL" and .data.structuredData.savedNow == false' <<<"$HTTP_BODY" >/dev/null \
-            || fail "archive continuation saved a second record or called the model"
+            || fail "archive-only confirmation called the model or saved a second record"
         stage="$(jq_body '.data.stage')"
+        [[ "$stage" == "MEDICAL_RECORD_ARCHIVED" ]] || fail "medical-record archive confirm stage=$stage"
+        first_record_id="$(jq_body '.data.structuredData.recordId')"
+    elif [[ "$pending_type" == "SAVE_AND_ARCHIVE_RECORD" ]]; then
+        # Branch 3: first confirmation carries the doctor-adjusted content; a blocked archive is
+        # then resumed with the one-time id/token pair only.
+        sent_content=1
+        confirm_body="$(jq -n --arg id "$PENDING_ID" --arg token "$CONFIRM_TOKEN" --argjson content "$content" \
+            '{pendingActionId:$id,confirmationToken:$token,content:$content}')"
+        http_call POST "/api/ai/agent/medical-record/confirm" "$DOCTOR_TOKEN" "$confirm_body" "smoke-emr-confirm-$TS"
+        assert_business_success "medical-record confirm"
+        [[ "$(jq_body '.data.mode')" == "DIRECT_TOOL" ]] || fail "medical-record confirmation must bypass LLM"
+        assert_tool_success "saveAndArchiveMedicalRecord" "medical-record first confirmation"
+        first_record_id="$(jq_body '.data.structuredData.recordId')"
+        stage="$(jq_body '.data.stage')"
+        if [[ "$stage" == "MEDICAL_RECORD_SAVED_PENDING_ARCHIVE" ]]; then
+            jq -e '.data.structuredData | (.recordVersion != null) and (.blocking | length > 0)' <<<"$HTTP_BODY" >/dev/null \
+                || fail "blocked medical-record missing version or reasons"
+            log "record saved but archive is blocked by downstream documents; resuming the archive step"
+            PENDING_ID="$(jq_body '.data.pendingAction.pendingActionId')"
+            CONFIRM_TOKEN="$(jq_body '.data.pendingAction.confirmationToken')"
+            assert_field '.data.pendingAction.pendingActionId' "medical-record follow-up pendingAction"
+            local follow_body
+            follow_body="$(jq -n --arg id "$PENDING_ID" --arg token "$CONFIRM_TOKEN" \
+                '{pendingActionId:$id,confirmationToken:$token}')"
+            http_call POST "/api/ai/agent/medical-record/confirm" "$DOCTOR_TOKEN" "$follow_body" "smoke-emr-archive-$TS"
+            assert_business_success "medical-record archive confirm"
+            jq -e '.data.mode == "DIRECT_TOOL" and .data.structuredData.savedNow == false' <<<"$HTTP_BODY" >/dev/null \
+                || fail "archive continuation saved a second record or called the model"
+            stage="$(jq_body '.data.stage')"
+        fi
+        [[ "$stage" == "MEDICAL_RECORD_ARCHIVED" ]] || fail "medical-record confirm stage=$stage"
+    else
+        fail "medical-record assist returned an unsupported pendingAction actionType=$pending_type"
     fi
-    [[ "$stage" == "MEDICAL_RECORD_ARCHIVED" ]] || fail "medical-record confirm stage=$stage"
+
     assert_tool_success "saveAndArchiveMedicalRecord" "medical-record confirm"
     RECORD_ID="$(jq_body '.data.structuredData.recordId')"
     RECORD_NO="$(jq_body '.data.structuredData.recordNo')"
@@ -570,7 +624,9 @@ run_record() {
     [[ "$RECORD_ID" == "$first_record_id" ]] || fail "record ID changed during archive"
     http_call GET "/api/medical-records/$RECORD_ID" "$DOCTOR_TOKEN"
     assert_business_success "medical-record readback"
-    [[ "$(jq_body '.data.diagnosis')" == "$(jq -r '.diagnosis' <<<"$content")" ]] || fail "doctor adjustment lost"
+    if [[ "$sent_content" == "1" ]]; then
+        [[ "$(jq_body '.data.diagnosis')" == "$(jq -r '.diagnosis' <<<"$content")" ]] || fail "doctor adjustment lost"
+    fi
     http_call GET "/api/medical-records/visit-cases/$VISIT_CASE_ID/archive-status" "$DOCTOR_TOKEN"
     assert_business_success "archive status readback"
     [[ "$(jq_body '.data.archiveStatus')" == "ARCHIVED" && "$(jq_body '.data.archiveNo')" == "$ARCHIVE_NO" ]] \

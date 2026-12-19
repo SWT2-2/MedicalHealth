@@ -3,6 +3,7 @@ package com.neusoft.cloudclinic.ai.agent;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.neusoft.cloudclinic.ai.agent.AiAgentResponse.PendingActionView;
 import com.neusoft.cloudclinic.ai.application.AiPendingActionService;
@@ -109,6 +110,12 @@ public class MedicalRecordAgentService {
     private static final int MAX_RAG_KEYWORD_LENGTH = 1000;
     private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
     private static final int MAX_FAILURE_LENGTH = 240;
+    private static final int MAX_PERSISTED_JSON_BYTES = 60_000;
+    private static final int MAX_CHIEF_COMPLAINT_LENGTH = 2000;
+    private static final int MAX_DIAGNOSIS_LENGTH = 512;
+    private static final int MAX_CONTENT_FIELD_LENGTH = 1500;
+    private static final List<String> OPTIONAL_CONTENT_FIELDS = List.of("presentIllness", "pastHistory",
+            "physicalExam", "auxiliaryExamSummary", "treatmentSummary", "treatmentAdvice");
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
@@ -171,7 +178,8 @@ public class MedicalRecordAgentService {
         ClinicalRuleDefinition rule = clinicalRuleService.resolve(clinicalRuleCode);
         String suggested = MedicalRecordWorkflowPlanner.suggestRule(request.doctorIntent());
         if (suggested != null && !suggested.equals(clinicalRuleCode)
-                && !(request.ruleConfirmed() && !isBlank(request.clinicalRuleCode()))) {
+                && !(request.ruleConfirmed() && !isBlank(request.clinicalRuleCode()))
+                && !isAlreadyArchived(scope, effectiveTraceId)) {
             return new AiAgentResponse(null, SCENARIO, "MEDICAL_RECORD_RULE_REVIEW",
                     "书写意图与当前规则不一致，请确认本次就诊适用的规则。",
                     Map.of("visitCaseId", scope.visitCaseId(), "suggestedRuleCode", suggested,
@@ -255,6 +263,7 @@ public class MedicalRecordAgentService {
                     payload.put("recordNo", preview.recordNo());
                 }
                 var type = existing ? AiPendingActionType.ARCHIVE_EXISTING_RECORD : AiPendingActionType.SAVE_AND_ARCHIVE_RECORD;
+                payload = fitPendingPayload(payload);
                 IssuedPendingAction issued = pendingActionService.createPendingAction(currentUser, type, null,
                         scope.patientId(), scope.visitCaseId(), scope.doctorStaffId(), payload);
                 pendingActionId = issued.pendingActionId();
@@ -266,11 +275,13 @@ public class MedicalRecordAgentService {
                 structuredData.put("pendingActionExpiresAt", issued.expiresAt().toString());
                 structuredData.put("pendingActionPayloadSummary", summary);
             }
+            Map<String, Object> persistedStructuredData = fitAssistPersistedResult(structuredData);
             record = recordSupport.createRecord(assistDraft(currentUser, scope, request, template,
-                    modelResult, structuredData, rag, executionContext, rule, pendingActionId));
+                    modelResult, persistedStructuredData, rag, executionContext, rule, pendingActionId));
         } catch (RuntimeException ex) {
-            persistFailedRecord(assistDraft(currentUser, scope, request, template, modelResult, structuredData,
-                    rag, executionContext, rule, pendingActionId), ex);
+            Map<String, Object> persistedStructuredData = fitAssistPersistedResult(structuredData);
+            persistFailedRecord(assistDraft(currentUser, scope, request, template, modelResult,
+                    persistedStructuredData, rag, executionContext, rule, pendingActionId), ex);
             throw ex;
         }
 
@@ -365,8 +376,8 @@ public class MedicalRecordAgentService {
         }
         PendingActionView next = null;
         if (!archived) {
-            Map<String, Object> followUpPayload = archiveFollowUpPayload(scope, saveResult, clinicalRuleCode,
-                    clinicalRuleVersion, text(payload.get("promptVersion")));
+            Map<String, Object> followUpPayload = fitPendingPayload(archiveFollowUpPayload(scope, saveResult,
+                    clinicalRuleCode, clinicalRuleVersion, text(payload.get("promptVersion"))));
             IssuedPendingAction followUp = pendingActionService.createPendingAction(currentUser,
                     AiPendingActionType.ARCHIVE_EXISTING_RECORD, claim.pendingActionId(), scope.patientId(),
                     scope.visitCaseId(), scope.doctorStaffId(), followUpPayload);
@@ -375,22 +386,26 @@ public class MedicalRecordAgentService {
         }
         Map<String, Object> result = archiveResult(claim, saveResult, finalContent, clinicalRuleCode,
                 clinicalRuleVersion, scope, next == null ? null : next.pendingActionId());
+        String reply = archived ? archiveReply(saveResult) : pendingArchiveReply(saveResult);
+        // Persist the exact same reply/pending fields before the pending action and the audit record
+        // are written, so ai_pending_action.result_json, ai_interaction_record.result_json and the
+        // HTTP response stay field-for-field consistent.
+        result.put("reply", reply);
+        if (next != null) {
+            result.put("pendingActionId", next.pendingActionId());
+            result.put("pendingActionType", next.actionType().name());
+            result.put("pendingActionExpiresAt", next.expiresAt().toString());
+        }
+        Map<String, Object> persistedResult = fitConfirmPersistedResult(result);
         boolean finalized = pendingActionService.completeExecution(claim.pendingActionId(), claim.attemptId(),
-                recordSupport.write(result));
+                recordSupport.write(persistedResult));
         if (!finalized) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT,
                     "pending action was finalized by another execution attempt");
         }
         String stage = archived ? STAGE_MEDICAL_RECORD_ARCHIVED : STAGE_MEDICAL_RECORD_SAVED_PENDING_ARCHIVE;
         AiInteractionRecord record = recordSupport.createRecord(confirmDraft(currentUser, claim, scope, payload,
-                result, executionContext, stage, AiCallStatus.SUCCEEDED));
-        String reply = archived ? archiveReply(saveResult) : pendingArchiveReply(saveResult);
-        if (next != null) {
-            result.put("reply", reply);
-            result.put("pendingActionId", next.pendingActionId());
-            result.put("pendingActionType", next.actionType().name());
-            result.put("pendingActionExpiresAt", next.expiresAt().toString());
-        }
+                persistedResult, executionContext, stage, AiCallStatus.SUCCEEDED));
         return new AiAgentResponse(record.getId(), SCENARIO, stage, reply, result, next,
                 executionContext.getTraces(), List.of(), AiCallMode.DIRECT_TOOL);
     }
@@ -619,6 +634,178 @@ public class MedicalRecordAgentService {
         }
     }
 
+    // ----------------------------------------------------- persistence budget
+
+    private boolean isAlreadyArchived(MedicalRecordScope scope, String traceId) {
+        try {
+            AiMedicalRecordClient.ArchiveReadinessPreview preview =
+                    medicalRecordClient.previewArchiveReadiness(scope.visitCaseId(), scope.actor(), traceId);
+            return preview != null && STATUS_ARCHIVED.equalsIgnoreCase(preview.archiveStatus());
+        } catch (RuntimeException ex) {
+            // The preflight is best-effort: existing single-tests and downstream failures keep the
+            // original rule-conflict confirmation instead of blocking the visit.
+            log.warn("AI medical record archive preflight failed before rule review visitCaseId={} reason={}",
+                    scope.visitCaseId(), sanitize(ex));
+            return false;
+        }
+    }
+
+    /**
+     * The HTTP response keeps the complete structuredData; only the audit copy written to
+     * {@code ai_interaction_record.result_json} is bounded to 60,000 UTF-8 bytes.
+     */
+    private Map<String, Object> fitAssistPersistedResult(Map<String, Object> structuredData) {
+        if (recordJsonBytes(structuredData) <= MAX_PERSISTED_JSON_BYTES) {
+            return new LinkedHashMap<>(structuredData);
+        }
+        Map<String, Object> copy = new LinkedHashMap<>(structuredData);
+        if (copy.get("prescriptions") instanceof List<?> prescriptions && !prescriptions.isEmpty()) {
+            List<Object> trimmed = new ArrayList<>(prescriptions.size());
+            for (Object prescription : prescriptions) {
+                if (prescription instanceof Map<?, ?> details) {
+                    Map<String, Object> view = new LinkedHashMap<>();
+                    details.forEach((key, value) -> view.put(String.valueOf(key), value));
+                    view.put("items", List.of());
+                    trimmed.add(view);
+                } else {
+                    trimmed.add(prescription);
+                }
+            }
+            copy.put("prescriptions", trimmed);
+            if (recordJsonBytes(copy) <= MAX_PERSISTED_JSON_BYTES) {
+                return copy;
+            }
+        }
+        for (int[] caps : new int[][] {{512, 50}, {128, 10}, {32, 3}}) {
+            Map<String, Object> candidate = new LinkedHashMap<>();
+            copy.forEach((key, value) -> candidate.put(key,
+                    "medicalRecordContent".equals(key) ? value : shrink(value, caps[0], caps[1])));
+            if (recordJsonBytes(candidate) <= MAX_PERSISTED_JSON_BYTES) {
+                return candidate;
+            }
+        }
+        for (int[] caps : new int[][] {{512, 50}, {128, 10}, {32, 3}, {0, 0}}) {
+            Map<String, Object> candidate = shrinkMap(copy, caps[0], caps[1]);
+            if (recordJsonBytes(candidate) <= MAX_PERSISTED_JSON_BYTES) {
+                return candidate;
+            }
+        }
+        return shrinkMap(copy, 0, 0);
+    }
+
+    /**
+     * Only the persisted confirm copies ({@code ai_pending_action.result_json} and the audit
+     * record) are bounded; the HTTP response still carries the complete review result. Verbose
+     * content copies are trimmed first while every contract key is preserved.
+     */
+    private Map<String, Object> fitConfirmPersistedResult(Map<String, Object> result) {
+        if (recordJsonBytes(result) <= MAX_PERSISTED_JSON_BYTES) {
+            return new LinkedHashMap<>(result);
+        }
+        Map<String, Object> copy = new LinkedHashMap<>(result);
+        if (copy.get("content") instanceof Map<?, ?> content) {
+            for (int limitChars : new int[] {1000, 512, 256, 128, 64, 0}) {
+                Map<String, Object> trimmedContent = new LinkedHashMap<>();
+                content.forEach((key, value) -> trimmedContent.put(String.valueOf(key),
+                        value instanceof String text ? truncateText(text, limitChars) : value));
+                copy.put("content", trimmedContent);
+                if (recordJsonBytes(copy) <= MAX_PERSISTED_JSON_BYTES) {
+                    return copy;
+                }
+            }
+        }
+        for (int[] caps : new int[][] {{512, 50}, {128, 10}, {32, 3}, {0, 0}}) {
+            Map<String, Object> candidate = shrinkMap(copy, caps[0], caps[1]);
+            if (recordJsonBytes(candidate) <= MAX_PERSISTED_JSON_BYTES) {
+                return candidate;
+            }
+        }
+        return shrinkMap(copy, 0, 0);
+    }
+
+    /**
+     * Ensures the payload handed to {@code AiPendingActionService.createPendingAction} serializes to
+     * at most 60,000 UTF-8 bytes, so the service hashes exactly the JSON it persists.
+     */
+    private Map<String, Object> fitPendingPayload(Map<String, Object> payload) {
+        if (normalizedJsonBytes(payload) <= MAX_PERSISTED_JSON_BYTES) {
+            return payload;
+        }
+        Map<String, Object> copy = new LinkedHashMap<>(payload);
+        if (copy.get("content") instanceof Map<?, ?> content) {
+            for (int limitChars : new int[] {1000, 512, 256, 128, 64, 0}) {
+                Map<String, Object> trimmedContent = new LinkedHashMap<>();
+                content.forEach((key, value) -> trimmedContent.put(String.valueOf(key),
+                        value instanceof String text ? truncateText(text, limitChars) : value));
+                copy.put("content", trimmedContent);
+                if (normalizedJsonBytes(copy) <= MAX_PERSISTED_JSON_BYTES) {
+                    return copy;
+                }
+            }
+        }
+        for (int[] caps : new int[][] {{512, 50}, {128, 10}, {32, 3}, {0, 0}}) {
+            Map<String, Object> candidate = shrinkMap(copy, caps[0], caps[1]);
+            if (normalizedJsonBytes(candidate) <= MAX_PERSISTED_JSON_BYTES) {
+                return candidate;
+            }
+        }
+        return shrinkMap(copy, 0, 0);
+    }
+
+    private int recordJsonBytes(Object value) {
+        return recordSupport.write(value).getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private int normalizedJsonBytes(Map<String, Object> payload) {
+        try {
+            return objectMapper.copy()
+                    .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
+                    .writeValueAsString(payload)
+                    .getBytes(StandardCharsets.UTF_8).length;
+        } catch (JsonProcessingException ex) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "pending action payload serialization failed");
+        }
+    }
+
+    private Map<String, Object> shrinkMap(Map<?, ?> map, int maxString, int maxList) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        map.forEach((key, value) -> result.put(String.valueOf(key), shrink(value, maxString, maxList)));
+        return result;
+    }
+
+    private Object shrink(Object value, int maxString, int maxList) {
+        if (value instanceof String text) {
+            return truncateText(text, maxString);
+        }
+        if (value instanceof Map<?, ?> map) {
+            return shrinkMap(map, maxString, maxList);
+        }
+        if (value instanceof List<?> list) {
+            List<Object> result = new ArrayList<>(Math.min(list.size(), maxList));
+            for (int index = 0; index < list.size() && index < maxList; index++) {
+                result.add(shrink(list.get(index), maxString, maxList));
+            }
+            return result;
+        }
+        return value;
+    }
+
+    private String truncateText(String value, int maxChars) {
+        if (value == null || value.length() <= maxChars) {
+            return value;
+        }
+        int end = 0;
+        while (end < value.length()) {
+            int codePoint = value.codePointAt(end);
+            int next = end + Character.charCount(codePoint);
+            if (next > maxChars) {
+                break;
+            }
+            end = next;
+        }
+        return value.substring(0, end);
+    }
+
     // ------------------------------------------------------------- payloads
 
     private Map<String, Object> savePayload(MedicalRecordScope scope, MedicalRecordAssistRequest request,
@@ -721,8 +908,18 @@ public class MedicalRecordAgentService {
         if (isBlank(merged.get("chiefComplaint")) || isBlank(merged.get("diagnosis"))) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "主诉和诊断为必填项，不能清除");
         }
-        if (merged.get("diagnosis").length() > 512) {
+        if (merged.get("chiefComplaint").length() > MAX_CHIEF_COMPLAINT_LENGTH) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "主诉超过 2000 字符，请精简后再确认");
+        }
+        if (merged.get("diagnosis").length() > MAX_DIAGNOSIS_LENGTH) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "诊断超过 512 字符，请精简后再确认");
+        }
+        for (String field : OPTIONAL_CONTENT_FIELDS) {
+            String value = merged.get(field);
+            if (value != null && value.length() > MAX_CONTENT_FIELD_LENGTH) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                        "字段 " + field + " 超过 1500 字符，请精简后再确认");
+            }
         }
         return merged;
     }

@@ -72,6 +72,22 @@ class MedicalRecordEvidenceServiceTest {
                 .contains("PRESCRIPTION_EXCLUDED", "SCOPE_MISMATCH", "VALUE_CONFLICT");
     }
 
+    @Test
+    void suggestsRuleOnlyFromAffirmativeIntentAndIgnoresNegatedContext() {
+        assertThat(MedicalRecordWorkflowPlanner.suggestRule("按慢病管理整理"))
+                .isEqualTo("CHRONIC_DISEASE_MANAGEMENT");
+        assertThat(MedicalRecordWorkflowPlanner.suggestRule("复诊对比结果"))
+                .isEqualTo("FOLLOW_UP_VISIT");
+        assertThat(MedicalRecordWorkflowPlanner.suggestRule("患者无慢病史，按初诊整理"))
+                .isEqualTo("OUTPATIENT_FIRST_VISIT");
+        assertThat(MedicalRecordWorkflowPlanner.suggestRule("否认慢病")).isNull();
+        assertThat(MedicalRecordWorkflowPlanner.suggestRule("非复诊")).isNull();
+        assertThat(MedicalRecordWorkflowPlanner.suggestRule("不是复诊")).isNull();
+        assertThat(MedicalRecordWorkflowPlanner.suggestRule("不按复诊")).isNull();
+        assertThat(MedicalRecordWorkflowPlanner.suggestRule("非初诊")).isNull();
+        assertThat(MedicalRecordWorkflowPlanner.suggestRule("非慢性病管理")).isNull();
+    }
+
     private PrescriptionView rx(long id, String status, String drug, Long visitId) {
         var line = new PrescriptionLine(id, id, drug, "20mg", "口服", "每日一次", 7, 1, null, null, null);
         return new PrescriptionView(id, "RX" + id, status, null, visitId, null, 2L, 3L, 4L,

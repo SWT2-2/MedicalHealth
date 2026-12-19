@@ -1,6 +1,7 @@
 package com.neusoft.cloudclinic.ai.agent;
 
 import com.neusoft.cloudclinic.ai.agent.MedicalRecordEvidenceService.Issue;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
@@ -12,6 +13,12 @@ final class MedicalRecordQualityChecker {
     private static final Pattern MEASUREMENT = Pattern.compile(
             "[<>≤≥+-]?\\d+(?:\\.\\d+)?(?:[a-zA-Zμµ℃%/]+|毫克|毫升|克|片|粒|次|天|周|月|年|小时)?");
     private static final Pattern DURATION = Pattern.compile("(?<![零一二三四五六七八九十百])[一二三四五六七八九十](?=天|周|小时|个月|年)");
+    private static final int MAX_CHIEF_COMPLAINT_CHARS = 2000;
+    private static final int MAX_CHIEF_COMPLAINT_BYTES = 6000;
+    private static final int MAX_DIAGNOSIS_CHARS = 512;
+    private static final int MAX_DIAGNOSIS_BYTES = 1600;
+    private static final int MAX_FIELD_CHARS = 1500;
+    private static final int MAX_FIELD_BYTES = 4500;
 
     private MedicalRecordQualityChecker() {}
 
@@ -36,11 +43,69 @@ final class MedicalRecordQualityChecker {
                 issues.add(conflict(field, source, proposed));
             }
         }
-        if ("chiefComplaint".equals(field) && value.length() > 2000) {
-            issues.add(new Issue(field, "TOO_LONG", "主诉超过 2000 字符，已截短，请核对并精简"));
-            return value.substring(0, 2000);
+        int maxChars = charLimit(field);
+        int maxBytes = byteLimit(field);
+        if (value.length() > maxChars || value.getBytes(StandardCharsets.UTF_8).length > maxBytes) {
+            issues.add(new Issue(field, "TOO_LONG", tooLongMessage(field, maxChars)));
+            return truncate(value, maxChars, maxBytes);
         }
         return value;
+    }
+
+    private static int charLimit(String field) {
+        return switch (field) {
+            case "chiefComplaint" -> MAX_CHIEF_COMPLAINT_CHARS;
+            case "diagnosis" -> MAX_DIAGNOSIS_CHARS;
+            default -> MAX_FIELD_CHARS;
+        };
+    }
+
+    private static int byteLimit(String field) {
+        return switch (field) {
+            case "chiefComplaint" -> MAX_CHIEF_COMPLAINT_BYTES;
+            case "diagnosis" -> MAX_DIAGNOSIS_BYTES;
+            default -> MAX_FIELD_BYTES;
+        };
+    }
+
+    private static String tooLongMessage(String field, int maxChars) {
+        return switch (field) {
+            case "chiefComplaint" -> "主诉超过 " + maxChars + " 字符，已截短，请核对并精简";
+            case "diagnosis" -> "诊断超过 " + maxChars + " 字符，已截短，请核对并精简";
+            default -> "该字段超过 " + maxChars + " 字符或 UTF-8 字节上限，已截短，请核对并精简";
+        };
+    }
+
+    /** Truncates on a code point boundary so neither a character limit nor the UTF-8 byte budget is exceeded. */
+    private static String truncate(String value, int maxChars, int maxBytes) {
+        int chars = 0;
+        int bytes = 0;
+        int index = 0;
+        while (index < value.length()) {
+            int codePoint = value.codePointAt(index);
+            int codePointChars = Character.charCount(codePoint);
+            int codePointBytes = utf8Length(codePoint);
+            if (chars + codePointChars > maxChars || bytes + codePointBytes > maxBytes) {
+                break;
+            }
+            chars += codePointChars;
+            bytes += codePointBytes;
+            index += codePointChars;
+        }
+        return value.substring(0, index);
+    }
+
+    private static int utf8Length(int codePoint) {
+        if (codePoint <= 0x7F) {
+            return 1;
+        }
+        if (codePoint <= 0x7FF) {
+            return 2;
+        }
+        if (codePoint <= 0xFFFF) {
+            return 3;
+        }
+        return 4;
     }
 
     private static String normalize(String field, String value) {

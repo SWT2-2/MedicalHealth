@@ -5,6 +5,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Only the predefined checks below can be scheduled by free-text intent. */
 final class MedicalRecordWorkflowPlanner {
@@ -12,12 +14,36 @@ final class MedicalRecordWorkflowPlanner {
 
     record Step(String step, String label, String status, String reason) {}
 
+    /**
+     * Negation markers directly in front of a rule keyword (e.g. 无慢病史 / 否认慢病 / 非复诊 /
+     * 不是复诊 / 不按复诊 / 非初诊) must not be misread as a rule-conflict trigger.
+     */
+    private static final Pattern NEGATED_SUFFIX = Pattern.compile(
+            "(?:否认|没有|不是|不按|不以|并非|无需|无须|排除|不|无|未|没|非)$");
+    private static final Pattern SEPARATORS = Pattern.compile("[\\s，,。；;、]");
+
     static String suggestRule(String intent) {
         if (intent == null) return null;
-        if (intent.contains("慢病") || intent.contains("慢性病管理")) return "CHRONIC_DISEASE_MANAGEMENT";
-        if (intent.contains("复诊") || intent.contains("复查随访")) return "FOLLOW_UP_VISIT";
-        if (intent.contains("初诊") || intent.contains("首次就诊")) return "OUTPATIENT_FIRST_VISIT";
+        if (affirms(intent, "慢病") || affirms(intent, "慢性病管理")) return "CHRONIC_DISEASE_MANAGEMENT";
+        if (affirms(intent, "复诊") || affirms(intent, "复查随访")) return "FOLLOW_UP_VISIT";
+        if (affirms(intent, "初诊") || affirms(intent, "首次就诊")) return "OUTPATIENT_FIRST_VISIT";
         return null;
+    }
+
+    private static boolean affirms(String intent, String keyword) {
+        Matcher matcher = Pattern.compile(Pattern.quote(keyword)).matcher(intent);
+        while (matcher.find()) {
+            if (!negated(intent, matcher.start())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean negated(String intent, int keywordStart) {
+        String prefix = SEPARATORS.matcher(intent.substring(Math.max(0, keywordStart - 6), keywordStart))
+                .replaceAll("");
+        return NEGATED_SUFFIX.matcher(prefix).find();
     }
 
     static List<Step> check(String rule, String intent, VisitClinicalBundleLoader.VisitClinicalContext clinical,
