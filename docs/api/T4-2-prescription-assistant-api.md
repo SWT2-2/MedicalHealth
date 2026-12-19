@@ -3,6 +3,10 @@
 > 对齐代码：`AiAgentController.java`、`agent/PrescriptionAgentService.java`、
 > `dto/PrescriptionAssistRequest.java`、`dto/PrescriptionConfirmRequest.java`、`dto/PrescriptionItemRequest.java`、
 > `agent/AiAgentResponse.java`、`tool/ToolCallTrace.java`、`application/AiPendingActionService.java`。
+> 中医药 RAG 融合另对齐：`controller/TcmRagController.java`、`client/RagSidecarClient.java`、
+> `application/PrescriptionReviewEnricher.java`、`application/AiApplicationService.java`、
+> `dto/RagMonographResponse.java`、`dto/RagSidecarStatusResponse.java` 与 `ai-rag-sidecar/`（`GET /health`、
+> `POST /v1/rag/*`，端口 `8121`）。
 > 下游写入使用 `prescription-service` 的内部接口 `/api/internal/prescription/ai-save-draft|ai-save-review|ai-confirm`，
 > 这些内部接口不暴露给浏览器，只允许 `ai-service` 的服务令牌调用。
 
@@ -12,6 +16,8 @@
 | --- | --- | --- | --- | --- | --- |
 | 1 | `POST` | `/api/ai/agent/prescription/assist` | `DOCTOR`（本人接诊）/ `ADMIN`（指定接诊医生） | 无 | Phase A：读取真实就诊临床资料、检索药品、复核 DDI/过敏，生成处方草案与 `SAVE_PRESCRIPTION` 待办 |
 | 2 | `POST` | `/api/ai/agent/prescription/confirm` | `DOCTOR` / `ADMIN`（且为待办发起者） | 必须 `Idempotency-Key` | Phase B：消费待办，Tool Calling 执行 `ai-save-draft → ai-save-review → ai-confirm`；高风险时生成 `CONFIRM_PRESCRIPTION_OVERRIDE` 续接待办 |
+| 3 | `GET` | `/api/ai/rag/medicines/{medicineId}/monograph` | `DOCTOR` / `PHARMACY` / `PHARMACIST` / `ADMIN` / `ROOT` | 无 | 只读药典专论：按角色返回差异化《中国药典》章节；非映射中药饮片 404，侧车不可用 200 `available=false` |
+| 4 | `GET` | `/api/ai/rag/status` | `ADMIN` / `ROOT` | 无 | 中医药药典 RAG 侧车状态：`enabled`/`status`/`retrievalMode`/`corpusVersion`/`herbCount`/`sectionCount`/`bgeLoaded` |
 
 - 网关：`http://127.0.0.1:8080`；直连：`http://127.0.0.1:8112`。
 - 响应统一 `Result` 包装（`code/message/data/traceId/timestamp/error`）。
@@ -198,6 +204,20 @@ Header：
 | `saved` | 固定 `false`（指未完成最终确认，但 DRAFT 已落库） |
 | `pendingActionType/pendingActionExpiresAt` | 续接 `CONFIRM_PRESCRIPTION_OVERRIDE` 信息 |
 
+### 5.4 Phase A 中医药 RAG 字段（仅中药相关处方出现）
+
+当医生意图命中中医/中药关键词、选用饮片模板（`TPL-TCM-COUGH` / `TPL-TCM-HEAT`，模板 ID `3101` / `3102`）或药单/候选药品含中药饮片（`dosage_form='中药饮片'`、`MED-TCM-*` 或映射表中命中的 `drugId`）时，`assist` 会额外调用 `ai-rag-sidecar`；**纯西药处方直接跳过侧车，以下字段不会出现（零污染）**。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `externalCitations` | `string[]` | 去重后的药典 `citationId`（语料 `chunk_id`，如 `section-0048-008`），来自配伍证据与药典检索命中；与 `ragHits` 的数字 `chunkId` 相互隔离 |
+| `itemReasons` | `object[]` | 逐条草案行的依据：`drugId`/`drugName`/`herbName`/`variant`/`reason`/`citationIds`；`reason` 为药典原文片段，检索不可用时为人工核对提示 |
+| `compatibilityEvidences` | `object[]` | 饮片两两配伍证据：`herbA`/`herbB`/`severity`/`citationId`/`source`/`section`/`page`/`snippet` |
+
+- 配伍证据的 `severity` 会并入 `riskLevel`（`CRITICAL > UNKNOWN > HIGH > MEDIUM > LOW`），只抬高不降低既有规则/模型风险。
+- 侧车被禁用、不可达或超时：`externalCitations` 为空数组、`itemReasons` 仍逐行返回（`reason` 提示人工核对）、`compatibilityEvidences` 为空数组；不会 500，也不会阻断 assist。
+- 这些字段只出现在 Phase A；`confirm` 响应不携带中医药字段。
+
 ## 6. Tool Calling 工具 Schema 与 PII
 
 | 工具 | 输入 Schema | 阶段 | 行为 |
@@ -218,10 +238,10 @@ Header：
 
 | HTTP | `code` | 触发场景 |
 | --- | --- | --- |
-| 400 | `VALIDATION_FAILED` | `visitCaseId` 缺失/非正；`ADMIN` 未传 `targetDoctorStaffId`；`items[].drugName` 空、`quantity` 缺失/非正；`manualOverrideReason` 不足 4 字；`Idempotency-Key` 缺失/超 128 |
+| 400 | `VALIDATION_FAILED` | `visitCaseId` 缺失/非正；`ADMIN` 未传 `targetDoctorStaffId`；`items[].drugName` 空、`quantity` 缺失/非正；`manualOverrideReason` 不足 4 字；`Idempotency-Key` 缺失/超 128；药典专论 `role` 非 `DOCTOR`/`PHARMACIST` |
 | 401 | `AUTH_REQUIRED` | JWT 缺失/过期/无效 |
-| 403 | `FORBIDDEN` | 非 `DOCTOR/ADMIN`；医生操作他人病例；`ADMIN` 指定的医生与病例不符；待办不属于当前账号/角色/医生；`confirmationToken` 不匹配；payload 签名不匹配 |
-| 404 | `NOT_FOUND` | `visitCaseId` 对应病例不存在；`pendingActionId` 不存在；药品/模板/审核资源不存在 |
+| 403 | `FORBIDDEN` | 非 `DOCTOR/ADMIN`；医生操作他人病例；`ADMIN` 指定的医生与病例不符；待办不属于当前账号/角色/医生；`confirmationToken` 不匹配；payload 签名不匹配；药典专论角色不在 `DOCTOR/PHARMACY/PHARMACIST/ADMIN/ROOT`；药典状态角色非 `ADMIN/ROOT` |
+| 404 | `NOT_FOUND` | `visitCaseId` 对应病例不存在；`pendingActionId` 不存在；药品/模板/审核资源不存在；药典专论 `medicineId` 非映射中药饮片 |
 | 409 | `STATE_CONFLICT` | 待办已消费/失败/过期/正在执行；payload 与目标就诊不一致；下游处方状态冲突；就诊状态不允许开方；重复确认 |
 | 503 | `DOWNSTREAM_UNAVAILABLE` | 门诊临床资料不可用（Phase A 强制依赖）；处方/药品/模型下游不可用；`ai-confirm` 未返回处方 |
 | 500 | `INTERNAL_ERROR` | 工具未注册、序列化失败等内部异常 |
@@ -307,6 +327,27 @@ curl -s -X POST "$BASE_URL/api/prescriptions/${PRESCRIPTION_ID}/withdraw" "${AUT
 
 > 已支付处方不能走该接口，必须走退费流程；测试请使用未支付病例。
 
+### 8.4 药典专论与 RAG 侧车状态
+
+```bash
+# 医生视角：默认「注意」「用法与用量」
+curl -s "$BASE_URL/api/ai/rag/medicines/1101/monograph" "${AUTH[@]}" \
+  | jq '{code,available:.data.available,herb:.data.herbName,sections:.data.requestedSections,
+         mode:.data.retrievalMode,items:[.data.items[]|{section,citationId}]}'
+
+# 药师视角：默认「贮藏」「性状」「鉴别」，也可显式指定章节
+curl -s "$BASE_URL/api/ai/rag/medicines/1101/monograph?role=PHARMACIST" "${AUTH[@]}" \
+  | jq '{role:.data.role,sections:.data.requestedSections}'
+
+# 管理员查看侧车状态（613 味饮片 / 7408 章节）
+curl -s "$BASE_URL/api/ai/rag/status" -H "Authorization: Bearer $ADMIN_TOKEN" \
+  | jq '{enabled:.data.enabled,status:.data.status,mode:.data.retrievalMode,
+         herbs:.data.herbCount,sections:.data.sectionCount,bge:.data.bgeLoaded}'
+```
+
+> 侧车默认关闭（`RAG_SIDECAR_ENABLED=false`）。未启用时 `status=DISABLED`，专论返回
+> `available=false` 而非报错；启用需 `--profile sidecar` 启动 `ai-rag-sidecar:8121`。
+
 ## 9. 失败示例
 
 `ADMIN` 未传 `targetDoctorStaffId`：
@@ -333,7 +374,92 @@ curl -s -X POST "$BASE_URL/api/prescriptions/${PRESCRIPTION_ID}/withdraw" "${AUT
 或直连 `http://127.0.0.1:8112/doc.html` / `/v3/api-docs`。选择“AI 服务”即可看到
 `AiAgentController` 下的两组 T4-2 端点；内部 `prescription-service` 端点不在公开文档中。
 
-## 11. 代码对照速查
+## 11. 中医药药典 RAG 融合（T4-2）
+
+### 11.1 `GET /api/ai/rag/medicines/{medicineId}/monograph`
+
+只读药典专论，供医生开方、AI 处方助手与药房药库的 `HerbMonographDrawer.vue` 抽屉使用（药品目录页展示“药典关联”标签，管理员 AI 工作台展示侧车状态卡片）。
+
+- 角色：`DOCTOR`、`PHARMACY`、`PHARMACIST`、`ADMIN`、`ROOT`；其他角色返回
+  `403 FORBIDDEN`，消息 `only DOCTOR/PHARMACIST/ADMIN/ROOT roles can read TCM pharmacopoeia monographs`。
+- 查询参数：
+
+| 参数 | 必填 | 说明 |
+| --- | --- | --- |
+| `role` | 否 | `DOCTOR` 或 `PHARMACIST`（其他值 400 `role must be DOCTOR or PHARMACIST`）；缺省按当前账号角色推断：`PHARMACIST`/`PHARMACY` → `PHARMACIST`，其余 → `DOCTOR` |
+| `sections` | 否 | 可重复的药典章节名；缺省时医生为「注意」「用法与用量」，药师为「贮藏」「性状」「鉴别」 |
+
+前端 `HerbMonographDrawer.vue` 会显式传 `sections`：临床审方预设为「注意」「用法与用量」「功能与主治」，药房养护预设为「贮藏」「性状」「鉴别」「注意」。
+
+- 仅收录目录中已映射的 16 味中药饮片（`MED-TCM-001..016`，`medicineId` `1101..1116`）；其他 `medicineId`
+  返回 `404 NOT_FOUND`，消息 `非中药饮片，未收录《中国药典》药典正文：{medicineId}`。
+- 响应 `data`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `medicineId` / `medicineCode` / `genericName` / `tradeName` | 目录药品信息 |
+| `herbName` / `variant` | 药典规范药名与炮制规格 |
+| `specification` / `dosageForm` / `unit` | 规格、剂型、计价单位 |
+| `role` / `requestedSections` | 实际生效的视图角色与章节列表 |
+| `available` / `message` | 侧车可用性与不可用提示；不可用时仍为 200 |
+| `retrievalMode` / `elapsedMs` | 侧车检索模式（`BM25_ONLY` / `HYBRID_RRF`）与耗时；不可用时为空 |
+| `items` | 章节数组：`citationId`/`source`/`herbName`/`variant`/`part`/`section`/`page`/`snippet` |
+
+- 侧车被禁用或不可达时返回 `available=false`、`message=中医药 RAG 侧车暂不可用，药典原文暂无法查询`、`items=[]`，
+  不会让抽屉报 500。
+
+### 11.2 `GET /api/ai/rag/status`
+
+- 角色：仅 `ADMIN` / `ROOT`；其他角色 `403 FORBIDDEN`，消息
+  `only ADMIN or ROOT roles can read the TCM RAG sidecar status`。
+- 响应 `data`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `enabled` | `ai-service` 的 `RAG_SIDECAR_ENABLED` 开关值 |
+| `status` | `DISABLED`（未启用）、`UP`（`/health` 可达）或 `DOWN`（启用但不可达） |
+| `baseUrl` | 当前 `RAG_SIDECAR_URL` |
+| `retrievalMode` | 侧车 `/health` 返回的 `BM25_ONLY` / `HYBRID_RRF`；未启用或不可达时为 `null` |
+| `corpusVersion` | 语料版本，当前为 `中国药典 2025 年版一部` |
+| `herbCount` / `sectionCount` | 当前语料为 `613` / `7408` |
+| `bgeLoaded` | 本地 BGE 模型是否已加载（`HYBRID_RRF` 为 `true`） |
+| `message` | `DISABLED` / `DOWN` 时的原因说明 |
+
+### 11.3 统一普通处方审查（`PRESCRIPTION_REVIEW`）的确定性注入
+
+普通处方审方链路（`prescription-service` 的 `POST /api/prescriptions/{id}/ai-review` → `ai-service` 内部场景
+`PRESCRIPTION_REVIEW`）在 `AiApplicationService.doInvoke()` 持久化前，由 `PrescriptionReviewEnricher` 统一注入：
+
+- 用真实 `InternalActorEnvelope` 向 `patient-service` 读取过敏史；无可信 actor 时跳过并置
+  `allergyHistoryChecked=false`，不伪造角色，下游失败不阻断审方；
+- 通过 `TcmCatalogMappingRegistry` 补全 `medicineCode`，再用 `DrugSafetyRuleService` 执行确定性 DDI/过敏规则，
+  写入 `drugSafetyFindings` / `ddiFindings` / `allergyFindings`，并以 `deterministicRiskLevel` 记录规则最高风险；
+- 仅当处方中存在映射中药饮片时才调用 `ai-rag-sidecar` 的 `compatibility-evidence`，写入
+  `compatibilityEvidences` 与 `externalCitations`（失败降级为无证据）；
+- 最终 `riskLevel` 取模型风险与规则/药典风险的较大者（`CRITICAL > UNKNOWN > HIGH > MEDIUM > LOW`）。
+
+中医药十八反规则（`TCM-DDI-001` 川贝母+炮附片、`TCM-DDI-002` 法半夏+炮附片，均 `CRITICAL`）以 Java
+`ai_drug_safety_rule` + `DrugSafetyRuleService` 为唯一真相源，`ai-rag-sidecar` 只提供原文出处。合并发生在
+`resultJson` 持久化之前，因此返回响应与落库 `raw_result` 一致；`prescription_ai_review_record.raw_result`
+已是 `LONGTEXT`（`V9_2_0__prescription_ai_review_raw_result_longtext.sql`）。
+
+### 11.4 门诊初诊辅助（`DIAGNOSTIC_ASSIST`）的受限 `ragEvidences`
+
+当 `scenario=DIAGNOSTIC_ASSIST` 且知识库 RAG 命中时，`AiApplicationService.doInvoke()` 在响应
+`structuredData` 中写入 `ragEvidences`：
+
+- 最多 **3 条**（`DIAGNOSTIC_RAG_EVIDENCE_LIMIT = 3`）；
+- 每条仅含 `chunkId`、`documentTitle`、`content`，`content` 由服务端截断到 **≤ 600 字符**
+  （`DIAGNOSTIC_RAG_EVIDENCE_CONTENT_LIMIT = 600`），避免撑破 `ai_suggestion_draft.content_json` 的 `TEXT` 容量；
+- 前端 `DoctorRecord.vue` 从已有 `latestAiResult.ragEvidences` 展开“参考临床依据”。
+
+### 11.5 测试基线（中医药 RAG 融合）
+
+`ai-service` 148 tests（含 `TcmRagControllerTest`、`RagSidecarClientTest`、`PrescriptionAgentRagTest`、
+`PrescriptionReviewEnricherTest`）、`ai-rag-sidecar` 42 pytest、`prescription-service` 34 tests；
+`scripts/e2e-business-verify.mjs` 的 29 项 0-Mock 校验覆盖药典专论、十八反统一审查与 T4-2 中医药引证。
+
+## 12. 代码对照速查
 
 | 契约点 | 代码 |
 | --- | --- |
@@ -344,3 +470,8 @@ curl -s -X POST "$BASE_URL/api/prescriptions/${PRESCRIPTION_ID}/withdraw" "${AUT
 | 工具名 | `GET_VISIT_CLINICAL_BUNDLE/SEARCH_MEDICINES/CHECK_DRUG_INTERACTIONS/SAVE_DRAFT/SAVE_REVIEW/CONFIRM` |
 | 幂等派生键 | `agent:{pendingActionId}:rx:draft|review|confirm` |
 | 下游内部写入 | `AiPrescriptionClient` → `/api/internal/prescription/ai-*` |
+| 药典专论 / 状态 | `TcmRagController#monograph/status` |
+| 中医药 RAG 客户端 | `RagSidecarClient`（Resilience4j `ragSidecar`，`RAG_SIDECAR_ENABLED` / `RAG_SIDECAR_URL`） |
+| 普通审方注入 | `PrescriptionReviewEnricher#enrich`（由 `AiApplicationService#doInvoke` 调用） |
+| 中医药字段 | `PrescriptionAgentService#enrichTcmPharmacopoeia` → `externalCitations`/`itemReasons`/`compatibilityEvidences` |
+| 药典侧车 | `ai-rag-sidecar/`（`app/main.py` 五个只读端点，端口 `8121`，`profiles: ["sidecar"]`） |

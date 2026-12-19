@@ -35,6 +35,12 @@ and later calls `verify-citations` so a model-invented id is rejected instead of
 | `RAG_DATA_DIR` | `<repo>/ai-rag-sidecar/data` | Read-only corpus and mapping root. |
 | `RAG_BGE_MODEL_PATH` | unset | Local BGE model directory for hybrid retrieval. |
 
+In `docker-compose.yml` the service only receives `RAG_BGE_MODEL_PATH` as an environment variable
+(there is no host volume for the model in the current compose file), and the runtime image installs
+`requirements.txt` only, which excludes `sentence-transformers`. Hybrid retrieval inside a container
+therefore needs a custom image that adds `sentence-transformers` and the model directory; otherwise
+the sidecar logs a warning and stays on `BM25_ONLY`.
+
 ## Run
 
 ```bash
@@ -43,9 +49,9 @@ pip install -r requirements-dev.txt
 uvicorn app.main:app --host 127.0.0.1 --port 8121
 ```
 
-Hybrid retrieval is opt-in: install `sentence-transformers` in the same environment and mount the
-model directory (for example `BAAI/bge-small-zh-v1.5` downloaded ahead of time) at
-`RAG_BGE_MODEL_PATH`.
+Hybrid retrieval is opt-in: install `sentence-transformers` in the same environment and point
+`RAG_BGE_MODEL_PATH` at a local model directory (for example `BAAI/bge-small-zh-v1.5` downloaded
+ahead of time). The service encodes the sections once at boot and reports `HYBRID_RRF`.
 
 ## Tests
 
@@ -55,6 +61,6 @@ The suite is fully offline and uses FastAPI's `TestClient`:
 python3 -m pytest -v ai-rag-sidecar/tests
 ```
 
-It covers the health counters, mixed retrieval, exact section/variant lookup, compatibility
+Current baseline: **42 passed**. It covers the health counters, mixed retrieval, exact section/variant lookup, compatibility
 deduplication and citation verification, plus blank/unknown inputs that must return 4xx or a safe
 empty result rather than a 500.

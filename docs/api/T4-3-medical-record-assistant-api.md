@@ -12,8 +12,8 @@
 | # | 方法 | 路径 | 鉴权角色 | 幂等要求 | 作用 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `POST` | `/api/ai/agent/medical-record/assist` | `DOCTOR`（本人接诊）/ `ADMIN`（指定接诊医生） | 无 | Phase A：检查规则、资料、来源和归档条件，生成草稿或提示复核 |
-| 2 | `POST` | `/api/ai/agent/medical-record/confirm` | `DOCTOR` / `ADMIN`（且为待办发起者） | 必须 `Idempotency-Key` | Phase B：Java 直接调用受审计的 `saveAndArchiveMedicalRecord`，保存归档或续接；无需模型 |
-| 3 | `GET` | `/api/ai/agent/medical-record/rules` | `DOCTOR` / `ADMIN` | 无 | 返回启用规则数组，包含编码、版本、名称、必填字段、步骤及启用标志 |
+| 2 | `POST` | `/api/ai/agent/medical-record/confirm` | `DOCTOR` / `ADMIN`（且为待办发起者） | 必须 `Idempotency-Key` | Phase B：Java 直接调用受审计的 `saveAndArchiveMedicalRecord`，保存归档或续接；无需模型（`DIRECT_TOOL`） |
+| 3 | `GET` | `/api/ai/agent/medical-record/rules` | `DOCTOR` / `ADMIN` | 无 | 返回启用规则数组，包含编码、版本、名称、必填字段、步骤及启用标志；其他角色 403 `仅医生和管理员可查看病历规则` |
 | 4 | `GET` | `/api/medical-records/visit-cases/{visitCaseId}/archive-status` | `DOCTOR`（本人接诊）/ `ADMIN` | 无 | 病历服务只读回查，字段与 `archivePreview` 一致，省略 `available`；无正式病历时 `recordConfirmed=false` |
 
 - 网关：`http://127.0.0.1:8080`；直连：`http://127.0.0.1:8112`。
@@ -89,6 +89,12 @@
 
 当识别到的规则与所选或默认规则不一致，返回 `stage=MEDICAL_RECORD_RULE_REVIEW`，`structuredData` 中有 `visitCaseId`、`selectedRuleCode`、`suggestedRuleCode`，此时无审计 ID 和待办。医生确认后重新调用 `assist`。未指明特殊意图沿用初诊；未接入历史报告时，比较步骤只说明缺失依据。
 
+书写意图识别（`MedicalRecordWorkflowPlanner#suggestRule`）规则：
+
+- 依次匹配「慢病 / 慢性病管理」→ `CHRONIC_DISEASE_MANAGEMENT`、「复诊 / 复查随访」→ `FOLLOW_UP_VISIT`、「初诊 / 首次就诊」→ `OUTPATIENT_FIRST_VISIT`；
+- **否定语境守卫**：关键词前 6 个字符内（去除空白与 `，,。；;、` 后）若以 `否认 / 没有 / 不是 / 不按 / 不以 / 并非 / 无需 / 无须 / 排除 / 不 / 无 / 未 / 没 / 非` 结尾，该次出现不计为肯定意图，避免「无慢病史」「否认复诊」被误判为规则冲突；
+- **已归档就诊跳过规则复核**：`assist` 在判断意图冲突前只读预检归档状态（`isAlreadyArchived` → `previewArchiveReadiness`），若本次就诊已 `ARCHIVED`，即使意图与规则不一致也不再返回 `MEDICAL_RECORD_RULE_REVIEW` 早退（预检异常时按未归档处理，保持原有冲突提示）。
+
 示例：
 
 ```json
@@ -110,16 +116,22 @@
 
 `MedicalRecordContentRequest`（八字段与 `medical-record-service` 完全一致）：
 
-| 字段 | 约束 |
-| --- | --- |
-| `chiefComplaint` | `@Size(max=2000)` |
-| `presentIllness` | 无额外注解（服务端按临床文本处理） |
-| `pastHistory` | 同上 |
-| `physicalExam` | 同上 |
-| `auxiliaryExamSummary` | 同上 |
-| `treatmentSummary` | 同上 |
-| `diagnosis` | 合并后必须非空，最长 512 字符 |
-| `treatmentAdvice` | 同上 |
+| 字段 | 草稿质检上限（字符 / UTF-8 字节） | 合并后必填 | 确认提交超限 |
+| --- | --- | --- | --- |
+| `chiefComplaint` | ≤ 2000 字符 / ≤ 6000 字节 | 是 | 400 `VALIDATION_FAILED`：`主诉超过 2000 字符，请精简后再确认`（DTO 另有 `@Size(max=2000)`） |
+| `presentIllness` | ≤ 1500 字符 / ≤ 4500 字节 | 否 | 400 `VALIDATION_FAILED`：`字段 presentIllness 超过 1500 字符，请精简后再确认` |
+| `pastHistory` | ≤ 1500 字符 / ≤ 4500 字节 | 否 | 400 `VALIDATION_FAILED`：`字段 pastHistory 超过 1500 字符，请精简后再确认` |
+| `physicalExam` | ≤ 1500 字符 / ≤ 4500 字节 | 否 | 400 `VALIDATION_FAILED`：`字段 physicalExam 超过 1500 字符，请精简后再确认` |
+| `auxiliaryExamSummary` | ≤ 1500 字符 / ≤ 4500 字节 | 否 | 400 `VALIDATION_FAILED`：`字段 auxiliaryExamSummary 超过 1500 字符，请精简后再确认` |
+| `treatmentSummary` | ≤ 1500 字符 / ≤ 4500 字节 | 否 | 400 `VALIDATION_FAILED`：`字段 treatmentSummary 超过 1500 字符，请精简后再确认` |
+| `diagnosis` | ≤ 512 字符 / ≤ 1600 字节 | 是 | 400 `VALIDATION_FAILED`：`诊断超过 512 字符，请精简后再确认` |
+| `treatmentAdvice` | ≤ 1500 字符 / ≤ 4500 字节 | 否 | 400 `VALIDATION_FAILED`：`字段 treatmentAdvice 超过 1500 字符，请精简后再确认` |
+
+> 上限由两处实现，语义不同：**草稿生成阶段**由 `MedicalRecordQualityChecker#check` 同时校验字符与 UTF-8
+> 字节上限，超限时按码点截断到同时满足两个上限，并记录 `qualityIssues`（`code: "TOO_LONG"`）；
+> **确认提交阶段**由 `MedicalRecordAgentService#reviewedContent` 只按字符上限校验（主诉 2000 / 诊断 512 /
+> 其余 6 个可选字段 1500），超限直接返回 `400 VALIDATION_FAILED`，不再截断。`presentIllness`/`pastHistory`/
+> `physicalExam`/`auxiliaryExamSummary`/`treatmentSummary`/`treatmentAdvice` 即 `OPTIONAL_CONTENT_FIELDS`。
 
 Header：
 
@@ -152,7 +164,7 @@ Header：
 | `clinicalRule` | `ruleCode/version/name/requiredFields/workflowSteps/enabled` |
 | `workflowTrace` | 业务核对步骤数组 `[{step,label,status,reason}]`，区分缺资料、待医生复核、失败、阻断与完成 |
 | `fieldEvidence` | 以八字段为键，值为 `[{source,ref}]`；无依据时为空数组 |
-| `qualityIssues` | `[{field,code,message}]`，包含无来源、报告未复核、处方已排除以及模型与原文冲突等提示 |
+| `qualityIssues` | `[{field,code,message}]`：`NO_SOURCE`（无来源）、`SCOPE_MISMATCH`（归属不符已排除）、`UNCONFIRMED_REPORT`（报告未复核）、`PRESCRIPTION_EXCLUDED`（处方已排除）、`MISSING_ITEMS`/`MISSING_DOSAGE`（处方缺项/缺剂量）、`TOO_LONG`（超长已按码点截断）、`NEGATION_CONFLICT`/`VALUE_CONFLICT`/`TREATMENT_CONFLICT`/`UNSUPPORTED_CONTENT`（模型表述与原文冲突，已保留原始依据） |
 | `medicalRecordContent` | 八字段草稿（`Map<String,String>`） |
 | `contentFields` | 固定八字段顺序 |
 | `missingFields` | 相对当前规则缺少的必填字段 |
@@ -182,6 +194,22 @@ Header：
 > 注意 `recordId` 是**下游病历 ID**，而响应顶层 `recordId` 是**AI 审计记录 ID**，两者不同。
 > 演示/报告中的“病历号、归档号”取 `structuredData.recordNo/archiveNo`。
 
+### 5.3 T4-3 专属 60KB UTF-8 持久化副本守卫
+
+`ai_interaction_record.result_json`、`ai_pending_action.result_json` 均为 MySQL `TEXT`（上限 64KB）。
+T4-3 为超长临床文本增加了**持久化副本守卫**，只约束写入数据库的副本，**不影响 HTTP 响应的完整契约**：
+
+- `MAX_PERSISTED_JSON_BYTES = 60_000`（UTF-8 字节），由 `MedicalRecordAgentService` 的
+  `fitAssistPersistedResult` / `fitConfirmPersistedResult` / `fitPendingPayload` 实施；
+- `assist`：HTTP 响应仍返回完整 `structuredData`；落库副本超限时依次裁剪 `prescriptions[].items`、按
+  `{512,50}`/`{128,10}`/`{32,3}`/`{0,0}` 的长度/条数上限收缩非 `medicalRecordContent` 字段，并保留所有契约键；
+- `confirm`：HTTP 响应仍返回完整结果；`ai_pending_action.result_json` 与审计记录使用裁剪后的同一份副本，
+  `content` 文本按 `1000/512/256/128/64/0` 字符逐级截断后再收缩其它字段；
+- 发给 `AiPendingActionService` 的 payload 也先经 `fitPendingPayload` 控制在 60,000 字节内，保证服务端哈希的
+  就是最终持久化的 JSON。
+
+> 该守卫只针对 T4-3 审计副本；病历正文本身仍由 5.1 节所述的八字段上限与 `medical-record-service` 的持久化约束保证。
+
 ## 6. Tool Calling 工具 Schema 与 PII
 
 | 工具 | 输入 Schema | 阶段 | 行为 |
@@ -200,7 +228,7 @@ Header：
 
 | HTTP | `code` | 触发场景 |
 | --- | --- | --- |
-| 400 | `VALIDATION_FAILED` | `visitCaseId` 缺失/非正；`ADMIN` 未传 `targetDoctorStaffId`；`clinicalRuleCode` 超长；`content.chiefComplaint` 超 2000；`Idempotency-Key` 缺失/超长 |
+| 400 | `VALIDATION_FAILED` | `visitCaseId` 缺失/非正；`ADMIN` 未传 `targetDoctorStaffId`；`clinicalRuleCode` 超长；`Idempotency-Key` 缺失/超长；`content` 合并后 `chiefComplaint` > 2000 字符、`diagnosis` > 512 字符或任一可选字段 > 1500 字符；`clearFields` 含主诉/诊断/未知字段或与本次修改字段冲突；续接归档携带 `content` 或 `clearFields` |
 | 401 | `AUTH_REQUIRED` | JWT 缺失/过期/无效 |
 | 403 | `FORBIDDEN` | 非 `DOCTOR/ADMIN`；医生操作他人病例；`ADMIN` 目标医生不符；待办不属于当前账号/角色/医生；token 或 payload 签名不匹配 |
 | 404 | `NOT_FOUND` | 病例不存在；诊疗规则不存在；`pendingActionId` 不存在 |
@@ -309,6 +337,11 @@ curl -s -X POST "$BASE_URL/api/ai/agent/medical-record/confirm" "${AUTH[@]}" \
 | 请求 DTO | `MedicalRecordAssistRequest`、`MedicalRecordConfirmRequest`、`MedicalRecordContentRequest` |
 | 八字段 | `CONTENT_FIELDS` |
 | 规则 | `ClinicalRuleService#resolve` + `V9_2_0__ai_agent_tool_calling_foundation.sql` 种子 |
+| 规则复核早退 | `MedicalRecordAgentService#assist`（`MEDICAL_RECORD_RULE_REVIEW`，已归档就诊经 `isAlreadyArchived` 跳过） |
 | 工具名 | `resolveClinicalRule/getVisitClinicalBundle/getVisitPrescriptions/previewArchiveReadiness/saveAndArchiveMedicalRecord` |
 | 幂等派生键 | `agent:{pendingActionId}:emr` |
 | 下游 | `AiMedicalRecordClient` → `/api/internal/medical-record/ai-save-and-archive` |
+| 质检与上限 | `MedicalRecordQualityChecker`（2000/6000、512/1600、1500/4500，`TOO_LONG` 按码点截断） |
+| 确认阶段校验 | `MedicalRecordAgentService#reviewedContent`（超限 `400 VALIDATION_FAILED`） |
+| 60KB 守卫 | `MedicalRecordAgentService#fitAssistPersistedResult/fitConfirmPersistedResult/fitPendingPayload`（`MAX_PERSISTED_JSON_BYTES = 60_000`） |
+| 规则建议 | `MedicalRecordWorkflowPlanner#suggestRule`（否定语境守卫） |

@@ -7,9 +7,14 @@
 - **多角色动态工作台**：覆盖患者、收费员、门诊医生、检查/检验医生、处置医生、药房药师、系统管理员 8 类角色与 15+ 业务工作台页面。
 - **AI 智能体交互组件**（`src/components/ai/`）：
   - `TriageAgentPanel.vue`：患者 AI 分诊导诊、LangGraph 节点轨迹展示与两阶段挂号确认；
-  - `PrescriptionAgentPanel.vue`：医生处方 AI 安全审核、DDI/过敏拦截与复核确认；
-  - `MedicalRecordAgentPanel.vue`：门诊病历 AI 聚合生成与归档确认；
+  - `PrescriptionAgentPanel.vue`：医生处方 AI 安全审核、DDI/过敏拦截、中医药药典引证（`externalCitations` / `itemReasons` / `compatibilityEvidences`）与复核确认；
+  - `MedicalRecordAgentPanel.vue`：门诊病历 AI 聚合生成、规则选择与冲突确认、字段依据/质控提示、差异对比复核与归档确认；
+  - `MedicalRecordReviewDialog.vue`：病历草稿差异对比复核弹窗（AI 草稿 vs 医生修改，逐字段展示）；
+  - `medicalRecordResponse.ts`：病历响应解析工具（区分全空/部分草稿/损坏正文、只提交修改与明确清除项、校验正式病历标识与归档阶段）；
   - `AiToolTracePanel.vue`：Spring AI Tool Calling 审计轨迹可视化。
+- **中医药药典专论抽屉**（`src/components/common/HerbMonographDrawer.vue`）：
+  - 供医生开方、AI 处方助手与药房药库复用的多角色视窗：临床审方预设「注意」「用法与用量」「功能与主治」，药房养护预设「贮藏」「性状」「鉴别」「注意」，可随时切换；
+  - 展示 `GET /api/ai/rag/medicines/{medicineId}/monograph` 返回的章节原文、`citationId`、检索模式（`BM25_ONLY` / `HYBRID_RRF`）与耗时；侧车不可用时展示 `available=false` 提示而非报错。
 - **AI 运营驾驶舱**（`src/components/workspaces/AiOpsDashboard.vue`）：
   - 按需按模块引入 Apache ECharts 5.6，渲染 6 大 KPI 指标卡与 4 张响应式图表（场景分布、处方风险分布、科室分布、AI 模式与降级率）；
   - 实时展示 Resilience4j 熔断/限流状态、Spring AI MCP Server 工具清单，支持切换“演示预览”模式。
@@ -22,8 +27,8 @@ frontend/
 ├── src/
 │   ├── api/                 Axios 封装（http.ts）与全业务 API 契约（services.ts）
 │   ├── components/
-│   │   ├── ai/              三大 AI Agent 交互面板
-│   │   ├── common/          表格、患者摘要、证据抽屉、通知中心、AI 工具轨迹面板
+│   │   ├── ai/              三大 AI Agent 交互面板、病历差异复核弹窗、响应解析与 Vitest 单测
+│   │   ├── common/          表格、患者摘要、证据抽屉、药典专论抽屉、通知中心、AI 工具轨迹面板
 │   │   └── workspaces/      各角色业务工作台（含 AiOpsDashboard.vue）
 │   ├── config/menu.ts       角色、权限码与路由菜单配置
 │   ├── router/index.ts      路由与权限守卫
@@ -46,4 +51,13 @@ npm run dev -- --host 0.0.0.0 --port 5173
 
 # TypeScript 类型检查 + Vite 生产构建
 npm run build
+
+# Vitest 单测（happy-dom 环境 + @vue/test-utils，当前 9 tests）
+npm test
 ```
+
+## 测试基线
+
+- `npm test` 等价于 `vitest run`，当前 **2 个测试文件 / 9 tests** 全部通过：
+  `src/components/ai/MedicalRecordAgentPanel.test.ts`（6）与 `src/components/ai/medicalRecordResponse.test.ts`（3）；
+- `npm run build` 等价于 `vue-tsc -b && vite build`，需先 `npm ci` 安装锁定依赖。
