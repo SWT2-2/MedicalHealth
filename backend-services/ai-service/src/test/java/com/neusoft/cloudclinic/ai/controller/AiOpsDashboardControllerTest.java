@@ -194,6 +194,7 @@ class AiOpsDashboardControllerTest {
     @Test
     void rootReceivesTheSameAggregatedDashboard() throws Exception {
         when(recordRepository.findAll()).thenReturn(List.of(
+                record(AiScenario.MEDICAL_RECORD_ASSISTANT, AiCallMode.DIRECT_TOOL, AiCallStatus.SUCCEEDED, false, null),
                 record(AiScenario.TRIAGE, AiCallMode.SPRING_AI, AiCallStatus.SUCCEEDED, true, null)));
 
         mockMvc.perform(get("/api/ai/ops/dashboard")

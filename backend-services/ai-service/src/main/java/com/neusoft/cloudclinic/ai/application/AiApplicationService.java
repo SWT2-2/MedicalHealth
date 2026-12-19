@@ -1103,6 +1103,9 @@ public class AiApplicationService {
         if ((value == null || value.toString().isBlank()) && input != null && input.get("doctorProvidedContext") instanceof Map<?, ?> context) {
             value = context.get(key);
         }
+        if ((value == null || value.toString().isBlank()) && input != null && input.get("doctorProvidedContent") instanceof Map<?, ?> content) {
+            value = content.get(key);
+        }
         if (value == null || value.toString().isBlank()) {
             return defaultValue;
         }

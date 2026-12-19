@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -83,7 +85,7 @@ import org.springframework.transaction.annotation.Transactional;
  * the downstream clients and the RAG query are mocked.
  */
 @DataJpaTest
-@Import({MedicalRecordAgentService.class, VisitClinicalBundleLoader.class, ClinicalRuleService.class,
+@Import({MedicalRecordAgentService.class, MedicalRecordEvidenceService.class, VisitClinicalBundleLoader.class, ClinicalRuleService.class,
         AiPendingActionService.class, AiAgentRecordSupport.class, AgentToolFactory.class,
         DegradedAgentToolOrchestrator.class, JacksonConfig.class, JpaAutoConfiguration.class,
         MedicalRecordAgentServiceTest.AiAdapterTestConfig.class})
@@ -158,6 +160,7 @@ class MedicalRecordAgentServiceTest {
 
     @BeforeEach
     void setUp() {
+        reset(chatModel);
         recordRepository.deleteAll();
         pendingActionRepository.deleteAll();
         templateRepository.deleteAll();
@@ -212,10 +215,10 @@ class MedicalRecordAgentServiceTest {
             stubVisitContext(traceId);
             stubChatRound("{\"reply\":\"已按诊疗规则生成病历草案。\",\"medicalRecordContent\":"
                             + "{\"chiefComplaint\":\"咳嗽伴喘息三天\",\"diagnosis\":\"急性支气管炎（J20.900）\"}}",
-                    ruleCode);
+                    "OUTPATIENT_FIRST_VISIT"); // A model argument cannot override the selected rule.
 
             AiAgentResponse response = medicalRecordAgentService.assist(doctor(3001L, 77L),
-                    new MedicalRecordAssistRequest(8001L, null, ruleCode, "完成初诊病历书写"), traceId);
+                    new MedicalRecordAssistRequest(8001L, null, ruleCode, "重点核对用药"), traceId);
 
             assertThat(response.scenario()).isEqualTo(AiScenario.MEDICAL_RECORD_ASSISTANT);
             assertThat(response.stage()).isEqualTo(MedicalRecordAgentService.STAGE_MEDICAL_RECORD_ASSIST);
@@ -227,6 +230,13 @@ class MedicalRecordAgentServiceTest {
             assertThat(response.toolCalls()).allSatisfy(trace -> assertThat(trace.success()).isTrue());
 
             Map<String, Object> structuredData = response.structuredData();
+            assertThat(structuredData).containsKeys("fieldEvidence", "qualityIssues");
+            assertThat(structuredData.get("workflowTrace").toString()).startsWith("[Step[step=MEDICATION")
+                    .contains(switch (ruleCode) {
+                        case "FOLLOW_UP_VISIT" -> "COMPARE_REPORTS";
+                        case "CHRONIC_DISEASE_MANAGEMENT" -> "CONTROL";
+                        default -> "HISTORY";
+                    });
             @SuppressWarnings("unchecked")
             Map<String, Object> clinicalRule = (Map<String, Object>) structuredData.get("clinicalRule");
             assertThat(clinicalRule).containsEntry("ruleCode", ruleCode).containsEntry("version", "v1");
@@ -240,7 +250,7 @@ class MedicalRecordAgentServiceTest {
             assertThat(content.get("pastHistory")).isEqualTo("高血压病史 6 年");
             assertThat(content.get("physicalExam")).isEqualTo("双肺可闻及哮鸣音");
             assertThat(text(content.get("auxiliaryExamSummary"))).contains("胸部 X 线正位片");
-            assertThat(text(content.get("treatmentSummary"))).contains("沙丁胺醇气雾剂");
+            assertThat(text(content.get("treatmentSummary"))).contains("奥美拉唑肠溶胶囊").doesNotContain("沙丁胺醇气雾剂");
             assertThat(text(content.get("treatmentAdvice"))).contains("奥美拉唑肠溶胶囊");
             @SuppressWarnings("unchecked")
             List<String> missingFields = (List<String>) structuredData.get("missingFields");
@@ -338,7 +348,14 @@ class MedicalRecordAgentServiceTest {
         assertThat(pending).isNotNull();
 
         String confirmTrace = "trace-emr-confirm-1";
-        stubWriteRound("{\"reply\":\"病历已保存，等待外部阻断解除。\"}");
+        reset(chatModel);
+        templateRepository.deleteAll();
+        BusinessException invalid = catchBusinessException(() -> medicalRecordAgentService.confirm(doctor(3001L, 77L),
+                new MedicalRecordConfirmRequest(pending.pendingActionId(), pending.confirmationToken(), null,
+                        List.of("diagnosis")), "idem-emr-invalid", confirmTrace));
+        assertThat(invalid.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(pendingActionRepository.findByPendingActionId(pending.pendingActionId()).orElseThrow()
+                .getStatus()).isEqualTo(AiPendingActionStatus.PENDING);
         when(medicalRecordClient.saveAndArchive(any(), eq("agent:" + pending.pendingActionId() + ":emr"),
                 eq(confirmTrace))).thenReturn(new AiMedicalRecordClient.SaveAndArchiveResult(
                 MedicalRecordAgentService.STATUS_SAVED_PENDING_ARCHIVE, 8001L, 6001L, "MR2026122000000001",
@@ -346,12 +363,12 @@ class MedicalRecordAgentServiceTest {
                 List.of(new AiMedicalRecordClient.ArchiveIssue("ERROR", "EXTERNAL_RESULT_UNCONFIRMED",
                         "检查检验未确认")),
                 List.of(new AiMedicalRecordClient.ArchiveIssue("WARN", "NO_PRESCRIPTION",
-                        "本次就诊暂无处方")), false));
+                        "本次就诊暂无处方")), true, 0L));
 
         AiAgentResponse savedPendingArchive = medicalRecordAgentService.confirm(doctor(3001L, 77L),
                 new MedicalRecordConfirmRequest(pending.pendingActionId(), pending.confirmationToken(),
                         new MedicalRecordContentRequest(null, null, null, "双肺呼吸音粗，可闻及少量哮鸣音",
-                                null, null, null, null)),
+                                null, null, null, null), List.of("treatmentSummary")),
                 "idem-emr-1", confirmTrace);
 
         assertThat(savedPendingArchive.stage())
@@ -368,6 +385,9 @@ class MedicalRecordAgentServiceTest {
         verify(medicalRecordClient).saveAndArchive(firstSaveCaptor.capture(),
                 eq("agent:" + pending.pendingActionId() + ":emr"), eq(confirmTrace));
         assertThat(firstSaveCaptor.getValue().visitCaseId()).isEqualTo(8001L);
+        assertThat(firstSaveCaptor.getValue().operation()).isEqualTo("CREATE_AND_ARCHIVE");
+        assertThat(firstSaveCaptor.getValue().content().treatmentSummary()).isNull();
+        assertThat(savedPendingArchive.mode()).isEqualTo(AiCallMode.DIRECT_TOOL);
         assertThat(firstSaveCaptor.getValue().content().physicalExam())
                 .isEqualTo("双肺呼吸音粗，可闻及少量哮鸣音");
         assertThat(firstSaveCaptor.getValue().content().chiefComplaint()).isEqualTo("咳嗽伴喘息三天");
@@ -394,11 +414,10 @@ class MedicalRecordAgentServiceTest {
 
         // The blocking fact is cleared downstream: resuming archives the existing record.
         String resumeTrace = "trace-emr-resume-1";
-        stubWriteRound("{\"reply\":\"病历已归档。\"}");
         when(medicalRecordClient.saveAndArchive(any(), eq("agent:" + archivePendingAction.pendingActionId()
                 + ":emr"), eq(resumeTrace))).thenReturn(new AiMedicalRecordClient.SaveAndArchiveResult(
                 MedicalRecordAgentService.STATUS_ARCHIVED, 8001L, 6001L, "MR2026122000000001", 9101L,
-                "ARCV2026122000000001", List.of(), List.of(), false));
+                "ARCV2026122000000001", List.of(), List.of(), false, 1L));
 
         AiAgentResponse archived = medicalRecordAgentService.confirm(doctor(3001L, 77L),
                 new MedicalRecordConfirmRequest(archivePendingAction.pendingActionId(),
@@ -423,10 +442,13 @@ class MedicalRecordAgentServiceTest {
                 ArgumentCaptor.forClass(AiMedicalRecordClient.AiSaveAndArchiveRequest.class);
         verify(medicalRecordClient, times(2)).saveAndArchive(secondSaveCaptor.capture(), anyString(),
                 anyString());
-        assertThat(secondSaveCaptor.getAllValues().get(1).content().physicalExam())
-                .isEqualTo("双肺呼吸音粗，可闻及少量哮鸣音");
-        assertThat(secondSaveCaptor.getAllValues().get(1).content().chiefComplaint())
-                .isEqualTo("咳嗽伴喘息三天");
+        var resumed = secondSaveCaptor.getAllValues().get(1);
+        assertThat(resumed.operation()).isEqualTo("ARCHIVE_EXISTING");
+        assertThat(resumed.content()).isNull();
+        assertThat(resumed.expectedRecordId()).isEqualTo(6001L);
+        assertThat(resumed.expectedVersion()).isZero();
+        assertThat(archived.mode()).isEqualTo(AiCallMode.DIRECT_TOOL);
+        verifyNoInteractions(chatModel);
 
         System.out.println("emr-confirm chained-path: assistRecordId=" + assist.recordId()
                 + ", savedRecordId=" + savedPendingArchive.recordId()
@@ -533,7 +555,7 @@ class MedicalRecordAgentServiceTest {
                 .thenReturn(new AiMedicalRecordClient.ArchiveReadinessPreview(8001L, false, null, null, null,
                         "NOT_ARCHIVED", null, null,
                         List.of(new AiMedicalRecordClient.ArchiveIssue("ERROR", "RECORD_NOT_CONFIRMED",
-                                "病历尚未医生确认")), List.of()));
+                                "病历尚未医生确认")), List.of(), null));
     }
 
     private void stubChatRound(String content, String toolArgumentRuleCode) {
@@ -559,23 +581,15 @@ class MedicalRecordAgentServiceTest {
         });
     }
 
-    private void stubWriteRound(String content) {
-        when(chatModel.call(any(Prompt.class))).thenAnswer(invocation -> {
-            Prompt prompt = invocation.getArgument(0);
-            ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
-            assertThat(options.getToolContext()).containsKey(ToolExecutionContext.TOOL_CONTEXT_KEY);
-            assertThat(options.getToolCallbacks()).hasSize(1);
-            assertThat(options.getToolCallbacks().get(0).getToolDefinition().name())
-                    .isEqualTo("saveAndArchiveMedicalRecord");
-            AssistantMessage assistantMessage = AssistantMessage.builder().content("")
-                    .toolCalls(List.of(new AssistantMessage.ToolCall("call-emr-save-1", "function",
-                            "saveAndArchiveMedicalRecord", "{}")))
-                    .build();
-            ToolExecutionResult executionResult = DefaultToolCallingManager.builder().build()
-                    .executeToolCalls(prompt, new ChatResponse(List.of(new Generation(assistantMessage))));
-            assertThat(executionResult.conversationHistory()).isNotEmpty();
-            return new ChatResponse(List.of(new Generation(new AssistantMessage(content))));
-        });
+    @Test
+    void conflictingIntentRequiresReviewBeforeGeneratingAnyPendingAction() {
+        stubVisitContext("review");
+        var response = medicalRecordAgentService.assist(doctor(3001L, 77L),
+                new MedicalRecordAssistRequest(8001L, null, "OUTPATIENT_FIRST_VISIT", "按复诊整理"), "review");
+        assertThat(response.stage()).isEqualTo("MEDICAL_RECORD_RULE_REVIEW");
+        assertThat(response.structuredData()).containsEntry("suggestedRuleCode", "FOLLOW_UP_VISIT");
+        assertThat(pendingActionRepository.count()).isZero();
+        verifyNoInteractions(chatModel);
     }
 
     private AiClinicalRule clinicalRule(String ruleCode, String name, String requiredFields, String workflowSteps,

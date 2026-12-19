@@ -17,6 +17,11 @@ public record MedicalRecordAssistRequest(
         @NotNull @Positive Long visitCaseId,
         @Positive Long targetDoctorStaffId,
         @Size(max = 64) String clinicalRuleCode,
-        @Size(max = 2000) String doctorIntent
+        @Size(max = 2000) String doctorIntent,
+        boolean ruleConfirmed
 ) {
+    public MedicalRecordAssistRequest(Long visitCaseId, Long targetDoctorStaffId, String clinicalRuleCode,
+            String doctorIntent) {
+        this(visitCaseId, targetDoctorStaffId, clinicalRuleCode, doctorIntent, false);
+    }
 }

@@ -5,7 +5,7 @@
         <span class="trace-dot" :class="allSucceeded ? 'ok' : 'warn'" />
         <strong>Tool Calling 执行轨迹（{{ toolCalls.length }} 次调用）</strong>
         <el-tag size="small" :type="mode === 'DEGRADED' ? 'warning' : 'success'" effect="plain">
-          {{ mode === "DEGRADED" ? "离线确定性工具模式" : "Spring AI Tool Calling" }}
+          {{ mode === "DIRECT_TOOL" ? "后端直接执行" : mode === "DEGRADED" ? "离线确定性工具模式" : "Spring AI Tool Calling" }}
         </el-tag>
         <el-tag v-if="recordId" size="small" type="info" effect="plain">
           审计记录 #{{ recordId }}

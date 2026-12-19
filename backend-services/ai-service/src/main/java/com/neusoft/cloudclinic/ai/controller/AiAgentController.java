@@ -15,6 +15,9 @@ import com.neusoft.cloudclinic.common.security.CurrentUser;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import jakarta.validation.Valid;
+import java.util.List;
+import java.util.Map;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -77,6 +80,11 @@ public class AiAgentController {
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId,
             @Valid @RequestBody PrescriptionConfirmRequest request) {
         return Result.success(prescriptionAgentService.confirm(currentUser, request, idempotencyKey, traceId));
+    }
+
+    @GetMapping("/medical-record/rules")
+    public Result<List<Map<String, Object>>> medicalRecordRules(@CurrentUser CurrentUserInfo currentUser) {
+        return Result.success(medicalRecordAgentService.listRules(currentUser));
     }
 
     @PostMapping("/medical-record/assist")

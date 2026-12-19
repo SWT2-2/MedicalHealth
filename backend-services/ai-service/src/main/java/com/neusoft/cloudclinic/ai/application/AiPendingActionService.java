@@ -183,7 +183,7 @@ public class AiPendingActionService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "pending action not found"));
     }
 
-    private void verifyConfirmationToken(AiPendingAction pendingAction, String confirmationToken) {
+    public void verifyConfirmationToken(AiPendingAction pendingAction, String confirmationToken) {
         if (confirmationToken == null || confirmationToken.isBlank()) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "confirmationToken is required");
         }

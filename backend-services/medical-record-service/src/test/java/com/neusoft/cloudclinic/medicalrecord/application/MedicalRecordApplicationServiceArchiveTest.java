@@ -1,11 +1,14 @@
 package com.neusoft.cloudclinic.medicalrecord.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,6 +42,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.test.util.ReflectionTestUtils;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 
@@ -82,6 +86,40 @@ class MedicalRecordApplicationServiceArchiveTest {
                     Supplier<?> supplier = invocation.getArgument(5);
                     return supplier.get();
                 });
+    }
+
+    @Test
+    void archiveStatusChecksOwnerAndReadsCheckedStateWithoutWriting() {
+        var other = new CurrentUserInfo(2L, "DOCTOR", Set.of("DOCTOR"), null, 99L, 60L, 70L, "default", 1, 1);
+        assertThatThrownBy(() -> service.archiveStatus(other, 10L)).isInstanceOf(BusinessException.class);
+        verifyNoInteractions(recordRepository, archiveRepository, readinessRepository);
+
+        var status = service.archiveStatus(doctor(), 10L);
+        assertThat(status.recordVersion()).isEqualTo(1L);
+        assertThat(status.archiveStatus()).isEqualTo(CaseArchiveStatus.CHECKED);
+        verify(archiveRepository, never()).save(any());
+        verifyNoInteractions(outboxEventPublisher, notificationPublishClient);
+    }
+
+    @Test
+    void repeatedCheckAndArchivePreserveArchivedStateAndPublishOnce() {
+        var request = new ArchiveCaseRequest(10L, null);
+        var original = service.archive(doctor(), request, "first");
+        assertThat(service.checkArchive(doctor(), 10L, null)).isEqualTo(original);
+        assertThat(service.archive(doctor(), request, "second")).isEqualTo(original);
+        verify(archiveRepository).save(archive);
+        verify(outboxEventPublisher).publish(any(), any(), any(), any(), any(), any());
+        verify(outpatientServiceClient).applyCaseArchived(any());
+        verify(notificationPublishClient).publish(any(), anyString(), anyString());
+    }
+
+    @Test
+    void concurrentArchiveConflictStopsBeforeEventsOrRemoteCalls() {
+        doThrow(new OptimisticLockingFailureException("stale version")).when(recordRepository).flush();
+        assertThatThrownBy(() -> service.archive(doctor(), new ArchiveCaseRequest(10L, null), "race"))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+        verifyNoInteractions(outboxEventPublisher, notificationPublishClient);
+        verify(outpatientServiceClient, never()).applyCaseArchived(any());
     }
 
     @Test

@@ -74,6 +74,14 @@ class AiApplicationServiceScenarioAccessTest {
             notificationPublishClient);
 
     @Test
+    void degradedMedicalRecordReadsDoctorProvidedContent() {
+        var request = new AiModelRequest(AiScenario.MEDICAL_RECORD_DRAFT, "prompt", "v1",
+                Map.of("doctorProvidedContent", Map.of("chiefComplaint", "咳嗽三天")), Map.of());
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(service, "degradedResult", request);
+        assertThat(result).containsEntry("chiefComplaint", "咳嗽三天");
+    }
+
+    @Test
     void patientIsForbiddenFromClinicalScenariosOnInvoke() {
         CurrentUserInfo patient = user("PATIENT", 7L, null);
         for (AiScenario scenario : List.of(AiScenario.PRESCRIPTION_REVIEW, AiScenario.SCHEDULE_SUGGESTION,

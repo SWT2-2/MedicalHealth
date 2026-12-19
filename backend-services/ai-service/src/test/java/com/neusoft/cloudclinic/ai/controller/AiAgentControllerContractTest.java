@@ -354,7 +354,7 @@ class AiAgentControllerContractTest {
                         "ARCHIVE_EXISTING_RECORD recordId=6001"),
                 List.of(new ToolCallTrace("saveAndArchiveMedicalRecord", "{}",
                         "{\"status\":\"SAVED_PENDING_ARCHIVE\"}", true, 12L)),
-                List.of(), AiCallMode.DEGRADED);
+                List.of(), AiCallMode.DIRECT_TOOL);
         when(medicalRecordAgentService.confirm(any(), any(), eq("idem-http-emr-1"),
                 eq("trace-http-emr-confirm-1"))).thenReturn(response);
 
@@ -364,12 +364,14 @@ class AiAgentControllerContractTest {
                         .header("X-Trace-Id", "trace-http-emr-confirm-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"pendingActionId":"pa-emr-1301","confirmationToken":"token-emr-1301",
+                                 {"pendingActionId":"pa-emr-1301","confirmationToken":"token-emr-1301",
+                                 "clearFields":["treatmentSummary"],
                                  "content":{"physicalExam":"双肺呼吸音粗","diagnosis":"急性支气管炎"}}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("SUCCESS"))
                 .andExpect(jsonPath("$.data.stage").value("MEDICAL_RECORD_SAVED_PENDING_ARCHIVE"))
+                .andExpect(jsonPath("$.data.mode").value("DIRECT_TOOL"))
                 .andExpect(jsonPath("$.data.structuredData.status").value("SAVED_PENDING_ARCHIVE"))
                 .andExpect(jsonPath("$.data.structuredData.recordNo").value("MR2026122000000001"))
                 .andExpect(jsonPath("$.data.pendingAction.actionType").value("ARCHIVE_EXISTING_RECORD"))
@@ -380,6 +382,7 @@ class AiAgentControllerContractTest {
         verify(medicalRecordAgentService).confirm(any(), requestCaptor.capture(), eq("idem-http-emr-1"),
                 eq("trace-http-emr-confirm-1"));
         assertThat(requestCaptor.getValue().pendingActionId()).isEqualTo("pa-emr-1301");
+        assertThat(requestCaptor.getValue().clearFields()).containsExactly("treatmentSummary");
         assertThat(requestCaptor.getValue().content()).isNotNull();
         assertThat(requestCaptor.getValue().content().physicalExam()).isEqualTo("双肺呼吸音粗");
         assertThat(requestCaptor.getValue().content().diagnosis()).isEqualTo("急性支气管炎");

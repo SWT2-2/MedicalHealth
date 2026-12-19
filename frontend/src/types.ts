@@ -1129,23 +1129,109 @@ export interface MedicalRecordAssistRequest {
   targetDoctorStaffId?: number | null
   clinicalRuleCode?: 'OUTPATIENT_FIRST_VISIT' | 'FOLLOW_UP_VISIT' | 'CHRONIC_DISEASE_MANAGEMENT' | string
   doctorIntent?: string
+  ruleConfirmed?: boolean
 }
 
 export interface MedicalRecordAgentContent {
-  chiefComplaint?: string
-  presentIllness?: string
-  pastHistory?: string
-  physicalExam?: string
-  auxiliaryExamSummary?: string
-  treatmentSummary?: string
-  diagnosis?: string
-  treatmentAdvice?: string
+  chiefComplaint: string
+  presentIllness: string
+  pastHistory: string
+  physicalExam: string
+  auxiliaryExamSummary: string
+  treatmentSummary: string
+  diagnosis: string
+  treatmentAdvice: string
+}
+
+export type RecordField = keyof MedicalRecordAgentContent
+export type ServerRecordContent = Partial<Record<RecordField, string | null>>
+export type FormalMedicalRecord = ServerRecordContent & {
+  id: number
+  visitCaseId: number
+  recordNo: string
+  status?: string
+  version: number
+  confirmedByStaffId?: number
+  confirmedAt?: string
+}
+
+export interface MedicalRecordRule {
+  ruleCode: string
+  name: string
+  version: string
+  requiredFields: RecordField[]
+  workflowSteps: string[]
+}
+
+export type ArchiveIssue = string | { message?: string; code?: string; severity?: string }
+
+export interface MedicalRecordArchiveStatus {
+  visitCaseId: number
+  recordConfirmed: boolean
+  recordId?: number | null
+  recordNo?: string | null
+  recordVersion?: number | null
+  recordStatus?: string | null
+  archiveId?: number | null
+  archiveStatus?: string | null
+  archiveNo?: string | null
+  externalBlocking: ArchiveIssue[]
+  warnings: ArchiveIssue[]
+}
+
+export interface MedicalRecordReadback {
+  status?: MedicalRecordArchiveStatus
+  record?: FormalMedicalRecord
+  homeUpdated: boolean
+}
+
+export type MedicalRecordPending = AiPendingActionView & {
+  actionType: 'SAVE_AND_ARCHIVE_RECORD' | 'ARCHIVE_EXISTING_RECORD'
+}
+
+interface MedicalRecordAgentResponse extends Omit<AiAgentResponse, 'structuredData' | 'pendingAction' | 'recordId'> {
+  recordId: number | null
+  pendingAction?: MedicalRecordPending | null
+}
+
+export interface MedicalRecordAssistResponse extends MedicalRecordAgentResponse {
+  structuredData: {
+    visitCaseId: number
+    selectedRuleCode?: string
+    suggestedRuleCode?: string
+    clinicalRule?: MedicalRecordRule
+    medicalRecordContent?: ServerRecordContent
+    missingFields?: RecordField[]
+    archivePreview?: ({ available: true } & MedicalRecordArchiveStatus) | { available: false }
+    toolWarnings?: ArchiveIssue[]
+    degraded?: boolean
+    workflowTrace?: { step: string; label: string; status: string; reason: string }[]
+    fieldEvidence?: Partial<Record<RecordField, { source: string; ref: string }[]>>
+    qualityIssues?: { field: string; code: string; message: string }[]
+  }
+}
+
+export interface MedicalRecordConfirmResponse extends MedicalRecordAgentResponse {
+  structuredData: {
+    visitCaseId: number
+    status: string
+    archived: boolean
+    recordId: number
+    recordNo: string
+    recordVersion?: number | null
+    archiveId?: number | null
+    archiveNo?: string | null
+    savedNow: boolean
+    blocking: ArchiveIssue[]
+    warnings: ArchiveIssue[]
+  }
 }
 
 export interface MedicalRecordConfirmRequest {
   pendingActionId: string
   confirmationToken: string
-  content?: MedicalRecordAgentContent | null
+  content?: Partial<MedicalRecordAgentContent>
+  clearFields?: RecordField[]
 }
 
 export interface AiOpsModeAndStatusSummary {

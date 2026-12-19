@@ -39,7 +39,10 @@ public class AiMedicalRecordClient extends AiDownstreamClient {
 
     /** Mirrors {@code AiSaveAndArchiveRequest}; the eight content fields stay nested. */
     public record AiSaveAndArchiveRequest(InternalActorEnvelope actor, Long visitCaseId,
-            MedicalRecordContent content) {
+            MedicalRecordContent content, String operation, Long expectedRecordId, Long expectedVersion) {
+        public AiSaveAndArchiveRequest(InternalActorEnvelope actor, Long visitCaseId, MedicalRecordContent content) {
+            this(actor, visitCaseId, content, "CREATE_AND_ARCHIVE", null, null);
+        }
     }
 
     /** Mirrors {@code MedicalRecordContentRequest} exactly (eight real fields). */
@@ -52,14 +55,14 @@ public class AiMedicalRecordClient extends AiDownstreamClient {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record ArchiveReadinessPreview(Long visitCaseId, boolean recordConfirmed, Long recordId,
             String recordNo, String recordStatus, String archiveStatus, Long archiveId, String archiveNo,
-            List<ArchiveIssue> externalBlocking, List<ArchiveIssue> warnings) {
+            List<ArchiveIssue> externalBlocking, List<ArchiveIssue> warnings, Long recordVersion) {
     }
 
     /** Mirrors {@code AiSaveAndArchiveResponse}. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record SaveAndArchiveResult(String status, Long visitCaseId, Long recordId, String recordNo,
             Long archiveId, String archiveNo, List<ArchiveIssue> blocking, List<ArchiveIssue> warnings,
-            boolean savedNow) {
+            boolean savedNow, Long recordVersion) {
     }
 
     /** Mirrors {@code ArchiveIssueResponse}. */

@@ -323,7 +323,7 @@ class AiDownstreamClientHeaderPropagationTest {
                 .andExpect(request -> assertActorHeaders(request, doctorActor))
                 .andRespond(withSuccess("""
                         {"code":"SUCCESS","data":{"visitCaseId":5001,"recordConfirmed":true,"recordId":6001,
-                         "recordNo":"MR6001","recordStatus":"CONFIRMED","externalBlocking":
+                         "recordNo":"MR6001","recordStatus":"CONFIRMED","recordVersion":0,"externalBlocking":
                          [{"severity":"BLOCKING","code":"UNPAID","message":"未支付费用"}],"warnings":[]}}
                         """, MediaType.APPLICATION_JSON));
 
@@ -337,25 +337,26 @@ class AiDownstreamClientHeaderPropagationTest {
                 .andExpect(content().json("""
                         {"actor":{"role":"DOCTOR","staffId":77},
                          "visitCaseId":5001,
-                         "content":{"chiefComplaint":"咳嗽三天","diagnosis":"急性上呼吸道感染 (J06.9)"}}
+                         "operation":"ARCHIVE_EXISTING","expectedRecordId":6001,"expectedVersion":0}
                         """, false))
                 .andRespond(withSuccess("""
                         {"code":"SUCCESS","data":{"status":"ARCHIVED","visitCaseId":5001,"recordId":6001,
                          "recordNo":"MR6001","archiveId":9101,"archiveNo":"CA9101","blocking":[],
-                         "warnings":[],"savedNow":false}}
+                         "warnings":[],"savedNow":false,"recordVersion":1}}
                         """, MediaType.APPLICATION_JSON));
 
         AiMedicalRecordClient.ArchiveReadinessPreview preview = client.previewArchiveReadiness(5001L,
                 doctorActor, "trace-mr-1");
         assertThat(preview.recordConfirmed()).isTrue();
+        assertThat(preview.recordVersion()).isZero();
         assertThat(preview.externalBlocking()).hasSize(1);
 
         AiMedicalRecordClient.SaveAndArchiveResult result = client.saveAndArchive(
-                new AiMedicalRecordClient.AiSaveAndArchiveRequest(doctorActor, 5001L,
-                        new AiMedicalRecordClient.MedicalRecordContent("咳嗽三天", "干咳，无发热", "无特殊病史",
-                                "咽部充血", "血常规正常", "对症治疗", "急性上呼吸道感染 (J06.9)", "多饮水，必要时复诊")),
+                new AiMedicalRecordClient.AiSaveAndArchiveRequest(doctorActor, 5001L, null,
+                        "ARCHIVE_EXISTING", preview.recordId(), preview.recordVersion()),
                 "agent:pa-3:emr", "trace-mr-1");
         assertThat(result.status()).isEqualTo("ARCHIVED");
+        assertThat(result.recordVersion()).isEqualTo(1L);
         assertThat(result.savedNow()).isFalse();
     }
 

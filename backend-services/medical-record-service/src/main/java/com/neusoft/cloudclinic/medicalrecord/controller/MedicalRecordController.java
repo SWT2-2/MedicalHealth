@@ -6,6 +6,7 @@ import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.medicalrecord.application.MedicalRecordApplicationService;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveCaseRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveChecklistRequest;
+import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveReadinessPreviewResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.CaseArchiveResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.GenerateMedicalRecordRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordDraftResponse;
@@ -76,6 +77,12 @@ public class MedicalRecordController {
     public Result<MedicalRecordResponse> detailCompat(@CurrentUser CurrentUserInfo currentUser,
             @RequestParam("recordId") Long recordId) {
         return Result.success(medicalRecordApplicationService.detail(currentUser, recordId));
+    }
+
+    @GetMapping("/api/medical-records/visit-cases/{visitCaseId}/archive-status")
+    public Result<ArchiveReadinessPreviewResponse> archiveStatus(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long visitCaseId) {
+        return Result.success(medicalRecordApplicationService.archiveStatus(currentUser, visitCaseId));
     }
 
     @PostMapping("/api/case-archives/check")

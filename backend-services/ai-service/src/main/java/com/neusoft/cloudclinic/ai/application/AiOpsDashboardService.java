@@ -144,7 +144,9 @@ public class AiOpsDashboardService {
         if (records == null) {
             return List.of();
         }
-        return records.stream().filter(Objects::nonNull).toList();
+        // Confirmations have an audit record but do not call a model.
+        return records.stream().filter(Objects::nonNull)
+                .filter(record -> record.getMode() != AiCallMode.DIRECT_TOOL).toList();
     }
 
     private ModeAndStatusSummary modeAndStatusSummary(List<AiInteractionRecord> records) {
