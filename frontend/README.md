@@ -1,6 +1,6 @@
 # MedicalHealth CloudClinic Web 前端
 
-基于 **Vue 3.5 + TypeScript 6 + Vite 8 + Pinia 3 + Vue Router 4 + Element Plus 2.14 + Apache ECharts 5.6** 构建的智慧门诊医疗平台前端应用。
+基于 **Vue 3.5 + TypeScript 6 + Vite 8 + Pinia 3 + Vue Router 4 + Element Plus 2.14 + Apache ECharts 5.6 + Three.js 0.187** 构建的智慧门诊医疗平台前端应用。
 
 ## 核心特性
 
@@ -18,6 +18,10 @@
 - **AI 运营驾驶舱**（`src/components/workspaces/AiOpsDashboard.vue`）：
   - 按需按模块引入 Apache ECharts 5.6，渲染 6 大 KPI 指标卡与 4 张响应式图表（场景分布、处方风险分布、科室分布、AI 模式与降级率）；
   - 实时展示 Resilience4j 熔断/限流状态、Spring AI MCP Server 工具清单，支持切换“演示预览”模式。
+- **院内 3D 智能导航与数字孪生**（`src/components/navigation/` & `src/components/workspaces/AdminHospitalTwinDashboard.vue` & `src/views/NavDemoView.vue`，完整设计见 `../docs/HOSPITAL_3D_NAVIGATION_DESIGN.md`）：
+  - **患者端第一人称 3D 导航（`/nav-demo` & `PatientPortal.vue` 子模块调用）**：基于北京协和医院东单院区 B1–8F（64 节点 / 82 条边）建筑级 Three.js 建模，支持虚拟摇杆 + 惯性墙体滑动 + 可行走扶梯斜坡物理 + 恒速平滑自动步行；内置临床硬约束（空腹优先/憋尿穿插/造影互斥）、「我很忙 / 我很累」双模式、防过号预警、无障碍纯直梯 + 中文语音播报、顺路找（卫生间/饮水处/取报告机/轮椅）、扫码报到零误差锚点纠偏与家属陪诊同步；
+  - **管理员端实景透视 3D 数字孪生（`/app/admin-hospital-twin` & `/nav-demo?tab=admin`）**：采用与全系统一致的浅色青蓝医疗日光风格，以 3D 建筑人形标记实时追踪 52 患者 + 24 医护（支持点击人物查看账号、当前任务并高亮无穿墙路线），支持 08:30 / 10:15 / 11:30 潮汐推演、楼层热力层、急救绿色通道一键清道、Before/After 量化对比与跨标签实时联动；
+  - **家属陪诊实时同步页（`/nav-demo?companion=1`）**：基于 `BroadcastChannel` + `localStorage` 实时只读同步患者当前楼层、下一站与预计耗时。
 - **实时通信**：支持 WebSocket（`/ws/notifications`）站内通知推送与 SSE（`EventSource`）AI 流式输出。
 
 ## 目录结构
@@ -29,11 +33,12 @@ frontend/
 │   ├── components/
 │   │   ├── ai/              三大 AI Agent 交互面板、病历差异复核弹窗、响应解析与 Vitest 单测
 │   │   ├── common/          表格、患者摘要、证据抽屉、药典专论抽屉、通知中心、AI 工具轨迹面板
-│   │   └── workspaces/      各角色业务工作台（含 AiOpsDashboard.vue）
+│   │   ├── navigation/      院内 3D 智能导航与数字孪生子系统（拓扑模型、A* 与临床 AI 调度、Three.js 建模与仿真）
+│   │   └── workspaces/      各角色业务工作台（含 AiOpsDashboard.vue、AdminHospitalTwinDashboard.vue）
 │   ├── config/menu.ts       角色、权限码与路由菜单配置
 │   ├── router/index.ts      路由与权限守卫
 │   ├── stores/              Pinia 状态（auth、workflow、notification）
-│   ├── views/               登录页、主壳布局、无权限页
+│   ├── views/               登录页、主壳布局、无权限页、院内 3D 导航演示页（NavDemoView.vue）
 │   └── types.ts             全局 TypeScript 契约定义
 ├── harmony/                 HarmonyOS ArkTS 患者挂号与万能卡片模块
 ├── nginx.conf               容器内静态托管、SPA fallback 与 /api、/ws 反向代理

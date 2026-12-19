@@ -10,6 +10,7 @@ import {
   Close,
   Document,
   FirstAidKit,
+  Location,
   Refresh,
   Tickets,
   Wallet
@@ -20,12 +21,18 @@ import { useWorkflowStore } from "../../stores/workflow";
 import type { ChargeBill, DispenseOrder, PrescriptionRecord, ScheduleItem } from "../../types";
 import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
 import TriageAgentPanel from "../ai/TriageAgentPanel.vue";
+import SmartNavigationPanel from "../navigation/SmartNavigationPanel.vue";
+import { buildPatientJourney } from "../navigation/patientJourney";
+import { floorLabel, NAV_NODE_MAP } from "../navigation/pumchModel";
+import { useHospitalNavigation } from "../navigation/useHospitalNavigation";
 
 const auth = useAuthStore();
 const route = useRoute();
 const notifications = useNotificationStore();
 const workflow = useWorkflowStore();
+const { navState, openNavigation, clearFocus, closeNavigation } = useHospitalNavigation();
 const activeTab = ref("triage");
+const tabsAnchorRef = ref<HTMLElement | null>(null);
 const streamText = computed(() => workflow.patientStreamText);
 const refreshing = ref(false);
 const patientAction = ref("");
@@ -51,6 +58,44 @@ const triageForm = reactive({
 const unpaidBills = computed(() => workflow.bills.filter((bill) => bill.status === "UNPAID"));
 const paidBills = computed(() => workflow.bills.filter((bill) => bill.status === "PAID"));
 const hasArchivedRecord = computed(() => workflow.medicalRecords.some((item) => String(item.status).toUpperCase() === "ARCHIVED"));
+
+const navJourney = computed(() =>
+  buildPatientJourney(
+    {
+      triageDepartment: workflow.triage?.recommendedDepartmentName || workflow.triage?.departmentName || workflow.triage?.department,
+      registration: workflow.registration,
+      registrations: workflow.registrations,
+      bills: workflow.bills,
+      examTasks: workflow.examTasks,
+      labTasks: workflow.labTasks,
+      treatmentTasks: workflow.treatmentTasks,
+      prescriptions: workflow.prescriptions,
+      dispenseOrders: workflow.dispenseOrders,
+      hasArchivedRecord: hasArchivedRecord.value
+    },
+    new Set(navState.completedNodeIds),
+    false
+  )
+);
+
+const navNextDestination = computed(() => {
+  const first = navJourney.value.pendingTasks[0];
+  if (!first) return "1F 东门出口 · 就诊已完成";
+  const node = NAV_NODE_MAP[first.nodeId];
+  const fl = node ? floorLabel(node.floor) : "1F";
+  const rawLabel = (first.customLabel || node?.shortName || "门诊大厅").trim();
+  return rawLabel.startsWith(fl) ? rawLabel : `${fl} ${rawLabel}`;
+});
+
+async function scrollToTabs() {
+  await nextTick();
+  tabsAnchorRef.value?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function handleNavJumpTab(tab: "triage" | "register" | "queue" | "billing" | "medicine" | "record") {
+  activeTab.value = tab;
+  scrollToTabs();
+}
 const recommendedDoctors = computed(() => workflow.triage?.recommendedDoctors || []);
 const hasTriage = computed(() => Boolean(workflow.triage?.sessionId || workflow.triage?.departmentName || workflow.triage?.department || workflow.triage?.reason || workflow.triage?.summary));
 const recommendedDoctorsText = computed(() => recommendedDoctors.value
@@ -188,8 +233,24 @@ const portalActions = computed(() => [
     caption: hasArchivedRecord.value ? "已归档" : "就诊记录",
     icon: Document,
     done: hasArchivedRecord.value
+  },
+  {
+    key: "nav",
+    label: "院内导航",
+    caption: "3D 实景指路",
+    icon: Location,
+    done: false
   }
 ]);
+
+function handlePortalAction(key: string) {
+  if (key === "nav") {
+    openNavigation();
+    return;
+  }
+  activeTab.value = key;
+  scrollToTabs();
+}
 
 function amount(bill: ChargeBill) {
   return Number(bill.totalAmount ?? bill.amount ?? 0).toFixed(2);
@@ -1097,20 +1158,39 @@ watch(activeTab, (tab) => {
         </div>
       </div>
 
+      <!-- Auto-activated Indoor 3D Navigation Strip (native to PatientPortal) -->
+      <button type="button" class="nav-entry-card" @click="openNavigation()">
+        <div class="nav-entry-left">
+          <div class="nav-entry-badge">
+            <span class="nav-pulse"></span>
+            <span>已进入院区 · {{ navJourney.stageBadge }}</span>
+          </div>
+          <strong class="nav-entry-dest">下一站：{{ navNextDestination }}</strong>
+          <small class="nav-entry-sub">{{ navJourney.stageHeadline }}</small>
+        </div>
+        <span class="nav-entry-cta">
+          <el-icon><Location /></el-icon>
+          <span>3D 指路</span>
+        </span>
+      </button>
+
       <div class="action-grid" aria-label="患者门户操作入口">
         <button
           v-for="item in portalActions"
           :key="item.key"
           type="button"
-          :class="{ active: activeTab === item.key, done: item.done }"
-          @click="activeTab = item.key"
+          :class="{ active: activeTab === item.key, done: item.done, 'is-nav-action': item.key === 'nav' }"
+          @click="handlePortalAction(item.key)"
         >
           <span class="action-icon"><el-icon><component :is="item.done ? CircleCheck : item.icon" /></el-icon></span>
-          <strong>{{ item.label }}</strong>
-          <small>{{ item.caption }}</small>
+          <span class="action-copy">
+            <strong>{{ item.label }}</strong>
+            <small>{{ item.caption }}</small>
+          </span>
         </button>
       </div>
 
+      <div ref="tabsAnchorRef" class="patient-tabs-anchor">
       <el-tabs v-model="activeTab" stretch class="patient-tabs">
         <el-tab-pane label="问诊" name="triage">
           <div class="tab-body">
@@ -1151,6 +1231,14 @@ watch(activeTab, (tab) => {
                 <div class="result-head-tags">
                   <span class="status-pill status-pill-warning">紧急程度 {{ formatUrgency(workflow.triage.urgency) }}</span>
                   <span class="status-pill status-pill-success">{{ triageStatusText }}</span>
+                  <el-button
+                    size="small"
+                    type="primary"
+                    plain
+                    @click="openNavigation({ departmentName: workflow.triage.departmentName || workflow.triage.department })"
+                  >
+                    3D 导航
+                  </el-button>
                 </div>
               </div>
               <p class="result-reason">{{ workflow.triage.reason || workflow.triage.summary || "AI 已完成分诊建议。" }}</p>
@@ -1246,6 +1334,14 @@ watch(activeTab, (tab) => {
                     <el-tag v-if="item.compensationStatus === 'PENDING'" type="warning">需刷新确认</el-tag>
                     <el-tag v-if="item.queueTicketId" type="success">候诊序号 {{ item.queueTicketId }}</el-tag>
                     <el-button
+                      size="small"
+                      type="primary"
+                      plain
+                      @click="openNavigation({ departmentName: item.departmentName })"
+                    >
+                      导航去诊室
+                    </el-button>
+                    <el-button
                       v-if="canCancelRegistration(item)"
                       size="small"
                       type="danger"
@@ -1270,7 +1366,10 @@ watch(activeTab, (tab) => {
                 </article>
               </div>
               <div class="next-step-card">
-                <div class="next-step-label">{{ nextStepTitle }}</div>
+                <div class="next-step-head">
+                  <div class="next-step-label">{{ nextStepTitle }}</div>
+                  <el-button size="small" type="primary" plain @click="openNavigation()">3D 导航前往</el-button>
+                </div>
                 <div class="next-step-desc">{{ nextStepDescription }}</div>
               </div>
             </template>
@@ -1317,9 +1416,14 @@ watch(activeTab, (tab) => {
 
         <el-tab-pane label="诊疗" name="medicine">
           <div class="tab-body">
-            <div class="tab-section-head">
-              <h3>处方、检查检验、取药和处置</h3>
-              <span class="tab-section-sub">诊疗过程中的医嘱执行状态</span>
+            <div class="tab-section-head tab-section-head-row">
+              <div>
+                <h3>处方、检查检验、取药和处置</h3>
+                <span class="tab-section-sub">诊疗过程中的医嘱执行状态</span>
+              </div>
+              <el-button v-if="hasCareTasks" size="small" type="primary" plain @click="openNavigation()">
+                AI 导航排序
+              </el-button>
             </div>
             <div class="record-list">
               <article v-for="item in workflow.examTasks" :key="`exam-${item.id}`" class="care-card">
@@ -1328,6 +1432,7 @@ watch(activeTab, (tab) => {
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
                   <el-button size="small" plain @click.stop="openTaskDetail(item, '检查')">查看详情</el-button>
+                  <el-button size="small" type="primary" plain @click.stop="openNavigation({ taskName: item.itemName, taskType: 'EXAM' })">3D 导航</el-button>
                 </div>
               </article>
               <article v-for="item in workflow.labTasks" :key="`lab-${item.id}`" class="care-card">
@@ -1336,6 +1441,7 @@ watch(activeTab, (tab) => {
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
                   <el-button size="small" plain @click.stop="openTaskDetail(item, '检验')">查看详情</el-button>
+                  <el-button size="small" type="primary" plain @click.stop="openNavigation({ taskName: item.itemName, taskType: 'LAB' })">3D 导航</el-button>
                 </div>
               </article>
               <article v-for="item in workflow.treatmentTasks" :key="`treatment-${item.id}`" class="care-card">
@@ -1344,6 +1450,7 @@ watch(activeTab, (tab) => {
                 <div class="record-tags">
                   <el-tag>{{ formatOrderStatus(item.status) || item.status }}</el-tag>
                   <el-button size="small" plain @click.stop="openTaskDetail(item, '处置')">查看详情</el-button>
+                  <el-button size="small" type="primary" plain @click.stop="openNavigation({ taskName: item.itemName, taskType: 'TREATMENT' })">3D 导航</el-button>
                 </div>
               </article>
               <article v-for="item in workflow.prescriptions" :key="`rx-${item.id}`" class="care-card">
@@ -1367,6 +1474,7 @@ watch(activeTab, (tab) => {
                     {{ formatDispenseStatus(item.returnStatus) || item.returnStatus }}
                   </el-tag>
                   <el-button size="small" plain @click.stop="openDispenseDetail(item)">查看详情</el-button>
+                  <el-button size="small" type="primary" plain @click.stop="openNavigation({ nodeId: 'f1_pharmacy', label: '门诊药房取药' })">导航去取药</el-button>
                 </div>
               </article>
             </div>
@@ -1422,7 +1530,25 @@ watch(activeTab, (tab) => {
           </div>
         </el-tab-pane>
       </el-tabs>
+      </div>
     </div>
+
+    <Teleport to=".p-phone-screen">
+      <transition name="nav-screen-slide">
+        <div v-if="navState.open" class="p-nav-screen" role="dialog" aria-modal="true" aria-label="院内3D智能导航">
+          <SmartNavigationPanel
+            closable
+            :demo-fallback="false"
+            :focus-node-id="navState.focusNodeId"
+            :focus-label="navState.focusLabel"
+            :recommended-dept-name="workflow.triage?.recommendedDepartmentName || workflow.triage?.departmentName || ''"
+            @close="closeNavigation"
+            @clear-focus="clearFocus"
+            @navigate-tab="handleNavJumpTab"
+          />
+        </div>
+      </transition>
+    </Teleport>
 
     <Teleport to=".p-phone-screen">
       <transition name="phone-detail-fade">
@@ -1741,10 +1867,10 @@ watch(activeTab, (tab) => {
   justify-content: center;
   gap: 6px;
   min-width: 0;
-  min-height: 96px;
-  padding: 13px;
+  min-height: 86px;
+  padding: 12px;
   border: none;
-  border-radius: 22px;
+  border-radius: 20px;
   background: linear-gradient(160deg, rgba(246, 252, 253, 0.96) 0%, rgba(236, 248, 250, 0.96) 100%);
   color: #1d1d1f;
   text-align: left;
@@ -1753,11 +1879,48 @@ watch(activeTab, (tab) => {
   transition: all 200ms cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
-.action-grid button:hover,
-.action-grid button.active {
+.action-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.action-grid button.is-nav-action {
+  grid-column: 1 / -1;
+  min-height: 54px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+}
+
+.action-grid button.is-nav-action .action-copy {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.action-grid button:hover {
   transform: translateY(-1px);
   background: linear-gradient(145deg, #e8fbff 0%, #f2fff9 100%);
-  box-shadow: inset 0 0 0 1px rgba(113, 206, 226, 0.28), 0 14px 28px rgba(34, 136, 158, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(31, 122, 168, 0.28), 0 12px 24px rgba(34, 136, 158, 0.12);
+}
+
+.action-grid button.active {
+  transform: translateY(-1px);
+  background: linear-gradient(145deg, #e3f6fd 0%, #eafaf5 100%);
+  box-shadow: inset 0 0 0 2px #1f7aa8, 0 12px 24px rgba(31, 122, 168, 0.16);
+}
+
+.action-grid button.active .action-icon {
+  background: #1f7aa8;
+  color: #ffffff;
+}
+
+.patient-tabs-anchor {
+  scroll-margin-top: 12px;
 }
 
 .action-grid button.done .action-icon {
@@ -2860,6 +3023,109 @@ watch(activeTab, (tab) => {
 .tab-body :deep(.el-empty__description) {
   color: #a8a8ae;
   font-size: 13px;
+}
+
+/* ===== Native Indoor 3D Nav Entry & Fullscreen Phone Screen ===== */
+.nav-entry-card {
+  width: 100%;
+  border: 1px solid rgba(31, 122, 168, 0.2);
+  border-radius: 20px;
+  padding: 14px 16px;
+  background: linear-gradient(135deg, rgba(235, 247, 252, 0.95) 0%, rgba(236, 248, 244, 0.95) 100%);
+  box-shadow: 0 10px 24px rgba(19, 43, 64, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.nav-entry-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 14px 28px rgba(19, 43, 64, 0.1);
+}
+
+.nav-entry-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-entry-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #1f7aa8;
+}
+
+.nav-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2f9b7c;
+  box-shadow: 0 0 0 3px rgba(47, 155, 124, 0.22);
+}
+
+.nav-entry-dest {
+  font-size: 14px;
+  font-weight: 800;
+  color: #203243;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-entry-sub {
+  font-size: 11.5px;
+  color: #6e7f8d;
+}
+
+.nav-entry-cta {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #1f7aa8, #0e4f6d);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 6px 16px rgba(31, 122, 168, 0.25);
+}
+
+.next-step-head,
+.tab-section-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.p-nav-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  background: #dceaf7;
+  display: flex;
+  flex-direction: column;
+  padding-top: 38px;
+}
+
+.nav-screen-slide-enter-active,
+.nav-screen-slide-leave-active {
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.nav-screen-slide-enter-from,
+.nav-screen-slide-leave-to {
+  transform: translateX(100%);
+  opacity: 0.6;
 }
 
 @media (max-width: 520px) {

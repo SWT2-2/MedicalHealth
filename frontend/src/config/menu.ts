@@ -10,6 +10,7 @@ import {
   Histogram,
   House,
   List,
+  Location,
   Memo,
   Money,
   Monitor,
@@ -85,6 +86,7 @@ export const menuItems: MenuItemConfig[] = [
   { key: "admin-prompts", title: "Prompt 模板", path: "/app/admin-prompts", role: "ADMIN", permission: "menu.admin.prompts", group: "管理端", icon: Memo, kind: "ai-workspace", serviceMode: "AI_PROMPTS" },
   { key: "admin-ai-scheduling", title: "AI 排班", path: "/app/admin-ai-scheduling", role: "ADMIN", permission: "menu.admin.ai-scheduling", group: "管理端", icon: Calendar, kind: "catalog-workspace", serviceMode: "AI_SCHEDULING" },
   { key: "admin-ai-ops-dashboard", title: "AI 运营驾驶舱", path: "/app/admin-ai-ops-dashboard", role: "ADMIN", permission: "menu.admin.ops", group: "管理端", icon: Monitor, kind: "ai-ops-dashboard" },
+  { key: "admin-hospital-twin", title: "院内3D数字孪生", path: "/app/admin-hospital-twin", role: "ADMIN", permission: "menu.admin.ops", group: "管理端", icon: Location, kind: "hospital-twin-dashboard" },
   { key: "admin-ops", title: "运维事件", path: "/app/admin-ops", role: "ADMIN", permission: "menu.admin.ops", group: "管理端", icon: Operation, kind: "ops-workspace", serviceMode: "OPS" }
 ];
 
