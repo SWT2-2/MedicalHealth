@@ -18,7 +18,8 @@ public record AiSaveAndArchiveResponse(
         String archiveNo,
         List<ArchiveIssueResponse> blocking,
         List<ArchiveIssueResponse> warnings,
-        boolean savedNow) {
+        boolean savedNow,
+        Long recordVersion) {
 
     public static final String STATUS_ARCHIVED = "ARCHIVED";
     public static final String STATUS_SAVED_PENDING_ARCHIVE = "SAVED_PENDING_ARCHIVE";

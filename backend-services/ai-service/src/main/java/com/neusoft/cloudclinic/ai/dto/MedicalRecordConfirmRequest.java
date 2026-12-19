@@ -3,6 +3,7 @@ package com.neusoft.cloudclinic.ai.dto;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.util.List;
 
 /**
  * Phase B request of the T4-3 AI medical record assistant.
@@ -14,6 +15,11 @@ import jakarta.validation.constraints.Size;
 public record MedicalRecordConfirmRequest(
         @NotBlank @Size(max = 64) String pendingActionId,
         @NotBlank @Size(max = 128) String confirmationToken,
-        @Valid MedicalRecordContentRequest content
+        @Valid MedicalRecordContentRequest content,
+        @Size(max = 8) List<@NotBlank String> clearFields
 ) {
+    public MedicalRecordConfirmRequest(String pendingActionId, String confirmationToken,
+            MedicalRecordContentRequest content) {
+        this(pendingActionId, confirmationToken, content, null);
+    }
 }

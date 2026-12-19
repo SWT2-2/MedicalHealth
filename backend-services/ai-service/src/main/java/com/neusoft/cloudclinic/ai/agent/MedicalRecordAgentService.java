@@ -3,6 +3,7 @@ package com.neusoft.cloudclinic.ai.agent;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.NullNode;
 import com.neusoft.cloudclinic.ai.agent.AiAgentResponse.PendingActionView;
 import com.neusoft.cloudclinic.ai.application.AiPendingActionService;
 import com.neusoft.cloudclinic.ai.application.AiPendingActionService.ClaimedPendingAction;
@@ -23,11 +24,11 @@ import com.neusoft.cloudclinic.ai.domain.AiScenario;
 import com.neusoft.cloudclinic.ai.domain.PromptTemplateDefinition;
 import com.neusoft.cloudclinic.ai.dto.MedicalRecordAssistRequest;
 import com.neusoft.cloudclinic.ai.dto.MedicalRecordConfirmRequest;
-import com.neusoft.cloudclinic.ai.dto.MedicalRecordContentRequest;
 import com.neusoft.cloudclinic.ai.dto.RagQueryResponse;
 import com.neusoft.cloudclinic.ai.model.AiModelRequest;
 import com.neusoft.cloudclinic.ai.model.AiModelResult;
 import com.neusoft.cloudclinic.ai.repository.AiPendingActionRepository;
+import com.neusoft.cloudclinic.ai.tool.ToolCallTrace;
 import com.neusoft.cloudclinic.ai.tool.ToolExecutionContext;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
@@ -62,8 +63,8 @@ import org.springframework.stereotype.Service;
  *       read-only tools {@code resolveClinicalRule}, {@code getVisitClinicalBundle},
  *       {@code getVisitPrescriptions} and the side-effect free {@code previewArchiveReadiness}; the
  *       semantic understanding / structured extraction strictly fills the eight real
- *       {@code MedicalRecordContentRequest} fields and issues a {@code SAVE_AND_ARCHIVE_RECORD}
- *       pending action whose metadata carries the rule code and version.</li>
+ *       {@code MedicalRecordContentRequest} fields. Existing records can only be archived at the
+ *       version reviewed by the doctor.</li>
  *   <li>{@link #confirm} consumes the one-time token, fences the pending action and executes the
  *       audited write tool {@code saveAndArchiveMedicalRecord} (derived key {@code agent:{id}:emr}).
  *       When {@code medical-record-service} answers {@code SAVED_PENDING_ARCHIVE} the original action
@@ -108,7 +109,6 @@ public class MedicalRecordAgentService {
     private static final int MAX_RAG_KEYWORD_LENGTH = 1000;
     private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
     private static final int MAX_FAILURE_LENGTH = 240;
-    private static final int MAX_CHIEF_COMPLAINT_LENGTH = 2000;
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
@@ -118,6 +118,7 @@ public class MedicalRecordAgentService {
     private final AiMedicalRecordClient medicalRecordClient;
     private final VisitClinicalBundleLoader clinicalBundleLoader;
     private final ClinicalRuleService clinicalRuleService;
+    private final MedicalRecordEvidenceService evidenceService;
     private final KnowledgeApplicationService knowledgeApplicationService;
     private final AgentToolFactory toolFactory;
     private final DegradedAgentToolOrchestrator toolOrchestrator;
@@ -131,12 +132,14 @@ public class MedicalRecordAgentService {
             ClinicalRuleService clinicalRuleService, KnowledgeApplicationService knowledgeApplicationService,
             AgentToolFactory toolFactory, DegradedAgentToolOrchestrator toolOrchestrator,
             AiAgentRecordSupport recordSupport, AiPendingActionService pendingActionService,
-            AiPendingActionRepository pendingActionRepository, ObjectMapper objectMapper) {
+            AiPendingActionRepository pendingActionRepository, ObjectMapper objectMapper,
+            MedicalRecordEvidenceService evidenceService) {
         this.outpatientClient = outpatientClient;
         this.prescriptionClient = prescriptionClient;
         this.medicalRecordClient = medicalRecordClient;
         this.clinicalBundleLoader = clinicalBundleLoader;
         this.clinicalRuleService = clinicalRuleService;
+        this.evidenceService = evidenceService;
         this.knowledgeApplicationService = knowledgeApplicationService;
         this.toolFactory = toolFactory;
         this.toolOrchestrator = toolOrchestrator;
@@ -148,6 +151,14 @@ public class MedicalRecordAgentService {
 
     // --------------------------------------------------------------- assist
 
+    public List<Map<String, Object>> listRules(CurrentUserInfo currentUser) {
+        requireAuthenticated(currentUser);
+        if (!AGENT_ROLES.contains(currentUser.getActiveRole())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅医生和管理员可查看病历规则");
+        }
+        return clinicalRuleService.listEnabledRules().stream().map(this::ruleView).toList();
+    }
+
     public AiAgentResponse assist(CurrentUserInfo currentUser, MedicalRecordAssistRequest request,
             String traceId) {
         if (request == null || request.visitCaseId() == null) {
@@ -157,6 +168,15 @@ public class MedicalRecordAgentService {
         MedicalRecordScope scope = resolveScope(currentUser, request.visitCaseId(),
                 request.targetDoctorStaffId(), effectiveTraceId);
         String clinicalRuleCode = firstNonBlank(request.clinicalRuleCode(), DEFAULT_CLINICAL_RULE_CODE);
+        ClinicalRuleDefinition rule = clinicalRuleService.resolve(clinicalRuleCode);
+        String suggested = MedicalRecordWorkflowPlanner.suggestRule(request.doctorIntent());
+        if (suggested != null && !suggested.equals(clinicalRuleCode)
+                && !(request.ruleConfirmed() && !isBlank(request.clinicalRuleCode()))) {
+            return new AiAgentResponse(null, SCENARIO, "MEDICAL_RECORD_RULE_REVIEW",
+                    "书写意图与当前规则不一致，请确认本次就诊适用的规则。",
+                    Map.of("visitCaseId", scope.visitCaseId(), "suggestedRuleCode", suggested,
+                            "selectedRuleCode", clinicalRuleCode), null, List.of(), List.of(), AiCallMode.DIRECT_TOOL);
+        }
         PromptTemplateDefinition template = recordSupport.requireActiveTemplate(SCENARIO);
         RagQueryResponse rag = knowledgeApplicationService.query(SCENARIO,
                 ragKeyword(request, clinicalRuleCode), 3);
@@ -164,10 +184,12 @@ public class MedicalRecordAgentService {
         ToolExecutionContext executionContext = new ToolExecutionContext(currentUser, effectiveTraceId,
                 "agent:emr:assist:" + UUID.randomUUID(), null);
         RecordToolState toolState = new RecordToolState();
-        toolState.ruleCode.set(clinicalRuleCode);
-        List<ToolCallback> toolCallbacks = readOnlyTools(toolState, scope, effectiveTraceId);
+        List<ToolCallback> toolCallbacks = readOnlyTools(toolState, scope, effectiveTraceId, rule);
 
-        AiModelRequest modelRequest = new AiModelRequest(SCENARIO, template.getTemplateBody(),
+        String prompt = template.getTemplateBody() + "\n本阶段只读取资料。调用工具后，最终答复使用 JSON 对象，"
+                + "在 medicalRecordContent 中按 contentFields 整理八字段。缺少依据的字段填 null，保留原文中的"
+                + "否定词、数值、单位和医嘱状态。知识库只作书写参考，不可作为患者事实。";
+        AiModelRequest modelRequest = new AiModelRequest(SCENARIO, prompt,
                 template.getTemplateVersion(), assistModelInput(scope, request, clinicalRuleCode), ragContext(rag));
         List<DegradedAgentToolOrchestrator.ToolInvocation> degradedPlan = List.of(
                 new DegradedAgentToolOrchestrator.ToolInvocation(TOOL_RESOLVE_CLINICAL_RULE,
@@ -178,15 +200,20 @@ public class MedicalRecordAgentService {
         AiModelResult modelResult = toolOrchestrator.generateWithTools(modelRequest, toolCallbacks,
                 executionContext, degradedPlan);
 
-        ensureClinicalRule(toolCallbacks, toolState, executionContext);
+        if (!toolState.ruleRead) {
+            invokeToolRequired(toolCallbacks, TOOL_RESOLVE_CLINICAL_RULE, Map.of("ruleCode", clinicalRuleCode), executionContext);
+        }
         ensureClinicalBundle(toolCallbacks, toolState, executionContext);
         ensurePrescriptions(toolCallbacks, toolState, executionContext);
         ensureArchivePreview(toolCallbacks, toolState, executionContext);
 
-        ClinicalRuleDefinition rule = toolState.rule.get();
         VisitClinicalBundleLoader.VisitClinicalContext clinical = toolState.clinicalContext.get();
         List<AiPrescriptionClient.PrescriptionView> prescriptions = toolState.prescriptions.get();
-        Map<String, String> content = extractContent(modelResult.result(), clinical, prescriptions);
+        var preview = toolState.preview.get();
+        boolean existing = preview != null && preview.recordConfirmed();
+        boolean archived = preview != null && STATUS_ARCHIVED.equals(preview.archiveStatus());
+        var draft = evidenceService.evaluate(modelResult.result(), clinical, prescriptions);
+        Map<String, String> content = draft.content();
         boolean degraded = modelResult.mode() == AiCallMode.DEGRADED;
 
         Map<String, Object> structuredData = new LinkedHashMap<>();
@@ -194,37 +221,52 @@ public class MedicalRecordAgentService {
         putIfPresent(structuredData, "patientName", scope.patientName());
         putIfPresent(structuredData, "departmentName", scope.departmentName());
         structuredData.put("clinicalRule", ruleView(rule));
-        structuredData.put("medicalRecordContent", content);
+        structuredData.put("workflowTrace", MedicalRecordWorkflowPlanner.check(rule.ruleCode(), request.doctorIntent(),
+                clinical, draft, prescriptions.size(), toolState.prescriptionsUnavailable, preview));
+        structuredData.put("fieldEvidence", draft.fieldEvidence());
+        structuredData.put("qualityIssues", draft.qualityIssues());
+        structuredData.put("medicalRecordContent", contentView(content));
         structuredData.put("contentFields", CONTENT_FIELDS);
         structuredData.put("missingFields", missingFields(rule, content));
         structuredData.put("prescriptions", prescriptionViews(prescriptions));
         structuredData.put("archivePreview", archivePreviewView(toolState.preview.get()));
         structuredData.put("degraded", degraded);
         structuredData.put("ragHit", rag.hit());
+        if (modelResult.result().containsKey("parseWarning")) {
+            toolState.warnings.add("模型未返回结构化结果，已根据本次就诊资料整理草稿");
+        }
         if (!toolState.warnings.isEmpty()) {
             structuredData.put("toolWarnings", List.copyOf(toolState.warnings));
         }
 
-        String reply = assistReply(modelResult, rule, content);
+        String reply = archived ? "病案已归档，请查看正式病历。" : existing
+                ? "本次就诊已有正式病历，请核对保存版本后继续归档。" : assistReply(rule, content);
         PendingActionView pendingActionView = null;
         String pendingActionId = null;
         AiInteractionRecord record;
         try {
-            record = recordSupport.createRecord(assistDraft(currentUser, scope, request, template, modelResult,
-                    structuredData, rag, executionContext, rule, null));
-            Map<String, Object> payload = savePayload(scope, request, rule, content);
-            IssuedPendingAction issued = pendingActionService.createPendingAction(currentUser,
-                    AiPendingActionType.SAVE_AND_ARCHIVE_RECORD, null, scope.patientId(), scope.visitCaseId(),
-                    scope.doctorStaffId(), payload);
-            pendingActionId = issued.pendingActionId();
-            String payloadSummary = summarizeSavePayload(payload);
-            pendingActionView = new PendingActionView(issued.pendingActionId(), issued.confirmationToken(),
-                    AiPendingActionType.SAVE_AND_ARCHIVE_RECORD, issued.expiresAt(), payloadSummary);
-            structuredData.put("pendingActionId", issued.pendingActionId());
-            structuredData.put("pendingActionType", AiPendingActionType.SAVE_AND_ARCHIVE_RECORD.name());
-            structuredData.put("pendingActionExpiresAt", issued.expiresAt().toString());
-            structuredData.put("pendingActionPayloadSummary", payloadSummary);
-            record = recordSupport.updateRecord(record, assistDraft(currentUser, scope, request, template,
+            if (!archived) {
+                Map<String, Object> payload = savePayload(scope, request, rule, content);
+                payload.put("promptVersion", template.getTemplateVersion());
+                if (existing) {
+                    payload.remove("content");
+                    payload.put("recordId", preview.recordId());
+                    payload.put("recordVersion", preview.recordVersion());
+                    payload.put("recordNo", preview.recordNo());
+                }
+                var type = existing ? AiPendingActionType.ARCHIVE_EXISTING_RECORD : AiPendingActionType.SAVE_AND_ARCHIVE_RECORD;
+                IssuedPendingAction issued = pendingActionService.createPendingAction(currentUser, type, null,
+                        scope.patientId(), scope.visitCaseId(), scope.doctorStaffId(), payload);
+                pendingActionId = issued.pendingActionId();
+                String summary = existing ? summarizeArchivePayload(payload) : summarizeSavePayload(payload);
+                pendingActionView = new PendingActionView(pendingActionId, issued.confirmationToken(), type,
+                        issued.expiresAt(), summary);
+                structuredData.put("pendingActionId", pendingActionId);
+                structuredData.put("pendingActionType", type.name());
+                structuredData.put("pendingActionExpiresAt", issued.expiresAt().toString());
+                structuredData.put("pendingActionPayloadSummary", summary);
+            }
+            record = recordSupport.createRecord(assistDraft(currentUser, scope, request, template,
                     modelResult, structuredData, rag, executionContext, rule, pendingActionId));
         } catch (RuntimeException ex) {
             persistFailedRecord(assistDraft(currentUser, scope, request, template, modelResult, structuredData,
@@ -235,11 +277,10 @@ public class MedicalRecordAgentService {
         log.info("AI medical record assist completed recordId={} recordNo={} role={} visitCaseId={} "
                         + "doctorStaffId={} ruleCode={} ruleVersion={} tools={} pendingActionId={} mode={}",
                 record.getId(), record.getRecordNo(), currentUser.getActiveRole(), scope.visitCaseId(),
-                scope.doctorStaffId(), rule == null ? clinicalRuleCode : rule.ruleCode(),
-                rule == null ? null : rule.version(), executionContext.getTraces().size(), pendingActionId,
+                scope.doctorStaffId(), rule.ruleCode(), rule.version(), executionContext.getTraces().size(), pendingActionId,
                 modelResult.mode());
         return new AiAgentResponse(record.getId(), SCENARIO, STAGE_MEDICAL_RECORD_ASSIST, reply, structuredData,
-                pendingActionView, executionContext.getTraces(), rag.hits(), modelResult.mode());
+                pendingActionView, readTraces(executionContext), rag.hits(), modelResult.mode());
     }
 
     // -------------------------------------------------------------- confirm
@@ -262,12 +303,20 @@ public class MedicalRecordAgentService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "pending action not found"));
         requirePendingActionOwner(currentUser, pendingAction);
 
+        // Validate edits before taking the lease: a doctor can correct a 400 and use the same action.
+        String token = request.confirmationToken().trim();
+        pendingActionService.verifyConfirmationToken(pendingAction, token);
+        String snapshot = pendingAction.getNormalizedPayloadJson();
+        if (!sha256Hex(snapshot).equals(pendingAction.getPayloadSha256())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "pending action payload signature mismatch");
+        }
+        Map<String, Object> payload = readMap(snapshot);
+        Map<String, String> finalContent = reviewedContent(pendingAction.getActionType(), payload, request);
         String effectiveTraceId = ServiceTokenProvider.resolveTraceId(traceId);
-        ClaimedPendingAction claim = pendingActionService.claimForExecution(pendingAction.getPendingActionId(),
-                request.confirmationToken().trim());
-        Map<String, Object> payload = verifyPayload(claim);
+        ClaimedPendingAction claim = pendingActionService.claimForExecution(pendingAction.getPendingActionId(), token);
         Long visitCaseId = optionalLong(payload.get("visitCaseId"));
-        if (visitCaseId == null || !visitCaseId.equals(claim.targetVisitCaseId())) {
+        if (visitCaseId == null || !visitCaseId.equals(claim.targetVisitCaseId())
+                || !snapshot.equals(claim.normalizedPayloadJson()) || claim.actionType() != pendingAction.getActionType()) {
             pendingActionService.failExecution(claim.pendingActionId(), claim.attemptId(),
                     recordSupport.write(Map.of("code", "PAYLOAD_VISIT_CASE_MISMATCH")));
             throw new BusinessException(ErrorCode.STATE_CONFLICT,
@@ -276,124 +325,89 @@ public class MedicalRecordAgentService {
         MedicalRecordScope scope = scopeFromClaim(claim, payload);
         ToolExecutionContext executionContext = new ToolExecutionContext(currentUser, effectiveTraceId,
                 effectiveIdempotencyKey, claim.pendingActionId());
-        PromptTemplateDefinition template = recordSupport.requireActiveTemplate(SCENARIO);
         try {
-            return executeSaveAndArchive(currentUser, claim, payload, scope, request, template, executionContext);
+            return executeSaveAndArchive(currentUser, claim, payload, scope, finalContent, executionContext);
         } catch (RuntimeException ex) {
-            pendingActionService.failExecution(claim.pendingActionId(), claim.attemptId(),
-                    recordSupport.write(Map.of("failureReason", sanitize(ex))));
+            Map<String, Object> failure = Map.of("failureReason", ex.getClass().getSimpleName());
+            if (pendingActionService.failExecution(claim.pendingActionId(), claim.attemptId(), recordSupport.write(failure))) {
+                persistFailedRecord(confirmDraft(currentUser, claim, scope, payload, failure, executionContext,
+                        "MEDICAL_RECORD_CONFIRM_FAILED", AiCallStatus.FAILED), ex);
+            }
             throw ex instanceof BusinessException businessException ? businessException
                     : new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
                             "AI medical record confirmation failed: " + sanitize(ex));
         }
     }
 
-    /**
-     * Both {@code SAVE_AND_ARCHIVE_RECORD} and {@code ARCHIVE_EXISTING_RECORD} execute exactly the same
-     * state driven downstream call: the existing record is reused instead of being saved twice, so the
-     * follow-up really only resumes the archive step.
-     */
     private AiAgentResponse executeSaveAndArchive(CurrentUserInfo currentUser, ClaimedPendingAction claim,
-            Map<String, Object> payload, MedicalRecordScope scope, MedicalRecordConfirmRequest request,
-            PromptTemplateDefinition template, ToolExecutionContext executionContext) {
+            Map<String, Object> payload, MedicalRecordScope scope, Map<String, String> finalContent,
+            ToolExecutionContext executionContext) {
         String clinicalRuleCode = firstNonBlank(text(payload.get("clinicalRuleCode")),
                 DEFAULT_CLINICAL_RULE_CODE);
         String clinicalRuleVersion = blankToNull(text(payload.get("clinicalRuleVersion")));
-        Map<String, String> baseContent = contentOf(payload);
-        Map<String, String> finalContent = mergeContent(baseContent, request.content());
         String derivedKey = "agent:" + claim.pendingActionId() + ":emr";
 
         AtomicReference<AiMedicalRecordClient.SaveAndArchiveResult> resultRef = new AtomicReference<>();
-        List<ToolCallback> writeTools = List.of(saveAndArchiveTool(scope, claim, finalContent, derivedKey,
-                resultRef));
-        AiModelResult modelResult = toolOrchestrator.generateWithTools(
-                new AiModelRequest(SCENARIO, template.getTemplateBody(), template.getTemplateVersion(),
-                        confirmModelInput(claim, scope, finalContent, clinicalRuleCode), confirmationRagContext()),
-                writeTools, executionContext,
-                List.of(new DegradedAgentToolOrchestrator.ToolInvocation(TOOL_SAVE_AND_ARCHIVE, Map.of())));
-        if (resultRef.get() == null) {
-            invokeToolRequired(writeTools, TOOL_SAVE_AND_ARCHIVE, Map.of(), executionContext);
-        }
+        var writeRequest = claim.actionType() == AiPendingActionType.ARCHIVE_EXISTING_RECORD
+                ? new AiMedicalRecordClient.AiSaveAndArchiveRequest(scope.actor(), scope.visitCaseId(), null,
+                        "ARCHIVE_EXISTING", optionalLong(payload.get("recordId")), optionalLong(payload.get("recordVersion")))
+                : new AiMedicalRecordClient.AiSaveAndArchiveRequest(scope.actor(), scope.visitCaseId(),
+                        objectMapper.convertValue(finalContent, AiMedicalRecordClient.MedicalRecordContent.class));
+        ToolCallback writeTool = saveAndArchiveTool(writeRequest, derivedKey, resultRef);
+        invokeToolRequired(List.of(writeTool), TOOL_SAVE_AND_ARCHIVE, Map.of(), executionContext);
         AiMedicalRecordClient.SaveAndArchiveResult saveResult = resultRef.get();
-        if (saveResult == null) {
-            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
-                    "saveAndArchiveMedicalRecord returned no result");
-        }
         boolean archived = STATUS_ARCHIVED.equalsIgnoreCase(text(saveResult.status()));
 
-        if (archived) {
-            Map<String, Object> result = archiveResult(claim, saveResult, finalContent, clinicalRuleCode,
-                    clinicalRuleVersion, scope, null);
-            boolean finalized = pendingActionService.completeExecution(claim.pendingActionId(),
-                    claim.attemptId(), recordSupport.write(result));
-            if (!finalized) {
-                throw new BusinessException(ErrorCode.STATE_CONFLICT,
-                        "pending action was finalized by another execution attempt");
-            }
-            AiInteractionRecord record = recordSupport.createRecord(confirmDraft(currentUser, claim, scope,
-                    template, modelResult, result, executionContext, clinicalRuleCode, clinicalRuleVersion,
-                    STAGE_MEDICAL_RECORD_ARCHIVED, AiCallStatus.SUCCEEDED));
-            log.info("AI medical record archived recordId={} recordNo={} pendingActionId={} recordIdDownstream={} "
-                            + "recordNoDownstream={} archiveId={} archiveNo={} ruleCode={} savedNow={} mode={}",
-                    record.getId(), record.getRecordNo(), claim.pendingActionId(), saveResult.recordId(),
-                    saveResult.recordNo(), saveResult.archiveId(), saveResult.archiveNo(), clinicalRuleCode,
-                    saveResult.savedNow(), modelResult.mode());
-            return new AiAgentResponse(record.getId(), SCENARIO, STAGE_MEDICAL_RECORD_ARCHIVED,
-                    archiveReply(saveResult), result, null, executionContext.getTraces(), List.of(),
-                    modelResult.mode());
+        if (!scope.visitCaseId().equals(saveResult.visitCaseId()) || saveResult.recordId() == null
+                || isBlank(saveResult.recordNo()) || (archived && isBlank(saveResult.archiveNo()))
+                || (!archived && !STATUS_SAVED_PENDING_ARCHIVE.equals(saveResult.status()))) {
+            throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "归档结果不完整，请刷新核实");
         }
-
-        // SAVED_PENDING_ARCHIVE: consume the original action with the recorded result first, then chain a
-        // follow-up that can only resume the archive of the already saved record.
-        Map<String, Object> followUpPayload = archiveFollowUpPayload(scope, saveResult, clinicalRuleCode,
-                clinicalRuleVersion, finalContent);
-        IssuedPendingAction followUp = pendingActionService.createPendingAction(currentUser,
-                AiPendingActionType.ARCHIVE_EXISTING_RECORD, claim.pendingActionId(), scope.patientId(),
-                scope.visitCaseId(), scope.doctorStaffId(), followUpPayload);
+        PendingActionView next = null;
+        if (!archived) {
+            Map<String, Object> followUpPayload = archiveFollowUpPayload(scope, saveResult, clinicalRuleCode,
+                    clinicalRuleVersion, text(payload.get("promptVersion")));
+            IssuedPendingAction followUp = pendingActionService.createPendingAction(currentUser,
+                    AiPendingActionType.ARCHIVE_EXISTING_RECORD, claim.pendingActionId(), scope.patientId(),
+                    scope.visitCaseId(), scope.doctorStaffId(), followUpPayload);
+            next = new PendingActionView(followUp.pendingActionId(), followUp.confirmationToken(),
+                    AiPendingActionType.ARCHIVE_EXISTING_RECORD, followUp.expiresAt(), summarizeArchivePayload(followUpPayload));
+        }
         Map<String, Object> result = archiveResult(claim, saveResult, finalContent, clinicalRuleCode,
-                clinicalRuleVersion, scope, followUp.pendingActionId());
+                clinicalRuleVersion, scope, next == null ? null : next.pendingActionId());
         boolean finalized = pendingActionService.completeExecution(claim.pendingActionId(), claim.attemptId(),
                 recordSupport.write(result));
         if (!finalized) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT,
                     "pending action was finalized by another execution attempt");
         }
-        AiInteractionRecord record = recordSupport.createRecord(confirmDraft(currentUser, claim, scope, template,
-                modelResult, result, executionContext, clinicalRuleCode, clinicalRuleVersion,
-                STAGE_MEDICAL_RECORD_SAVED_PENDING_ARCHIVE, AiCallStatus.SUCCEEDED));
-        PendingActionView pendingActionView = new PendingActionView(followUp.pendingActionId(),
-                followUp.confirmationToken(), AiPendingActionType.ARCHIVE_EXISTING_RECORD, followUp.expiresAt(),
-                summarizeArchivePayload(followUpPayload));
-        log.info("AI medical record saved pending archive recordId={} recordNo={} pendingActionId={} "
-                        + "recordIdDownstream={} recordNoDownstream={} blocking={} followUpPendingActionId={}",
-                record.getId(), record.getRecordNo(), claim.pendingActionId(), saveResult.recordId(),
-                saveResult.recordNo(), saveResult.blocking() == null ? 0 : saveResult.blocking().size(),
-                followUp.pendingActionId());
-        String reply = pendingArchiveReply(saveResult);
-        Map<String, Object> structuredData = new LinkedHashMap<>(result);
-        structuredData.put("reply", reply);
-        structuredData.put("pendingActionId", followUp.pendingActionId());
-        structuredData.put("pendingActionType", AiPendingActionType.ARCHIVE_EXISTING_RECORD.name());
-        structuredData.put("pendingActionExpiresAt", followUp.expiresAt().toString());
-        return new AiAgentResponse(record.getId(), SCENARIO, STAGE_MEDICAL_RECORD_SAVED_PENDING_ARCHIVE, reply,
-                structuredData, pendingActionView, executionContext.getTraces(), List.of(), modelResult.mode());
+        String stage = archived ? STAGE_MEDICAL_RECORD_ARCHIVED : STAGE_MEDICAL_RECORD_SAVED_PENDING_ARCHIVE;
+        AiInteractionRecord record = recordSupport.createRecord(confirmDraft(currentUser, claim, scope, payload,
+                result, executionContext, stage, AiCallStatus.SUCCEEDED));
+        String reply = archived ? archiveReply(saveResult) : pendingArchiveReply(saveResult);
+        if (next != null) {
+            result.put("reply", reply);
+            result.put("pendingActionId", next.pendingActionId());
+            result.put("pendingActionType", next.actionType().name());
+            result.put("pendingActionExpiresAt", next.expiresAt().toString());
+        }
+        return new AiAgentResponse(record.getId(), SCENARIO, stage, reply, result, next,
+                executionContext.getTraces(), List.of(), AiCallMode.DIRECT_TOOL);
     }
 
     // -------------------------------------------------------------- tooling
 
     private List<ToolCallback> readOnlyTools(RecordToolState toolState, MedicalRecordScope scope,
-            String effectiveTraceId) {
+            String effectiveTraceId, ClinicalRuleDefinition rule) {
         return List.of(
                 toolFactory.functionalTool(TOOL_RESOLVE_CLINICAL_RULE,
                         "解析已注册的诊疗规则（ClinicalRuleService），返回规则版本、必填字段与流程步骤。",
                         RULE_INPUT_SCHEMA,
                         (arguments, context) -> {
-                            String ruleCode = firstNonBlank(text(arguments.get("ruleCode")),
-                                    toolState.ruleCode.get(), DEFAULT_CLINICAL_RULE_CODE);
-                            ClinicalRuleDefinition rule = clinicalRuleService.resolve(ruleCode);
-                            toolState.rule.set(rule);
-                            toolState.ruleCode.set(rule.ruleCode());
-                            return toolFactory.toJson(ruleView(rule));
+                            toolState.ruleRead = true;
+                            Map<String, Object> view = ruleView(rule);
+                            putIfPresent(view, "promptFragment", rule.promptFragment());
+                            return toolFactory.toJson(view);
                         }),
                 toolFactory.functionalTool(TOOL_GET_VISIT_CLINICAL_BUNDLE,
                         "读取本次就诊的真实临床资料聚合：门诊病历、诊断、医嘱、患者过敏史/既往史与检查检验最终结果。",
@@ -402,6 +416,11 @@ public class MedicalRecordAgentService {
                             VisitClinicalBundleLoader.VisitClinicalContext clinical = clinicalBundleLoader.load(
                                     scope.visitCaseId(), scope.actor(), scope.patientId(),
                                     traceIdOf(context, effectiveTraceId));
+                            if (clinical.bundle() == null || !scope.visitCaseId().equals(clinical.bundle().visitCaseId())
+                                    || !scope.patientId().equals(clinical.bundle().patientId())
+                                    || (clinical.patient() != null && !scope.patientId().equals(clinical.patient().patientId()))) {
+                                throw new BusinessException(ErrorCode.STATE_CONFLICT, "临床资料与当前就诊不匹配");
+                            }
                             toolState.clinicalContext.set(clinical);
                             return toolFactory.toJson(clinicalBundleView(scope, clinical));
                         }),
@@ -412,8 +431,12 @@ public class MedicalRecordAgentService {
                             List<AiPrescriptionClient.PrescriptionView> prescriptions =
                                     prescriptionClient.getPrescriptionsByVisit(scope.visitCaseId(), scope.actor(),
                                             traceIdOf(context, effectiveTraceId));
-                            toolState.prescriptions.set(prescriptions == null ? List.of()
-                                    : List.copyOf(prescriptions));
+                            toolState.prescriptions.set(safeList(prescriptions).stream()
+                                    .filter(rx -> scope.visitCaseId().equals(rx.visitCaseId())
+                                            && scope.patientId().equals(rx.patientId())).toList());
+                            if (toolState.prescriptions.get().size() != safeList(prescriptions).size()) {
+                                toolState.warnings.add("已排除归属不符的处方，请核对本次用药");
+                            }
                             Map<String, Object> result = new LinkedHashMap<>();
                             result.put("count", toolState.prescriptions.get().size());
                             result.put("prescriptions", prescriptionViews(toolState.prescriptions.get()));
@@ -431,27 +454,14 @@ public class MedicalRecordAgentService {
                         }));
     }
 
-    private ToolCallback saveAndArchiveTool(MedicalRecordScope scope, ClaimedPendingAction claim,
-            Map<String, String> content, String derivedKey,
+    private ToolCallback saveAndArchiveTool(AiMedicalRecordClient.AiSaveAndArchiveRequest request, String derivedKey,
             AtomicReference<AiMedicalRecordClient.SaveAndArchiveResult> resultRef) {
-        // The write arguments are ignored on purpose: the visit case, the patient, the doctor and the
-        // eight record fields come exclusively from the signed payload plus the doctor adjustment.
         return toolFactory.functionalTool(TOOL_SAVE_AND_ARCHIVE,
                 "保存并归档本次就诊病历（真实 ai-save-and-archive），接受 SAVED_PENDING_ARCHIVE 状态续接。",
                 AgentToolFactory.EMPTY_OBJECT_SCHEMA,
                 (arguments, toolContext) -> {
-                    AiMedicalRecordClient.SaveAndArchiveResult existing = resultRef.get();
-                    if (existing != null) {
-                        return toolFactory.toJson(existing);
-                    }
                     AiMedicalRecordClient.SaveAndArchiveResult result = medicalRecordClient.saveAndArchive(
-                            new AiMedicalRecordClient.AiSaveAndArchiveRequest(scope.actor(), scope.visitCaseId(),
-                                    new AiMedicalRecordClient.MedicalRecordContent(content.get("chiefComplaint"),
-                                            content.get("presentIllness"), content.get("pastHistory"),
-                                            content.get("physicalExam"), content.get("auxiliaryExamSummary"),
-                                            content.get("treatmentSummary"), content.get("diagnosis"),
-                                            content.get("treatmentAdvice"))),
-                            derivedKey, traceIdOf(toolContext, claim.pendingActionId()));
+                            request, derivedKey, toolContext.getTraceId());
                     if (result == null) {
                         throw new BusinessException(ErrorCode.DOWNSTREAM_UNAVAILABLE,
                                 "ai-save-and-archive returned no result");
@@ -459,19 +469,6 @@ public class MedicalRecordAgentService {
                     resultRef.set(result);
                     return toolFactory.toJson(result);
                 });
-    }
-
-    private void ensureClinicalRule(List<ToolCallback> tools, RecordToolState toolState,
-            ToolExecutionContext executionContext) {
-        if (toolState.rule.get() != null) {
-            return;
-        }
-        Map<String, Object> arguments = new LinkedHashMap<>();
-        putIfPresent(arguments, "ruleCode", toolState.ruleCode.get());
-        if (!invokeTool(tools, TOOL_RESOLVE_CLINICAL_RULE, arguments, executionContext)) {
-            throw new BusinessException(ErrorCode.STATE_CONFLICT,
-                    "clinical rule cannot be resolved: " + toolState.ruleCode.get());
-        }
     }
 
     private void ensureClinicalBundle(List<ToolCallback> tools, RecordToolState toolState,
@@ -491,7 +488,8 @@ public class MedicalRecordAgentService {
             return;
         }
         if (!invokeTool(tools, TOOL_GET_VISIT_PRESCRIPTIONS, Map.of(), executionContext)) {
-            toolState.warnings.add(TOOL_GET_VISIT_PRESCRIPTIONS + " unavailable during medical record assist");
+            toolState.prescriptionsUnavailable = true;
+            toolState.warnings.add("处方读取失败，请人工核对用药信息");
             toolState.prescriptions.set(List.of());
         }
     }
@@ -502,7 +500,7 @@ public class MedicalRecordAgentService {
             return;
         }
         if (!invokeTool(tools, TOOL_PREVIEW_ARCHIVE_READINESS, Map.of(), executionContext)) {
-            toolState.warnings.add(TOOL_PREVIEW_ARCHIVE_READINESS + " unavailable during medical record assist");
+            toolState.warnings.add("归档预检暂不可用，请刷新核实");
         }
     }
 
@@ -551,7 +549,7 @@ public class MedicalRecordAgentService {
                     "role " + role + " cannot access the AI medical record assistant");
         }
         AiOutpatientClient.VisitCase visitCase = outpatientClient.getVisitCase(visitCaseId, traceId);
-        if (visitCase == null || visitCase.id() == null) {
+        if (visitCase == null || !visitCaseId.equals(visitCase.id())) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "visit case not found");
         }
         if (visitCase.patientId() == null || visitCase.doctorStaffId() == null) {
@@ -629,8 +627,8 @@ public class MedicalRecordAgentService {
         payload.put("visitCaseId", scope.visitCaseId());
         payload.put("patientId", scope.patientId());
         payload.put("doctorStaffId", scope.doctorStaffId());
-        payload.put("clinicalRuleCode", rule == null ? DEFAULT_CLINICAL_RULE_CODE : rule.ruleCode());
-        putIfPresent(payload, "clinicalRuleVersion", rule == null ? null : rule.version());
+        payload.put("clinicalRuleCode", rule.ruleCode());
+        putIfPresent(payload, "clinicalRuleVersion", rule.version());
         putIfPresent(payload, "doctorIntent", blankToNull(request.doctorIntent()));
         payload.put("content", content);
         putIfPresent(payload, "patientName", scope.patientName());
@@ -640,7 +638,7 @@ public class MedicalRecordAgentService {
 
     private Map<String, Object> archiveFollowUpPayload(MedicalRecordScope scope,
             AiMedicalRecordClient.SaveAndArchiveResult saveResult, String clinicalRuleCode,
-            String clinicalRuleVersion, Map<String, String> content) {
+            String clinicalRuleVersion, String promptVersion) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("visitCaseId", scope.visitCaseId());
         payload.put("patientId", scope.patientId());
@@ -652,7 +650,8 @@ public class MedicalRecordAgentService {
         putIfPresent(payload, "archiveId", saveResult.archiveId());
         putIfPresent(payload, "archiveNo", saveResult.archiveNo());
         payload.put("blocking", issueViews(saveResult.blocking()));
-        payload.put("content", content);
+        payload.put("recordVersion", saveResult.recordVersion());
+        payload.put("promptVersion", promptVersion);
         putIfPresent(payload, "patientName", scope.patientName());
         putIfPresent(payload, "departmentName", scope.departmentName());
         return payload;
@@ -675,11 +674,12 @@ public class MedicalRecordAgentService {
         putIfPresent(result, "archiveId", saveResult.archiveId());
         putIfPresent(result, "archiveNo", saveResult.archiveNo());
         result.put("savedNow", saveResult.savedNow());
+        putIfPresent(result, "recordVersion", saveResult.recordVersion());
         result.put("blocking", issueViews(saveResult.blocking()));
         result.put("warnings", issueViews(saveResult.warnings()));
         result.put("clinicalRuleCode", clinicalRuleCode);
         putIfPresent(result, "clinicalRuleVersion", clinicalRuleVersion);
-        result.put("content", content);
+        if (content != null) result.put("content", contentView(content));
         putIfPresent(result, "followUpPendingActionId", followUpPendingActionId);
         result.put("archiveRequiresFollowUp", followUpPendingActionId != null);
         return result;
@@ -687,197 +687,50 @@ public class MedicalRecordAgentService {
 
     // ----------------------------------------------------- content extraction
 
-    private Map<String, String> extractContent(Map<String, Object> modelResult,
-            VisitClinicalBundleLoader.VisitClinicalContext clinical,
-            List<AiPrescriptionClient.PrescriptionView> prescriptions) {
-        Map<String, Object> candidate = firstMap(modelResult.get("medicalRecordContent"),
-                modelResult.get("recordContent"), modelResult.get("content"));
-        Map<String, String> deterministic = deterministicContent(clinical, prescriptions);
-        Map<String, String> content = new LinkedHashMap<>();
+    // The shared NON_NULL mapper would otherwise drop empty fields from the eight-key wire contract.
+    private Map<String, Object> contentView(Map<String, String> content) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        content.forEach((key, value) -> view.put(key, value == null ? NullNode.instance : value));
+        return view;
+    }
+
+    private Map<String, String> reviewedContent(AiPendingActionType type, Map<String, Object> payload,
+            MedicalRecordConfirmRequest request) {
+        List<String> clear = safeList(request.clearFields());
+        if (type == AiPendingActionType.ARCHIVE_EXISTING_RECORD) {
+            if (request.content() != null || !clear.isEmpty()) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED, "续接归档不能修改正式病历");
+            }
+            if (optionalLong(payload.get("recordId")) == null || optionalLong(payload.get("recordVersion")) == null) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT, "缺少正式病历版本，请刷新并重新核对");
+            }
+            return null;
+        }
+        Map<?, ?> base = payload.get("content") instanceof Map<?, ?> fields ? fields : Map.of();
+        Map<String, String> merged = new LinkedHashMap<>();
+        Map<String, Object> edits = request.content() == null ? Map.of() : objectMapper.convertValue(request.content(), MAP_TYPE);
+        for (String field : clear) {
+            if (!CONTENT_FIELDS.contains(field) || edits.get(field) != null) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED, "清除字段无效或同时指定了修改内容");
+            }
+        }
         for (String field : CONTENT_FIELDS) {
-            String value = candidate == null ? null : blankToNull(text(candidate.get(field)));
-            if (value == null) {
-                value = blankToNull(text(modelResult.get(field)));
-            }
-            if (value == null) {
-                value = deterministic.get(field);
-            }
-            content.put(field, clampChiefComplaint(field, value));
+            String value = firstNonBlank(text(edits.get(field)), text(base.get(field)));
+            merged.put(field, clear.contains(field) ? null : blankToNull(value));
         }
-        return content;
-    }
-
-    private Map<String, String> deterministicContent(VisitClinicalBundleLoader.VisitClinicalContext clinical,
-            List<AiPrescriptionClient.PrescriptionView> prescriptions) {
-        Map<String, String> content = new LinkedHashMap<>();
-        for (String field : CONTENT_FIELDS) {
-            content.put(field, null);
+        if (isBlank(merged.get("chiefComplaint")) || isBlank(merged.get("diagnosis"))) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "主诉和诊断为必填项，不能清除");
         }
-        if (clinical == null) {
-            return content;
+        if (merged.get("diagnosis").length() > 512) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "诊断超过 512 字符，请精简后再确认");
         }
-        AiOutpatientClient.InitialConsultation consultation = clinical.initialConsultation();
-        content.put("chiefComplaint", clampChiefComplaint("chiefComplaint",
-                consultation == null ? null : blankToNull(consultation.chiefComplaint())));
-        content.put("presentIllness", consultation == null ? null : blankToNull(consultation.presentIllness()));
-        content.put("physicalExam", consultation == null ? null : blankToNull(consultation.physicalExam()));
-        content.put("pastHistory", blankToNull(clinical.pastMedicalHistory()));
-        List<String> finalResults = clinical.finalResultLines();
-        content.put("auxiliaryExamSummary", finalResults.isEmpty() ? null : String.join("；", finalResults));
-        content.put("diagnosis", diagnosisText(clinical));
-        content.put("treatmentSummary", treatmentSummary(clinical, prescriptions));
-        content.put("treatmentAdvice", treatmentAdvice(clinical, prescriptions));
-        return content;
-    }
-
-    private String diagnosisText(VisitClinicalBundleLoader.VisitClinicalContext clinical) {
-        List<String> names = new ArrayList<>();
-        for (AiOutpatientClient.Diagnosis diagnosis : clinical.diagnoses()) {
-            if (diagnosis != null && !isBlank(diagnosis.diagnosisName())) {
-                String name = diagnosis.diagnosisName().trim();
-                if (!isBlank(diagnosis.diagnosisCode())) {
-                    name = name + "（" + diagnosis.diagnosisCode().trim() + "）";
-                }
-                names.add(name);
-            }
-        }
-        return names.isEmpty() ? null : String.join("；", names);
-    }
-
-    private String treatmentSummary(VisitClinicalBundleLoader.VisitClinicalContext clinical,
-            List<AiPrescriptionClient.PrescriptionView> prescriptions) {
-        List<String> parts = new ArrayList<>();
-        for (AiOutpatientClient.MedicalOrder order : clinical.medicalOrders()) {
-            if (order == null || isBlank(order.itemName())) {
-                continue;
-            }
-            StringBuilder line = new StringBuilder();
-            if (!isBlank(order.orderType())) {
-                line.append(order.orderType().trim()).append("：");
-            }
-            line.append(order.itemName().trim());
-            if (order.quantity() != null && order.quantity() > 0) {
-                line.append(" ×").append(order.quantity());
-            }
-            if (!isBlank(order.instructions())) {
-                line.append("，").append(order.instructions().trim());
-            }
-            parts.add(line.toString());
-        }
-        for (AiPrescriptionClient.PrescriptionView prescription : safeList(prescriptions)) {
-            if (prescription == null) {
-                continue;
-            }
-            List<String> items = new ArrayList<>();
-            for (AiPrescriptionClient.PrescriptionLine line : safeList(prescription.items())) {
-                if (line != null && !isBlank(line.drugName())) {
-                    items.add(line.drugName().trim()
-                            + (line.quantity() == null ? "" : " ×" + line.quantity()));
-                }
-            }
-            if (!items.isEmpty()) {
-                parts.add("处方 " + text(prescription.prescriptionNo()) + "：" + String.join("、", items));
-            }
-        }
-        return parts.isEmpty() ? null : String.join("；", parts);
-    }
-
-    private String treatmentAdvice(VisitClinicalBundleLoader.VisitClinicalContext clinical,
-            List<AiPrescriptionClient.PrescriptionView> prescriptions) {
-        List<String> parts = new ArrayList<>();
-        for (AiOutpatientClient.MedicalOrder order : clinical.medicalOrders()) {
-            if (order != null && !isBlank(order.instructions())) {
-                parts.add(order.instructions().trim());
-            }
-        }
-        for (AiPrescriptionClient.PrescriptionView prescription : safeList(prescriptions)) {
-            if (prescription == null) {
-                continue;
-            }
-            for (AiPrescriptionClient.PrescriptionLine line : safeList(prescription.items())) {
-                if (line == null || isBlank(line.drugName())) {
-                    continue;
-                }
-                StringBuilder advice = new StringBuilder(line.drugName().trim());
-                if (!isBlank(line.dosage())) {
-                    advice.append(' ').append(line.dosage().trim());
-                }
-                if (!isBlank(line.usageMethod())) {
-                    advice.append(' ').append(line.usageMethod().trim());
-                }
-                if (!isBlank(line.frequency())) {
-                    advice.append(' ').append(line.frequency().trim());
-                }
-                if (line.durationDays() != null && line.durationDays() > 0) {
-                    advice.append(' ').append(line.durationDays()).append(" 天");
-                }
-                parts.add(advice.toString());
-            }
-        }
-        return parts.isEmpty() ? null : String.join("；", parts);
-    }
-
-    private Map<String, String> contentOf(Map<String, Object> payload) {
-        Map<String, String> content = new LinkedHashMap<>();
-        Map<String, Object> raw = firstMap(payload.get("content"));
-        for (String field : CONTENT_FIELDS) {
-            content.put(field, clampChiefComplaint(field, raw == null ? null : blankToNull(text(raw.get(field)))));
-        }
-        return content;
-    }
-
-    private Map<String, String> mergeContent(Map<String, String> base, MedicalRecordContentRequest adjustment) {
-        Map<String, String> merged = new LinkedHashMap<>(base);
-        if (adjustment == null) {
-            return merged;
-        }
-        putContent(merged, "chiefComplaint", adjustment.chiefComplaint());
-        putContent(merged, "presentIllness", adjustment.presentIllness());
-        putContent(merged, "pastHistory", adjustment.pastHistory());
-        putContent(merged, "physicalExam", adjustment.physicalExam());
-        putContent(merged, "auxiliaryExamSummary", adjustment.auxiliaryExamSummary());
-        putContent(merged, "treatmentSummary", adjustment.treatmentSummary());
-        putContent(merged, "diagnosis", adjustment.diagnosis());
-        putContent(merged, "treatmentAdvice", adjustment.treatmentAdvice());
         return merged;
     }
 
-    private void putContent(Map<String, String> content, String field, String value) {
-        String trimmed = blankToNull(value);
-        if (trimmed != null) {
-            content.put(field, clampChiefComplaint(field, trimmed));
-        }
-    }
-
-    private String clampChiefComplaint(String field, String value) {
-        if (!"chiefComplaint".equals(field) || value == null || value.length() <= MAX_CHIEF_COMPLAINT_LENGTH) {
-            return value;
-        }
-        return value.substring(0, MAX_CHIEF_COMPLAINT_LENGTH);
-    }
-
     private List<String> missingFields(ClinicalRuleDefinition rule, Map<String, String> content) {
-        if (rule == null || rule.requiredFields() == null) {
-            return List.of();
-        }
         return rule.requiredFields().stream()
                 .filter(field -> content.get(field) == null)
                 .toList();
-    }
-
-    private Map<String, Object> firstMap(Object... candidates) {
-        for (Object candidate : candidates) {
-            if (candidate instanceof Map<?, ?> map) {
-                Map<String, Object> copy = new LinkedHashMap<>();
-                map.forEach((key, value) -> {
-                    if (key != null && value != null) {
-                        copy.put(String.valueOf(key), value);
-                    }
-                });
-                return copy;
-            }
-        }
-        return null;
     }
 
     private <T> List<T> safeList(List<T> values) {
@@ -885,6 +738,12 @@ public class MedicalRecordAgentService {
     }
 
     // ------------------------------------------------------------- records
+
+    private List<ToolCallTrace> readTraces(ToolExecutionContext context) {
+        // Keep the clinical text and internal rule prompt out of the diagnostic panel.
+        return context.getTraces().stream().map(trace -> new ToolCallTrace(trace.toolName(), "{}",
+                trace.success() ? "读取完成" : "读取失败", trace.success(), trace.durationMs())).toList();
+    }
 
     private AiAgentRecordSupport.AiAgentRecordDraft assistDraft(CurrentUserInfo currentUser,
             MedicalRecordScope scope, MedicalRecordAssistRequest request, PromptTemplateDefinition template,
@@ -896,8 +755,8 @@ public class MedicalRecordAgentService {
         metadata.put("resolvedTargetPatientId", scope.patientId());
         metadata.put("resolvedTargetDoctorStaffId", scope.doctorStaffId());
         metadata.put("toolCount", executionContext.getTraces().size());
-        putIfPresent(metadata, "clinicalRuleVersion", rule == null ? null : rule.version());
-        putIfPresent(metadata, "clinicalRuleName", rule == null ? null : rule.name());
+        putIfPresent(metadata, "clinicalRuleVersion", rule.version());
+        putIfPresent(metadata, "clinicalRuleName", rule.name());
         if (structuredData.get("missingFields") instanceof List<?> missing) {
             metadata.put("missingFieldCount", missing.size());
         }
@@ -905,18 +764,20 @@ public class MedicalRecordAgentService {
                 String.valueOf(scope.visitCaseId()), scope.patientId(), currentUser.getStaffId(),
                 template.getTemplateVersion(), modelResult.mode(), modelResult.status(),
                 assistInputSnapshot(request), structuredData, modelResult.warnings(), metadata,
-                executionContext.getTraces(), pendingActionId, rule == null ? null : rule.ruleCode(), rag.hit(),
+                readTraces(executionContext), pendingActionId, rule.ruleCode(), rag.hit(),
                 ragHitSummary(rag));
     }
 
     private AiAgentRecordSupport.AiAgentRecordDraft confirmDraft(CurrentUserInfo currentUser,
-            ClaimedPendingAction claim, MedicalRecordScope scope, PromptTemplateDefinition template,
-            AiModelResult modelResult, Map<String, Object> result, ToolExecutionContext executionContext,
-            String clinicalRuleCode, String clinicalRuleVersion, String stage, AiCallStatus status) {
-        Map<String, Object> metadata = new LinkedHashMap<>(modelResult.metadata());
+            ClaimedPendingAction claim, MedicalRecordScope scope, Map<String, Object> payload,
+            Map<String, Object> result, ToolExecutionContext executionContext, String stage, AiCallStatus status) {
+        String clinicalRuleCode = text(payload.get("clinicalRuleCode"));
+        String clinicalRuleVersion = text(payload.get("clinicalRuleVersion"));
+        Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("agentStage", stage);
         metadata.put("actionType", claim.actionType().name());
-        metadata.put("degraded", modelResult.mode() == AiCallMode.DEGRADED);
+        metadata.put("actorAccountId", claim.actorAccountId());
+        metadata.put("doctorStaffId", scope.doctorStaffId());
         metadata.put("attemptId", claim.attemptId());
         putIfPresent(metadata, "pendingActionParentId", claim.parentPendingActionId());
         putIfPresent(metadata, "clinicalRuleVersion", clinicalRuleVersion);
@@ -929,7 +790,7 @@ public class MedicalRecordAgentService {
         input.put("clinicalRuleCode", clinicalRuleCode);
         return new AiAgentRecordSupport.AiAgentRecordDraft(SCENARIO, "MEDICAL_RECORD",
                 text(result.get("recordId")), scope.patientId(), currentUser.getStaffId(),
-                template.getTemplateVersion(), modelResult.mode(), status, input, result, modelResult.warnings(),
+                text(payload.get("promptVersion")), AiCallMode.DIRECT_TOOL, status, input, result, List.of(),
                 metadata, executionContext.getTraces(), claim.pendingActionId(), clinicalRuleCode, false, null);
     }
 
@@ -959,16 +820,12 @@ public class MedicalRecordAgentService {
     // ---------------------------------------------------------------- views
 
     private Map<String, Object> ruleView(ClinicalRuleDefinition rule) {
-        if (rule == null) {
-            return Map.of();
-        }
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("ruleCode", rule.ruleCode());
         putIfPresent(view, "version", rule.version());
         putIfPresent(view, "name", rule.name());
         view.put("requiredFields", rule.requiredFields());
         view.put("workflowSteps", rule.workflowSteps());
-        putIfPresent(view, "promptFragment", rule.promptFragment());
         view.put("enabled", rule.enabled());
         return view;
     }
@@ -1017,6 +874,7 @@ public class MedicalRecordAgentService {
                 putIfPresent(item, "drugId", line.drugId());
                 putIfPresent(item, "drugName", line.drugName());
                 putIfPresent(item, "dosage", line.dosage());
+                putIfPresent(item, "usageMethod", line.usageMethod());
                 putIfPresent(item, "frequency", line.frequency());
                 putIfPresent(item, "durationDays", line.durationDays());
                 putIfPresent(item, "quantity", line.quantity());
@@ -1037,6 +895,7 @@ public class MedicalRecordAgentService {
         putIfPresent(view, "visitCaseId", preview.visitCaseId());
         view.put("recordConfirmed", preview.recordConfirmed());
         putIfPresent(view, "recordId", preview.recordId());
+        putIfPresent(view, "recordVersion", preview.recordVersion());
         putIfPresent(view, "recordNo", preview.recordNo());
         putIfPresent(view, "recordStatus", preview.recordStatus());
         putIfPresent(view, "archiveStatus", preview.archiveStatus());
@@ -1064,19 +923,10 @@ public class MedicalRecordAgentService {
 
     // -------------------------------------------------------------- replies
 
-    private String assistReply(AiModelResult modelResult, ClinicalRuleDefinition rule,
-            Map<String, String> content) {
-        if (modelResult.mode() != AiCallMode.DEGRADED) {
-            String modelReply = firstNonBlank(text(modelResult.result().get("reply")),
-                    text(modelResult.result().get("summary")));
-            if (!modelReply.isBlank()) {
-                return modelReply;
-            }
-        }
+    private String assistReply(ClinicalRuleDefinition rule, Map<String, String> content) {
         long filled = content.values().stream().filter(value -> value != null).count();
-        String ruleName = rule == null ? DEFAULT_CLINICAL_RULE_CODE : rule.name();
-        return "已按「" + ruleName + "」生成病历草案，共填写 " + filled + "/" + CONTENT_FIELDS.size()
-                + " 个字段；医生确认后将通过 Tool Calling 保存并归档。";
+        return "已按「" + rule.name() + "」生成病历草案，共填写 " + filled + "/" + CONTENT_FIELDS.size()
+                + " 个字段，请核对内容和归档条件后再确认。";
     }
 
     private String archiveReply(AiMedicalRecordClient.SaveAndArchiveResult result) {
@@ -1142,15 +992,6 @@ public class MedicalRecordAgentService {
         return context;
     }
 
-    private Map<String, Object> confirmationRagContext() {
-        Map<String, Object> context = new LinkedHashMap<>();
-        context.put("hit", false);
-        context.put("hits", List.of());
-        context.put("instruction", "Medical record confirmation does not use knowledge retrieval; the write "
-                + "result must come from the saveAndArchiveMedicalRecord tool only.");
-        return context;
-    }
-
     private String ragHitSummary(RagQueryResponse rag) {
         return rag.hit()
                 ? "RAG_HIT: " + rag.hits().size() + " knowledge chunks matched active vector index"
@@ -1158,15 +999,6 @@ public class MedicalRecordAgentService {
     }
 
     // -------------------------------------------------------------- payload
-
-    private Map<String, Object> verifyPayload(ClaimedPendingAction claim) {
-        if (!sha256Hex(claim.normalizedPayloadJson()).equals(claim.payloadSha256())) {
-            pendingActionService.failExecution(claim.pendingActionId(), claim.attemptId(),
-                    recordSupport.write(Map.of("code", "PAYLOAD_SIGNATURE_MISMATCH")));
-            throw new BusinessException(ErrorCode.FORBIDDEN, "pending action payload signature mismatch");
-        }
-        return readMap(claim.normalizedPayloadJson());
-    }
 
     private Map<String, Object> readMap(String json) {
         if (json == null || json.isBlank()) {
@@ -1184,21 +1016,10 @@ public class MedicalRecordAgentService {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("visitCaseId", scope.visitCaseId());
         input.put("userIntent", "MEDICAL_RECORD_ASSIST");
+        input.put("contentFields", CONTENT_FIELDS);
         input.put("clinicalRuleCode", clinicalRuleCode);
         putIfPresent(input, "doctorIntent", request.doctorIntent());
         // No patientId, patient name or doctor id is ever placed in the model input.
-        return input;
-    }
-
-    private Map<String, Object> confirmModelInput(ClaimedPendingAction claim, MedicalRecordScope scope,
-            Map<String, String> content, String clinicalRuleCode) {
-        Map<String, Object> input = new LinkedHashMap<>();
-        input.put("pendingActionId", claim.pendingActionId());
-        input.put("actionType", claim.actionType().name());
-        input.put("visitCaseId", scope.visitCaseId());
-        input.put("clinicalRuleCode", clinicalRuleCode);
-        input.put("contentFields", CONTENT_FIELDS);
-        input.put("filledFieldCount", content.values().stream().filter(value -> value != null).count());
         return input;
     }
 
@@ -1305,8 +1126,8 @@ public class MedicalRecordAgentService {
 
     private static final class RecordToolState {
 
-        private final AtomicReference<String> ruleCode = new AtomicReference<>();
-        private final AtomicReference<ClinicalRuleDefinition> rule = new AtomicReference<>();
+        private boolean ruleRead;
+        private boolean prescriptionsUnavailable;
         private final AtomicReference<VisitClinicalBundleLoader.VisitClinicalContext> clinicalContext =
                 new AtomicReference<>();
         private final AtomicReference<List<AiPrescriptionClient.PrescriptionView>> prescriptions =

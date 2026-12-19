@@ -532,7 +532,21 @@ async function main() {
       }
     }), "medical record agent assist");
     assert(d.mode === "SPRING_AI", `expected SPRING_AI, got ${d.mode}`);
-    return `mode=${d.mode} toolCalls=${d.toolCalls?.length ?? 0}`;
+    const sd = d.structuredData;
+    const fields = ["chiefComplaint", "presentIllness", "pastHistory", "physicalExam", "auxiliaryExamSummary",
+      "treatmentSummary", "diagnosis", "treatmentAdvice"];
+    assert(fields.every(key => Object.hasOwn(sd.medicalRecordContent, key) && Array.isArray(sd.fieldEvidence[key])),
+      "missing draft fields or evidence");
+    assert(Array.isArray(sd.missingFields) && Array.isArray(sd.qualityIssues) && sd.workflowTrace?.length,
+      "missing medical record checks");
+    assert(sd.archivePreview?.available && sd.archivePreview.visitCaseId === visitCase.id, "archive preview missing");
+    if (sd.archivePreview.archiveStatus === "ARCHIVED") {
+      assert(!d.pendingAction, "archived visit must not issue a new write action");
+    } else {
+      const expected = sd.archivePreview.recordConfirmed ? "ARCHIVE_EXISTING_RECORD" : "SAVE_AND_ARCHIVE_RECORD";
+      assert(d.pendingAction?.actionType === expected, `expected ${expected}`);
+    }
+    return `mode=${d.mode} toolCalls=${d.toolCalls?.length ?? 0} checks=${sd.workflowTrace.length}`;
   });
 
   await check("D", "Direct Python LangGraph sidecar /v1/langchain/triage-graph (real LLM mode)", async () => {

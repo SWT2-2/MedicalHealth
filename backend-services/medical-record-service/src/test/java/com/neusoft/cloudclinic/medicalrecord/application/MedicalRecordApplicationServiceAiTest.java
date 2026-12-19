@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -14,8 +16,10 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.application.IdempotencyService;
+import com.neusoft.cloudclinic.common.domain.IdempotencyRecord;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.notification.NotificationPublishClient;
+import com.neusoft.cloudclinic.common.repository.IdempotencyRecordRepository;
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
 import com.neusoft.cloudclinic.medicalrecord.domain.CaseArchive;
@@ -36,11 +40,13 @@ import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordDraftRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordRepository;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -59,7 +65,9 @@ class MedicalRecordApplicationServiceAiTest {
     private final CaseArchiveRepository archiveRepository = mock(CaseArchiveRepository.class);
     private final CaseArchiveReadinessRepository readinessRepository = mock(CaseArchiveReadinessRepository.class);
     private final MedicalRecordOutboxEventPublisher outboxEventPublisher = mock(MedicalRecordOutboxEventPublisher.class);
-    private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
+    private final IdempotencyRecordRepository keys = mock(IdempotencyRecordRepository.class);
+    private final IdempotencyService idempotencyService = spy(new IdempotencyService(keys,
+            new ObjectMapper().findAndRegisterModules()));
     private final OutpatientServiceClient outpatientServiceClient = mock(OutpatientServiceClient.class);
     private final NotificationPublishClient notificationPublishClient = mock(NotificationPublishClient.class);
 
@@ -81,9 +89,12 @@ class MedicalRecordApplicationServiceAiTest {
 
     @BeforeEach
     void setUp() {
-        when(idempotencyService.execute(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
-            Supplier<?> supplier = invocation.getArgument(5);
-            return supplier.get();
+        var snapshots = new HashMap<String, IdempotencyRecord>();
+        when(keys.findByIdempotencyKey(anyString())).thenAnswer(i -> Optional.ofNullable(snapshots.get(i.getArgument(0))));
+        when(keys.saveAndFlush(any(IdempotencyRecord.class))).thenAnswer(invocation -> {
+            IdempotencyRecord saved = invocation.getArgument(0);
+            snapshots.put(saved.getIdempotencyKey(), saved);
+            return saved;
         });
         when(outpatientServiceClient.getVisitCase(eq(VISIT_CASE_ID), anyString()))
                 .thenReturn(new VisitCaseSnapshot(VISIT_CASE_ID, "V202612180001", 900L, 100L, "张三", 2L, "内科",
@@ -121,6 +132,7 @@ class MedicalRecordApplicationServiceAiTest {
 
         assertThat(preview.recordConfirmed()).isTrue();
         assertThat(preview.recordId()).isEqualTo(6001L);
+        assertThat(preview.recordVersion()).isZero();
         assertThat(preview.externalBlocking()).extracting(ArchiveIssueResponse::code).containsExactly("UNPAID");
         assertThat(preview.externalBlocking()).extracting(ArchiveIssueResponse::code)
                 .doesNotContain("MEDICAL_RECORD_NOT_CONFIRMED");
@@ -141,6 +153,7 @@ class MedicalRecordApplicationServiceAiTest {
 
         assertThat(preview.recordConfirmed()).isFalse();
         assertThat(preview.recordId()).isNull();
+        assertThat(preview.recordVersion()).isNull();
         assertThat(preview.externalBlocking()).extracting(ArchiveIssueResponse::code)
                 .containsExactly("RESULT_NOT_COMPLETED");
         verify(archiveRepository, never()).save(any(CaseArchive.class));
@@ -154,6 +167,47 @@ class MedicalRecordApplicationServiceAiTest {
                         .isEqualTo(ErrorCode.FORBIDDEN));
 
         verifyNoInteractions(recordRepository, archiveRepository, readinessRepository);
+    }
+
+    @Test
+    void createReplayAndVersionedContinuationArchiveOnlyOnce() {
+        doAnswer(invocation -> {
+            MedicalRecord stored = recordHolder.get();
+            ReflectionTestUtils.setField(stored, "version", stored.getStatus() == MedicalRecordStatus.ARCHIVED ? 1L : 0L);
+            return null;
+        }).when(recordRepository).flush();
+        var actor = doctorActor(DOCTOR_STAFF_ID);
+        var create = new AiSaveAndArchiveRequest(null, VISIT_CASE_ID, content(), "CREATE_AND_ARCHIVE", null, null);
+        var pending = service.saveAndArchiveForAi(actor, create, "create");
+        assertThat(pending.status()).isEqualTo("SAVED_PENDING_ARCHIVE");
+        assertThat(pending.recordVersion()).isZero();
+        when(readinessRepository.findByVisitCaseId(VISIT_CASE_ID)).thenReturn(Optional.of(readiness(true, true, true, true)));
+        assertThat(service.saveAndArchiveForAi(actor, create, "create")).isEqualTo(pending);
+        assertThatThrownBy(() -> service.saveAndArchiveForAi(actor, create, "other"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.STATE_CONFLICT));
+        verifyNoInteractions(outboxEventPublisher);
+
+        var resume = new AiSaveAndArchiveRequest(null, VISIT_CASE_ID, null, "ARCHIVE_EXISTING",
+                pending.recordId(), pending.recordVersion());
+        var archived = service.saveAndArchiveForAi(actor, resume, "resume");
+        assertThat(archived.status()).isEqualTo("ARCHIVED");
+        assertThat(archived.savedNow()).isFalse();
+        assertThat(archived.recordId()).isEqualTo(pending.recordId());
+        assertThat(archived.recordVersion()).isEqualTo(1L);
+        assertThat(service.saveAndArchiveForAi(actor, resume, "resume")).isEqualTo(archived);
+        verify(recordRepository).save(any(MedicalRecord.class));
+        verify(outboxEventPublisher).publish(eq("CaseArchivedEvent"), any(), any(), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"6001,", "6001,1", "6002,0", ",0"})
+    void continuationRejectsMissingOrChangedIdentityBeforeArchiveCheck(Long id, Long version) {
+        recordHolder.set(record(MedicalRecordStatus.CONFIRMED));
+        var request = new AiSaveAndArchiveRequest(null, VISIT_CASE_ID, null, "ARCHIVE_EXISTING", id, version);
+        assertThatThrownBy(() -> service.saveAndArchiveForAi(doctorActor(DOCTOR_STAFF_ID), request, "resume"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.STATE_CONFLICT));
+        verifyNoInteractions(archiveRepository, outboxEventPublisher);
+        verify(recordRepository, never()).save(any());
     }
 
     @Test
@@ -268,6 +322,7 @@ class MedicalRecordApplicationServiceAiTest {
     private MedicalRecord record(MedicalRecordStatus status) {
         MedicalRecord record = new MedicalRecord();
         ReflectionTestUtils.setField(record, "id", 6001L);
+        ReflectionTestUtils.setField(record, "version", 0L);
         record.setRecordNo("MR6001");
         record.setVisitCaseId(VISIT_CASE_ID);
         record.setPatientId(100L);

@@ -11,8 +11,10 @@
 
 | # | 方法 | 路径 | 鉴权角色 | 幂等要求 | 作用 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `POST` | `/api/ai/agent/medical-record/assist` | `DOCTOR`（本人接诊）/ `ADMIN`（指定接诊医生） | 无 | Phase A：解析诊疗规则、读取临床资料与处方、预览归档条件，生成八字段病历草稿与 `SAVE_AND_ARCHIVE_RECORD` 待办 |
-| 2 | `POST` | `/api/ai/agent/medical-record/confirm` | `DOCTOR` / `ADMIN`（且为待办发起者） | 必须 `Idempotency-Key` | Phase B：合并医生修改，Tool Calling 执行 `saveAndArchiveMedicalRecord` 真实保存并归档；被下游检查/检验/未完成文书阻塞时签发 `ARCHIVE_EXISTING_RECORD` 续接待办 |
+| 1 | `POST` | `/api/ai/agent/medical-record/assist` | `DOCTOR`（本人接诊）/ `ADMIN`（指定接诊医生） | 无 | Phase A：检查规则、资料、来源和归档条件，生成草稿或提示复核 |
+| 2 | `POST` | `/api/ai/agent/medical-record/confirm` | `DOCTOR` / `ADMIN`（且为待办发起者） | 必须 `Idempotency-Key` | Phase B：Java 直接调用受审计的 `saveAndArchiveMedicalRecord`，保存归档或续接；无需模型 |
+| 3 | `GET` | `/api/ai/agent/medical-record/rules` | `DOCTOR` / `ADMIN` | 无 | 返回启用规则数组，包含编码、版本、名称、必填字段、步骤及启用标志 |
+| 4 | `GET` | `/api/medical-records/visit-cases/{visitCaseId}/archive-status` | `DOCTOR`（本人接诊）/ `ADMIN` | 无 | 病历服务只读回查，字段与 `archivePreview` 一致，省略 `available`；无正式病历时 `recordConfirmed=false` |
 
 - 网关：`http://127.0.0.1:8080`；直连：`http://127.0.0.1:8112`。
 - 响应统一 `Result` 包装。
@@ -34,7 +36,7 @@
 
 ### 2.1 `Idempotency-Key` 与一次性 `confirmationToken`
 
-- `assist` 不需要幂等键：每次调用都会生成新的 AI 审计记录与待办，但不会写病历。
+- `assist` 不需要幂等键，不会写正式病历。规则冲突时先返回规则复核提示，无模型请求或待办。
 - `confirm` 必须带 `Idempotency-Key`：非空白、`≤ 128` 字符，建议 `agent-emr-<visitCaseId>-<时间戳>`。
 - `confirmationToken` 一次性、绑定发起医生与待办；服务端只存加盐哈希。重放返回 `409`，错误 token
   返回 `403`。待办 15 分钟过期，执行租约 60 秒；归档成功后不接受同一 token 再次归档。
@@ -63,14 +65,15 @@
 
 关键规则：
 
-1. Phase A **必定**签发 `SAVE_AND_ARCHIVE_RECORD` 待办（即使草稿字段不完整），医生可先补录再确认。
-2. Phase B 的 `content` 是可选调整：发送的字段覆盖服务端草稿，`null` 字段保留草稿；服务端不会接受八字段之外的字段。
+1. 正常生成时签发 `SAVE_AND_ARCHIVE_RECORD`，允许先补录再确认。发现已有正式病历时签发 `ARCHIVE_EXISTING_RECORD`，客户端应先回读正式版本；已归档则不签发待办。
+2. 首次确认时 `content` 的非空文本覆盖服务端草稿，省略、`null` 和空白保留原值。明确删除使用 `clearFields`。合并后主诉、诊断必须非空；可纠正的编辑错误返回 400，待办仍可在有效期内使用。
 3. `saveAndArchiveMedicalRecord` 入参被刻意忽略，实际写入使用服务端快照 `content` + 医生本次调整合并结果；
    客户端不能在此阶段替换就诊人/医生/规则。
 4. 若下游返回 `SAVED_PENDING_ARCHIVE`（例如检查/检验未完成、病历首页未确认），服务端先消费原待办，
    再签发 `ARCHIVE_EXISTING_RECORD` 续接待办；续接只重试归档，绝不会重复保存病历。
 5. 待办 TTL 15 分钟，执行租约 60 秒；重放/过期返回 409；归档后的病历是审计证据，公开 API **不提供删除**。
-6. 归档成功要求 `status=ARCHIVED` 且 `archiveNo` 非空；若只拿到 `SAVED_PENDING_ARCHIVE`，必须继续续接。
+6. 归档成功要求阶段、`status=ARCHIVED`、病历号和归档号一致。仅有编号或 `CHECKED` 不代表已归档。响应丢失后先查询上述只读状态接口，避免用会写入状态的 `/api/case-archives/check` 刷新。
+7. 内部预检和保存响应均携带正式病历的 `recordVersion`（无记录时为空，0 有效）。AI 服务使用 `CREATE_AND_ARCHIVE` 创建，续接用 `ARCHIVE_EXISTING` 加快照中的 `expectedRecordId`、`expectedVersion`，不附正文。已有记录被其他入口抢先保存或版本不符返回 409，须重新读取并核对。旧版内部请求未提供 `operation` 时保留原逻辑。
 
 ## 4. 请求字段
 
@@ -82,6 +85,9 @@
 | `targetDoctorStaffId` | `Long` | `ADMIN` 必填 | `@Positive` | 接诊医生 staffId |
 | `clinicalRuleCode` | `String` | 否 | `≤ 64` | 默认 `OUTPATIENT_FIRST_VISIT`；不存在/停用分别 404/409 |
 | `doctorIntent` | `String` | 否 | `≤ 2000` | 医生本次书写意图 |
+| `ruleConfirmed` | `boolean` | 否 | 默认 `false` | 明确选择规则后，和 `clinicalRuleCode` 一起提交以确认意图冲突 |
+
+当识别到的规则与所选或默认规则不一致，返回 `stage=MEDICAL_RECORD_RULE_REVIEW`，`structuredData` 中有 `visitCaseId`、`selectedRuleCode`、`suggestedRuleCode`，此时无审计 ID 和待办。医生确认后重新调用 `assist`。未指明特殊意图沿用初诊；未接入历史报告时，比较步骤只说明缺失依据。
 
 示例：
 
@@ -99,7 +105,8 @@
 | --- | --- | --- | --- | --- |
 | `pendingActionId` | `String` | 是 | `@NotBlank ≤ 64` | Phase A 待办 |
 | `confirmationToken` | `String` | 是 | `@NotBlank ≤ 128` | 一次性 token |
-| `content` | `MedicalRecordContentRequest` | 否 | 八字段对象 | 医生调整；发送的字段覆盖草稿，`null` 保留 |
+| `content` | `MedicalRecordContentRequest` | 否 | 八字段对象 | 首次确认时调整；续接禁止携带正文 |
+| `clearFields` | `String[]` | 否 | 最多 8 个字段名 | 仅首次确认；不得含主诉、诊断、未知字段或同时修改的字段。例如 `{"clearFields":["treatmentSummary"]}` |
 
 `MedicalRecordContentRequest`（八字段与 `medical-record-service` 完全一致）：
 
@@ -111,7 +118,7 @@
 | `physicalExam` | 同上 |
 | `auxiliaryExamSummary` | 同上 |
 | `treatmentSummary` | 同上 |
-| `diagnosis` | 同上 |
+| `diagnosis` | 合并后必须非空，最长 512 字符 |
 | `treatmentAdvice` | 同上 |
 
 Header：
@@ -128,13 +135,13 @@ Header：
 | --- | --- |
 | `recordId` | AI 交互审计记录 ID |
 | `scenario` | 固定 `MEDICAL_RECORD_ASSISTANT` |
-| `stage` | `MEDICAL_RECORD_ASSIST` / `MEDICAL_RECORD_ARCHIVED` / `MEDICAL_RECORD_SAVED_PENDING_ARCHIVE` |
-| `reply` | 自然语言说明；阻塞时明确列出未完成文书 |
+| `stage` | `MEDICAL_RECORD_RULE_REVIEW` / `MEDICAL_RECORD_ASSIST` / `MEDICAL_RECORD_ARCHIVED` / `MEDICAL_RECORD_SAVED_PENDING_ARCHIVE` |
+| `reply` | 自然语言说明；具体阻断原因读取 `blocking` 中的 `message` |
 | `structuredData` | 见 5.1 / 5.2 |
 | `pendingAction` | Phase A 与阻塞续接时返回；`actionType` 为 `SAVE_AND_ARCHIVE_RECORD` 或 `ARCHIVE_EXISTING_RECORD` |
 | `toolCalls` | 工具审计轨迹 |
 | `ragHits` | Phase A 的 RAG 命中；confirm 为空 |
-| `mode` | `SPRING_AI` / `DEGRADED` |
+| `mode` | 生成：`SPRING_AI` / `DEGRADED`；规则复核提示和确定性确认：`DIRECT_TOOL`，不计入模型调用量 |
 
 ### 5.1 Phase A `MEDICAL_RECORD_ASSIST` 的 `structuredData`
 
@@ -142,12 +149,15 @@ Header：
 | --- | --- |
 | `visitCaseId` | 真实就诊 ID |
 | `patientName` / `departmentName` | 来自就诊病例的最小患者/科室信息（可选） |
-| `clinicalRule` | `ruleCode/version/name/requiredFields/workflowSteps/promptFragment/enabled` |
+| `clinicalRule` | `ruleCode/version/name/requiredFields/workflowSteps/enabled` |
+| `workflowTrace` | 业务核对步骤数组 `[{step,label,status,reason}]`，区分缺资料、待医生复核、失败、阻断与完成 |
+| `fieldEvidence` | 以八字段为键，值为 `[{source,ref}]`；无依据时为空数组 |
+| `qualityIssues` | `[{field,code,message}]`，包含无来源、报告未复核、处方已排除以及模型与原文冲突等提示 |
 | `medicalRecordContent` | 八字段草稿（`Map<String,String>`） |
 | `contentFields` | 固定八字段顺序 |
 | `missingFields` | 相对当前规则缺少的必填字段 |
 | `prescriptions` | 本次就诊真实处方列表（用于治疗小结/用药医嘱） |
-| `archivePreview` | `available/visitCaseId/recordConfirmed/recordId/recordNo/recordStatus/archiveStatus/archiveId/archiveNo/externalBlocking/warnings` |
+| `archivePreview` | `available/visitCaseId/recordConfirmed/recordId/recordNo/recordVersion/recordStatus/archiveStatus/archiveId/archiveNo/externalBlocking/warnings`；`available=false` 时状态未知 |
 | `degraded` | 是否降级 |
 | `ragHit` / `toolWarnings` | RAG 命中与工具告警 |
 | `pendingActionId/pendingActionType/pendingActionExpiresAt/pendingActionPayloadSummary` | 待办信息 |
@@ -156,16 +166,16 @@ Header：
 
 | 字段 | 说明 |
 | --- | --- |
-| `pendingActionId` / `actionType` | 已消费待办与类型 |
+| `pendingActionId` / `actionType` | 阻断时 ID 指向新待办；`actionType` 为本次已执行动作。下一次确认使用顶层 `pendingAction` |
 | `visitCaseId` / `patientId` / `doctorStaffId` | 服务端快照中的真实归属 |
 | `status` | 下游返回状态：`ARCHIVED` 或 `SAVED_PENDING_ARCHIVE` |
 | `archived` | 是否已归档 |
 | `recordId` / `recordNo` | **真实病历 ID / 病历号** |
-| `archiveId` / `archiveNo` | **真实归档 ID / 归档号**（已归档时） |
-| `savedNow` | 本次是否新建/更新了病历（续接归档时为 `false`） |
+| `archiveId` / `archiveNo` | **归档 ID / 归档号**（材料检查时可能已分配） |
+| `recordVersion` / `savedNow` | 写入后的正式病历版本、是否本次新建（续接为 `false`） |
 | `blocking` / `warnings` | 阻塞项/告警项：`{severity,code,message}` |
 | `clinicalRuleCode` / `clinicalRuleVersion` | 本次规则 |
-| `content` | 最终八字段内容（合并医生调整后） |
+| `content` | 首次创建的最终八字段内容；续接不返回正文，按 `structuredData.recordId` 查询正式记录 |
 | `followUpPendingActionId` | 阻塞时出现，指向 `ARCHIVE_EXISTING_RECORD` 续接待办 |
 | `archiveRequiresFollowUp` | 是否需要继续归档 |
 
@@ -182,7 +192,7 @@ Header：
 | `previewArchiveReadiness` | `{"type":"object","properties":{}}` | A | 归档预检：病历是否确认、归档状态、外部阻塞项 |
 | `saveAndArchiveMedicalRecord` | `{"type":"object","properties":{}}` | B | 入参忽略；使用服务端快照+医生调整内容调 `ai-save-and-archive`，幂等键 `agent:{pendingActionId}:emr` |
 
-- 所有工具经 `AuditingToolCallback` 记录脱敏摘要；姓名/手机号/身份证 key 与文本正则均掩码，512 字符截断。
+- 所有工具经 `AuditingToolCallback` 记录轨迹。只读工具在返回页面和写入交互审计时仅保留工具名、状态、耗时及通用摘要，避免泄露临床原文。
 - 模型输入不包含 `patientId`、患者姓名、医生 ID；模型只能通过工具读取临床事实。
 - `structuredData.patientName` 是页面展示必要的业务字段，演示截图时使用演示患者。
 

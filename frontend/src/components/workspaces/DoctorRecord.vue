@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import { DocumentChecked, MagicStick, Refresh, Search } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import dayjs from "dayjs";
 import { useWorkflowStore } from "../../stores/workflow";
 import PatientSummary from "../common/PatientSummary.vue";
 import MedicalRecordAgentPanel from "../ai/MedicalRecordAgentPanel.vue";
-import type { MedicalRecordAgentContent } from "../../types";
+import type { FormalMedicalRecord, MedicalRecordAgentContent, MedicalRecordReadback } from "../../types";
+import { fields, parseContent, verifiedState } from "../ai/medicalRecordResponse";
 
 const props = defineProps<{ mode: string }>();
 const workflow = useWorkflowStore();
@@ -16,6 +17,12 @@ const router = useRouter();
 const loading = ref(false);
 const loadError = ref("");
 const recordAction = ref("");
+const assistantBusy = ref(false);
+const assistantDirty = ref(false);
+const verifyBeforeWriting = ref(false);
+const snapshot = ref<MedicalRecordReadback>({ homeUpdated: false });
+const baseline = ref<RecordFormSnapshot>();
+let loadSequence = 0;
 const recordDetailVisible = ref(false);
 const recordQuery = ref("");
 const selectedRecord = ref<any>(null);
@@ -34,13 +41,13 @@ const form = reactive({
 });
 
 const isDiagnosis = computed(() => props.mode.includes("diagnosis"));
-const home = computed(() => workflow.recordHome);
+const home = computed(() => workflow.recordHome?.visitCase.id === workflow.visitCase?.id ? workflow.recordHome : undefined);
 const currentRecordPatient = computed(() => {
   const visit = workflow.visitCase || home.value?.visitCase;
   if (!visit?.patientId) return null;
   return {
     patientId: visit.patientId,
-    realName: visit.patientName || workflow.patient.realName,
+    realName: visit.patientName || (workflow.patient.patientId === visit.patientId ? workflow.patient.realName : "待核实"),
     recordNo: `P${visit.patientId}`,
     phone: workflow.patient.patientId === visit.patientId ? workflow.patient.phone : "",
     gender: workflow.patient.patientId === visit.patientId ? workflow.patient.gender : undefined,
@@ -109,11 +116,14 @@ const hasReadableAiSuggestion = computed(() => {
   );
 });
 const latestMedicalOrderSuggestion = computed(() => visibleAiSuggestions.value.find((item) => item.suggestionType === "MEDICAL_ORDER"));
-const archived = computed(() => Boolean(home.value?.workflowStatus.archived || workflow.archive?.status === "ARCHIVED"));
-const terminalLocked = computed(() => archived.value);
-const recordConfirmed = computed(() => Boolean(currentRecord.value?.id));
-const recordEditLocked = computed(() => terminalLocked.value || recordConfirmed.value);
-const operationDisabled = computed(() => Boolean(recordAction.value) || workflow.busy || terminalLocked.value);
+const readState = computed(() => verifiedState(snapshot.value, workflow.visitCase?.id || 0));
+const archived = computed(() => !verifyBeforeWriting.value && (snapshot.value.status
+  ? readState.value === "archived"
+  : workflow.archive?.visitCaseId === workflow.visitCase?.id && workflow.archive?.status === "ARCHIVED" && Boolean(workflow.archive?.archiveNo)));
+const terminalLocked = computed(() => archived.value || Boolean(home.value?.workflowStatus.archived) || verifyBeforeWriting.value);
+const recordConfirmed = computed(() => Boolean(currentRecord.value?.id || snapshot.value.status?.recordConfirmed));
+const recordEditLocked = computed(() => terminalLocked.value || recordConfirmed.value || assistantBusy.value);
+const operationDisabled = computed(() => Boolean(recordAction.value) || workflow.busy || terminalLocked.value || assistantBusy.value || loading.value);
 const preConsultation = computed(() => home.value?.patientSummary);
 const hasPreConsultationEvidence = computed(() => Boolean(
   preConsultation.value?.preConsultationChiefComplaint
@@ -122,6 +132,8 @@ const hasPreConsultationEvidence = computed(() => Boolean(
   || preConsultation.value?.preConsultationTriageSummary
 ));
 const workflowHint = computed(() => {
+  if (archived.value) return "病案已归档，可查看正式病历。";
+  if (recordConfirmed.value) return "正式病历已保存，请核对报告和归档条件，再继续归档。";
   if (pendingMedicalTechResults.value.length) {
     return `还有 ${pendingMedicalTechResults.value.length} 个检查/检验项目未完成或未确认结果，请先完成结果回流后再保存完整病历。`;
   }
@@ -151,13 +163,14 @@ const orderSuggestions = computed(() => {
     return true;
   });
 });
-const draft = computed(() => workflow.medicalRecordDraft);
-const archiveCheck = computed(() => workflow.archiveCheck || workflow.archive);
+const draft = computed(() => workflow.medicalRecordDraft?.visitCaseId === workflow.visitCase?.id ? workflow.medicalRecordDraft : undefined);
+const archiveCheck = computed(() => [workflow.archiveCheck, workflow.archive].find(item => item?.visitCaseId === workflow.visitCase?.id));
 const archiveBlocking = computed(() => archiveCheck.value?.blocking || []);
 const archiveWarnings = computed(() => archiveCheck.value?.warnings || []);
 const currentRecord = computed(() => {
   const visitCaseId = workflow.visitCase?.id || home.value?.visitCase?.id;
   if (!visitCaseId) return null;
+  if (snapshot.value.record?.visitCaseId === visitCaseId) return snapshot.value.record;
   if (workflow.record?.visitCaseId === visitCaseId) return workflow.record;
   return workflow.medicalRecords.find((record) => record.visitCaseId === visitCaseId) || null;
 });
@@ -325,12 +338,15 @@ async function restoreNearbyActiveDoctorVisit(requestedDate: string) {
 function fillFormFromHome(preserveManual?: RecordFormSnapshot) {
   const initial = home.value?.initialConsultation;
   const savedRecord = currentRecord.value?.visitCaseId === workflow.visitCase?.id ? currentRecord.value : null;
+  if (savedRecord) {
+    fillFormalRecord(savedRecord);
+    return;
+  }
   const savedDraft = draft.value?.visitCaseId === workflow.visitCase?.id ? draft.value : null;
   const summary = preConsultation.value;
-  form.chiefComplaint = clinicalText(initial?.chiefComplaint, savedRecord?.chiefComplaint, savedDraft?.chiefComplaint, summary?.preConsultationChiefComplaint);
+  form.chiefComplaint = clinicalText(initial?.chiefComplaint, savedDraft?.chiefComplaint, summary?.preConsultationChiefComplaint);
   form.presentIllness = clinicalText(
     initial?.presentIllness,
-    savedRecord?.presentIllness,
     savedDraft?.presentIllness,
     summary?.preConsultationSymptomDescription,
     summary?.preConsultationSummary,
@@ -339,17 +355,16 @@ function fillFormFromHome(preserveManual?: RecordFormSnapshot) {
   form.pastHistory = snapshotValue(
     preserveManual,
     "pastHistory",
-    clinicalText(savedRecord?.pastHistory, savedDraft?.pastHistory, summary?.preConsultationMedicalHistory, workflow.patientPreConsultation?.medicalHistory)
+    clinicalText(savedDraft?.pastHistory, summary?.preConsultationMedicalHistory, workflow.patientPreConsultation?.patientId === workflow.visitCase?.patientId ? workflow.patientPreConsultation?.medicalHistory : "")
   );
-  form.physicalExam = clinicalText(initial?.physicalExam, savedRecord?.physicalExam, savedDraft?.physicalExam);
+  form.physicalExam = clinicalText(initial?.physicalExam, savedDraft?.physicalExam);
   form.auxiliaryExamSummary = snapshotValue(
     preserveManual,
     "auxiliaryExamSummary",
-    clinicalText(savedRecord?.auxiliaryExamSummary, savedDraft?.auxiliaryExamSummary, medicalTechSummaryText())
+    clinicalText(savedDraft?.auxiliaryExamSummary, medicalTechSummaryText())
   );
   const recoveredDiagnosisName = clinicalText(
     primaryDiagnosis.value?.diagnosisName,
-    diagnosisNameFromText(savedRecord?.diagnosis),
     diagnosisNameFromText(savedDraft?.diagnosis)
   );
   form.diagnosisCode = clinicalText(primaryDiagnosis.value?.diagnosisCode, inferDiagnosisCode(recoveredDiagnosisName));
@@ -357,22 +372,33 @@ function fillFormFromHome(preserveManual?: RecordFormSnapshot) {
   form.diagnosis = snapshotValue(
     preserveManual,
     "diagnosis",
-    clinicalText(savedRecord?.diagnosis, savedDraft?.diagnosis, primaryDiagnosis.value?.diagnosisName)
+    clinicalText(savedDraft?.diagnosis, primaryDiagnosis.value?.diagnosisName)
   );
   form.treatmentSummary = snapshotValue(
     preserveManual,
     "treatmentSummary",
-    clinicalText(savedRecord?.treatmentSummary, savedDraft?.treatmentSummary, treatmentSummaryText())
+    clinicalText(savedDraft?.treatmentSummary, treatmentSummaryText())
   );
   form.treatmentAdvice = snapshotValue(
     preserveManual,
     "treatmentAdvice",
-    clinicalText(savedRecord?.treatmentAdvice, savedDraft?.treatmentAdvice)
+    clinicalText(savedDraft?.treatmentAdvice)
   );
   applyDiagnosisSuggestionToForm(latestDiagnosisSuggestion.value);
 }
 
-function fillFormFromRecord(record: any) {
+function fillFormalRecord(record: FormalMedicalRecord) {
+  if (record.visitCaseId !== workflow.visitCase?.id) return;
+  // 正式正文中的空值须原样回显，不能以初诊、旧草稿或表单内容补回。
+  const content = parseContent(record);
+  if (!content) return;
+  Object.assign(form, content);
+  form.diagnosisCode = primaryDiagnosis.value?.diagnosisCode || "";
+  form.diagnosisName = primaryDiagnosis.value?.diagnosisName || content.diagnosis;
+  baseline.value = snapshotForm();
+}
+
+function fillFormFromDraft(record: any) {
   if (!record) return;
   const diagnosis = clinicalText(record.diagnosis);
   form.chiefComplaint = clinicalText(record.chiefComplaint, form.chiefComplaint);
@@ -399,12 +425,34 @@ function recordContentFromForm() {
   };
 }
 
+async function refreshRecord(visitCaseId: number, refreshHome = true) {
+  const sequence = loadSequence;
+  const result = await workflow.readMedicalRecord(visitCaseId, refreshHome);
+  if (!result || sequence !== loadSequence || workflow.visitCase?.id !== visitCaseId) return;
+  snapshot.value = result;
+  if (result.record) fillFormalRecord(result.record);
+  if (result.status && readState.value === "archived") {
+    workflow.archiveCheck = undefined;
+    workflow.archive = { ...result.status, status: "ARCHIVED", blocking: result.status.externalBlocking };
+  }
+  return result;
+}
+
 async function load() {
+  const sequence = ++loadSequence;
   loading.value = true;
   loadError.value = "";
+  assistantBusy.value = assistantDirty.value = false;
+  recordDetailVisible.value = false;
+  selectedRecord.value = null;
+  recordQuery.value = "";
+  snapshot.value = { homeUpdated: false };
+  baseline.value = undefined;
+  workflow.medicalRecords = [];
+  for (const key of Object.keys(form) as RecordFormKey[]) form[key] = "";
   try {
     const routeVisitCaseId = Number(route.query.visitCaseId || 0);
-    if (routeVisitCaseId && workflow.visitCase?.id !== routeVisitCaseId) {
+    if (routeVisitCaseId) {
       await workflow.loadVisitCaseById(routeVisitCaseId);
     } else if (workflow.visitCase?.id) {
       await workflow.loadMedicalRecordHome(workflow.visitCase.id);
@@ -418,18 +466,24 @@ async function load() {
         throw new Error("请先从患者队列接诊患者，再填写病例首页");
       }
     }
-    if (workflow.visitCase?.id) {
+    if (sequence !== loadSequence || (routeVisitCaseId && workflow.visitCase?.id !== routeVisitCaseId)) return;
+    const id = workflow.visitCase?.id;
+    if (id) {
       await Promise.allSettled([
-        workflow.refreshCurrentVisitMedicalTechResults(workflow.visitCase.id),
-        workflow.refreshCurrentVisitTreatmentResults(workflow.visitCase.id),
+        refreshRecord(id, false),
+        workflow.refreshCurrentVisitMedicalTechResults(id),
+        workflow.refreshCurrentVisitTreatmentResults(id),
         workflow.loadCatalogItems()
       ]);
     }
+    if (sequence !== loadSequence || workflow.visitCase?.id !== id) return;
+    verifyBeforeWriting.value = Boolean(snapshot.value.status && readState.value === "unknown");
     fillFormFromHome();
+    baseline.value = snapshotForm();
   } catch (error: any) {
-    loadError.value = error?.message || "病例首页加载失败";
+    if (sequence === loadSequence) loadError.value = error?.message || "病例首页加载失败";
   } finally {
-    loading.value = false;
+    if (sequence === loadSequence) loading.value = false;
   }
 }
 
@@ -438,7 +492,7 @@ async function withRecordAction<T>(key: string, action: () => Promise<T>): Promi
     ElMessage.warning("病案已归档，诊疗记录进入终态，不能继续编辑或重复归档");
     return undefined;
   }
-  if (recordAction.value || workflow.busy) {
+  if (recordAction.value || workflow.busy || assistantBusy.value || loading.value) {
     ElMessage.warning("病历操作正在处理中，请勿重复提交");
     return undefined;
   }
@@ -456,6 +510,7 @@ async function withRecordAction<T>(key: string, action: () => Promise<T>): Promi
 }
 
 async function save() {
+  const id = workflow.visitCase?.id;
   const content = recordContentFromForm();
   const diagnosisCode = clinicalText(form.diagnosisCode);
   const diagnosisName = clinicalText(form.diagnosisName);
@@ -476,6 +531,7 @@ async function save() {
       isDiagnosis.value ? "确认诊断提交" : "确认保存初诊",
       { type: "warning", confirmButtonText: "确认提交", cancelButtonText: "取消" }
     );
+    if (workflow.visitCase?.id !== id) return;
     if (!isDiagnosis.value) {
       await workflow.saveInitialRecord({
         chiefComplaint: content.chiefComplaint,
@@ -483,6 +539,7 @@ async function save() {
         physicalExam: content.physicalExam
       });
     }
+    if (workflow.visitCase?.id !== id) return;
     if (diagnosisName) {
       await workflow.saveDiagnosisRecord({
         diagnosisCode,
@@ -490,8 +547,11 @@ async function save() {
         primaryDiagnosis: true
       });
     }
+    if (workflow.visitCase?.id !== id) return;
     await workflow.saveMedicalRecordDraft(content);
+    if (workflow.visitCase?.id !== id) return;
     fillFormFromHome(manualSnapshot);
+    baseline.value = snapshotForm();
     if (!isDiagnosis.value) {
       ElMessage.info("初诊与诊断信息已保存，完整病历内容已暂存。刷新页面后仍会保留，确认无误后请点击“保存完整病历”。");
     }
@@ -499,6 +559,7 @@ async function save() {
 }
 
 async function generateAiSuggestion() {
+  const id = workflow.visitCase?.id;
   const content = recordContentFromForm();
   const diagnosisName = clinicalText(form.diagnosisName, content.diagnosis);
   if (!content.chiefComplaint && !diagnosisName) {
@@ -511,6 +572,7 @@ async function generateAiSuggestion() {
       "生成 AI 建议",
       { type: "warning", confirmButtonText: "确认生成", cancelButtonText: "取消" }
     );
+    if (workflow.visitCase?.id !== id) return;
     const suggestionType = currentAiSuggestionType.value;
     await workflow.createAiSuggestionDraft({
       chiefComplaint: content.chiefComplaint,
@@ -526,6 +588,7 @@ async function generateAiSuggestion() {
       treatmentResults: treatmentSummaryText(),
       treatmentAdvice: content.treatmentAdvice
     }, suggestionType);
+    if (workflow.visitCase?.id !== id) return;
     if (suggestionType === "DIAGNOSIS") {
       applyDiagnosisSuggestionToForm(latestDiagnosisSuggestion.value);
       await workflow.saveMedicalRecordDraft(recordContentFromForm());
@@ -904,32 +967,41 @@ async function applySuggestionToOrder(row: SuggestedOrder) {
 }
 
 async function archive() {
+  const id = workflow.visitCase?.id;
   await withRecordAction("archive", async () => {
     await ElMessageBox.confirm("确认基于当前已保存的正式病历和后端材料检查结果归档？归档后患者端可查看电子病历。", "确认归档", {
       type: "warning",
       confirmButtonText: "确认归档",
       cancelButtonText: "取消"
     });
+    if (!id || workflow.visitCase?.id !== id) return;
     await workflow.archiveConfirmedCase();
-    if (workflow.visitCase?.id) await workflow.loadMedicalRecordHome(workflow.visitCase.id);
-    ElMessage.success("病案已归档");
+    if (workflow.visitCase?.id !== id) return;
+    await refreshRecord(id);
+    if (archived.value) ElMessage.success("病案已归档");
+    else verifyBeforeWriting.value = true;
   });
 }
 
 async function generateMedicalRecordDraft() {
+  const id = workflow.visitCase?.id;
   await withRecordAction("record-draft", async () => {
     await ElMessageBox.confirm(
       "确认调用 AI 生成结构化病历草稿？系统只会根据已有预问诊、初诊、检查/检验、处置、诊断和处方资料回填有依据的字段；没有可靠资料的字段会保持空白，需医生补充。",
       "AI 生成病历草稿",
       { type: "warning", confirmButtonText: "确认生成", cancelButtonText: "取消" }
     );
+    if (workflow.visitCase?.id !== id) return;
     const generated = await workflow.generateMedicalRecordDraft();
-    fillFormFromRecord(generated);
+    if (workflow.visitCase?.id !== id || generated?.visitCaseId !== id) return;
+    fillFormFromDraft(generated);
     await workflow.saveMedicalRecordDraft(recordContentFromForm());
+    if (workflow.visitCase?.id === id) baseline.value = snapshotForm();
   });
 }
 
 async function saveConfirmedRecord() {
+  const id = workflow.visitCase?.id;
   const content = recordContentFromForm();
   const diagnosisCode = clinicalText(form.diagnosisCode);
   const diagnosisName = clinicalText(form.diagnosisName, diagnosisNameFromText(content.diagnosis));
@@ -947,6 +1019,7 @@ async function saveConfirmedRecord() {
       "医生确认病历",
       { type: "warning", confirmButtonText: "确认保存", cancelButtonText: "取消" }
     );
+    if (!id || workflow.visitCase?.id !== id) return;
     if (diagnosisName && primaryDiagnosis.value?.diagnosisName !== diagnosisName) {
       await workflow.saveDiagnosisRecord({
         diagnosisCode,
@@ -954,8 +1027,12 @@ async function saveConfirmedRecord() {
         primaryDiagnosis: true
       });
     }
+    if (workflow.visitCase?.id !== id) return;
     const saved = await workflow.saveConfirmedMedicalRecord(content, draft.value?.id);
-    fillFormFromRecord(saved);
+    if (workflow.visitCase?.id !== id || !saved) return;
+    snapshot.value = { record: saved, homeUpdated: true };
+    fillFormalRecord(saved);
+    await refreshRecord(id, false);
   });
 }
 
@@ -980,21 +1057,17 @@ async function searchRecords() {
 }
 
 async function openRecord(row: any) {
+  const sequence = loadSequence;
   const detail = await workflow.loadMedicalRecordDetail(row.id);
+  if (sequence !== loadSequence) return;
   selectedRecord.value = detail;
   recordDetailVisible.value = true;
 }
 
 function applyAgentMedicalRecordDraft(content: MedicalRecordAgentContent) {
-  if (content.chiefComplaint) form.chiefComplaint = content.chiefComplaint;
-  if (content.presentIllness) form.presentIllness = content.presentIllness;
-  if (content.pastHistory) form.pastHistory = content.pastHistory;
-  if (content.physicalExam) form.physicalExam = content.physicalExam;
-  if (content.auxiliaryExamSummary) form.auxiliaryExamSummary = content.auxiliaryExamSummary;
-  if (content.treatmentSummary) form.treatmentSummary = content.treatmentSummary;
-  if (content.diagnosis) form.diagnosis = content.diagnosis;
-  if (content.treatmentAdvice) form.treatmentAdvice = content.treatmentAdvice;
-  ElMessage.success("已将 AI 规范病历草稿回填至主表单");
+  if (recordEditLocked.value || operationDisabled.value) return;
+  Object.assign(form, content);
+  ElMessage.success("已回填主表单，尚未保存。门诊诊断未变更。");
 }
 
 function clear() {
@@ -1014,6 +1087,24 @@ function clear() {
   form.treatmentAdvice = "";
 }
 
+async function allowLeave() {
+  if (recordAction.value) return false;
+  if (!assistantDirty.value && !assistantBusy.value && (!baseline.value || JSON.stringify(baseline.value) === JSON.stringify(form))) return true;
+  return ElMessageBox.confirm(assistantBusy.value ? "助手请求仍在进行，离开后请回查结果。确定离开？" : "本次就诊有未保存的修改，离开后将丢失。确定离开？",
+    "离开病历页面", { type: "warning", confirmButtonText: "离开", cancelButtonText: "留在本页" }).then(() => true, () => false);
+}
+async function reload() {
+  if (await allowLeave()) await load();
+}
+onBeforeRouteLeave(allowLeave);
+onBeforeRouteUpdate((to, from) => {
+  if (to.path !== from.path || to.query.visitCaseId !== from.query.visitCaseId) return allowLeave();
+});
+watch(() => route.query.visitCaseId, () => { void load(); });
+watch(() => workflow.visitCase?.id, () => {
+  if (!loading.value) void load();
+});
+onBeforeUnmount(() => { loadSequence++; });
 onMounted(load);
 </script>
 
@@ -1022,7 +1113,7 @@ onMounted(load);
     <section class="surface section">
       <div class="section-head">
         <h2 class="section-title">患者信息</h2>
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <el-button :icon="Refresh" :loading="loading" :disabled="assistantBusy || Boolean(recordAction)" @click="reload">刷新</el-button>
       </div>
       <PatientSummary
         :patient="currentRecordPatient"
@@ -1037,27 +1128,38 @@ onMounted(load);
     </section>
 
     <MedicalRecordAgentPanel
-      v-else-if="workflow.visitCase?.id"
-      :visit-case-id="workflow.visitCase?.id ?? null"
-      :target-doctor-staff-id="home?.visitCase?.doctorStaffId ?? null"
+      v-else-if="!loading && home"
+      :key="home.visitCase.id"
+      :visit="home.visitCase"
+      :form="{ ...recordContentFromForm(), diagnosis: form.diagnosis.trim() }"
+      :modified-fields="fields.filter(key => baseline?.[key] !== form[key])"
+      :snapshot="snapshot"
+      :refresh="refreshRecord"
       :archived="archived"
+      :needs-verification="terminalLocked && !archived"
+      :disabled="Boolean(recordAction) || workflow.busy"
+      @busy="assistantBusy = $event"
+      @dirty="assistantDirty = $event"
       @apply-draft="applyAgentMedicalRecordDraft"
-      @archived="load()"
+      @archived="verifyBeforeWriting = false"
+      @saved="verifyBeforeWriting = false"
+      @empty="verifyBeforeWriting = false"
+      @uncertain="verifyBeforeWriting = true"
     />
 
     <section v-if="!loadError" v-loading="loading" class="surface section">
       <div class="section-head">
         <h2 class="section-title">{{ isDiagnosis ? "确诊信息录入" : "病例首页" }}</h2>
         <el-tag v-if="archived" type="success">已归档</el-tag>
-        <el-tag v-else type="warning">未归档</el-tag>
+        <el-tag v-else type="warning">{{ terminalLocked ? '结果待核实' : '未归档' }}</el-tag>
       </div>
 
       <el-alert
         v-if="terminalLocked"
         class="terminal-alert"
-        type="success"
+        :type="archived ? 'success' : 'warning'"
         :closable="false"
-        title="该就诊已完成归档，诊断、AI 建议和归档操作已锁定。"
+        :title="archived ? '该就诊已完成归档，诊断、AI 建议和归档操作已锁定。' : '结果待核实，请先使用上方只读回查。'"
       />
 
         <el-descriptions v-if="home" :column="4" border class="summary-grid">
@@ -1193,7 +1295,7 @@ onMounted(load);
 
         <div class="toolbar record-action-bar">
           <el-button class="record-ai-button" :icon="MagicStick" :loading="recordAction === 'record-draft' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="generateMedicalRecordDraft">
-            AI 生成病历草稿
+            AI 生成病历草稿（回填主表单）
           </el-button>
           <el-button class="record-primary-button" :icon="DocumentChecked" :loading="recordAction === 'save' || workflow.busy" :disabled="operationDisabled || recordEditLocked" @click="save">
             {{ isDiagnosis ? "确诊提交" : "保存初诊" }}
@@ -1235,7 +1337,7 @@ onMounted(load);
 
         <el-divider />
 
-        <section v-if="draft" class="ai-panel">
+        <section v-if="draft && !recordConfirmed" class="ai-panel">
           <div class="section-head">
             <h3>AI 病历草稿</h3>
             <div class="tag-row">
@@ -1431,7 +1533,7 @@ onMounted(load);
       </template>
     </section>
 
-    <section class="surface section">
+    <section v-if="!loading && !loadError" class="surface section">
       <div class="section-head">
         <h2 class="section-title">病历列表与详情</h2>
         <div class="search-bar">
@@ -1455,10 +1557,10 @@ onMounted(load);
       </el-table>
     </section>
 
-    <section v-if="workflow.archive" class="surface section">
+    <section v-if="!loading && !loadError && archived && workflow.archive?.visitCaseId === workflow.visitCase?.id" class="surface section">
       <h2 class="section-title">归档结果</h2>
       <el-descriptions :column="4" border>
-        <el-descriptions-item label="病历号">{{ workflow.record?.recordNo || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="病历号">{{ currentRecord?.recordNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="归档号">{{ workflow.archive.archiveNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="状态">{{ archiveStatusText(workflow.archive.status) }}</el-descriptions-item>
         <el-descriptions-item label="就诊号">{{ workflow.visitCase?.visitNo }}</el-descriptions-item>

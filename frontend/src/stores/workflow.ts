@@ -21,6 +21,8 @@ import type {
   MedicalItem,
   MedicalOrderDraft,
   MedicalRecordHome,
+  MedicalRecordReadback,
+  FormalMedicalRecord,
   MedicalTask,
   MedicineItem,
   PatientDraft,
@@ -68,6 +70,7 @@ interface WorkflowState {
   queue: QueueTicket[];
   queueTicket?: QueueTicket;
   visitCase?: VisitCase;
+  visitRevision: number;
   recordHome?: MedicalRecordHome;
   medicalItems: MedicalItem[];
   medicines: MedicineItem[];
@@ -454,6 +457,7 @@ export const useWorkflowStore = defineStore("workflow", {
     queue: [],
     queueTicket: undefined,
     visitCase: undefined,
+    visitRevision: 0,
     recordHome: undefined,
     medicalItems: [],
     medicines: [],
@@ -490,6 +494,7 @@ export const useWorkflowStore = defineStore("workflow", {
   },
   actions: {
     resetPatient() {
+      this.visitRevision++;
       this.patient = defaultPatient();
       this.patientToken = "";
       this.triage = undefined;
@@ -1116,18 +1121,7 @@ export const useWorkflowStore = defineStore("workflow", {
       return this.visitOverviews;
     },
     async selectDoctorVisit(overview: VisitOverview) {
-      this.visitCase = await this.run(() => outpatientApi.visitCase(overview.visitCaseId));
-      await this.loadMedicalRecordHome(this.visitCase.id);
-      this.registration = registrationFromVisitCase(this.visitCase, this.registration);
-      this.patient = patientFromClinicalContext(this.patient, {
-        patientId: this.visitCase.patientId,
-        patientName: overview.patientName || this.visitCase.patientName,
-        recordNo: `P${this.visitCase.patientId}`
-      });
-      const records = await medicalRecordApi.list({ visitCaseId: this.visitCase.id });
-      this.medicalRecords = records;
-      this.record = records[0] || undefined;
-      return this.visitCase;
+      return this.loadVisitCaseById(overview.visitCaseId, overview.patientName);
     },
     async refreshMedicalRecords(params: Record<string, any> = {}) {
       const effectiveParams = Object.keys(params).length
@@ -1137,7 +1131,10 @@ export const useWorkflowStore = defineStore("workflow", {
           : this.patient.patientId
             ? { patientId: this.patient.patientId }
             : {};
-      this.medicalRecords = await medicalRecordApi.list(effectiveParams);
+      const revision = this.visitRevision;
+      const records = await medicalRecordApi.list(effectiveParams);
+      if (this.visitRevision !== revision) return [];
+      this.medicalRecords = records;
       if (this.record?.id) {
         this.record = this.medicalRecords.find((item) => item.id === this.record?.id) || this.record;
       } else {
@@ -1146,28 +1143,35 @@ export const useWorkflowStore = defineStore("workflow", {
       return this.medicalRecords;
     },
     async loadMedicalRecordDetail(recordId: number) {
-      this.record = await medicalRecordApi.detail(recordId);
-      return this.record;
+      return medicalRecordApi.detail(recordId);
     },
-    async loadVisitCaseById(visitCaseId: number) {
+    async loadVisitCaseById(visitCaseId: number, patientName?: string) {
       if (!visitCaseId) throw new Error("visitCaseId is required");
-      this.visitCase = await this.run(() => outpatientApi.visitCase(visitCaseId));
-      await this.loadMedicalRecordHome(this.visitCase.id);
+      const revision = ++this.visitRevision;
+      const visit = await this.run(() => outpatientApi.visitCase(visitCaseId));
+      if (revision !== this.visitRevision || visit.id !== visitCaseId) return;
+      this.visitCase = visit;
+      await this.loadMedicalRecordHome(visitCaseId);
+      if (revision !== this.visitRevision || this.visitCase?.id !== visitCaseId) return;
       this.registration = registrationFromVisitCase(this.visitCase, this.registration);
       this.patient = patientFromClinicalContext(this.patient, {
         patientId: this.visitCase.patientId,
-        patientName: this.visitCase.patientName,
+        patientName: patientName || this.visitCase.patientName || this.recordHome?.patientSummary.patientName,
         recordNo: `P${this.visitCase.patientId}`
       });
-      const records = await medicalRecordApi.list({ visitCaseId: this.visitCase.id });
+      const records = await medicalRecordApi.list({ visitCaseId });
+      if (revision !== this.visitRevision || this.visitCase?.id !== visitCaseId) return;
       this.medicalRecords = records;
-      this.record = records[0] || undefined;
+      this.record = records.find(record => record.visitCaseId === visitCaseId);
       return this.visitCase;
     },
     async loadVisitCase(registrationId?: number) {
       const id = registrationId || this.registration?.id || this.queueTicket?.registrationId;
       if (!id) throw new Error("请先完成挂号");
-      this.visitCase = await this.run(() => outpatientApi.byRegistration(id));
+      const revision = ++this.visitRevision;
+      const visit = await this.run(() => outpatientApi.byRegistration(id));
+      if (revision !== this.visitRevision) return;
+      this.visitCase = visit;
       this.registration = this.registration?.id === this.visitCase.registrationId
         ? {
           ...this.registration,
@@ -1205,8 +1209,11 @@ export const useWorkflowStore = defineStore("workflow", {
     },
     async loadMedicalRecordHome(visitCaseId?: number) {
       const id = visitCaseId || this.visitCase?.id;
-      if (!id) return undefined;
-      this.recordHome = await this.run(() => outpatientApi.medicalRecordHome(id));
+      if (!id || id !== this.visitCase?.id) return undefined;
+      const revision = this.visitRevision;
+      const home = await this.run(() => outpatientApi.medicalRecordHome(id));
+      if (revision !== this.visitRevision || this.visitCase?.id !== id || home.visitCase.id !== id) return;
+      this.recordHome = home;
       this.visitCase = this.recordHome.visitCase;
       this.orders = this.recordHome.medicalOrders;
       this.patient = patientFromClinicalContext(this.patient, {
@@ -1214,8 +1221,34 @@ export const useWorkflowStore = defineStore("workflow", {
         patientName: this.recordHome.patientSummary.patientName || this.recordHome.visitCase.patientName,
         recordNo: `P${this.recordHome.visitCase.patientId}`
       });
-      this.medicalRecordDraft = await medicalRecordApi.currentDraft(id).catch(() => this.medicalRecordDraft);
+      const draft = await medicalRecordApi.currentDraft(id).catch(() => this.medicalRecordDraft);
+      if (revision !== this.visitRevision || this.visitCase?.id !== id) return;
+      this.medicalRecordDraft = draft?.visitCaseId === id ? draft : undefined;
       return this.recordHome;
+    },
+    // 回查仅用 GET。归档材料检查会写入 CHECKED，不能作为状态查询。
+    async readMedicalRecord(visitCaseId: number, refreshHome = true): Promise<MedicalRecordReadback | undefined> {
+      const revision = this.visitRevision;
+      const current = () => revision === this.visitRevision && this.visitCase?.id === visitCaseId;
+      if (!current()) return;
+      const [status, records, home] = await Promise.all([
+        medicalRecordApi.archiveStatus(visitCaseId).catch(() => undefined),
+        medicalRecordApi.list({ visitCaseId }).catch(() => undefined),
+        refreshHome ? outpatientApi.medicalRecordHome(visitCaseId).catch(() => undefined) : this.recordHome
+      ]);
+      if (!current()) return;
+      if (status && status.visitCaseId !== visitCaseId) throw new Error("归档状态与当前就诊不匹配");
+      const record: FormalMedicalRecord | undefined = records?.find(row => row.visitCaseId === visitCaseId);
+      if (records) {
+        this.medicalRecords = records.filter(row => row.visitCaseId === visitCaseId);
+        this.record = record;
+      }
+      const homeUpdated = home?.visitCase.id === visitCaseId;
+      if (homeUpdated) {
+        this.recordHome = home;
+        this.orders = home.medicalOrders;
+      }
+      return { status, record, homeUpdated };
     },
     async saveInitialRecord(data?: { chiefComplaint: string; presentIllness?: string; physicalExam?: string }) {
       if (!this.visitCase) await this.loadVisitCase();
@@ -1518,7 +1551,9 @@ export const useWorkflowStore = defineStore("workflow", {
     },
     async prepareMedicalRecordArchiveContext(options: { requireArchiveReady?: boolean } = {}) {
       if (!this.visitCase) await this.loadVisitCase();
+      const revision = this.visitRevision;
       await this.loadMedicalRecordHome(this.visitCase!.id);
+      if (revision !== this.visitRevision) throw new Error("就诊已切换");
       if (this.visitCase?.id) {
         await Promise.allSettled([
           this.refreshDoctorPrescriptionHistory({ visitCaseId: this.visitCase.id }),
@@ -1526,6 +1561,7 @@ export const useWorkflowStore = defineStore("workflow", {
           this.refreshCurrentVisitTreatmentResults(this.visitCase.id)
         ]);
       }
+      if (revision !== this.visitRevision) throw new Error("就诊已切换");
       const home = this.recordHome;
       const visitBills = this.bills.filter((bill) => {
         return bill.patientId === this.patient.patientId
@@ -1628,7 +1664,7 @@ export const useWorkflowStore = defineStore("workflow", {
           home?.patientSummary.preConsultationSummary,
           home?.patientSummary.preConsultationTriageSummary
         ),
-        pastHistory: clinicalText(home?.patientSummary.preConsultationMedicalHistory, this.patientPreConsultation?.medicalHistory),
+        pastHistory: clinicalText(home?.patientSummary.preConsultationMedicalHistory, this.patientPreConsultation?.patientId === this.visitCase?.patientId ? this.patientPreConsultation?.medicalHistory : ""),
         physicalExam: clinicalText(home?.initialConsultation?.physicalExam),
         auxiliaryExamSummary: hasExamOrLabResults ? auxiliaryExamSummary : "",
         treatmentSummary: hasTreatmentResults ? treatmentSummary : "",
@@ -1669,7 +1705,7 @@ export const useWorkflowStore = defineStore("workflow", {
         aiDegraded: context.checklist.aiDegraded,
         content: context.content
       }), "AI 病历草稿已生成");
-      this.medicalRecordDraft = draft;
+      if (draft.visitCaseId === this.visitCase?.id) this.medicalRecordDraft = draft;
       return draft;
     },
     async saveMedicalRecordDraft(content: Record<string, any>) {
@@ -1682,12 +1718,13 @@ export const useWorkflowStore = defineStore("workflow", {
         departmentId: this.visitCase!.departmentId,
         content
       });
-      this.medicalRecordDraft = draft;
+      if (draft.visitCaseId === this.visitCase?.id) this.medicalRecordDraft = draft;
       return draft;
     },
     async saveConfirmedMedicalRecord(content: Record<string, any>, draftId?: number) {
       if (!this.visitCase) await this.loadVisitCase();
-      this.record = await this.run(() => medicalRecordApi.save({
+      const revision = this.visitRevision;
+      const saved = await this.run(() => medicalRecordApi.save({
         draftId,
         visitCaseId: this.visitCase!.id,
         patientId: this.patient.patientId,
@@ -1696,7 +1733,10 @@ export const useWorkflowStore = defineStore("workflow", {
         departmentId: this.visitCase!.departmentId,
         content
       }), "正式病历已保存");
+      if (revision !== this.visitRevision || saved.visitCaseId !== this.visitCase?.id) return;
+      this.record = saved;
       const records = await medicalRecordApi.list({ visitCaseId: this.visitCase!.id });
+      if (revision !== this.visitRevision) return;
       this.medicalRecords = records;
       this.record = records.find((item) => item.id === this.record?.id) || this.record;
       await this.loadMedicalRecordHome(this.visitCase!.id);
@@ -1704,24 +1744,29 @@ export const useWorkflowStore = defineStore("workflow", {
     },
     async checkCaseArchive() {
       const context = await this.prepareMedicalRecordArchiveContext();
-      this.archiveCheck = await this.run(
+      const check = await this.run(
         () => medicalRecordApi.check(this.visitCase!.id, context.checklist),
         "归档材料检查完成"
       );
-      this.archive = this.archiveCheck;
+      if (check.visitCaseId !== this.visitCase?.id) return;
+      this.archiveCheck = check;
+      this.archive = check;
       return this.archiveCheck;
     },
     async archiveConfirmedCase() {
       const context = await this.prepareMedicalRecordArchiveContext({ requireArchiveReady: true });
-      this.archiveCheck = await medicalRecordApi.check(this.visitCase!.id, context.checklist);
+      const id = this.visitCase!.id;
+      const check = await medicalRecordApi.check(id, context.checklist);
+      if (this.visitCase?.id !== id) return;
+      this.archiveCheck = check;
       if (this.archiveCheck?.blocking?.length) {
         throw new Error(`病案归档未就绪：${this.archiveCheck.blocking.map((item: any) => item.message || item.code).join("；")}`);
       }
-      this.archive = await this.run(
-        () => medicalRecordApi.archive(this.visitCase!.id, context.checklist),
-        "病案已归档"
-      );
-      if (this.archive?.status !== "ARCHIVED") throw new Error("归档未完成");
+      const archive = await this.run(() => medicalRecordApi.archive(id, context.checklist));
+      if (this.visitCase?.id !== id) return;
+      if (archive?.visitCaseId !== id || archive.status !== "ARCHIVED" || !archive.archiveNo) throw new Error("归档结果待核实");
+      this.archive = archive;
+      this.archiveCheck = archive;
       await Promise.allSettled([
         this.loadMedicalRecordHome(this.visitCase!.id),
         this.refreshPatientArtifacts()

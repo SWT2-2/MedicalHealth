@@ -929,6 +929,13 @@ export const pharmacyApi = {
 };
 
 export const medicalRecordApi = {
+  archiveStatus(visitCaseId: number) {
+    return request<import("../types").MedicalRecordArchiveStatus>({
+      method: "GET",
+      url: `/api/medical-records/visit-cases/${visitCaseId}/archive-status`,
+      silent: true
+    });
+  },
   generate(data: any) {
     return request<any>({
       method: "POST",
@@ -1191,17 +1198,24 @@ export const aiAgentApi = {
       data
     });
   },
+  medicalRecordRules() {
+    return request<import("../types").MedicalRecordRule[]>({
+      method: "GET", url: "/api/ai/agent/medical-record/rules", silent: true
+    });
+  },
   medicalRecordAssist(data: import("../types").MedicalRecordAssistRequest) {
-    return request<import("../types").AiAgentResponse>({
+    return request<import("../types").MedicalRecordAssistResponse>({
       method: "POST",
       url: "/api/ai/agent/medical-record/assist",
+      silent: true,
       data
     });
   },
   medicalRecordConfirm(data: import("../types").MedicalRecordConfirmRequest) {
-    return request<import("../types").AiAgentResponse>({
+    return request<import("../types").MedicalRecordConfirmResponse>({
       method: "POST",
       url: "/api/ai/agent/medical-record/confirm",
+      silent: true,
       headers: { "Idempotency-Key": idempotency("agent-emr-confirm") },
       data
     });

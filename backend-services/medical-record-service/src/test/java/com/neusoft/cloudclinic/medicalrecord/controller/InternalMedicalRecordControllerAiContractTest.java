@@ -15,16 +15,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.neusoft.cloudclinic.common.exception.GlobalExceptionHandler;
+import com.neusoft.cloudclinic.common.security.CurrentUserArgumentResolver;
+import com.neusoft.cloudclinic.common.security.CurrentUserHolder;
+import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
+import com.neusoft.cloudclinic.common.security.JwtTokenProvider;
 import com.neusoft.cloudclinic.common.security.SecurityConstants;
 import com.neusoft.cloudclinic.common.security.ServiceTokenProperties;
 import com.neusoft.cloudclinic.common.security.ServiceTokenProvider;
 import com.neusoft.cloudclinic.medicalrecord.application.MedicalRecordApplicationService;
 import com.neusoft.cloudclinic.medicalrecord.domain.ArchiveIssueSeverity;
+import com.neusoft.cloudclinic.medicalrecord.domain.CaseArchiveStatus;
+import com.neusoft.cloudclinic.medicalrecord.dto.AiSaveAndArchiveRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.AiSaveAndArchiveResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveIssueResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveReadinessPreviewResponse;
 import com.neusoft.cloudclinic.medicalrecord.security.ServiceTokenGuard;
+import io.jsonwebtoken.Claims;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,12 +64,38 @@ class InternalMedicalRecordControllerAiContractTest {
     }
 
     @Test
+    void publicArchiveStatusForwardsCurrentDoctorAndReturnsPreviewDirectly() throws Exception {
+        var jwt = mock(JwtTokenProvider.class);
+        var claims = mock(Claims.class);
+        when(jwt.parseClaims("doctor-token")).thenReturn(claims);
+        when(jwt.getActiveRole(claims)).thenReturn("DOCTOR");
+        when(jwt.getStaffId(claims)).thenReturn(77L);
+        var mvc = MockMvcBuilders.standaloneSetup(new MedicalRecordController(medicalRecordApplicationService))
+                .setCustomArgumentResolvers(new CurrentUserArgumentResolver(jwt)).build();
+        when(medicalRecordApplicationService.archiveStatus(any(CurrentUserInfo.class), eq(7001L)))
+                .thenReturn(new ArchiveReadinessPreviewResponse(7001L, true, 6001L, "MR6001", "CONFIRMED",
+                        CaseArchiveStatus.CHECKED, 9101L, "CA9101", List.of(), List.of(), 0L));
+        try {
+            mvc.perform(get("/api/medical-records/visit-cases/7001/archive-status")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer doctor-token"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.archiveStatus").value("CHECKED"))
+                    .andExpect(jsonPath("$.data.recordVersion").value(0));
+            var captor = ArgumentCaptor.forClass(CurrentUserInfo.class);
+            verify(medicalRecordApplicationService).archiveStatus(captor.capture(), eq(7001L));
+            assertThat(captor.getValue().getStaffId()).isEqualTo(77L);
+        } finally {
+            CurrentUserHolder.clear();
+        }
+    }
+
+    @Test
     void previewReturnsRecordAndExternalBlockingSeparately() throws Exception {
         when(medicalRecordApplicationService.previewArchiveReadiness(any(), eq(7001L)))
                 .thenReturn(new ArchiveReadinessPreviewResponse(7001L, true, 6001L, "MR6001", "CONFIRMED",
                         null, null, null,
                         List.of(new ArchiveIssueResponse(ArchiveIssueSeverity.BLOCKING, "UNPAID", "未支付费用")),
-                        List.of()));
+                        List.of(), 0L));
 
         mockMvc.perform(get("/api/internal/medical-record/visit-cases/7001/archive-readiness-preview")
                         .header(HttpHeaders.AUTHORIZATION, bearer("medical-record.ai.archive", "trace-mr-1"))
@@ -73,6 +106,7 @@ class InternalMedicalRecordControllerAiContractTest {
                 .andExpect(jsonPath("$.code").value("SUCCESS"))
                 .andExpect(jsonPath("$.data.recordConfirmed").value(true))
                 .andExpect(jsonPath("$.data.recordId").value(6001))
+                .andExpect(jsonPath("$.data.recordVersion").value(0))
                 .andExpect(jsonPath("$.data.externalBlocking[0].code").value("UNPAID"));
 
         ArgumentCaptor<InternalActorEnvelope> captor = ArgumentCaptor.forClass(InternalActorEnvelope.class);
@@ -110,7 +144,7 @@ class InternalMedicalRecordControllerAiContractTest {
     void saveAndArchiveReturnsArchivedStatus() throws Exception {
         when(medicalRecordApplicationService.saveAndArchiveForAi(any(), any(), eq("agent:pa-1:emr")))
                 .thenReturn(new AiSaveAndArchiveResponse("ARCHIVED", 7001L, 6001L, "MR6001", 9101L, "CA9101",
-                        List.of(), List.of(), true));
+                        List.of(), List.of(), true, 1L));
 
         mockMvc.perform(post("/api/internal/medical-record/ai-save-and-archive")
                         .header(HttpHeaders.AUTHORIZATION, bearer("medical-record.ai.archive", "trace-mr-4"))
@@ -122,9 +156,29 @@ class InternalMedicalRecordControllerAiContractTest {
                 .andExpect(jsonPath("$.data.status").value("ARCHIVED"))
                 .andExpect(jsonPath("$.data.recordId").value(6001))
                 .andExpect(jsonPath("$.data.archiveId").value(9101))
+                .andExpect(jsonPath("$.data.recordVersion").value(1))
                 .andExpect(jsonPath("$.data.savedNow").value(true));
 
         verify(medicalRecordApplicationService).saveAndArchiveForAi(any(), any(), eq("agent:pa-1:emr"));
+    }
+
+    @Test
+    void continuationAcceptsVersionZeroAndRejectsContent() throws Exception {
+        String body = """
+                {"actor":{"role":"DOCTOR","staffId":77},"visitCaseId":7001,"operation":"ARCHIVE_EXISTING",
+                 "expectedRecordId":6001,"expectedVersion":0,"content":%s}
+                """;
+        var request = post("/api/internal/medical-record/ai-save-and-archive")
+                .header(HttpHeaders.AUTHORIZATION, bearer("medical-record.ai.archive", "resume"))
+                .header(SecurityConstants.X_TRACE_ID, "resume")
+                .header("Idempotency-Key", "resume").contentType(MediaType.APPLICATION_JSON);
+        mockMvc.perform(request.content(body.formatted("{}"))).andExpect(status().isBadRequest());
+        verifyNoInteractions(medicalRecordApplicationService);
+        mockMvc.perform(request.content(body.formatted("null"))).andExpect(status().isOk());
+        var captor = ArgumentCaptor.forClass(AiSaveAndArchiveRequest.class);
+        verify(medicalRecordApplicationService).saveAndArchiveForAi(any(), captor.capture(), eq("resume"));
+        assertThat(captor.getValue().expectedVersion()).isZero();
+        assertThat(captor.getValue().expectedRecordId()).isEqualTo(6001L);
     }
 
     @Test

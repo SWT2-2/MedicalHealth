@@ -20,5 +20,6 @@ public record ArchiveReadinessPreviewResponse(
         Long archiveId,
         String archiveNo,
         List<ArchiveIssueResponse> externalBlocking,
-        List<ArchiveIssueResponse> warnings) {
+        List<ArchiveIssueResponse> warnings,
+        Long recordVersion) {
 }

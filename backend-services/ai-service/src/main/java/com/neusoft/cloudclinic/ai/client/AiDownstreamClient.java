@@ -75,6 +75,9 @@ public abstract class AiDownstreamClient {
                     .retrieve()
                     .body(JsonNode.class);
         } catch (RestClientResponseException ex) {
+            if (ex.getStatusCode().value() == 409 && "medical-record-service".equals(targetService)) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT, "病历状态或版本已变化，请刷新并重新核对");
+            }
             throw downstreamFailure("HTTP " + ex.getStatusCode().value(), ex);
         } catch (RestClientException ex) {
             throw downstreamFailure(ex.getClass().getSimpleName(), ex);
