@@ -58,7 +58,7 @@ public class CatalogQueryService {
             return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
         }, PageSupport.toPageable(pageRequest));
         return PageResult.of(page.map(CatalogMappingSupport::toMedicineResponse).getContent(), page.getTotalElements(),
-                pageRequest == null ? 1 : pageRequest.getPage(), pageRequest == null ? 20 : pageRequest.getSize());
+                page.getNumber() + 1, page.getSize());
     }
 
     /**
@@ -109,8 +109,7 @@ public class CatalogQueryService {
             return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
         }, PageSupport.toPageable(pageRequest));
         return PageResult.of(page.map(CatalogMappingSupport::toMedicalItemResponse).getContent(),
-                page.getTotalElements(), pageRequest == null ? 1 : pageRequest.getPage(),
-                pageRequest == null ? 20 : pageRequest.getSize());
+                page.getTotalElements(), page.getNumber() + 1, page.getSize());
     }
 
     public PageResult<PrescriptionTemplateSummaryResponse> listPrescriptionTemplates(TemplateScope scope,
@@ -131,8 +130,7 @@ public class CatalogQueryService {
             return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
         }, PageSupport.toPageable(pageRequest));
         return PageResult.of(page.map(CatalogMappingSupport::toTemplateSummary).getContent(),
-                page.getTotalElements(), pageRequest == null ? 1 : pageRequest.getPage(),
-                pageRequest == null ? 20 : pageRequest.getSize());
+                page.getTotalElements(), page.getNumber() + 1, page.getSize());
     }
 
     public PrescriptionTemplateDetailResponse getPrescriptionTemplate(Long id) {
