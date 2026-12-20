@@ -545,6 +545,8 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
   const roomEdgeLines = new Map<string, THREE.LineSegments>();
   const exteriorShellGroup = new THREE.Group();
   const colliders: WallCollider[] = [];
+  // Temporary BoxGeometry instances created only to derive EdgesGeometry outlines.
+  const edgeSourceGeometries: THREE.BufferGeometry[] = [];
   const isXray = mode === "XRAY";
 
   const floorTileTex = createFloorTileTexture(isXray);
@@ -805,6 +807,9 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
     transparent: true,
     opacity: isXray ? 0.36 : 0.42
   });
+  // Escalator balustrades live outside the per-floor groups, so they get their
+  // own clone before the shared floor-material templates are disposed.
+  const escalatorRailMat = railingGlassMat.clone();
   const handrailMat = new THREE.MeshStandardMaterial({
     color: 0x94a3b8,
     metalness: 0.72,
@@ -861,6 +866,12 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
     const fy = floorElevation(f.floor, 1.0);
     fg.position.y = fy;
     fg.userData = { floor: f.floor };
+
+    // Clone the three shared transparent floor materials per floor so that
+    // focusing / exploding one storey can never rewrite another storey's alpha.
+    const floorSolidWallMat = solidWallMat.clone();
+    const floorFrostedGlassMat = frostedGlassMat.clone();
+    const floorRailingGlassMat = railingGlassMat.clone();
 
     const addWingSlab = (
       cx: number,
@@ -1024,7 +1035,7 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
     // Atrium Glass Balustrades on floors 2F–8F
     if (f.floor >= 2) {
       for (const bx of [-9.4, 9.4]) {
-        const glassRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.05, 22), railingGlassMat);
+        const glassRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.05, 22), floorRailingGlassMat);
         glassRail.position.set(bx, 0.55, 2);
         glassRail.userData = { isWall: true, baseOpacity: isXray ? 0.28 : 0.42 };
         const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 22), handrailMat);
@@ -1069,12 +1080,21 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
       });
       const zoneMesh = new THREE.Mesh(zoneGeo, zoneMat);
       zoneMesh.position.set(node.x, 0.05, node.z);
-      zoneMesh.userData = { node, isRoom: true, baseOpacity: isXray ? 0.28 : 0.24 };
+      zoneMesh.userData = {
+        node,
+        isRoom: true,
+        baseOpacity: isXray ? 0.28 : 0.24,
+        baseColor: zoneColor
+      };
       fg.add(zoneMesh);
       roomMeshes.set(node.id, zoneMesh);
 
       const edgeLine = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(bw, wallH, bd)),
+        (() => {
+          const edgeSource = new THREE.BoxGeometry(bw, wallH, bd);
+          edgeSourceGeometries.push(edgeSource);
+          return new THREE.EdgesGeometry(edgeSource);
+        })(),
         new THREE.LineBasicMaterial({
           color: isXray ? 0x94a3b8 : zoneColor,
           transparent: true,
@@ -1150,11 +1170,14 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
         const lowerH = wallH * 0.56;
         const upperH = wallH * 0.44;
         const addWallSeg = (wx: number, wz: number, sx: number, sz: number) => {
-          const low = new THREE.Mesh(new THREE.BoxGeometry(sx, lowerH, sz), solidWallMat);
+          const low = new THREE.Mesh(new THREE.BoxGeometry(sx, lowerH, sz), floorSolidWallMat);
           low.position.set(wx, lowerH / 2 + 0.02, wz);
           low.castShadow = !isXray;
           low.userData = { isWall: true, baseOpacity: isXray ? 0.28 : 0.96 };
-          const up = new THREE.Mesh(new THREE.BoxGeometry(sx * 0.85, upperH, sz * 0.85), frostedGlassMat);
+          const up = new THREE.Mesh(
+            new THREE.BoxGeometry(sx * 0.85, upperH, sz * 0.85),
+            floorFrostedGlassMat
+          );
           up.position.set(wx, lowerH + upperH / 2 + 0.02, wz);
           up.userData = { isWall: true, baseOpacity: isXray ? 0.22 : 0.52 };
           fg.add(low, up);
@@ -1273,6 +1296,12 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
     root.add(fg);
   }
 
+  // The shared transparent floor material templates were only factories for the
+  // per-storey clones above; release them now that no mesh references them.
+  solidWallMat.dispose();
+  frostedGlassMat.dispose();
+  railingGlassMat.dispose();
+
   // =========================================================================
   // 3. ARCHITECTURAL CURTAIN-WALL EXTERIOR SHELL (InstancedMesh 3D Mullions
   //    + Stone Spandrel Ledges + Recessed Low-E Glass + 9F-11F Crown)
@@ -1352,8 +1381,10 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
     }
 
     // Crisp wireframe edge outline (especially vivid in X-Ray mode)
+    const outlineSource = new THREE.BoxGeometry(w, h, d);
+    edgeSourceGeometries.push(outlineSource);
     const outline = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)),
+      new THREE.EdgesGeometry(outlineSource),
       new THREE.LineBasicMaterial({
         color: accentHex,
         transparent: true,
@@ -1470,15 +1501,30 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
 
   // Central Glazed Atrium Space-Frame Skylight Roof (pitched glass skylight + steel ribs)
   const skylightY = floorElevation(5, 1.0) + 4.3;
-  const skylightMat = new THREE.MeshPhysicalMaterial({
+  const skyRoofMat = new THREE.MeshPhysicalMaterial({
     color: 0xaad4f5,
     roughness: 0.08,
     metalness: 0.12,
     clearcoat: 1.0,
     transparent: true,
-    opacity: isXray ? 0.32 : 0.42
+    opacity: isXray ? 0.32 : 0.4
   });
-  const trussMat = new THREE.MeshStandardMaterial({
+  const canopyGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xaad4f5,
+    roughness: 0.08,
+    metalness: 0.12,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: isXray ? 0.44 : 0.55
+  });
+  const trussRibMat = new THREE.MeshStandardMaterial({
+    color: 0x475569,
+    metalness: 0.6,
+    roughness: 0.3,
+    transparent: true,
+    opacity: 0.55
+  });
+  const trussBeamMat = new THREE.MeshStandardMaterial({
     color: 0x475569,
     metalness: 0.6,
     roughness: 0.3,
@@ -1486,61 +1532,61 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
     opacity: isXray ? 0.76 : 0.94
   });
 
-  const skyLeft = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.22, 32), skylightMat);
+  const skyLeft = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.22, 32), skyRoofMat);
   skyLeft.position.set(-5.0, skylightY + 1.0, 2);
   skyLeft.rotation.z = 0.2;
-  skyLeft.userData = { isShellGlass: true, baseOpacity: isXray ? 0.22 : 0.4 };
-  const skyRight = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.22, 32), skylightMat);
+  skyLeft.userData = { isShellGlass: true, baseOpacity: isXray ? 0.32 : 0.4 };
+  const skyRight = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.22, 32), skyRoofMat);
   skyRight.position.set(5.0, skylightY + 1.0, 2);
   skyRight.rotation.z = -0.2;
-  skyRight.userData = { isShellGlass: true, baseOpacity: isXray ? 0.22 : 0.4 };
+  skyRight.userData = { isShellGlass: true, baseOpacity: isXray ? 0.32 : 0.4 };
   exteriorShellGroup.add(skyLeft, skyRight);
 
   for (let rz = -12; rz <= 16; rz += 5.6) {
-    const ribL = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.35, 0.32), trussMat);
+    const ribL = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.35, 0.32), trussRibMat);
     ribL.position.set(-5.0, skylightY + 0.92, rz);
     ribL.rotation.z = 0.2;
-    ribL.userData = { isShellSolid: true, baseOpacity: isXray ? 0.55 : 0.94 };
-    const ribR = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.35, 0.32), trussMat);
+    ribL.userData = { isShellSolid: true, baseOpacity: 0.55 };
+    const ribR = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.35, 0.32), trussRibMat);
     ribR.position.set(5.0, skylightY + 0.92, rz);
     ribR.rotation.z = -0.2;
-    ribR.userData = { isShellSolid: true, baseOpacity: isXray ? 0.55 : 0.94 };
+    ribR.userData = { isShellSolid: true, baseOpacity: 0.55 };
     exteriorShellGroup.add(ribL, ribR);
   }
 
   // East Main Outpatient Steel-Truss Glass Canopy + 3D Illuminated Signboard
-  const canopyGlass = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.22, 18), skylightMat);
+  const canopyGlass = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.22, 18), canopyGlassMat);
   canopyGlass.position.set(46.7, y1F + 4.5, 16);
-  canopyGlass.userData = { isShellGlass: true, baseOpacity: isXray ? 0.28 : 0.55 };
+  canopyGlass.userData = { isShellGlass: true, baseOpacity: isXray ? 0.44 : 0.55 };
   exteriorShellGroup.add(canopyGlass);
 
   // Steel truss beams & twin columns
   for (const bz of [8.2, 13.4, 18.6, 23.8]) {
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.32, 0.28), trussMat);
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.32, 0.28), trussBeamMat);
     beam.position.set(46.7, y1F + 4.35, bz);
-    beam.userData = { isShellSolid: true, baseOpacity: 0.96 };
+    beam.userData = { isShellSolid: true, baseOpacity: 0.94 };
     exteriorShellGroup.add(beam);
 
     // Diagonal tension rod from 2F wall to outer canopy edge
     const pA = new THREE.Vector3(42.3, y1F + 7.2, bz);
     const pB = new THREE.Vector3(50.6, y1F + 4.5, bz);
     const dir = new THREE.Vector3().subVectors(pB, pA);
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, dir.length(), 8), trussMat);
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, dir.length(), 8), trussBeamMat);
     rod.position.copy(pA).addScaledVector(dir, 0.5);
     rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
-    rod.userData = { isShellSolid: true, baseOpacity: 0.92 };
+    rod.userData = { isShellSolid: true, baseOpacity: 0.94 };
     exteriorShellGroup.add(rod);
   }
-  const fasciaBeam = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.65, 18.2), trussMat);
+  const fasciaBeam = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.65, 18.2), trussBeamMat);
   fasciaBeam.position.set(51.0, y1F + 4.45, 16);
-  fasciaBeam.userData = { isShellSolid: true, baseOpacity: 0.96 };
+  fasciaBeam.userData = { isShellSolid: true, baseOpacity: 0.94 };
   exteriorShellGroup.add(fasciaBeam);
 
   for (const pz of [9.0, 23.0]) {
-    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 4.4, 14), trussMat);
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 4.4, 14), trussBeamMat);
     pillar.position.set(50.3, y1F + 2.2, pz);
     pillar.castShadow = !isXray;
-    pillar.userData = { isShellSolid: true, baseOpacity: 0.96 };
+    pillar.userData = { isShellSolid: true, baseOpacity: 0.94 };
     exteriorShellGroup.add(pillar);
   }
 
@@ -1694,7 +1740,7 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
 
     // Glass side balustrades
     for (const dz of [-1.05, 1.05]) {
-      const bal = new THREE.Mesh(new THREE.BoxGeometry(len, 0.95, 0.08), railingGlassMat);
+      const bal = new THREE.Mesh(new THREE.BoxGeometry(len, 0.95, 0.08), escalatorRailMat);
       bal.position.copy(deck.position).add(new THREE.Vector3(0, 0.55, dz));
       bal.quaternion.copy(quat);
       root.add(bal);
@@ -1789,17 +1835,27 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
   };
 
   const dispose = () => {
+    const textures = new Set<THREE.Texture>();
+    const disposeMaterial = (material: THREE.Material | THREE.Material[] | undefined) => {
+      if (!material) return;
+      const list = Array.isArray(material) ? material : [material];
+      for (const mat of list) {
+        const map = (mat as THREE.MeshStandardMaterial).map;
+        if (map) textures.add(map);
+        mat.dispose();
+      }
+    };
     root.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
+      const mesh = obj as THREE.Mesh & { material?: THREE.Material | THREE.Material[] };
       if (mesh.geometry) mesh.geometry.dispose();
-      const mat = mesh.material;
-      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-      else if (mat) mat.dispose();
+      disposeMaterial(mesh.material);
     });
-    floorTileTex.dispose();
-    ceilingGridTex?.dispose();
-    roadTex.dispose();
-    queueTvTextures.forEach((t) => t.dispose());
+    for (const geo of edgeSourceGeometries) geo.dispose();
+    textures.add(floorTileTex);
+    if (ceilingGridTex) textures.add(ceilingGridTex);
+    textures.add(roadTex);
+    for (const tex of queueTvTextures) textures.add(tex);
+    for (const tex of textures) tex.dispose();
   };
 
   return {

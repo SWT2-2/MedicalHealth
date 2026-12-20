@@ -13,7 +13,7 @@
       </div>
       <div class="twin-actions">
         <el-switch
-          v-model="hospitalSimStore.globalLoadBalance"
+          :model-value="hospitalSimStore.globalLoadBalance"
           active-text="AI 全局均衡"
           inactive-text="自由扎堆"
           @change="onBalanceToggle"
@@ -152,11 +152,13 @@
         <AdminHospital3DXRay
           :entities="hospitalSimStore.entities"
           :queue-map="hospitalSimStore.queueMap"
-          :congested-shaft="hospitalSimStore.congestedShaft"
+          :congested-shaft="getEffectiveCongestedShaft()"
           :global-load-balance="hospitalSimStore.globalLoadBalance"
           :heatmap-visible="hospitalSimStore.heatmapVisible"
           :emergency-corridor-active="hospitalSimStore.emergencyCorridorActive"
           :selected-entity-id="selectedEntityId"
+          :closed-room-ids="hospitalSimStore.closedRoomIds"
+          :trail-version="hospitalSimStore.trailVersion"
           @select-entity="onSelectEntity"
         />
 
@@ -233,13 +235,19 @@
             <span class="panel-sub">实时防过载 / 防空转</span>
           </div>
           <div class="room-list">
-            <div v-for="room in roomTelemetries" :key="room.nodeId" class="room-row">
+            <div
+              v-for="room in roomTelemetries"
+              :key="room.nodeId"
+              class="room-row"
+              :class="{ closed: room.closed }"
+            >
               <div class="room-top">
                 <span class="room-name">
                   {{ floorLabel(room.floor) }} {{ room.shortName }}
                   <small>({{ room.roomNo }}室)</small>
                 </span>
                 <div class="room-tags">
+                  <span v-if="room.closed" class="status-badge closed">停诊</span>
                   <span class="status-badge" :class="room.status.toLowerCase()">
                     {{ statusLabel(room.status) }} {{ room.saturationPct }}%
                   </span>
@@ -307,12 +315,15 @@ import DataSourceModal from "../navigation/DataSourceModal.vue";
 import { floorLabel, HOSPITAL_META, NAV_NODE_MAP } from "../navigation/pumchModel";
 import {
   applyTimeOfDayPreset,
+  getEffectiveCongestedShaft,
   getLoadBalanceComparison,
   getRoomTelemetries,
   hospitalSimStore,
   resetHospitalSimulation,
   ROLE_STYLE_META,
   runAiGlobalRebalance,
+  setActiveBroadcastScope,
+  setGlobalLoadBalance,
   startHospitalSimulation,
   stopHospitalSimulation,
   toggleEmergencyCorridor,
@@ -322,6 +333,14 @@ import {
   type SimEntity,
   type TimeOfDayPreset
 } from "../navigation/hospitalSimStore";
+
+const props = withDefaults(
+  defineProps<{
+    /** Broadcast isolation: anonymous /nav-demo admin console uses "demo". */
+    broadcastScope?: "live" | "demo";
+  }>(),
+  { broadcastScope: "live" }
+);
 
 const selectedEntityId = ref<string | null>(null);
 const sourceModalOpen = ref(false);
@@ -397,8 +416,9 @@ function statusLabel(s: RoomTelemetry["status"]) {
 }
 
 function onBalanceToggle(val: boolean | string | number) {
+  setGlobalLoadBalance(Boolean(val));
   ElMessage.info(
-    val
+    Boolean(val)
       ? "已开启 AI 全局均衡调度，系统将自动削峰填谷避免扎堆"
       : "已关闭 AI 全局均衡，可观察热门检查室出现患者扎堆过载现象"
   );
@@ -416,6 +436,7 @@ function onToggleRoomClosed(nodeId: string, shortName: string) {
 
 function onResetSim() {
   resetHospitalSimulation();
+  selectedEntityId.value = null;
   ElMessage.success("已重置全院数字孪生仿真状态");
 }
 
@@ -448,11 +469,13 @@ function onTimePreset(preset: TimeOfDayPreset) {
 }
 
 onMounted(() => {
+  setActiveBroadcastScope(props.broadcastScope);
   startHospitalSimulation();
 });
 
 onBeforeUnmount(() => {
   stopHospitalSimulation();
+  if (props.broadcastScope === "demo") setActiveBroadcastScope("live");
 });
 </script>
 
@@ -1074,6 +1097,18 @@ onBeforeUnmount(() => {
   background: #eff8fc;
   color: #1f7aa8;
   border: 1px solid #bae0f0;
+}
+
+.status-badge.closed {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.room-row.closed {
+  opacity: 0.86;
+  background: linear-gradient(180deg, rgba(254, 242, 242, 0.6), rgba(255, 255, 255, 0));
+  border-radius: 8px;
 }
 
 .divert-link {

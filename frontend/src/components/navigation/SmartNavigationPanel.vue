@@ -48,7 +48,7 @@
           家属无需进入诊区，打开下方同步视图即可实时查看您的当前楼层、下一站与预计耗时。
         </p>
         <div class="cp-code-row">
-          <span>同步码 <strong>{{ simStore.companionSnapshot.code }}</strong></span>
+          <span>同步码 <strong>{{ syncCode }}</strong></span>
           <div class="cp-btns">
             <button type="button" class="cp-btn" @click="copyCompanionLink">复制链接</button>
             <button type="button" class="cp-btn primary" @click="openCompanionPreview">预览视角</button>
@@ -62,7 +62,12 @@
       <div v-if="nearCallAlert && !companionCardOpen" class="near-call-banner">
         <div class="nc-text">
           <strong>防过号提醒</strong>
-          <span>{{ nearCallAlert.label }} 前方仅剩 {{ nearCallAlert.queueCount }} 人</span>
+          <span>
+            <template v-if="nearCallAlert.queueCount > 0">
+              {{ nearCallAlert.label }} 前方仅剩 {{ nearCallAlert.queueCount }} 人
+            </template>
+            <template v-else>{{ nearCallAlert.label }} 即将叫号，请尽快折返</template>
+          </span>
         </div>
         <button type="button" class="nc-btn" @click="prioritizeNearCall">
           折返候诊(保顺位)
@@ -86,8 +91,8 @@
         :scheduled-tasks="plan.tasks"
         :sim-progress="simProgress"
         :auto-walk="simRunning"
-        :congested-shaft="simStore.congestedShaft"
-        :active-node-id="nextTarget?.nodeId || null"
+        :congested-shaft="getEffectiveCongestedShaft()"
+        :active-node-id="nextTarget?.navTargetNodeId || nextTarget?.nodeId || null"
         :elderly-accessible="elderlyMode"
         :anchor-snap-seq="anchorSnapSeq"
         :anchor-node-id="anchorNodeId"
@@ -143,16 +148,25 @@
         </button>
       </div>
 
+      <!-- Temporarily closed target rooms: never generate a fake exit task -->
+      <div v-if="planState === 'blocked_closed'" class="next-stop-box blocked">
+        <div class="ns-main">
+          <strong>相关诊室临时停诊维护中</strong>
+          <div class="ns-meta">导航已暂停生成前往路线，恢复开放后会自动接回原就诊顺序</div>
+        </div>
+      </div>
+
       <!-- Next Stop Summary -->
-      <div v-if="nextTarget" class="next-stop-box">
+      <div v-else-if="nextTarget" class="next-stop-box">
         <div class="ns-main">
           <div class="ns-title-row">
             <span class="ns-floor">{{ floorLabel(nextTarget.node.floor) }}</span>
             <strong>{{ nextTargetLabel }}</strong>
-            <span v-if="activeDetourNodeId === nextTarget.nodeId" class="ns-rule-tag detour">顺路绕行</span>
+            <span v-if="nextTarget.isExitTask" class="ns-rule-tag exit">离院指引</span>
+            <span v-else-if="activeDetourNodeId === nextTarget.nodeId" class="ns-rule-tag detour">顺路绕行</span>
             <span v-else-if="nextTarget.clinicalTag" class="ns-rule-tag">{{ nextTarget.clinicalTag }}</span>
           </div>
-          <div class="ns-meta">
+          <div v-if="!nextTarget.isExitTask" class="ns-meta">
             <span>第 {{ currentStepNumber }}/{{ totalTaskCount }} 站</span>
             <span class="ns-dot">·</span>
             <span>步行约 {{ Math.max(1, Math.round(nextTarget.travelMinutesFromPrev)) }} 分钟（{{ nextTarget.travelDistanceFromPrev }}m）</span>
@@ -162,9 +176,16 @@
               排队约 {{ nextTarget.waitMinutes }} 分钟
             </span>
           </div>
+          <div v-else class="ns-meta">
+            <span>全部就诊与取药已完成</span>
+            <span class="ns-dot">·</span>
+            <span>步行约 {{ Math.max(1, Math.round(nextTarget.travelMinutesFromPrev)) }} 分钟（{{ nextTarget.travelDistanceFromPrev }}m）</span>
+            <span class="ns-dot">·</span>
+            <span>1F 东门出口离院</span>
+          </div>
         </div>
         <button
-          v-if="activeDetourNodeId === nextTarget.nodeId"
+          v-if="!nextTarget.isExitTask && activeDetourNodeId === nextTarget.nodeId"
           type="button"
           class="ns-portal-link"
           @click="activeDetourNodeId = null"
@@ -172,7 +193,7 @@
           取消绕行
         </button>
         <button
-          v-else-if="nextSeed?.portalTab && closable"
+          v-else-if="!nextTarget.isExitTask && nextSeed?.portalTab && closable"
           type="button"
           class="ns-portal-link"
           @click="jumpToPortalTab(nextSeed.portalTab)"
@@ -184,11 +205,22 @@
       <div v-else class="next-stop-box done">
         <div class="ns-main">
           <strong>本次就诊与取药已全部完成（{{ totalTaskCount }}/{{ totalTaskCount }} 站）</strong>
-          <div class="ns-meta">请沿 1F 东门出口或乘电梯前往地下车库离院</div>
+          <div class="ns-meta">您已到达 1F 东门出口，请沿出口或乘电梯前往地下车库离院</div>
         </div>
-        <button type="button" class="ns-portal-link" @click="resetJourneyProgress">
+        <button
+          v-if="demoFallback"
+          type="button"
+          class="ns-portal-link"
+          @click="resetJourneyProgress"
+        >
           重新演示
         </button>
+        <div v-else class="done-actions">
+          <button type="button" class="ns-portal-link" @click="emit('close')">关闭导航</button>
+          <button type="button" class="ns-portal-link primary" @click="jumpToPortalTab('triage')">
+            返回患者门户
+          </button>
+        </div>
       </div>
 
       <!-- Unpaid Bill Gentle Shortcut (from real workflow) -->
@@ -207,11 +239,19 @@
 
       <!-- Primary Action Row -->
       <div class="sheet-actions">
-        <button type="button" class="act-btn primary" @click="toggleWalk">
+        <button
+          v-if="planState === 'exit'"
+          type="button"
+          class="act-btn primary"
+          @click="finishExitNavigation"
+        >
+          已到达出口，结束导航
+        </button>
+        <button v-else type="button" class="act-btn primary" @click="toggleWalk">
           {{ simRunning ? "切回摇杆" : "自动走" }}
         </button>
         <button
-          v-if="nextTarget"
+          v-if="nextTarget && !nextTarget.isExitTask"
           type="button"
           class="act-btn success"
           @click="completeCurrentStop"
@@ -243,7 +283,7 @@
         </div>
 
         <div
-          v-for="item in journey.completedTasks"
+          v-for="item in completedTasks"
           :key="`done-${item.nodeId}`"
           class="stop-row done"
         >
@@ -265,9 +305,14 @@
             <div class="stop-top">
               <strong>
                 {{ seedLabelFor(task.nodeId) || task.node.shortName }}
+                <span v-if="task.isExitTask" class="stop-clinical-tag exit">离院指引</span>
                 <span v-if="task.clinicalTag" class="stop-clinical-tag">{{ task.clinicalTag }}</span>
               </strong>
-              <span class="stop-wait" :class="`w-${task.congestion.toLowerCase()}`">
+              <span
+                v-if="!task.isExitTask"
+                class="stop-wait"
+                :class="`w-${task.congestion.toLowerCase()}`"
+              >
                 等 {{ task.waitMinutes }} 分钟
               </span>
             </div>
@@ -289,15 +334,24 @@ import { ArrowLeft } from "@element-plus/icons-vue";
 import { useWorkflowStore } from "../../stores/workflow";
 import Hospital3DViewer from "./Hospital3DViewer.vue";
 import { floorLabel, NAV_NODE_MAP, type AmenityKind, type NavNode } from "./pumchModel";
-import { buildSchedulePlan, findNearestAmenity, findPath, type NavMode, type SchedulePlan } from "./pathfinding";
+import { computeNavigationPlan, type PlanState } from "./navigationPlan";
+import { buildPatientJourney, journeySignature, type JourneyTaskSeed } from "./patientJourney";
+import { findNearestAmenity, type NavMode } from "./pathfinding";
 import {
-  broadcastCompanionProgress,
+  getEffectiveCongestedShaft,
   hospitalSimStore,
+  setActiveBroadcastScope,
   startHospitalSimulation,
   stopHospitalSimulation
 } from "./hospitalSimStore";
-import { buildPatientJourney, type JourneyTaskSeed } from "./patientJourney";
 import { useHospitalNavigation } from "./useHospitalNavigation";
+import {
+  getOrCreateSyncCode,
+  updateNavLiveSnapshot,
+  writeCompanionSnapshot,
+  type CompanionScope,
+  type CompanionSnapshot
+} from "./companionSnapshot";
 
 const props = withDefaults(
   defineProps<{
@@ -337,23 +391,44 @@ const anchorSnapSeq = ref(0);
 const anchorNodeId = ref<string | null>(null);
 const simRunning = ref(false);
 const simProgress = ref(0.04);
-const currentStartNodeId = computed({
-  get: () => navState.currentNodeId,
-  set: (v: string) => setCurrentNode(v)
-});
-const localCompletedSet = computed(() => new Set(navState.completedNodeIds));
 const replanToast = ref("");
 
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
-let walkRafId = 0;
-let lastWalkTs = 0;
+// ---------------------------------------------------------------------------
+// Demo isolation: a standalone /nav-demo patient session never reads or writes
+// the shared `navState` overlay state used by the real logged-in portal.
+// ---------------------------------------------------------------------------
+const demoNodeId = ref("f1_entrance");
+const demoCompletedIds = ref<string[]>([]);
+const demoCompletedSet = computed(() => new Set(demoCompletedIds.value));
 
-function showReplanToast(msg: string) {
-  replanToast.value = msg;
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    replanToast.value = "";
-  }, 4200);
+const currentStartNodeId = computed(() =>
+  props.demoFallback ? demoNodeId.value : navState.currentNodeId
+);
+const localCompletedSet = computed(() =>
+  props.demoFallback ? demoCompletedSet.value : new Set(navState.completedNodeIds)
+);
+
+function setStartNode(nodeId: string) {
+  if (!NAV_NODE_MAP[nodeId]) return;
+  if (props.demoFallback) demoNodeId.value = nodeId;
+  else setCurrentNode(nodeId);
+}
+
+function completeNode(nodeId: string, navTargetNodeId?: string) {
+  if (props.demoFallback) {
+    if (!demoCompletedIds.value.includes(nodeId)) {
+      demoCompletedIds.value = [...demoCompletedIds.value, nodeId];
+    }
+    const target =
+      navTargetNodeId && NAV_NODE_MAP[navTargetNodeId]
+        ? navTargetNodeId
+        : NAV_NODE_MAP[nodeId]
+          ? nodeId
+          : null;
+    if (target) demoNodeId.value = target;
+    return;
+  }
+  markNodeCompleted(nodeId, navTargetNodeId);
 }
 
 const journey = computed(() =>
@@ -381,205 +456,72 @@ const journey = computed(() =>
   )
 );
 
-const closedSet = computed(() => new Set(simStore.closedRoomIds));
+// Hysteresis: keep the previously adopted exam ordering while the candidate
+// exam set is unchanged, so 180ms simulation ticks cannot cause reorder churn.
+let stableExamOrder: string[] = [];
+const examOrderEpoch = ref(0);
+const adminSyncSeq = ref(0);
 
-/**
- * Full-process clinical scheduling:
- * - Respects strict clinical prerequisites: Register -> Consult -> Multi-Exam AI Optimization -> Pharmacy
- * - Within the Multi-Exam phase, uses AI dual-mode ("我很忙" vs "我很累") + global load balancing
- */
-const plan = computed<SchedulePlan>(() => {
-  const focusId = props.focusNodeId && NAV_NODE_MAP[props.focusNodeId] ? props.focusNodeId : null;
-  const detourId = activeDetourNodeId.value && NAV_NODE_MAP[activeDetourNodeId.value] ? activeDetourNodeId.value : null;
-  const urgentId = urgentCallNodeId.value && NAV_NODE_MAP[urgentCallNodeId.value] ? urgentCallNodeId.value : null;
-  const pending = journey.value.pendingTasks.filter((t) => !closedSet.value.has(t.nodeId));
-  if (!focusId && !detourId && !urgentId && pending.length === 0) {
-    // All done -> guide back to 1F East Exit
-    const exitPath = findPath(
-      currentStartNodeId.value,
-      "f1_entrance",
-      mode.value,
-      elderlyMode.value,
-      simStore.queueMap,
-      simStore.congestedShaft
-    );
-    return {
-      mode: mode.value,
-      elderlyAccessible: elderlyMode.value,
-      startNodeId: currentStartNodeId.value,
-      tasks: [],
-      combinedNodeIds: exitPath.nodeIds,
-      totalDistance: exitPath.totalDistance,
-      totalWalkMinutes: exitPath.walkMinutes,
-      totalQueueWaitMinutes: 0,
-      totalServiceMinutes: 0,
-      totalMinutes: exitPath.totalMinutes,
-      floorChanges: exitPath.floorChanges,
-      baselineMinutes: exitPath.totalMinutes,
-      baselineDistance: exitPath.totalDistance,
-      savedMinutes: 0,
-      savedDistance: 0,
-      aiSummary: "全部就诊步骤已完成，为您指引离院出口。",
-      steps: exitPath.steps
-    };
-  }
+function invalidateOrder() {
+  stableExamOrder = [];
+  examOrderEpoch.value += 1;
+}
 
-  // Group pending tasks by clinical stage order so Register -> Consult happen before AI exam scheduling, and Pharmacy after exams
-  const preExamIds = pending
-    .filter((t) => t.stage === "REGISTER" || t.stage === "CONSULT")
-    .map((t) => t.nodeId);
-  const examIds = pending.filter((t) => t.stage === "EXAMS").map((t) => t.nodeId);
-  const postExamIds = pending.filter((t) => t.stage === "PHARMACY").map((t) => t.nodeId);
-
-  // Priority order: temporary amenity detour -> anti-missed-call return -> targeted focus -> clinical stages
-  const orderedIds: string[] = [];
-  const clinicalTagMap = new Map<string, string>();
-  if (detourId) orderedIds.push(detourId);
-  if (urgentId && !orderedIds.includes(urgentId)) {
-    orderedIds.push(urgentId);
-    clinicalTagMap.set(urgentId, "防过号优先");
-  }
-  if (focusId && !orderedIds.includes(focusId)) {
-    orderedIds.push(focusId);
-  }
-  for (const id of preExamIds) {
-    if (!orderedIds.includes(id)) orderedIds.push(id);
-  }
-
-  if (examIds.length > 0) {
-    const remainingExams = examIds.filter((id) => !orderedIds.includes(id));
-    if (remainingExams.length > 0) {
-      const examStart = orderedIds.length > 0 ? orderedIds[orderedIds.length - 1] : currentStartNodeId.value;
-      const examPlan = buildSchedulePlan(
-        examStart,
-        remainingExams,
-        mode.value,
-        elderlyMode.value,
-        simStore.queueMap,
-        new Set(),
-        simStore.congestedShaft,
-        simStore.globalLoadBalance
-      );
-      for (const t of examPlan.tasks) {
-        if (!orderedIds.includes(t.nodeId)) {
-          orderedIds.push(t.nodeId);
-          if (t.clinicalTag) clinicalTagMap.set(t.nodeId, t.clinicalTag);
-        }
-      }
-    }
-  }
-
-  for (const id of postExamIds) {
-    if (!orderedIds.includes(id)) orderedIds.push(id);
-  }
-
-  // Build combined path & task breakdown along orderedIds
-  let cursor = currentStartNodeId.value;
-  let totalDist = 0;
-  let totalWalk = 0;
-  let totalWait = 0;
-  let totalSvc = 0;
-  let totalFloors = 0;
-  const combinedNodeIds: string[] = [];
-  const tasks: SchedulePlan["tasks"] = [];
-  const steps: string[] = [];
-
-  for (let i = 0; i < orderedIds.length; i++) {
-    const targetId = orderedIds[i];
-    const node = NAV_NODE_MAP[targetId];
-    if (!node) continue;
-    const seg = findPath(
-      cursor,
-      targetId,
-      mode.value,
-      elderlyMode.value,
-      simStore.queueMap,
-      simStore.congestedShaft
-    );
-    if (combinedNodeIds.length === 0) {
-      combinedNodeIds.push(...seg.nodeIds);
-    } else {
-      combinedNodeIds.push(...seg.nodeIds.slice(1));
-    }
-    const q = simStore.queueMap[targetId];
-    const wait = q?.waitMinutes ?? 4;
-    const svc = node.serviceMinutes ?? 3;
-    totalDist += seg.totalDistance;
-    totalWalk += seg.totalMinutes;
-    totalWait += wait;
-    totalSvc += svc;
-    totalFloors += seg.floorChanges;
-    steps.push(...seg.steps);
-
-    tasks.push({
-      nodeId: targetId,
-      node,
-      orderIndex: i + 1,
-      queueCount: q?.queueCount ?? 4,
-      waitMinutes: wait,
-      travelDistanceFromPrev: seg.totalDistance,
-      travelMinutesFromPrev: seg.totalMinutes,
-      serviceMinutes: svc,
-      cumulativeMinutes: Math.round(totalWalk + totalWait + totalSvc),
-      congestion: q?.congestion ?? "LOW",
-      checkedIn: false,
-      reason: mode.value === "SHORTEST_TIME" ? "少排队优先" : "少走路优先",
-      clinicalTag: clinicalTagMap.get(targetId) || node.clinicalRuleLabel
-    });
-    cursor = targetId;
-  }
-
-  const totalMinutes = Math.round((totalWalk + totalWait + totalSvc) * 10) / 10;
-  return {
+const navPlan = computed(() => {
+  // Explicit reactive dependencies for user/admin-triggered replanning.
+  void examOrderEpoch.value;
+  void adminSyncSeq.value;
+  const result = computeNavigationPlan({
+    journey: journey.value,
+    focusNodeId: props.focusNodeId,
+    detourNodeId: activeDetourNodeId.value,
+    urgentNodeId: urgentCallNodeId.value,
+    closedNodeIds: [...simStore.closedRoomIds],
+    currentStartNodeId: currentStartNodeId.value,
     mode: mode.value,
     elderlyAccessible: elderlyMode.value,
-    startNodeId: currentStartNodeId.value,
-    tasks,
-    combinedNodeIds: combinedNodeIds.length ? combinedNodeIds : [currentStartNodeId.value],
-    totalDistance: totalDist,
-    totalWalkMinutes: Math.round(totalWalk * 10) / 10,
-    totalQueueWaitMinutes: totalWait,
-    totalServiceMinutes: totalSvc,
-    totalMinutes,
-    floorChanges: totalFloors,
-    baselineMinutes: totalMinutes,
-    baselineDistance: totalDist,
-    savedMinutes: 0,
-    savedDistance: 0,
-    aiSummary: journey.value.stageHeadline,
-    steps
-  };
+    queueMap: simStore.queueMap,
+    congestedShaft: getEffectiveCongestedShaft(),
+    globalLoadBalance: simStore.globalLoadBalance,
+    stableExamOrder
+  });
+  stableExamOrder = result.examOrder;
+  return result;
 });
 
-const nextTarget = computed(() => plan.value.tasks[0] || null);
-const totalTaskCount = computed(() => journey.value.completedTasks.length + plan.value.tasks.length);
-const currentStepNumber = computed(() =>
-  Math.min(totalTaskCount.value, journey.value.completedTasks.length + 1)
-);
+const planState = computed<PlanState>(() => navPlan.value.planState);
+const plan = computed(() => navPlan.value.plan);
+const nextTarget = computed(() => navPlan.value.nextTarget);
+const activeLegPath = computed(() => navPlan.value.activeLegPath);
+const activeLegNodeIds = computed(() => navPlan.value.activeLegNodeIds);
+const completedTasks = computed(() => navPlan.value.completedTasks);
+const clinicalTaskCount = computed(() => navPlan.value.clinicalTaskCount);
+const totalTaskCount = computed(() => navPlan.value.totalTaskCount);
+const currentStepNumber = computed(() => navPlan.value.currentStepNumber);
+const nearCallAlert = computed(() => navPlan.value.nearCallAlert);
 
-// Active leg path from current position specifically to the next stop (clean 3D arrows + accurate leg-by-leg auto-walk)
-const activeLegPath = computed(() => {
-  const targetId = nextTarget.value?.nodeId || "f1_entrance";
-  return findPath(
-    currentStartNodeId.value,
-    targetId,
-    mode.value,
-    elderlyMode.value,
-    simStore.queueMap,
-    simStore.congestedShaft
-  );
-});
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let walkRafId = 0;
+let lastWalkTs = 0;
 
-const activeLegNodeIds = computed(() =>
-  activeLegPath.value.nodeIds.length >= 2
-    ? activeLegPath.value.nodeIds
-    : plan.value.combinedNodeIds
-);
+function showReplanToast(msg: string) {
+  replanToast.value = msg;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    replanToast.value = "";
+  }, 4200);
+}
 
 function resetJourneyProgress() {
-  resetNavProgress();
   activeDetourNodeId.value = null;
   urgentCallNodeId.value = null;
+  if (props.demoFallback) {
+    demoNodeId.value = "f1_entrance";
+    demoCompletedIds.value = [];
+  } else {
+    resetNavProgress();
+  }
+  invalidateOrder();
   anchorNodeId.value = "f1_entrance";
   anchorSnapSeq.value += 1;
   simProgress.value = 0.02;
@@ -590,24 +532,35 @@ function resetJourneyProgress() {
 const seedById = computed(() => {
   const m = new Map<string, JourneyTaskSeed>();
   for (const s of journey.value.allOrderedSeeds) {
-    m.set(s.nodeId, s);
+    if (!m.has(s.nodeId)) m.set(s.nodeId, s);
+    if (s.navTargetNodeId && !m.has(s.navTargetNodeId)) m.set(s.navTargetNodeId, s);
   }
   return m;
 });
 
-const nextSeed = computed(() => (nextTarget.value ? seedById.value.get(nextTarget.value.nodeId) || null : null));
+const nextSeed = computed(() => {
+  const target = nextTarget.value;
+  if (!target) return null;
+  return (
+    seedById.value.get(target.nodeId) ||
+    seedById.value.get(target.navTargetNodeId || target.nodeId) ||
+    null
+  );
+});
 
 function seedLabelFor(nodeId: string): string {
   return seedById.value.get(nodeId)?.customLabel || "";
 }
 
 const nextTargetLabel = computed(() => {
-  if (!nextTarget.value) return "";
+  const target = nextTarget.value;
+  if (!target) return "";
+  if (target.isExitTask) return "1F 东门离院出口";
   const raw =
-    props.focusNodeId && nextTarget.value.nodeId === props.focusNodeId && props.focusLabel
+    props.focusNodeId && target.nodeId === props.focusNodeId && props.focusLabel
       ? props.focusLabel
-      : seedLabelFor(nextTarget.value.nodeId) || nextTarget.value.node.shortName;
-  const fl = floorLabel(nextTarget.value.node.floor);
+      : seedLabelFor(target.nodeId) || target.node.shortName;
+  const fl = floorLabel(target.node.floor);
   return raw.startsWith(`${fl} `) ? raw.slice(fl.length + 1) : raw;
 });
 
@@ -618,28 +571,12 @@ function toggleWalk() {
   simRunning.value = !simRunning.value;
 }
 
-// Detect upcoming clinic/exam about to call (<= 2 ahead) while patient is already past registration
-const nearCallAlert = computed(() => {
-  if (journey.value.currentStage === "REGISTER") return null;
-  if (plan.value.tasks.length < 2 || urgentCallNodeId.value) return null;
-  for (const t of plan.value.tasks.slice(1)) {
-    if (t.node.category === "CLINIC" || t.node.category === "EXAM") {
-      if (t.queueCount <= 2) {
-        return {
-          nodeId: t.nodeId,
-          label: seedLabelFor(t.nodeId) || t.node.shortName,
-          queueCount: Math.max(1, t.queueCount)
-        };
-      }
-    }
-  }
-  return null;
-});
-
 function prioritizeNearCall() {
-  if (!nearCallAlert.value) return;
-  urgentCallNodeId.value = nearCallAlert.value.nodeId;
-  showReplanToast(`已切回「${nearCallAlert.value.label}」候诊，原检查顺位已为您自动保留`);
+  const alert = nearCallAlert.value;
+  if (!alert) return;
+  urgentCallNodeId.value = alert.nodeId;
+  invalidateOrder();
+  showReplanToast(`已切回「${alert.label}」候诊，原检查顺位已为您自动保留`);
 }
 
 function triggerAmenityDetour(kind: AmenityKind, label: string) {
@@ -648,83 +585,208 @@ function triggerAmenityDetour(kind: AmenityKind, label: string) {
     kind,
     elderlyMode.value,
     simStore.queueMap,
-    simStore.congestedShaft
+    getEffectiveCongestedShaft()
   );
   amenityDrawerOpen.value = false;
   if (!res) return;
   activeDetourNodeId.value = res.node.id;
-  showReplanToast(`已插入最近${label}（${floorLabel(res.node.floor)} · 约${res.path.totalDistance}m），到达后自动回原路线`);
+  invalidateOrder();
+  showReplanToast(
+    `已插入最近${label}（${floorLabel(res.node.floor)} · 约${res.path.totalDistance}m），到达后自动回原路线`
+  );
 }
 
-function copyCompanionLink() {
-  const url = `${window.location.origin}/nav-demo?companion=1`;
-  navigator.clipboard?.writeText(url).catch(() => {});
-  showReplanToast("已复制家属陪诊实时同步链接");
+// ---------------------------------------------------------------------------
+// Family companion sync (demo scope only writes local snapshots; live scope
+// feeds the shared navLiveSnapshot consumed by PatientPortal's broadcast).
+// ---------------------------------------------------------------------------
+const companionScope: CompanionScope = props.demoFallback ? "demo" : "live";
+const syncCode = getOrCreateSyncCode(companionScope);
+let demoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingDemoSnapshot: CompanionSnapshot | null = null;
+let lastDemoSnapshotKey = "";
+
+const companionSignature = computed(() => {
+  const target = nextTarget.value;
+  const curNode = NAV_NODE_MAP[currentStartNodeId.value];
+  let nextStopText = "1F 东门出口 · 就诊已完成";
+  if (target) {
+    const fl = floorLabel(target.node.floor);
+    const rawLabel = nextTargetLabel.value.trim();
+    nextStopText = rawLabel.startsWith(fl) ? rawLabel : `${fl} ${rawLabel}`;
+  }
+  return JSON.stringify({
+    stage: journey.value.stageBadge,
+    floor: curNode?.floor ?? 1,
+    next: nextStopText,
+    eta: Math.max(1, Math.round(plan.value.totalMinutes)),
+    mode: mode.value
+  });
+});
+
+function buildCompanionSnapshot(): CompanionSnapshot {
+  const target = nextTarget.value;
+  const curNode = NAV_NODE_MAP[currentStartNodeId.value];
+  let nextStopText = "1F 东门出口 · 就诊已完成";
+  if (target) {
+    const fl = floorLabel(target.node.floor);
+    const rawLabel = nextTargetLabel.value.trim();
+    nextStopText = rawLabel.startsWith(fl) ? rawLabel : `${fl} ${rawLabel}`;
+  }
+  return {
+    code: syncCode,
+    stageBadge: journey.value.stageBadge,
+    currentFloor: curNode?.floor ?? 1,
+    nextStopLabel: nextStopText,
+    etaMinutes: Math.max(1, Math.round(plan.value.totalMinutes)),
+    modeLabel: mode.value === "SHORTEST_TIME" ? "我很忙 · 少排队" : "我很累 · 少走路",
+    updatedAt: new Date().toLocaleTimeString("zh-CN", { hour12: false }),
+    scope: "demo"
+  };
+}
+
+function flushDemoSnapshot() {
+  if (!props.demoFallback || !pendingDemoSnapshot) return;
+  const payload = pendingDemoSnapshot;
+  pendingDemoSnapshot = null;
+  const key = JSON.stringify({ ...payload, updatedAt: "" });
+  if (key === lastDemoSnapshotKey) return;
+  lastDemoSnapshotKey = key;
+  // Demo scope is isolated from the real logged-in patient's live sync code.
+  writeCompanionSnapshot(payload, "medicalhealth-twin-sync");
+}
+
+function scheduleDemoSnapshot() {
+  if (!props.demoFallback) return;
+  const payload = buildCompanionSnapshot();
+  const key = JSON.stringify({ ...payload, updatedAt: "" });
+  if (key === lastDemoSnapshotKey) return;
+  pendingDemoSnapshot = payload;
+  if (demoSyncTimer) return;
+  // Value-compared + >=1000ms debounce so companion readers get calm updates.
+  demoSyncTimer = setTimeout(() => {
+    demoSyncTimer = null;
+    flushDemoSnapshot();
+  }, 1000);
+}
+
+watch(
+  companionSignature,
+  () => {
+    if (props.demoFallback) {
+      scheduleDemoSnapshot();
+      return;
+    }
+    const target = nextTarget.value;
+    const curNode = NAV_NODE_MAP[currentStartNodeId.value];
+    let nextStopText = "1F 东门出口 · 就诊已完成";
+    if (target) {
+      const fl = floorLabel(target.node.floor);
+      const rawLabel = nextTargetLabel.value.trim();
+      nextStopText = rawLabel.startsWith(fl) ? rawLabel : `${fl} ${rawLabel}`;
+    }
+    updateNavLiveSnapshot({
+      stageBadge: journey.value.stageBadge,
+      currentFloor: curNode?.floor ?? 1,
+      nextStopLabel: nextStopText,
+      etaMinutes: Math.max(1, Math.round(plan.value.totalMinutes)),
+      modeLabel: mode.value === "SHORTEST_TIME" ? "我很忙 · 少排队" : "我很累 · 少走路",
+      journeySignature: journeySignature(journey.value)
+    });
+  },
+  { immediate: true }
+);
+
+function companionLink(): string {
+  return `${window.location.origin}/nav-demo?companion=1&code=${encodeURIComponent(syncCode)}`;
+}
+
+async function copyCompanionLink() {
+  const url = companionLink();
+  try {
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+    if (clipboard?.writeText) {
+      await clipboard.writeText(url);
+      showReplanToast("已复制家属陪诊实时同步链接");
+      return;
+    }
+  } catch {
+    // Clipboard may be denied or unavailable outside HTTPS; fall through.
+  }
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = url;
+    textarea.setAttribute("readonly", "true");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const copied = document.execCommand?.("copy");
+    document.body.removeChild(textarea);
+    showReplanToast(copied ? "已复制家属陪诊实时同步链接" : `请手动复制：${url}`);
+  } catch {
+    showReplanToast(`请手动复制：${url}`);
+  }
 }
 
 function openCompanionPreview() {
-  window.open("/nav-demo?companion=1", "_blank");
+  window.open(companionLink(), "_blank", "noopener,noreferrer");
+}
+
+function finishExitNavigation() {
+  // Exit completion is a pure position update: no completedNodeIds write and
+  // no check-in toast, exactly like walking out of the building.
+  setStartNode("f1_entrance");
+  anchorNodeId.value = "f1_entrance";
+  anchorSnapSeq.value += 1;
+  simProgress.value = 1;
+  simRunning.value = false;
+  if (props.closable) emit("close");
 }
 
 function completeCurrentStop() {
-  if (!nextTarget.value) return;
-  const doneId = nextTarget.value.nodeId;
-  const doneName = nextTarget.value.node.shortName;
-  // Zero-error QR Check-in Anchor Snap!
-  anchorNodeId.value = doneId;
+  const target = nextTarget.value;
+  if (!target || target.isExitTask) return;
+  const doneId = target.nodeId;
+  const navTargetId = target.navTargetNodeId || target.nodeId;
+  const doneName = target.node.shortName;
+
+  anchorNodeId.value = navTargetId;
   anchorSnapSeq.value += 1;
 
-  if (activeDetourNodeId.value === doneId) {
+  if (activeDetourNodeId.value === doneId || activeDetourNodeId.value === navTargetId) {
     activeDetourNodeId.value = null;
-    currentStartNodeId.value = doneId;
+    setStartNode(doneId);
     simProgress.value = 0.02;
     simRunning.value = false;
+    invalidateOrder();
     showReplanToast("已到达便民点并完成定位校准（漂移 0.0m），自动接回原就诊路线");
     return;
   }
-  if (urgentCallNodeId.value === doneId) {
+  if (urgentCallNodeId.value === doneId || urgentCallNodeId.value === navTargetId) {
     urgentCallNodeId.value = null;
   }
-  if (props.focusNodeId && doneId === props.focusNodeId) {
+  if (props.focusNodeId && (doneId === props.focusNodeId || navTargetId === props.focusNodeId)) {
     emit("clear-focus");
   }
-  markNodeCompleted(doneId);
+  // Never persist logical placeholder ids such as "dept_unmapped" as the
+  // patient's physical position; markNodeCompleted handles the nav target.
+  completeNode(doneId, navTargetId);
+  invalidateOrder();
   simProgress.value = 0.02;
   simRunning.value = false;
   showReplanToast(`已通过「${doneName}」报到码完成零误差位置校准（漂移 0.0m）`);
 }
 
-// Reset active leg walk progress cleanly whenever destination switches (detour / focus / mode / closure)
+// Reset active leg walk progress cleanly whenever destination switches.
 watch(
-  () => nextTarget.value?.nodeId,
+  () => nextTarget.value?.navTargetNodeId || nextTarget.value?.nodeId,
   (newId, oldId) => {
     if (oldId && newId !== oldId) {
       simProgress.value = 0.02;
       simRunning.value = false;
     }
   }
-);
-
-// Stream live patient progress to any open Family Companion view
-watch(
-  () => [journey.value.stageBadge, nextTarget.value?.nodeId, plan.value.totalMinutes, mode.value, currentStartNodeId.value],
-  () => {
-    const curNode = NAV_NODE_MAP[currentStartNodeId.value];
-    let nextStopText = "1F 东门出口 · 就诊已完成";
-    if (nextTarget.value) {
-      const fl = floorLabel(nextTarget.value.node.floor);
-      const rawLabel = nextTargetLabel.value.trim();
-      nextStopText = rawLabel.startsWith(fl) ? rawLabel : `${fl} ${rawLabel}`;
-    }
-    broadcastCompanionProgress({
-      stageBadge: journey.value.stageBadge,
-      currentFloor: curNode?.floor ?? 1,
-      nextStopLabel: nextStopText,
-      etaMinutes: Math.max(1, Math.round(plan.value.totalMinutes)),
-      modeLabel: mode.value === "SHORTEST_TIME" ? "我很忙 · 少排队" : "我很累 · 少走路"
-    });
-  },
-  { immediate: true }
 );
 
 function jumpToPortalTab(tab: "triage" | "register" | "queue" | "billing" | "medicine" | "record") {
@@ -743,7 +805,7 @@ function handleNearTarget(nodeId: string) {
   }
 }
 
-// React silently to Admin-triggered congestion / room closures / AI global rebalancing
+// React silently to Admin-triggered congestion / closures / emergency corridor.
 watch(
   () => simStore.lastAdminNotice.seq,
   (seq) => {
@@ -753,7 +815,22 @@ watch(
   }
 );
 
+// Cross-tab admin commands are strictly scoped: the anonymous /nav-demo admin
+// console broadcasts with scope "demo", the logged-in portal uses "live".
+const expectedSyncScope: CompanionScope = props.demoFallback ? "demo" : "live";
+let adminSyncChannel: BroadcastChannel | null = null;
+
+function onAdminSyncMessage(ev: MessageEvent) {
+  const data = ev.data as { type?: unknown; scope?: unknown } | null;
+  if (!data || typeof data !== "object" || data.type !== "ADMIN_SYNC") return;
+  if (data.scope !== expectedSyncScope) return;
+  urgentCallNodeId.value = null;
+  adminSyncSeq.value += 1;
+  invalidateOrder();
+}
+
 watch(mode, (m) => {
+  invalidateOrder();
   showReplanToast(
     m === "SHORTEST_TIME"
       ? "已切换「我很忙」模式：为您优先避开排队长的科室"
@@ -761,34 +838,74 @@ watch(mode, (m) => {
   );
 });
 
-onMounted(() => {
-  startHospitalSimulation();
-  lastWalkTs = performance.now();
-  const stepAutoWalk = (now: number) => {
-    const dt = Math.min(0.05, Math.max(0, (now - lastWalkTs) / 1000));
-    lastWalkTs = now;
-    if (simRunning.value && nextTarget.value) {
-      // Realistic calm hospital walking pace (~1.55 m/s normal, ~1.15 m/s accessible) along active leg
-      const legDist = Math.max(12, activeLegPath.value.totalDistance || 24);
-      const speedMps = elderlyMode.value ? 1.15 : 1.55;
-      const nextP = simProgress.value + (speedMps * dt) / legDist;
-      if (nextP >= 0.99) {
-        simProgress.value = 0.99;
-        simRunning.value = false;
-        showReplanToast(`已自动步行至「${nextTargetLabel.value}」门口，可点击「扫码报到」`);
-      } else {
-        simProgress.value = nextP;
-      }
+function stepAutoWalk(now: number) {
+  walkRafId = 0;
+  if (!simRunning.value) return;
+  const dt = Math.min(0.05, Math.max(0, (now - lastWalkTs) / 1000));
+  lastWalkTs = now;
+  if (nextTarget.value) {
+    // Realistic calm hospital walking pace (~1.55 m/s normal, ~1.15 m/s accessible)
+    const legDist = Math.max(12, activeLegPath.value.totalDistance || 24);
+    const speedMps = elderlyMode.value ? 1.15 : 1.55;
+    const nextP = simProgress.value + (speedMps * dt) / legDist;
+    if (nextP >= 0.99) {
+      simProgress.value = 0.99;
+      simRunning.value = false;
+      showReplanToast(`已自动步行至「${nextTargetLabel.value}」门口，可点击「扫码报到」`);
+      return;
     }
-    walkRafId = requestAnimationFrame(stepAutoWalk);
-  };
+    simProgress.value = nextP;
+  }
+  if (simRunning.value) walkRafId = requestAnimationFrame(stepAutoWalk);
+}
+
+function startWalkLoop() {
+  if (walkRafId) return;
+  lastWalkTs = performance.now();
   walkRafId = requestAnimationFrame(stepAutoWalk);
+}
+
+function stopWalkLoop() {
+  if (walkRafId) cancelAnimationFrame(walkRafId);
+  walkRafId = 0;
+}
+
+watch(simRunning, (running) => {
+  if (running) startWalkLoop();
+  else stopWalkLoop();
+});
+
+onMounted(() => {
+  setActiveBroadcastScope(expectedSyncScope);
+  startHospitalSimulation();
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      adminSyncChannel = new BroadcastChannel("medicalhealth-twin-sync");
+      adminSyncChannel.onmessage = onAdminSyncMessage;
+    }
+  } catch {
+    adminSyncChannel = null;
+  }
+  // The auto-walk rAF loop only runs while auto-walk is actually engaged.
+  if (simRunning.value) startWalkLoop();
 });
 
 onBeforeUnmount(() => {
   stopHospitalSimulation();
-  if (walkRafId) cancelAnimationFrame(walkRafId);
+  stopWalkLoop();
   if (toastTimer) clearTimeout(toastTimer);
+  if (demoSyncTimer) {
+    clearTimeout(demoSyncTimer);
+    demoSyncTimer = null;
+    flushDemoSnapshot();
+  }
+  try {
+    adminSyncChannel?.close();
+  } catch {
+    // ignore close failures
+  }
+  adminSyncChannel = null;
+  if (props.demoFallback) setActiveBroadcastScope("live");
 });
 </script>
 
@@ -995,6 +1112,18 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 
+.j-step.skipped {
+  background: #f4f7fa;
+  color: #9aa9b6;
+  border: 1px dashed #dbe4ec;
+  font-weight: 500;
+}
+
+.j-step.skipped .j-dot {
+  background: #dbe4ec;
+  color: transparent;
+}
+
 .j-dot {
   width: 14px;
   height: 14px;
@@ -1066,6 +1195,27 @@ onBeforeUnmount(() => {
   border-radius: 12px;
   background: linear-gradient(135deg, #f3f9fc 0%, #eef7f4 100%);
   border: 1px solid #d9e5ee;
+}
+
+.next-stop-box.blocked {
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+
+.next-stop-box.blocked strong {
+  color: #92400e;
+}
+
+.done-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.ns-portal-link.primary {
+  background: linear-gradient(135deg, #1f7aa8, #0e4f6d);
+  color: #ffffff;
 }
 
 .ns-main {
@@ -1376,7 +1526,8 @@ onBeforeUnmount(() => {
 /* Anti-Missed-Call Banner */
 .near-call-banner {
   position: absolute;
-  top: 52px;
+  /* Pushed below the compact AR turn-by-turn HUD (top: 56px) to avoid stack. */
+  top: 116px;
   left: 12px;
   right: 12px;
   z-index: 30;
@@ -1408,6 +1559,13 @@ onBeforeUnmount(() => {
   color: #b45309;
 }
 
+.nc-text span {
+  font-size: 11px;
+  color: #92400e;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
 .nc-btn {
   flex: 0 0 auto;
   border: none;
@@ -1433,6 +1591,12 @@ onBeforeUnmount(() => {
   font-size: 10px;
   font-weight: 700;
   vertical-align: middle;
+}
+
+.ns-rule-tag.exit,
+.stop-clinical-tag.exit {
+  background: rgba(31, 122, 168, 0.16);
+  color: #0e4f6d;
 }
 
 /* Quick Amenity Detour Bar */

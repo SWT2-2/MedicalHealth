@@ -2,6 +2,12 @@
   <div class="xray-container" ref="containerRef">
     <canvas ref="canvasRef" class="webgl-canvas"></canvas>
 
+    <div v-if="webglError" class="webgl-error-card" role="alert">
+      <strong>数字孪生 3D 视图暂时不可用</strong>
+      <p>{{ webglError }}</p>
+      <p class="webgl-error-hint">右侧科室饱和度与 AI 调度事件流仍会正常工作。</p>
+    </div>
+
     <!-- Floating Role Legend & Quick Filter with Live Counts -->
     <div class="xray-legend">
       <div class="legend-title">全院实时人员分布图例（点击按角色筛选）</div>
@@ -77,12 +83,16 @@ const props = withDefaults(
     heatmapVisible?: boolean;
     emergencyCorridorActive?: boolean;
     selectedEntityId?: string | null;
+    closedRoomIds?: string[];
+    trailVersion?: number;
   }>(),
   {
     congestedShaft: null,
     heatmapVisible: true,
     emergencyCorridorActive: false,
-    selectedEntityId: null
+    selectedEntityId: null,
+    closedRoomIds: () => [],
+    trailVersion: 0
   }
 );
 
@@ -92,6 +102,7 @@ const emit = defineEmits<{
 
 const containerRef = ref<HTMLDivElement | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
+const webglError = ref("");
 const shellAlpha = ref(0.55);
 const explode = ref(1.0);
 
@@ -140,7 +151,15 @@ type HumanoidVisual = {
 };
 
 const entityAvatars = new Map<string, HumanoidVisual>();
-const entityTrails = new Map<string, THREE.Line>();
+const TRAIL_POINTS = 8;
+
+interface EntityTrailVisual {
+  line: THREE.Line;
+  attribute: THREE.BufferAttribute;
+  material: THREE.LineBasicMaterial;
+}
+
+const entityTrails = new Map<string, EntityTrailVisual>();
 const sosRings = new Map<string, THREE.Mesh>();
 const heatDiscs = new Map<string, THREE.Mesh>();
 let agentsGroup: THREE.Group | null = null;
@@ -148,6 +167,14 @@ let heatGroup: THREE.Group | null = null;
 let emergencyGroup: THREE.Group | null = null;
 let selectedRouteGroup: THREE.Group | null = null;
 let lastRenderedSelectedRouteKey = "";
+let lastTrailSyncKey = "";
+let webglContextLost = false;
+let resumeAnimation: (() => void) | null = null;
+let downX = 0;
+let downY = 0;
+let dragging = false;
+let lastHoverAt = 0;
+const HOVER_INTERVAL_MS = 80;
 
 const desiredCamPos = new THREE.Vector3(104, 56, 94);
 const desiredTarget = new THREE.Vector3(4, 15, 0);
@@ -411,6 +438,8 @@ function rebuildEmergencyCorridor() {
 function syncEntities(t: number) {
   if (!agentsGroup || !sharedTorsoGeo) return;
   const activeIds = new Set<string>();
+  const trailSyncKey = `${props.trailVersion}:${explode.value}`;
+  const refreshTrails = trailSyncKey !== lastTrailSyncKey;
 
   for (const e of props.entities) {
     activeIds.add(e.id);
@@ -442,24 +471,41 @@ function syncEntities(t: number) {
     // Subtle ankle-height 3D motion trail
     let trail = entityTrails.get(e.id);
     if (e.trail && e.trail.length >= 2) {
-      const pts = e.trail.map(
-        (tp) => new THREE.Vector3(tp.x, interpolateFloorElevation(tp.floor, explode.value) + 0.16, tp.z)
-      );
       if (!trail) {
-        trail = new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints(pts),
-          new THREE.LineBasicMaterial({ color: new THREE.Color(meta.color), transparent: true, opacity: 0.42 })
-        );
-        agentsGroup.add(trail);
+        // Pre-allocated fixed-length buffer: positions are rewritten in place
+        // and drawRange trims it, so paused simulation rebuilds nothing.
+        const attribute = new THREE.BufferAttribute(new Float32Array(TRAIL_POINTS * 3), 3);
+        attribute.setUsage(THREE.DynamicDrawUsage);
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", attribute);
+        geometry.setDrawRange(0, 0);
+        const material = new THREE.LineBasicMaterial({
+          color: new THREE.Color(meta.color),
+          transparent: true,
+          opacity: 0.42
+        });
+        const line = new THREE.Line(geometry, material);
+        trail = { line, attribute, material };
+        agentsGroup.add(line);
         entityTrails.set(e.id, trail);
-      } else {
-        trail.geometry.dispose();
-        trail.geometry = new THREE.BufferGeometry().setFromPoints(pts);
-        (trail.material as THREE.LineBasicMaterial).color.set(meta.color);
       }
-      trail.visible = show;
+      trail.material.color.set(meta.color);
+      trail.line.visible = show;
+      if (refreshTrails) {
+        const points = e.trail.slice(-TRAIL_POINTS);
+        const array = trail.attribute.array as Float32Array;
+        array.fill(0);
+        for (let i = 0; i < points.length; i++) {
+          const tp = points[i];
+          array[i * 3] = tp.x;
+          array[i * 3 + 1] = interpolateFloorElevation(tp.floor, explode.value) + 0.16;
+          array[i * 3 + 2] = tp.z;
+        }
+        trail.attribute.needsUpdate = true;
+        trail.line.geometry.setDrawRange(0, points.length);
+      }
     } else if (trail) {
-      trail.visible = false;
+      trail.line.visible = false;
     }
 
     // Expanding SOS / Selected Radar Ring
@@ -502,9 +548,9 @@ function syncEntities(t: number) {
       entityAvatars.delete(id);
       const trail = entityTrails.get(id);
       if (trail) {
-        agentsGroup.remove(trail);
-        trail.geometry.dispose();
-        (trail.material as THREE.Material).dispose();
+        agentsGroup.remove(trail.line);
+        trail.line.geometry.dispose();
+        trail.material.dispose();
         entityTrails.delete(id);
       }
       const ring = sosRings.get(id);
@@ -515,6 +561,124 @@ function syncEntities(t: number) {
       }
     }
   }
+  lastTrailSyncKey = trailSyncKey;
+}
+
+const raycaster = new THREE.Raycaster();
+const pointerVec = new THREE.Vector2();
+
+function pickEntityAt(clientX: number, clientY: number): SimEntity | null {
+  if (!camera || !renderer || !agentsGroup) return null;
+  const rect = renderer.domElement.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  pointerVec.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointerVec.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointerVec, camera);
+  const hits = raycaster.intersectObjects(agentsGroup.children, true);
+  for (const hit of hits) {
+    let obj: THREE.Object3D | null = hit.object;
+    let visible = true;
+    let id: string | undefined;
+    while (obj) {
+      if (!obj.visible) {
+        visible = false;
+        break;
+      }
+      if (!id && typeof obj.userData?.entityId === "string") {
+        id = obj.userData.entityId;
+      }
+      obj = obj.parent;
+    }
+    if (visible && id) {
+      const found = props.entities.find((entity) => entity.id === id);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function onCanvasPointerDown(ev: PointerEvent) {
+  downX = ev.clientX;
+  downY = ev.clientY;
+  dragging = false;
+}
+
+function onCanvasPointerMove(ev: PointerEvent) {
+  if (!renderer) return;
+  // Any button-held movement means the user is orbiting the camera: skip hover
+  // raycasts entirely, and otherwise throttle them to ~12Hz.
+  if (ev.buttons !== 0) {
+    dragging = true;
+    return;
+  }
+  const now = performance.now();
+  if (now - lastHoverAt < HOVER_INTERVAL_MS) return;
+  lastHoverAt = now;
+  const hit = pickEntityAt(ev.clientX, ev.clientY);
+  renderer.domElement.style.cursor = hit ? "pointer" : "grab";
+}
+
+function onCanvasPointerUp(ev: PointerEvent) {
+  const wasDragging = dragging || Math.hypot(ev.clientX - downX, ev.clientY - downY) > 6;
+  dragging = false;
+  // Selection never depends on the throttled hover path above.
+  if (wasDragging) return;
+  const found = pickEntityAt(ev.clientX, ev.clientY);
+  if (found) emit("select-entity", found);
+}
+
+function onCanvasContextLost(ev: Event) {
+  ev.preventDefault();
+  cancelAnimationFrame(animId);
+  animId = 0;
+  webglContextLost = true;
+  webglError.value = "数字孪生 3D 渲染上下文暂时丢失，正在尝试自动恢复…";
+}
+
+function onCanvasContextRestored() {
+  if (!webglContextLost) return;
+  webglContextLost = false;
+  webglError.value = "";
+  resumeAnimation?.();
+}
+
+/** Tints temporarily closed rooms red (restorable) from the admin console. */
+function applyRoomClosures() {
+  if (!built) return;
+  const closed = new Set(props.closedRoomIds);
+  for (const [roomId, mesh] of built.roomMeshes.entries()) {
+    const material = mesh.material as THREE.MeshPhysicalMaterial;
+    const baseColor =
+      typeof mesh.userData.baseColor === "number" ? mesh.userData.baseColor : material.color.getHex();
+    const baseOpacity =
+      typeof mesh.userData.baseOpacity === "number" ? mesh.userData.baseOpacity : 0.28;
+    if (closed.has(roomId)) {
+      material.color.setHex(0xef4444);
+      material.emissive.setHex(0xef4444);
+      material.emissiveIntensity = 0.6;
+      material.opacity = 0.42;
+    } else {
+      material.color.setHex(baseColor);
+      material.emissive.setHex(baseColor);
+      material.emissiveIntensity = 0.24;
+      material.opacity = baseOpacity;
+    }
+  }
+}
+
+/** Highlights the elevator shaft currently managed for congestion. */
+function applyShaftHighlight() {
+  if (!built) return;
+  const apply = (mesh: THREE.Mesh, active: boolean, colorHex: number) => {
+    const material = mesh.material as THREE.MeshPhysicalMaterial | undefined;
+    if (!material) return;
+    material.color.setHex(active ? colorHex : 0xdbeafe);
+    material.emissive?.setHex(active ? colorHex : 0x000000);
+    material.emissiveIntensity = active ? 0.6 : 0;
+    material.opacity = active ? 0.42 : 0.18;
+  };
+  apply(built.shaftMeshes.east, props.congestedShaft === "EAST", 0xef4444);
+  apply(built.shaftMeshes.west, props.congestedShaft === "WEST", 0xf59e0b);
 }
 
 onMounted(() => {
@@ -531,19 +695,37 @@ onMounted(() => {
   camera = new THREE.PerspectiveCamera(40, w / h, 0.5, 580);
   camera.position.copy(desiredCamPos);
 
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(w, h, false);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.02;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.02;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  pmremEnv = pmrem.fromScene(new RoomEnvironment(), 0.04);
-  scene.environment = pmremEnv.texture;
-  scene.environmentIntensity = 0.55;
-  pmrem.dispose();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const env = new RoomEnvironment();
+    pmremEnv = pmrem.fromScene(env, 0.04);
+    env.dispose();
+    scene.environment = pmremEnv.texture;
+    scene.environmentIntensity = 0.55;
+    pmrem.dispose();
+  } catch (error) {
+    renderer = null;
+    webglError.value =
+      error instanceof Error && error.message
+        ? `3D 渲染初始化失败：${error.message}`
+        : "3D 渲染初始化失败：浏览器未能创建 WebGL 上下文。";
+    return;
+  }
+  if (!renderer) return;
+
+  canvas.addEventListener("webglcontextlost", onCanvasContextLost);
+  canvas.addEventListener("webglcontextrestored", onCanvasContextRestored);
+  renderer.domElement.addEventListener("pointerdown", onCanvasPointerDown);
+  renderer.domElement.addEventListener("pointermove", onCanvasPointerMove);
+  renderer.domElement.addEventListener("pointerup", onCanvasPointerUp);
 
   // Natural Architectural Daylight Lighting Rig
   scene.add(new THREE.HemisphereLight(0xf5faff, 0x8ea0b5, 0.92));
@@ -592,6 +774,8 @@ onMounted(() => {
   built = buildHospital3DModel("XRAY");
   built.updateExplode(explode.value, null, shellAlpha.value);
   scene.add(built.root);
+  applyRoomClosures();
+  applyShaftHighlight();
 
   heatGroup = new THREE.Group();
   agentsGroup = new THREE.Group();
@@ -600,57 +784,6 @@ onMounted(() => {
   scene.add(heatGroup, agentsGroup, emergencyGroup, selectedRouteGroup);
   rebuildEmergencyCorridor();
   rebuildSelectedEntityRoute();
-
-  const raycaster = new THREE.Raycaster();
-  const pointer = new THREE.Vector2();
-  let downX = 0;
-  let downY = 0;
-
-  const pickEntityAt = (clientX: number, clientY: number): SimEntity | null => {
-    if (!camera || !renderer || !agentsGroup) return null;
-    const rect = renderer.domElement.getBoundingClientRect();
-    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObjects(agentsGroup.children, true);
-    for (const h of hits) {
-      let obj: THREE.Object3D | null = h.object;
-      let visible = true;
-      let id: string | undefined;
-      while (obj) {
-        if (!obj.visible) {
-          visible = false;
-          break;
-        }
-        if (!id && typeof obj.userData?.entityId === "string") {
-          id = obj.userData.entityId;
-        }
-        obj = obj.parent;
-      }
-      if (visible && id) {
-        const found = props.entities.find((e) => e.id === id);
-        if (found) return found;
-      }
-    }
-    return null;
-  };
-
-  renderer.domElement.addEventListener("pointerdown", (ev: PointerEvent) => {
-    downX = ev.clientX;
-    downY = ev.clientY;
-  });
-
-  renderer.domElement.addEventListener("pointermove", (ev: PointerEvent) => {
-    if (!renderer) return;
-    const hit = pickEntityAt(ev.clientX, ev.clientY);
-    renderer.domElement.style.cursor = hit ? "pointer" : "grab";
-  });
-
-  renderer.domElement.addEventListener("pointerup", (ev: PointerEvent) => {
-    if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 6) return;
-    const found = pickEntityAt(ev.clientX, ev.clientY);
-    if (found) emit("select-entity", found);
-  });
 
   resizeObs = new ResizeObserver(() => {
     if (!container || !renderer || !camera) return;
@@ -695,6 +828,10 @@ onMounted(() => {
     renderer?.render(scene!, camera!);
   };
   animate();
+  resumeAnimation = () => {
+    if (animId) return;
+    animate();
+  };
 });
 
 watch(
@@ -705,11 +842,33 @@ watch(
   }
 );
 
+watch(
+  () => [props.closedRoomIds, props.congestedShaft],
+  () => {
+    applyRoomClosures();
+    applyShaftHighlight();
+  },
+  { deep: true }
+);
+
 onBeforeUnmount(() => {
   cancelAnimationFrame(animId);
+  animId = 0;
+  resumeAnimation = null;
   resizeObs?.disconnect();
   controls?.dispose();
+  const canvas = canvasRef.value;
+  if (canvas) {
+    canvas.removeEventListener("webglcontextlost", onCanvasContextLost);
+    canvas.removeEventListener("webglcontextrestored", onCanvasContextRestored);
+  }
+  if (renderer) {
+    renderer.domElement.removeEventListener("pointerdown", onCanvasPointerDown);
+    renderer.domElement.removeEventListener("pointermove", onCanvasPointerMove);
+    renderer.domElement.removeEventListener("pointerup", onCanvasPointerUp);
+  }
   built?.dispose();
+  built = null;
 
   for (const av of entityAvatars.values()) {
     av.bodyMat.dispose();
@@ -720,8 +879,8 @@ onBeforeUnmount(() => {
   entityAvatars.clear();
 
   for (const tr of entityTrails.values()) {
-    tr.geometry.dispose();
-    (tr.material as THREE.Material).dispose();
+    tr.line.geometry.dispose();
+    tr.material.dispose();
   }
   entityTrails.clear();
 
@@ -754,8 +913,14 @@ onBeforeUnmount(() => {
   sharedRadarRingGeo?.dispose();
   sharedHitProxyGeo?.dispose();
   sharedHitProxyMat?.dispose();
+  scene?.clear();
   pmremEnv?.dispose();
+  pmremEnv = null;
+  renderer?.forceContextLoss();
   renderer?.dispose();
+  renderer = null;
+  scene = null;
+  camera = null;
 });
 </script>
 
@@ -774,6 +939,34 @@ onBeforeUnmount(() => {
   display: block;
   width: 100%;
   height: 100%;
+}
+.webgl-error-card {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  z-index: 40;
+  padding: 13px 15px;
+  border-radius: 13px;
+  background: rgba(255, 251, 235, 0.97);
+  border: 1px solid #f3d28e;
+  box-shadow: 0 10px 24px rgba(120, 80, 10, 0.14);
+  color: #7c4a03;
+}
+.webgl-error-card strong {
+  display: block;
+  font-size: 13px;
+  color: #92400e;
+  margin-bottom: 4px;
+}
+.webgl-error-card p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.webgl-error-hint {
+  margin-top: 4px !important;
+  color: #8a6414;
 }
 .xray-legend {
   position: absolute;

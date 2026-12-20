@@ -16,7 +16,7 @@
           <button
             type="button"
             class="seg-btn"
-            :class="{ active: activeView === 'PATIENT' }"
+            :class="{ active: activeView === 'PATIENT' && !isCompanionView }"
             @click="switchView('PATIENT')"
           >
             患者手机端 · 3D 导航
@@ -24,7 +24,7 @@
           <button
             type="button"
             class="seg-btn"
-            :class="{ active: activeView === 'ADMIN' }"
+            :class="{ active: activeView === 'ADMIN' && !isCompanionView }"
             @click="switchView('ADMIN')"
           >
             管理员端 · X-Ray 数字孪生
@@ -32,7 +32,7 @@
         </div>
 
         <button
-          v-if="activeView === 'ADMIN'"
+          v-if="activeView === 'ADMIN' && !isCompanionView"
           type="button"
           class="source-btn"
           @click="sourceModalOpen = true"
@@ -56,28 +56,28 @@
               <span>家属陪诊实时同步视角 · 只读</span>
             </div>
             <h2 class="comp-title">北京协和医院 · 新门诊楼</h2>
-            <p class="comp-code">同步码：{{ hospitalSimStore.companionSnapshot.code }} · 更新于 {{ hospitalSimStore.companionSnapshot.updatedAt }}</p>
+            <p class="comp-code">同步码：<strong>{{ companionDisplay.code }}</strong> · 更新于 {{ companionDisplay.updatedAt }}</p>
 
             <div class="comp-card">
               <div class="comp-row">
                 <span>当前就诊阶段</span>
-                <strong>{{ hospitalSimStore.companionSnapshot.stageBadge }}</strong>
+                <strong>{{ companionDisplay.stageBadge }}</strong>
               </div>
               <div class="comp-row">
                 <span>患者当前楼层</span>
-                <strong class="accent">{{ floorLabel(hospitalSimStore.companionSnapshot.currentFloor) }}</strong>
+                <strong class="accent">{{ floorLabel(companionDisplay.currentFloor) }}</strong>
               </div>
               <div class="comp-row">
                 <span>下一站目的地</span>
-                <strong>{{ hospitalSimStore.companionSnapshot.nextStopLabel }}</strong>
+                <strong>{{ companionDisplay.nextStopLabel }}</strong>
               </div>
               <div class="comp-row">
                 <span>预计剩余总耗时</span>
-                <strong>约 {{ hospitalSimStore.companionSnapshot.etaMinutes }} 分钟</strong>
+                <strong>约 {{ companionDisplay.etaMinutes }} 分钟</strong>
               </div>
               <div class="comp-row">
                 <span>当前导航偏好</span>
-                <strong>{{ hospitalSimStore.companionSnapshot.modeLabel }}</strong>
+                <strong>{{ companionDisplay.modeLabel }}</strong>
               </div>
             </div>
 
@@ -105,7 +105,7 @@
     </main>
 
     <main v-else class="demo-main">
-      <AdminHospitalTwinDashboard />
+      <AdminHospitalTwinDashboard broadcast-scope="demo" />
     </main>
 
     <DataSourceModal v-model="sourceModalOpen" />
@@ -113,13 +113,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import SmartNavigationPanel from "../components/navigation/SmartNavigationPanel.vue";
-import AdminHospitalTwinDashboard from "../components/workspaces/AdminHospitalTwinDashboard.vue";
 import DataSourceModal from "../components/navigation/DataSourceModal.vue";
-import { hospitalSimStore } from "../components/navigation/hospitalSimStore";
 import { floorLabel } from "../components/navigation/pumchModel";
+import {
+  getOrCreateSyncCode,
+  readCompanionSnapshot,
+  type CompanionSnapshot
+} from "../components/navigation/companionSnapshot";
+
+// Heavy 3D panels are lazily loaded so the demo shell paints immediately.
+const SmartNavigationPanel = defineAsyncComponent(
+  () => import("../components/navigation/SmartNavigationPanel.vue")
+);
+const AdminHospitalTwinDashboard = defineAsyncComponent(
+  () => import("../components/workspaces/AdminHospitalTwinDashboard.vue")
+);
 
 const route = useRoute();
 const router = useRouter();
@@ -138,6 +148,78 @@ watch(
     activeView.value = tab === "admin" ? "ADMIN" : "PATIENT";
   }
 );
+
+// ---------------------------------------------------------------------------
+// Family companion read-only view (?companion=1&code=PUMCH-XXXX).
+// Explicit code reads that snapshot; without a code we fall back to the demo
+// scope sync code so the anonymous demo never surfaces a real patient's code.
+// ---------------------------------------------------------------------------
+const companionCode = computed(() => {
+  const raw = route.query.code;
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return typeof value === "string" && value.trim() ? value.trim() : "";
+});
+const resolvedCode = computed(() => companionCode.value || getOrCreateSyncCode("demo"));
+const companionSnapshot = ref<CompanionSnapshot | null>(null);
+
+function refreshCompanion() {
+  companionSnapshot.value = readCompanionSnapshot(resolvedCode.value);
+}
+
+const companionDisplay = computed<CompanionSnapshot>(
+  () =>
+    companionSnapshot.value ?? {
+      code: resolvedCode.value,
+      // Never fall back to the simulation store: its snapshot may belong to the
+      // real logged-in patient (live scope). Waiting for the scoped sync code
+      // keeps the anonymous companion view fully isolated.
+      stageBadge: "等待患者端同步…",
+      currentFloor: 1,
+      nextStopLabel: "尚未收到该同步码的行程",
+      etaMinutes: 0,
+      modeLabel: "只读陪诊",
+      updatedAt: "—"
+    }
+);
+
+let companionChannel: BroadcastChannel | null = null;
+
+function onCompanionSyncMessage(ev: MessageEvent) {
+  const data = ev.data as { type?: unknown; snapshot?: CompanionSnapshot } | null;
+  if (!data || typeof data !== "object" || data.type !== "COMPANION_SYNC") return;
+  const snapshot = data.snapshot;
+  if (!snapshot || typeof snapshot.code !== "string") return;
+  if (snapshot.code !== resolvedCode.value) return;
+  companionSnapshot.value = snapshot;
+}
+
+watch(
+  [isCompanionView, resolvedCode],
+  () => {
+    if (isCompanionView.value) refreshCompanion();
+  },
+  { immediate: true }
+);
+
+onMounted(() => {
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      companionChannel = new BroadcastChannel("medicalhealth-twin-sync");
+      companionChannel.onmessage = onCompanionSyncMessage;
+    }
+  } catch {
+    companionChannel = null;
+  }
+});
+
+onBeforeUnmount(() => {
+  try {
+    companionChannel?.close();
+  } catch {
+    // ignore close failures
+  }
+  companionChannel = null;
+});
 </script>
 
 <style scoped>
@@ -341,6 +423,10 @@ watch(
 }
 
 .companion-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 46px 16px 20px;
   gap: 12px;
   overflow-y: auto;

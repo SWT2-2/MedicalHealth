@@ -2,7 +2,7 @@
   <el-drawer
     :model-value="modelValue"
     title="数据出处与仿真边界说明"
-    size="480px"
+    size="min(480px, 92vw)"
     append-to-body
     @update:model-value="emit('update:modelValue', $event)"
   >
@@ -83,6 +83,7 @@ const emit = defineEmits<{
 
 .prov-badge-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 8px;
 }

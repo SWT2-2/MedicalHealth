@@ -4,9 +4,17 @@ import {
   buildInitialQueueMap,
   computeQueueCongestion,
   findPath,
+  type PathResult,
   type QueueState
 } from "./pathfinding";
-import { buildCorridorWaypoints } from "./corridorRouting";
+import { buildCorridorWaypoints, type RouteWaypoint } from "./corridorRouting";
+import {
+  getOrCreateSyncCode,
+  readCompanionSnapshot,
+  writeCompanionSnapshot,
+  type CompanionScope,
+  type CompanionSnapshot
+} from "./companionSnapshot";
 
 export type SimRoleType =
   | "PATIENT_BUSY"
@@ -53,6 +61,8 @@ export interface RoomTelemetry {
   staffCount: number;
   staffWorkloadPct: number;
   status: "IDLE" | "NORMAL" | "BUSY" | "OVERLOAD";
+  /** Room is temporarily closed for maintenance (kept for one-click restore). */
+  closed: boolean;
 }
 
 export interface SimDispatchEvent {
@@ -145,17 +155,20 @@ function buildInitialEntities(queueMap: Record<string, QueueState>): SimEntity[]
         ? NAV_NODE_MAP["f1_emergency"]
         : pickRandom(SERVICE_NODES.filter((n) => n.id !== origin.id));
 
-    const path = findPath(
-      origin.id,
-      target.id,
-      roleType === "PATIENT_BUSY" ? "SHORTEST_TIME" : "SHORTEST_DISTANCE",
-      roleType === "PATIENT_ELDERLY",
-      queueMap,
-      null
+    const routeIds = resolveRouteIds(
+      findPath(
+        origin.id,
+        target.id,
+        roleType === "PATIENT_BUSY" ? "SHORTEST_TIME" : "SHORTEST_DISTANCE",
+        roleType === "PATIENT_ELDERLY",
+        queueMap,
+        null
+      ),
+      [origin.id, target.id]
     );
 
     const progress = Math.random();
-    const pos = interpolateIds(path.nodeIds, progress);
+    const pos = interpolateIds(routeIds, progress);
     const surname = SURNAMES[i % SURNAMES.length];
 
     list.push({
@@ -168,7 +181,7 @@ function buildInitialEntities(queueMap: Record<string, QueueState>): SimEntity[]
       floor: pos.floor,
       originNodeId: origin.id,
       targetNodeId: target.id,
-      routeIds: path.nodeIds,
+      routeIds,
       routeProgress: progress,
       speed: roleType === "PATIENT_SOS" ? 0.022 : roleType === "PATIENT_ELDERLY" ? 0.008 : 0.013,
       beaconId: nearestBeacon(pos.x, pos.z, pos.floor),
@@ -215,11 +228,45 @@ function buildInitialEntities(queueMap: Record<string, QueueState>): SimEntity[]
   return list;
 }
 
-function interpolateIds(ids: string[], t: number): { x: number; z: number; floor: number } {
-  if (!ids.length) return { x: 0, z: 0, floor: 1 };
+/**
+ * Resolves a robust node-id route. An unreachable / empty A* result must never
+ * reach `interpolateIds([])` where it would snap the entity back to the world
+ * origin, so we fall back to the caller-supplied endpoints that still exist.
+ */
+export function resolveRouteIds(path: PathResult, fallbackIds: string[]): string[] {
+  if (path.reachable && path.nodeIds.length > 0) {
+    return path.nodeIds.filter((id) => Boolean(NAV_NODE_MAP[id]));
+  }
+  return Array.from(new Set(fallbackIds)).filter((id) => Boolean(NAV_NODE_MAP[id]));
+}
+
+interface WaypointCacheEntry {
+  routeKey: string;
+  waypoints: RouteWaypoint[];
+}
+
+const entityWaypointCache = new Map<string, WaypointCacheEntry>();
+
+function waypointsForRoute(ids: string[], cacheKey?: string): RouteWaypoint[] {
   const nodes = ids.map((id) => NAV_NODE_MAP[id]).filter((n): n is NavNode => Boolean(n));
-  if (!nodes.length) return { x: 0, z: 0, floor: 1 };
-  const wps = buildCorridorWaypoints(nodes, 1.0);
+  if (!nodes.length) return [];
+  const routeKey = ids.join("|");
+  if (cacheKey) {
+    const cached = entityWaypointCache.get(cacheKey);
+    if (cached && cached.routeKey === routeKey) return cached.waypoints;
+  }
+  const waypoints = buildCorridorWaypoints(nodes, 1.0);
+  if (cacheKey) entityWaypointCache.set(cacheKey, { routeKey, waypoints });
+  return waypoints;
+}
+
+function interpolateIds(
+  ids: string[],
+  t: number,
+  cacheKey?: string
+): { x: number; z: number; floor: number } {
+  const wps = waypointsForRoute(ids, cacheKey);
+  if (!wps.length) return { x: 0, z: 0, floor: 1 };
   if (wps.length === 1) {
     return { x: wps[0].x, z: wps[0].z, floor: wps[0].floor };
   }
@@ -290,12 +337,11 @@ interface HospitalSimState {
   companionSnapshot: CompanionLiveSnapshot;
   peakShavedCount: number;
   events: SimDispatchEvent[];
+  trailVersion: number;
   initialized: boolean;
 }
 
 const initialQueues = buildInitialQueueMap();
-
-const COMPANION_STORAGE_KEY = "medicalhealth-companion-snapshot";
 
 function loadPersistedCompanionSnapshot(): CompanionLiveSnapshot {
   const fallback: CompanionLiveSnapshot = {
@@ -307,9 +353,28 @@ function loadPersistedCompanionSnapshot(): CompanionLiveSnapshot {
     modeLabel: "我很忙 · 少排队",
     updatedAt: nowTime()
   };
+  // Companion snapshot reads are delegated to the shared companionSnapshot
+  // module so both consent scopes share one validated storage contract.
+  try {
+    const liveCode = getOrCreateSyncCode("live");
+    const stored = readCompanionSnapshot(liveCode);
+    if (stored) {
+      return {
+        code: stored.code,
+        stageBadge: stored.stageBadge,
+        currentFloor: stored.currentFloor,
+        nextStopLabel: stored.nextStopLabel,
+        etaMinutes: stored.etaMinutes,
+        modeLabel: stored.modeLabel,
+        updatedAt: stored.updatedAt
+      };
+    }
+  } catch {
+    // Fall through to the legacy local snapshot key below.
+  }
   if (typeof localStorage === "undefined") return fallback;
   try {
-    const raw = localStorage.getItem(COMPANION_STORAGE_KEY);
+    const raw = localStorage.getItem("medicalhealth-companion-snapshot");
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<CompanionLiveSnapshot>;
     return { ...fallback, ...parsed };
@@ -339,12 +404,46 @@ export const hospitalSimStore = reactive<HospitalSimState>({
       message: `全院 BLE 5.0 信标网络在线（${NAV_NODES.length}个节点），AI 全局削峰填谷均衡调度已启动。`
     }
   ],
+  trailVersion: 0,
   initialized: false
 });
 
-const syncChannel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("medicalhealth-twin-sync") : null;
+const MAX_EVENTS = 60;
 
-function broadcastAdminState(message?: string) {
+function pushSimEvent(event: SimDispatchEvent) {
+  hospitalSimStore.events.unshift(event);
+  if (hospitalSimStore.events.length > MAX_EVENTS) {
+    hospitalSimStore.events.splice(MAX_EVENTS);
+  }
+}
+
+export function getEffectiveCongestedShaft(): "EAST" | "WEST" | null {
+  return hospitalSimStore.emergencyCorridorActive ? "WEST" : hospitalSimStore.congestedShaft;
+}
+
+let activeBroadcastScope: CompanionScope = "live";
+
+export function setActiveBroadcastScope(scope: CompanionScope) {
+  activeBroadcastScope = scope === "demo" ? "demo" : "live";
+}
+
+export function getActiveBroadcastScope(): CompanionScope {
+  return activeBroadcastScope;
+}
+
+function createSyncChannel(): BroadcastChannel | null {
+  if (typeof BroadcastChannel === "undefined") return null;
+  try {
+    return new BroadcastChannel("medicalhealth-twin-sync");
+  } catch {
+    // Cross-tab messaging may be unavailable (SSR / sandboxed iframe / blocked).
+    return null;
+  }
+}
+
+const syncChannel = createSyncChannel();
+
+function broadcastAdminState(message?: string, scope: CompanionScope = activeBroadcastScope) {
   if (message) {
     hospitalSimStore.lastAdminNotice = {
       seq: hospitalSimStore.lastAdminNotice.seq + 1,
@@ -354,7 +453,8 @@ function broadcastAdminState(message?: string) {
   if (!syncChannel) return;
   try {
     syncChannel.postMessage({
-      type: "SYNC_STATE",
+      type: "ADMIN_SYNC",
+      scope,
       globalLoadBalance: hospitalSimStore.globalLoadBalance,
       congestedShaft: hospitalSimStore.congestedShaft,
       closedRoomIds: [...hospitalSimStore.closedRoomIds],
@@ -369,63 +469,166 @@ function broadcastAdminState(message?: string) {
 }
 
 export function broadcastCompanionProgress(snapshot: Partial<CompanionLiveSnapshot>) {
-  hospitalSimStore.companionSnapshot = {
+  const merged = {
     ...hospitalSimStore.companionSnapshot,
     ...snapshot,
     updatedAt: nowTime()
   };
-  if (typeof localStorage !== "undefined") {
-    try {
-      localStorage.setItem(COMPANION_STORAGE_KEY, JSON.stringify(hospitalSimStore.companionSnapshot));
-    } catch {
-      // ignore storage quota errors
-    }
+  // Snapshot persistence + cross-tab broadcast is delegated to the shared
+  // companionSnapshot module so storage keys, validation and scope stay 1:1.
+  const saved = writeCompanionSnapshot(
+    { ...merged, scope: activeBroadcastScope },
+    "medicalhealth-twin-sync"
+  );
+  hospitalSimStore.companionSnapshot = {
+    code: saved.code,
+    stageBadge: saved.stageBadge,
+    currentFloor: saved.currentFloor,
+    nextStopLabel: saved.nextStopLabel,
+    etaMinutes: saved.etaMinutes,
+    modeLabel: saved.modeLabel,
+    updatedAt: saved.updatedAt
+  };
+}
+
+const VALID_PRESETS: TimeOfDayPreset[] = ["MORNING_PEAK", "MIDDAY_NORMAL", "NOON_SHIFT"];
+
+function isValidShaft(value: unknown): value is "EAST" | "WEST" | null | undefined {
+  return value === "EAST" || value === "WEST" || value === null || value === undefined;
+}
+
+function sanitizeQueueMap(raw: unknown): Record<string, QueueState> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Record<string, QueueState> = {};
+  for (const [nodeId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!NAV_NODE_MAP[nodeId]) return null;
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const entry = value as Record<string, unknown>;
+    if (typeof entry.queueCount !== "number" || !Number.isFinite(entry.queueCount)) return null;
+    if (typeof entry.waitMinutes !== "number" || !Number.isFinite(entry.waitMinutes)) return null;
+    if (entry.queueCount < 0 || entry.waitMinutes < 0) return null;
+    const enRouteCount =
+      typeof entry.enRouteCount === "number" && Number.isFinite(entry.enRouteCount)
+        ? Math.max(0, entry.enRouteCount)
+        : 0;
+    const saturationPct =
+      typeof entry.saturationPct === "number" && Number.isFinite(entry.saturationPct)
+        ? entry.saturationPct
+        : undefined;
+    const congestion =
+      entry.congestion === "LOW" || entry.congestion === "MEDIUM" || entry.congestion === "HIGH"
+        ? entry.congestion
+        : computeQueueCongestion(entry.queueCount, entry.waitMinutes);
+    const trend =
+      entry.trend === "UP" || entry.trend === "DOWN" || entry.trend === "FLAT"
+        ? entry.trend
+        : "FLAT";
+    out[nodeId] = {
+      nodeId,
+      queueCount: entry.queueCount,
+      enRouteCount,
+      waitMinutes: entry.waitMinutes,
+      congestion,
+      trend,
+      ...(saturationPct === undefined ? {} : { saturationPct })
+    };
   }
-  if (!syncChannel) return;
-  try {
-    syncChannel.postMessage({
-      type: "COMPANION_SYNC",
-      snapshot: { ...hospitalSimStore.companionSnapshot }
-    });
-  } catch {
-    // ignore
+  return Object.keys(out).length ? out : null;
+}
+
+function normalizeInboundCompanionSnapshot(raw: unknown): CompanionSnapshot | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.code !== "string" || !value.code.trim()) return null;
+  if (typeof value.stageBadge !== "string") return null;
+  if (typeof value.nextStopLabel !== "string") return null;
+  if (typeof value.modeLabel !== "string") return null;
+  if (typeof value.updatedAt !== "string") return null;
+  if (typeof value.currentFloor !== "number" || !Number.isFinite(value.currentFloor)) return null;
+  if (typeof value.etaMinutes !== "number" || !Number.isFinite(value.etaMinutes)) return null;
+  if (value.scope !== undefined && value.scope !== "live" && value.scope !== "demo") return null;
+  const snapshot: CompanionSnapshot = {
+    code: value.code.trim(),
+    stageBadge: value.stageBadge,
+    currentFloor: value.currentFloor,
+    nextStopLabel: value.nextStopLabel,
+    etaMinutes: value.etaMinutes,
+    modeLabel: value.modeLabel,
+    updatedAt: value.updatedAt
+  };
+  if (value.scope === "live" || value.scope === "demo") snapshot.scope = value.scope;
+  return snapshot;
+}
+
+/**
+ * Applies one inbound cross-tab message. Malformed payloads are ignored
+ * silently, and admin commands from the other broadcast scope (anonymous demo
+ * vs. real logged-in patient) never leak into this tab.
+ */
+export function applyInboundSimMessage(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return false;
+  const data = raw as Record<string, unknown>;
+  if (data.type === "COMPANION_SYNC") {
+    const snapshot = normalizeInboundCompanionSnapshot(data.snapshot);
+    if (!snapshot) return false;
+    if (snapshot.scope && snapshot.scope !== activeBroadcastScope) return false;
+    const saved = writeCompanionSnapshot(snapshot);
+    hospitalSimStore.companionSnapshot = {
+      code: saved.code,
+      stageBadge: saved.stageBadge,
+      currentFloor: saved.currentFloor,
+      nextStopLabel: saved.nextStopLabel,
+      etaMinutes: saved.etaMinutes,
+      modeLabel: saved.modeLabel,
+      updatedAt: saved.updatedAt
+    };
+    return true;
   }
+  if (data.type !== "ADMIN_SYNC" && data.type !== "SYNC_STATE") return false;
+  const scope: CompanionScope = data.scope === "demo" ? "demo" : "live";
+  if (scope !== activeBroadcastScope) return false;
+
+  if (typeof data.globalLoadBalance === "boolean") {
+    hospitalSimStore.globalLoadBalance = data.globalLoadBalance;
+  }
+  if (isValidShaft(data.congestedShaft)) {
+    hospitalSimStore.congestedShaft = data.congestedShaft ?? null;
+  }
+  if (Array.isArray(data.closedRoomIds)) {
+    hospitalSimStore.closedRoomIds = data.closedRoomIds.filter(
+      (id): id is string => typeof id === "string" && Boolean(NAV_NODE_MAP[id])
+    );
+  }
+  if (typeof data.emergencyCorridorActive === "boolean") {
+    hospitalSimStore.emergencyCorridorActive = data.emergencyCorridorActive;
+  }
+  if (VALID_PRESETS.includes(data.timeOfDayPreset as TimeOfDayPreset)) {
+    hospitalSimStore.timeOfDayPreset = data.timeOfDayPreset as TimeOfDayPreset;
+  }
+  if (data.queueMap !== undefined) {
+    const sanitized = sanitizeQueueMap(data.queueMap);
+    if (sanitized) hospitalSimStore.queueMap = sanitized;
+  }
+  if (typeof data.notice === "string" && data.notice) {
+    hospitalSimStore.lastAdminNotice = {
+      seq: hospitalSimStore.lastAdminNotice.seq + 1,
+      message: data.notice
+    };
+  }
+  return true;
 }
 
 if (syncChannel) {
   syncChannel.onmessage = (ev: MessageEvent) => {
-    const data = ev.data;
-    if (!data) return;
-    if (data.type === "COMPANION_SYNC" && data.snapshot) {
-      hospitalSimStore.companionSnapshot = data.snapshot;
-      return;
-    }
-    if (data.type !== "SYNC_STATE") return;
-    hospitalSimStore.globalLoadBalance = Boolean(data.globalLoadBalance);
-    hospitalSimStore.congestedShaft = data.congestedShaft ?? null;
-    hospitalSimStore.closedRoomIds = Array.isArray(data.closedRoomIds) ? data.closedRoomIds : [];
-    if (typeof data.emergencyCorridorActive === "boolean") {
-      hospitalSimStore.emergencyCorridorActive = data.emergencyCorridorActive;
-    }
-    if (data.timeOfDayPreset) {
-      hospitalSimStore.timeOfDayPreset = data.timeOfDayPreset;
-    }
-    if (data.queueMap && typeof data.queueMap === "object") {
-      hospitalSimStore.queueMap = data.queueMap;
-    }
-    if (data.notice) {
-      hospitalSimStore.lastAdminNotice = {
-        seq: hospitalSimStore.lastAdminNotice.seq + 1,
-        message: String(data.notice)
-      };
-    }
+    applyInboundSimMessage(ev.data);
   };
 }
 
 let tickHandle: ReturnType<typeof setInterval> | null = null;
 let subscriberCount = 0;
 
-function chooseBalancedTarget(entity: SimEntity): NavNode {
+export function chooseBalancedTarget(entity: SimEntity): NavNode {
+  const closed = new Set(hospitalSimStore.closedRoomIds);
   if (entity.roleType === "PATIENT_SOS") {
     // Cycle SOS patient along the real emergency green corridor: Emergency -> B1 CT -> 5F Surgical/Endoscopy -> Emergency
     const sosLoop = ["f1_emergency", "b1_radiology", "f5_endoscopy"];
@@ -433,22 +636,37 @@ function chooseBalancedTarget(entity: SimEntity): NavNode {
     const nextId = sosLoop[(curIdx + 1) % sosLoop.length];
     return NAV_NODE_MAP[nextId] || NAV_NODE_MAP["f1_emergency"];
   }
-  const candidates = SERVICE_NODES.filter(
+  const current = NAV_NODE_MAP[entity.targetNodeId] || null;
+  // Three-tier fallback ladder so a fully closed hospital still yields a node.
+  const openCandidates = SERVICE_NODES.filter(
+    (n) => n.id !== entity.targetNodeId && n.category !== "EMERGENCY" && !closed.has(n.id)
+  );
+  const anyNonEmergency = SERVICE_NODES.filter(
     (n) => n.id !== entity.targetNodeId && n.category !== "EMERGENCY"
   );
   if (!hospitalSimStore.globalLoadBalance) {
     // Without AI balancing, patients flock to popular rooms (blood, ultrasound, radiology, cardio)
     const hotIds = ["f2_blood", "f3_ultrasound", "b1_radiology", "f2_cardio", "f1_pharmacy"].filter(
-      (id) => id !== entity.targetNodeId
+      (id) => id !== entity.targetNodeId && !closed.has(id)
     );
-    const pick = NAV_NODE_MAP[pickRandom(hotIds)];
-    return pick || pickRandom(candidates);
+    if (hotIds.length) {
+      const pick = NAV_NODE_MAP[pickRandom(hotIds)];
+      if (pick) return pick;
+    }
+    if (openCandidates.length) return pickRandom(openCandidates);
+    if (anyNonEmergency.length) return pickRandom(anyNonEmergency);
+    return current || NAV_NODE_MAP["f1_emergency"] || SERVICE_NODES[0];
+  }
+
+  if (!openCandidates.length) {
+    if (anyNonEmergency.length) return pickRandom(anyNonEmergency);
+    return current || NAV_NODE_MAP["f1_emergency"] || SERVICE_NODES[0];
   }
 
   // With AI global load balancing, score rooms by projected saturation + distance
-  let best = candidates[0];
+  let best = openCandidates[0];
   let bestScore = Infinity;
-  for (const cand of candidates) {
+  for (const cand of openCandidates) {
     const q = hospitalSimStore.queueMap[cand.id];
     const cap = Math.max(8, cand.capacity ?? 12);
     const projected = ((q?.queueCount ?? 0) + (q?.enRouteCount ?? 0) * 0.8) / cap;
@@ -474,6 +692,7 @@ function recomputeEnRouteAndQueues() {
   }
 
   const nextMap = { ...hospitalSimStore.queueMap };
+  let changed = false;
   for (const node of SERVICE_NODES) {
     const prev = nextMap[node.id] || {
       nodeId: node.id,
@@ -502,7 +721,7 @@ function recomputeEnRouteAndQueues() {
     const nextWait = nextCount > 0 ? Math.max(1, Math.round(nextCount * svc * 0.45)) : 0;
     const sat = Math.round(((nextCount + enRoute * 0.6) / cap) * 100);
 
-    nextMap[node.id] = {
+    const nextEntry: QueueState = {
       ...prev,
       queueCount: nextCount,
       enRouteCount: enRoute,
@@ -511,8 +730,27 @@ function recomputeEnRouteAndQueues() {
       congestion: computeQueueCongestion(nextCount, nextWait),
       trend: delta > 0 ? "UP" : delta < 0 ? "DOWN" : "FLAT"
     };
+    const prevEntry = hospitalSimStore.queueMap[node.id];
+    if (
+      !prevEntry ||
+      prevEntry.queueCount !== nextEntry.queueCount ||
+      (prevEntry.enRouteCount ?? 0) !== (nextEntry.enRouteCount ?? 0)
+    ) {
+      changed = true;
+    }
+    nextMap[node.id] = nextEntry;
   }
-  hospitalSimStore.queueMap = nextMap;
+  // Only swap the reactive reference when a room's queue / en-route load has
+  // actually moved, so idle ticks never invalidate downstream plan computeds.
+  if (changed) hospitalSimStore.queueMap = nextMap;
+}
+
+function entityPhase(id: string): number {
+  // Stable per-entity phase derived from the ID tail hash (no lock-step staff).
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) % 100003;
+  const tail = id.charCodeAt(id.length - 1) || 0;
+  return ((hash + tail * 17) % 628) / 100;
 }
 
 function stepSimulation() {
@@ -523,8 +761,9 @@ function stepSimulation() {
       // Staff move gently within their assigned zone & update workload from room saturation
       const home = NAV_NODE_MAP[entity.originNodeId];
       if (home) {
-        entity.x = home.x + Math.sin(Date.now() * 0.001 + entity.id.charCodeAt(4)) * 2.4;
-        entity.z = home.z + Math.cos(Date.now() * 0.0012 + entity.id.charCodeAt(4)) * 2.0;
+        const phase = entityPhase(entity.id);
+        entity.x = home.x + Math.sin(Date.now() * 0.001 + phase) * 2.4;
+        entity.z = home.z + Math.cos(Date.now() * 0.0012 + phase) * 2.0;
         const sat = hospitalSimStore.queueMap[home.id]?.saturationPct ?? 55;
         entity.workloadPct = Math.max(18, Math.min(100, Math.round(sat * 0.88)));
       }
@@ -535,26 +774,30 @@ function stepSimulation() {
     entity.routeProgress += entity.speed;
     if (entity.routeProgress >= 1) {
       const nextTarget = chooseBalancedTarget(entity);
-      const path = findPath(
-        entity.targetNodeId,
-        nextTarget.id,
-        entity.roleType === "PATIENT_BUSY" ? "SHORTEST_TIME" : "SHORTEST_DISTANCE",
-        entity.roleType === "PATIENT_ELDERLY",
-        hospitalSimStore.queueMap,
-        hospitalSimStore.congestedShaft
+      const routeIds = resolveRouteIds(
+        findPath(
+          entity.targetNodeId,
+          nextTarget.id,
+          entity.roleType === "PATIENT_BUSY" ? "SHORTEST_TIME" : "SHORTEST_DISTANCE",
+          entity.roleType === "PATIENT_ELDERLY",
+          hospitalSimStore.queueMap,
+          hospitalSimStore.congestedShaft
+        ),
+        [entity.targetNodeId, nextTarget.id]
       );
+      if (!routeIds.length) {
+        entity.routeProgress = 1;
+        continue;
+      }
       entity.originNodeId = entity.targetNodeId;
       entity.targetNodeId = nextTarget.id;
-      entity.routeIds = path.nodeIds;
+      entity.routeIds = routeIds;
       entity.routeProgress = 0;
       entity.statusText = `前往 ${floorLabel(nextTarget.floor)} ${nextTarget.shortName}`;
       entity.taskPurpose = describeNodePurpose(nextTarget, false);
-      if (hospitalSimStore.globalLoadBalance && Math.random() < 0.25) {
-        hospitalSimStore.peakShavedCount += 1;
-      }
     }
 
-    const pos = interpolateIds(entity.routeIds, entity.routeProgress);
+    const pos = interpolateIds(entity.routeIds, entity.routeProgress, entity.id);
     entity.x = pos.x;
     entity.z = pos.z;
     entity.floor = pos.floor;
@@ -562,6 +805,7 @@ function stepSimulation() {
 
     entity.trail.push({ x: pos.x, z: pos.z, floor: pos.floor });
     if (entity.trail.length > 8) entity.trail.shift();
+    hospitalSimStore.trailVersion += 1;
   }
 
   recomputeEnRouteAndQueues();
@@ -608,7 +852,8 @@ export function getRoomTelemetries(): RoomTelemetry[] {
       saturationPct: sat,
       staffCount,
       staffWorkloadPct,
-      status
+      status,
+      closed: hospitalSimStore.closedRoomIds.includes(node.id)
     };
   }).sort((a, b) => b.saturationPct - a.saturationPct);
 }
@@ -634,7 +879,7 @@ export function triggerMorningPeakRush() {
   }
   hospitalSimStore.queueMap = nextMap;
   hospitalSimStore.congestedShaft = "EAST";
-  hospitalSimStore.events.unshift({
+  pushSimEvent({
     time: nowTime(),
     level: "warn",
     tag: "PEAK_RUSH",
@@ -643,11 +888,55 @@ export function triggerMorningPeakRush() {
   broadcastAdminState("检测到抽血室、超声科等区域排队激增，已为您自动优化路线与检查顺序");
 }
 
+function nearestNodeToPoint(x: number, z: number, floor: number): NavNode {
+  let best = NAV_NODES[0];
+  let bestDist = Infinity;
+  for (const node of NAV_NODES) {
+    const dist = Math.hypot(node.x - x, node.z - z) + (node.floor === floor ? 0 : 12);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = node;
+    }
+  }
+  return best;
+}
+
+/**
+ * Re-routes one entity from its current interpolated position (nearest node)
+ * toward `targetId`, then returns true when a usable route was installed.
+ */
+function rerouteEntityFromCurrentPosition(entity: SimEntity, targetId: string): boolean {
+  const current = interpolateIds(entity.routeIds, entity.routeProgress, entity.id);
+  const near = nearestNodeToPoint(current.x, current.z, current.floor);
+  const path = findPath(
+    near.id,
+    targetId,
+    entity.roleType === "PATIENT_BUSY" ? "SHORTEST_TIME" : "SHORTEST_DISTANCE",
+    entity.roleType === "PATIENT_ELDERLY",
+    hospitalSimStore.queueMap,
+    hospitalSimStore.congestedShaft
+  );
+  const routeIds = resolveRouteIds(path, [near.id, targetId]);
+  if (!routeIds.length) return false;
+  const startPos = interpolateIds(routeIds, 0);
+  entity.originNodeId = near.id;
+  entity.targetNodeId = targetId;
+  entity.routeIds = routeIds;
+  entity.routeProgress = 0;
+  entity.x = startPos.x;
+  entity.z = startPos.z;
+  entity.floor = startPos.floor;
+  entity.beaconId = nearestBeacon(startPos.x, startPos.z, startPos.floor);
+  return true;
+}
+
 export function runAiGlobalRebalance(targetOverloadNodeId?: string) {
   hospitalSimStore.globalLoadBalance = true;
   let diverted = 0;
-  const idleNodes = getRoomTelemetries().filter((r) => r.saturationPct < 60 && r.category !== "EMERGENCY");
-  const fallbackPool = idleNodes.length ? idleNodes : getRoomTelemetries().slice(-4);
+  const telemetries = getRoomTelemetries().filter((r) => !r.closed);
+  const idleNodes = telemetries.filter((r) => r.saturationPct < 60 && r.category !== "EMERGENCY");
+  const nonEmergency = telemetries.filter((r) => r.category !== "EMERGENCY");
+  const fallbackPool = idleNodes.length ? idleNodes : nonEmergency.slice(-4);
 
   for (const e of hospitalSimStore.entities) {
     if (e.roleType !== "PATIENT_BUSY") continue;
@@ -659,10 +948,7 @@ export function runAiGlobalRebalance(targetOverloadNodeId?: string) {
 
     const newTarget = pickRandom(fallbackPool);
     if (!newTarget || newTarget.nodeId === e.targetNodeId) continue;
-    const path = findPath(e.originNodeId, newTarget.nodeId, "SHORTEST_TIME", false, hospitalSimStore.queueMap, hospitalSimStore.congestedShaft);
-    e.targetNodeId = newTarget.nodeId;
-    e.routeIds = path.nodeIds;
-    e.routeProgress = 0.05;
+    if (!rerouteEntityFromCurrentPosition(e, newTarget.nodeId)) continue;
     e.statusText = `AI分流 → ${floorLabel(newTarget.floor)} ${newTarget.shortName}`;
     const targetNode = NAV_NODE_MAP[newTarget.nodeId];
     e.taskPurpose = targetNode ? describeNodePurpose(targetNode, false) : `前往 ${newTarget.shortName}`;
@@ -689,15 +975,33 @@ export function runAiGlobalRebalance(targetOverloadNodeId?: string) {
   }
   hospitalSimStore.queueMap = nextMap;
   hospitalSimStore.congestedShaft = null;
-  hospitalSimStore.peakShavedCount += Math.max(1, diverted);
-  hospitalSimStore.events.unshift({
+  hospitalSimStore.peakShavedCount += diverted;
+  if (diverted > 0) {
+    pushSimEvent({
+      time: nowTime(),
+      level: "info",
+      tag: "AI_REBALANCE",
+      message: `AI 全局调度完成：已将 ${diverted} 名在途“我很忙”患者动态分流至低负荷检查室，平衡全院设备与医护工作量。`
+    });
+    broadcastAdminState("云脑全局调度已为您动态错峰，减少排队等待时间");
+  }
+  return diverted;
+}
+
+export function setGlobalLoadBalance(val: boolean) {
+  const enabled = Boolean(val);
+  hospitalSimStore.globalLoadBalance = enabled;
+  pushSimEvent({
     time: nowTime(),
     level: "info",
-    tag: "AI_REBALANCE",
-    message: `AI 全局调度完成：已将 ${diverted} 名在途“我很忙”患者动态分流至低负荷检查室，平衡全院设备与医护工作量。`
+    tag: enabled ? "AI_BALANCE_ON" : "AI_BALANCE_OFF",
+    message: enabled
+      ? "已开启 AI 全局均衡调度，自动削峰填谷避免检查室扎堆。"
+      : "已关闭 AI 全局均衡，可观察热门检查室出现患者扎堆过载现象。"
   });
-  broadcastAdminState("云脑全局调度已为您动态错峰，减少排队等待时间");
-  return diverted;
+  broadcastAdminState(
+    enabled ? "院内 AI 全局均衡调度已开启，将为您减少排队等待" : "院内 AI 均衡已切换为自由扎堆对照模式"
+  );
 }
 
 export function toggleRoomClosed(nodeId: string) {
@@ -706,7 +1010,7 @@ export function toggleRoomClosed(nodeId: string) {
   const idx = hospitalSimStore.closedRoomIds.indexOf(nodeId);
   if (idx >= 0) {
     hospitalSimStore.closedRoomIds.splice(idx, 1);
-    hospitalSimStore.events.unshift({
+    pushSimEvent({
       time: nowTime(),
       level: "info",
       tag: "ROOM_OPEN",
@@ -715,12 +1019,21 @@ export function toggleRoomClosed(nodeId: string) {
     broadcastAdminState(`${floorLabel(node.floor)} ${node.shortName} 已恢复开放`);
   } else {
     hospitalSimStore.closedRoomIds.push(nodeId);
-    hospitalSimStore.events.unshift({
+    pushSimEvent({
       time: nowTime(),
       level: "warn",
       tag: "ROOM_CLOSED",
       message: `${floorLabel(node.floor)} ${node.shortName} 临时维护停诊，系统已通知相关患者自动改派路径。`
     });
+    // Immediately re-route every in-flight entity that was heading to this room.
+    for (const entity of hospitalSimStore.entities) {
+      if (!entity.roleType.startsWith("PATIENT_") || entity.targetNodeId !== nodeId) continue;
+      const replacement = chooseBalancedTarget(entity);
+      if (!replacement || replacement.id === nodeId) continue;
+      if (!rerouteEntityFromCurrentPosition(entity, replacement.id)) continue;
+      entity.statusText = `停诊改派 → ${floorLabel(replacement.floor)} ${replacement.shortName}`;
+      entity.taskPurpose = describeNodePurpose(replacement, false);
+    }
     broadcastAdminState(`${floorLabel(node.floor)} ${node.shortName} 临时维护，已为您自动避开并调整顺序`);
   }
 }
@@ -729,17 +1042,22 @@ export function resetHospitalSimulation() {
   const freshQueues = buildInitialQueueMap();
   hospitalSimStore.queueMap = freshQueues;
   hospitalSimStore.entities = buildInitialEntities(freshQueues);
+  entityWaypointCache.clear();
   hospitalSimStore.congestedShaft = null;
   hospitalSimStore.closedRoomIds = [];
   hospitalSimStore.emergencyCorridorActive = false;
   hospitalSimStore.timeOfDayPreset = "MIDDAY_NORMAL";
   hospitalSimStore.globalLoadBalance = true;
-  hospitalSimStore.events.unshift({
-    time: nowTime(),
-    level: "info",
-    tag: "RESET",
-    message: "已重置全院仿真客流与科室状态。"
-  });
+  hospitalSimStore.peakShavedCount = 0;
+  hospitalSimStore.trailVersion += 1;
+  hospitalSimStore.events = [
+    {
+      time: nowTime(),
+      level: "info",
+      tag: "RESET",
+      message: "已重置全院仿真客流与科室状态：诊室恢复开放、电梯拥堵与急救绿道回到平峰基线。"
+    }
+  ];
   broadcastAdminState("院内实时拥堵状态已刷新");
 }
 
@@ -795,7 +1113,7 @@ export function applyTimeOfDayPreset(preset: TimeOfDayPreset) {
   }
   hospitalSimStore.queueMap = nextMap;
   hospitalSimStore.congestedShaft = preset === "MORNING_PEAK" ? "EAST" : null;
-  hospitalSimStore.events.unshift({
+  pushSimEvent({
     time: nowTime(),
     level: preset === "MIDDAY_NORMAL" ? "info" : "warn",
     tag: "TIDAL_SIM",
@@ -808,7 +1126,7 @@ export function toggleEmergencyCorridor() {
   hospitalSimStore.emergencyCorridorActive = !hospitalSimStore.emergencyCorridorActive;
   if (hospitalSimStore.emergencyCorridorActive) {
     hospitalSimStore.congestedShaft = "WEST";
-    hospitalSimStore.events.unshift({
+    pushSimEvent({
       time: nowTime(),
       level: "error",
       tag: "GREEN_CORRIDOR",
@@ -817,7 +1135,7 @@ export function toggleEmergencyCorridor() {
     broadcastAdminState("医院已开启急救绿色通道，系统已为您柔性分流至东侧电梯");
   } else {
     hospitalSimStore.congestedShaft = null;
-    hospitalSimStore.events.unshift({
+    pushSimEvent({
       time: nowTime(),
       level: "info",
       tag: "GREEN_CORRIDOR",
@@ -828,7 +1146,9 @@ export function toggleEmergencyCorridor() {
 }
 
 export function getLoadBalanceComparison(): LoadBalanceComparison {
-  const rooms = getRoomTelemetries();
+  // Closed rooms are excluded: their stale queue data must not skew the AI
+  // before/after comparison while they are under maintenance.
+  const rooms = getRoomTelemetries().filter((room) => !room.closed);
   if (!rooms.length) {
     return {
       avgWaitWithAI: 0,
@@ -852,8 +1172,13 @@ export function getLoadBalanceComparison(): LoadBalanceComparison {
   const isAiOn = hospitalSimStore.globalLoadBalance;
   const avgWaitWithAI = Number((isAiOn ? curAvgWait : curAvgWait * 0.72).toFixed(1));
   const avgWaitNoAI = Number((isAiOn ? curAvgWait * 1.38 : curAvgWait).toFixed(1));
-  const peakQueueWithAI = Math.round(isAiOn ? curPeak : Math.max(6, curPeak * 0.68));
   const peakQueueNoAI = Math.round(isAiOn ? curPeak * 1.45 : curPeak);
+  // With-AI peak can never exceed the counterfactual no-AI peak, so the
+  // shaving percentage is mathematically guaranteed to stay >= 0.
+  const peakQueueWithAI = Math.min(
+    peakQueueNoAI,
+    Math.round(isAiOn ? curPeak : Math.max(1, curPeak * 0.68))
+  );
   const stdDevWithAI = Number((isAiOn ? curStd : curStd * 0.62).toFixed(1));
   const stdDevNoAI = Number((isAiOn ? curStd * 1.58 : curStd).toFixed(1));
 
@@ -878,15 +1203,18 @@ export function triggerSosDrill() {
   const existing = hospitalSimStore.entities.find((e) => e.roleType === "PATIENT_SOS");
   if (existing) {
     const start = pickRandom(CLINIC_NODES);
-    const path = findPath(start.id, "f1_emergency", "SHORTEST_TIME", true, hospitalSimStore.queueMap, null);
+    const routeIds = resolveRouteIds(
+      findPath(start.id, "f1_emergency", "SHORTEST_TIME", true, hospitalSimStore.queueMap, null),
+      [start.id, "f1_emergency"]
+    );
     existing.originNodeId = start.id;
     existing.targetNodeId = "f1_emergency";
-    existing.routeIds = path.nodeIds;
+    existing.routeIds = routeIds.length ? routeIds : [start.id];
     existing.routeProgress = 0;
     existing.statusText = "SOS 急救通道 → 1F 北侧急诊楼";
     existing.taskPurpose = "急诊绿色通道紧急前往 1F 急诊科抢救";
   }
-  hospitalSimStore.events.unshift({
+  pushSimEvent({
     time: nowTime(),
     level: "error",
     tag: "SOS_ALERT",

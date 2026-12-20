@@ -104,9 +104,9 @@
      - **平均候诊时长降幅（%）**
      - **瓶颈科室排队削峰幅度（%）**
      - **医护负荷离散度（标准差 $\sigma$）均衡度提升（%）**
-5. **三端实时联动闭环（`BroadcastChannel` + `localStorage`）**
-   - 管理员端执行「模拟早高峰冲击」「一键 AI 削峰分流」「科室停诊演练」或「开启急救绿道」时，通过 `BroadcastChannel("medicalhealth-twin-sync")` 实时广播至患者手机端，患者端无感重算最优路线并弹出温和提示；
-   - 患者端每一步进度更新同时写入 `localStorage` 并广播至家属陪诊页，确保新打开的陪诊页也能立即恢复最新状态。
+5. **三端实时联动闭环（`BroadcastChannel` 作用域隔离 + `localStorage` 同步码隔离）**
+   - 管理员端执行「模拟早高峰冲击」「一键 AI 削峰分流」「科室停诊演练」或「开启急救绿道」时，通过 `BroadcastChannel("medicalhealth-twin-sync")` 携带 `scope`（真实工作台 `/app/admin-hospital-twin` 为 `"live"`，免登录演示页 `/nav-demo?tab=admin` 为 `"demo"`）实时广播至对应作用域的患者端，既保证演示跨标签联动，又杜绝匿名演示页干扰真实已登录患者；
+   - 患者端通过轻量模块 `companionSnapshot.ts` 按 `syncCode` 写入 `localStorage` 并经去抖后广播至家属陪诊页（`/nav-demo?companion=1&code=XXXX`），关闭 3D 覆盖层后仍由常驻门户继续同步，退出登录时自动清空真实患者快照。
 
 ---
 
@@ -139,8 +139,10 @@
 | `frontend/src/components/navigation/threeHospitalBuilder.ts` | Three.js 建筑级 3D 医院建模、写实不锈钢电梯厅与每层墙体 AABB 碰撞体 |
 | `frontend/src/components/navigation/Hospital3DViewer.vue` | 患者第一人称 3D 视口、纤细贴地箭标、虚拟摇杆、墙体滑动、扶梯斜坡物理、恒速自动走、中文语音与锚点吸附 |
 | `frontend/src/components/navigation/SmartNavigationPanel.vue` | 患者手机端极简交互面板（4 阶段 7 站进度、双模式、防过号预警、顺路找、扫码报到、陪诊同步） |
-| `frontend/src/components/navigation/patientJourney.ts` | 与 `workflow.ts` 对接，将挂号/医嘱/检查/取药数据映射为完整 4 阶段就诊行程 |
-| `frontend/src/components/navigation/useHospitalNavigation.ts` | 对外暴露的可调用子功能 Hook，供 `PatientPortal.vue` 无侵入调用并持久化进度 |
+| `frontend/src/components/navigation/patientJourney.ts` | 与 `workflow.ts` 对接，按本次就诊 `visitCaseId` 映射真实挂号/医嘱/检查/取药行程（未映射专科自动衔接 `dept_unmapped → f1_register` 1F 综合服务台导诊） |
+| `frontend/src/components/navigation/navigationPlan.ts` | 纯 TS 调度计划与路径状态机（单一 `planState` 四态来源、离院出口伪任务与 `navTargetNodeId` 穿透解析） |
+| `frontend/src/components/navigation/companionSnapshot.ts` | 零重依赖的陪诊同步码隔离读写、常驻 `navLiveSnapshot` 缓存与登出清理模块 |
+| `frontend/src/components/navigation/useHospitalNavigation.ts` | 对外暴露的可调用子功能 Hook，供 `PatientPortal.vue` 异步懒加载调用并随登出/切号重置进度 |
 | `frontend/src/components/navigation/hospitalSimStore.ts` | 52 患者 + 24 医护仿真引擎、潮汐工况、急救绿道、Before/After 指标与跨端同步 |
 | `frontend/src/components/navigation/AdminHospital3DXRay.vue` | 管理员浅色实景 3D 透视建筑、3D 人形追踪、点选路线高亮、热力光晕与急救绿道 |
 | `frontend/src/components/workspaces/AdminHospitalTwinDashboard.vue` | 管理员数字孪生指挥大屏（KPI 对比、潮汐推演、人物详情卡片、饱和度监控、停诊演练、事件流） |

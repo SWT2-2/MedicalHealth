@@ -9,6 +9,16 @@
       @pointercancel="onCanvasPointerUp"
     ></canvas>
 
+    <!-- Friendly WebGL degradation card (no WebGL / lost context / blocked GPU) -->
+    <div v-if="webglError" class="webgl-error-card" role="alert">
+      <strong>当前浏览器无法启动 3D 实景导航</strong>
+      <p>{{ webglError }}</p>
+      <p class="webgl-error-hint">
+        您仍可继续使用下方的行程清单与报到码完成就诊；如需 3D 实景，请开启浏览器硬件加速或更换支持
+        WebGL 的浏览器。
+      </p>
+    </div>
+
     <!-- Minimalist Commercial AR Turn-by-Turn Capsule -->
     <div v-if="nextTargetNode" class="ar-hud" :class="{ compact }">
       <div class="ar-arrow-box" :class="{ vertical: isVerticalStep }">
@@ -152,10 +162,16 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { floorElevation, floorLabel, NAV_NODE_MAP, type NavNode } from "./pumchModel";
+import {
+  FLOOR_DEFS,
+  floorElevation,
+  floorLabel,
+  NAV_NODE_MAP,
+  type NavNode
+} from "./pumchModel";
 import type { QueueState, ScheduledTaskItem } from "./pathfinding";
-import { buildCorridorWaypoints } from "./corridorRouting";
-import { buildHospital3DModel, createGlowTexture, type BuiltHospitalScene } from "./threeHospitalBuilder";
+import { buildCorridorWaypoints, type RouteWaypoint } from "./corridorRouting";
+import { buildHospital3DModel, type BuiltHospitalScene } from "./threeHospitalBuilder";
 
 const props = withDefaults(
   defineProps<{
@@ -191,6 +207,7 @@ const emit = defineEmits<{
 const containerRef = ref<HTMLDivElement | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const joyBaseRef = ref<HTMLDivElement | null>(null);
+const webglError = ref("");
 const camPreset = ref<"FIRST_PERSON" | "EXTERIOR" | "FLOOR">(props.compact ? "FIRST_PERSON" : "EXTERIOR");
 const explodeMode = ref(false);
 
@@ -200,10 +217,9 @@ const routeNodes = computed<NavNode[]>(() =>
     .filter((n): n is NavNode => Boolean(n))
 );
 
-function sampleRouteAt(nodes: NavNode[], t: number, ex: number) {
-  const wps = buildCorridorWaypoints(nodes, ex);
+function sampleWaypointsAt(wps: RouteWaypoint[], t: number) {
   if (wps.length === 0) {
-    return { x: 35, z: 16, y: floorElevation(1, ex), floor: 1, heading: -Math.PI * 0.65, segIdx: 0 };
+    return { x: 35, z: 16, y: floorElevation(1, 1.0), floor: 1, heading: -Math.PI * 0.65, segIdx: 0 };
   }
   if (wps.length === 1) {
     return {
@@ -254,6 +270,10 @@ function sampleRouteAt(nodes: NavNode[], t: number, ex: number) {
   return { x, z, y, floor, heading, segIdx };
 }
 
+function sampleRouteAt(nodes: NavNode[], t: number, ex: number) {
+  return sampleWaypointsAt(buildCorridorWaypoints(nodes, ex), t);
+}
+
 // Physical First-Person Player State (controlled by virtual joystick / WASD / free-look drag)
 const fpState = reactive({
   x: 35,
@@ -275,6 +295,30 @@ const ESC_FLOORS = [-1, 1, 2, 3, 4, 5, 6, 7, 8];
 const EAST_ELEVATOR_FLOORS = [-1, 1, 2, 3, 4, 5, 6, 7, 8];
 const WEST_ELEVATOR_FLOORS = [-1, 1, 2, 3, 4, 5];
 const PLAYER_RADIUS = 0.46;
+
+interface FloorBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/**
+ * Walkable footprint per floor: 6F–8F have no west surgical wing and B1/3F–8F
+ * have no north emergency wing, so the first-person player must not wander
+ * into empty air outside the actual building outline.
+ */
+function floorBounds(floor: number): FloorBounds {
+  const def = FLOOR_DEFS.find((item) => item.floor === floor);
+  const hasWestWing = Boolean(def?.wings.includes("SURGICAL_WEST"));
+  const hasNorthWing = Boolean(def?.wings.includes("EMERGENCY_NORTH"));
+  return {
+    minX: hasWestWing ? -40 : -9.4,
+    maxX: 41,
+    minZ: hasNorthWing ? -28 : -22,
+    maxZ: 24
+  };
+}
 
 type ActiveEscalatorFlight = {
   fromFloor: number;
@@ -330,8 +374,10 @@ const corridorWaypoints = computed(() =>
   buildCorridorWaypoints(routeNodes.value, explodeMode.value ? 1.48 : 1.0)
 );
 
+// Reuses the memoized corridor waypoints (same explode factor) instead of
+// rebuilding them for every auto-walk animation frame.
 const routeSamplePos = computed(() =>
-  sampleRouteAt(routeNodes.value, props.simProgress, explodeMode.value ? 1.48 : 1.0)
+  sampleWaypointsAt(corridorWaypoints.value, props.simProgress)
 );
 
 const activePos = computed(() => {
@@ -360,7 +406,8 @@ const nextTargetNode = computed<NavNode | null>(() => {
   }
   const firstPending = props.scheduledTasks.find((t) => !t.checkedIn) || props.scheduledTasks[0];
   if (firstPending) {
-    return NAV_NODE_MAP[firstPending.nodeId] ?? null;
+    const resolvedId = firstPending.navTargetNodeId || firstPending.nodeId;
+    return NAV_NODE_MAP[resolvedId] ?? NAV_NODE_MAP[firstPending.nodeId] ?? null;
   }
   const nodes = routeNodes.value;
   return nodes.length ? nodes[nodes.length - 1] : null;
@@ -442,7 +489,9 @@ const distanceToNext = computed(() => {
   }
   const dx = tn.x - px;
   const dz = tn.z - pz;
-  const df = Math.abs(tn.floor - pFloor) * 4.6;
+  // B1 <-> 1F share a 0.5 floor ordinal step, so use the continuous elevation
+  // helper instead of a naive integer floor delta.
+  const df = Math.abs(floorElevation(tn.floor, 1) - floorElevation(pFloor, 1));
   return Math.hypot(dx, dz) + df;
 });
 
@@ -455,14 +504,16 @@ const nearElevatorLobby = computed(() => {
   const px = activePos.value.x;
   const pz = activePos.value.z;
   const nearEastElev = Math.hypot(px - 15, pz - 4) < 7.5;
-  const nearWestElev = Math.hypot(px + 15, pz - 4) < 7.5;
+  // The west surgical lift bank only serves B1–5F; 6F–8F have no west lobby.
+  const nearWestElev = activePos.value.floor <= 5 && Math.hypot(px + 15, pz - 4) < 7.5;
   return nearEastElev || nearWestElev;
 });
 
 const availableElevatorFloors = computed(() => {
   const px = activePos.value.x;
   const pz = activePos.value.z;
-  const nearWestElev = Math.hypot(px + 15, pz - 4) < 7.5;
+  const nearWestElev =
+    activePos.value.floor <= 5 && Math.hypot(px + 15, pz - 4) < 7.5;
   const nearEastElev = Math.hypot(px - 15, pz - 4) < 7.5;
   if (nearWestElev && !nearEastElev) return WEST_ELEVATOR_FLOORS;
   return EAST_ELEVATOR_FLOORS;
@@ -473,7 +524,9 @@ const canUseLift = computed(() => {
   if (!tn || tn.floor === activePos.value.floor) return false;
   const px = activePos.value.x;
   const pz = activePos.value.z;
-  const nearEsc = Math.hypot(px, pz + 6) < 8.5;
+  // Accessible mode forbids escalators, so proximity to the escalator ramp must
+  // not offer a "take the lift" shortcut either.
+  const nearEsc = !props.elderlyAccessible && Math.hypot(px, pz + 6) < 8.5;
   return nearElevatorLobby.value || nearEsc;
 });
 
@@ -486,11 +539,17 @@ function rideToFloor(targetFloor: number) {
   activeEscalatorLabel.value = "";
   fpState.floor = targetFloor;
   fpState.targetY = floorElevation(targetFloor, 1.0);
+  fpState.y = fpState.targetY;
   const tn = nextTargetNode.value;
   if (tn && tn.floor === targetFloor) {
-    targetYaw = Math.atan2(tn.x - fpState.x, tn.z - fpState.z);
+    fpState.yaw = Math.atan2(tn.x - fpState.x, tn.z - fpState.z);
+    targetYaw = fpState.yaw;
   }
+  velX = 0;
+  velZ = 0;
   applyBuildingView();
+  // A manual lift ride hands control back to the player.
+  emit("manual-walk");
 }
 
 const hudArrowDeg = computed(() => {
@@ -607,7 +666,10 @@ function onCanvasPointerMove(ev: PointerEvent) {
     fpState.y = routeSamplePos.value.y;
     fpState.targetY = routeSamplePos.value.y;
     fpState.floor = routeSamplePos.value.floor;
-    targetYaw = routeSamplePos.value.heading;
+    fpState.yaw = routeSamplePos.value.heading;
+    targetYaw = fpState.yaw;
+    velX = 0;
+    velZ = 0;
     isManualControl.value = true;
     emit("manual-walk");
   }
@@ -648,6 +710,16 @@ function onKeyUp(ev: KeyboardEvent) {
   pressedKeys.delete(ev.key.toLowerCase());
 }
 
+function onWindowBlur() {
+  // Never keep walking with a "stuck" key after the window loses focus.
+  pressedKeys.clear();
+  joyActive.value = false;
+  joyVecX = 0;
+  joyVecY = 0;
+  joyKnobX.value = 0;
+  joyKnobY.value = 0;
+}
+
 // Three.js Scene Handles
 let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
@@ -657,6 +729,8 @@ let pmremEnv: THREE.WebGLRenderTarget | null = null;
 let built: BuiltHospitalScene | null = null;
 let animId = 0;
 let resizeObs: ResizeObserver | null = null;
+let resumeAnimation: (() => void) | null = null;
+let canvasClickHandler: ((ev: MouseEvent) => void) | null = null;
 
 let routeGroup: THREE.Group | null = null;
 let chevronMeshes: Array<{ mesh: THREE.Mesh; start: THREE.Vector3; end: THREE.Vector3; phase: number; isVert: boolean }> = [];
@@ -664,7 +738,35 @@ let patientGroup: THREE.Group | null = null;
 let patientRing: THREE.Mesh | null = null;
 let targetBeaconGroup: THREE.Group | null = null;
 let targetBeaconRing: THREE.Mesh | null = null;
-let glowTex: THREE.CanvasTexture | null = null;
+
+function disposeObject3D(root: THREE.Object3D | null) {
+  if (!root) return;
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh & { material?: THREE.Material | THREE.Material[] };
+    mesh.geometry?.dispose();
+    if (!mesh.material) return;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      const map = (material as THREE.MeshStandardMaterial).map;
+      map?.dispose();
+      material.dispose();
+    }
+  });
+  root.clear();
+}
+
+function onCanvasContextLost(ev: Event) {
+  // Keeping the default behaviour would make the context impossible to restore.
+  ev.preventDefault();
+  cancelAnimationFrame(animId);
+  animId = 0;
+  webglError.value = "3D 渲染上下文暂时丢失，正在尝试自动恢复…";
+}
+
+function onCanvasContextRestored() {
+  webglError.value = "";
+  resumeAnimation?.();
+}
 
 const desiredCamPos = new THREE.Vector3(96, 46, 82);
 const desiredTarget = new THREE.Vector3(6, 15, 2);
@@ -814,6 +916,10 @@ function rebuildRouteVisuals() {
 
       // Delicate luminous edge aura flanking the core strip
       const haloGeo = new THREE.PlaneGeometry(0.68, dist);
+      // Bake the flat-on-floor orientation into the geometry, then aim its long
+      // axis (local +Z) along the segment with a quaternion. Setting rotation
+      // afterwards would compose on top and twist the ribbon off the floor.
+      haloGeo.rotateX(-Math.PI / 2);
       const haloMat = new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
@@ -824,8 +930,7 @@ function rebuildRouteVisuals() {
       const halo = new THREE.Mesh(haloGeo, haloMat);
       halo.position.lerpVectors(p1, p2, 0.5);
       halo.position.y -= 0.012;
-      halo.rotation.x = -Math.PI / 2;
-      halo.rotation.z = -Math.atan2(dir.x, dir.z);
+      halo.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
       routeGroup.add(halo);
 
       // Smooth rounded cap at joints (cloned geometry/material so disposal at end of loop never corrupts scene meshes)
@@ -882,6 +987,24 @@ function updateRoomHighlights() {
   }
 }
 
+/**
+ * Tints the managed lift shaft (east / west) so the congested shaft responsible
+ * for the current detour is visible directly on the 3D building.
+ */
+function applyShaftHighlight() {
+  if (!built) return;
+  const apply = (mesh: THREE.Mesh, active: boolean, colorHex: number) => {
+    const material = mesh.material as THREE.MeshPhysicalMaterial | undefined;
+    if (!material) return;
+    material.color.setHex(active ? colorHex : 0xdbeafe);
+    material.emissive?.setHex(active ? colorHex : 0x000000);
+    material.emissiveIntensity = active ? 0.55 : 0;
+    material.opacity = active ? 0.42 : 0.16;
+  };
+  apply(built.shaftMeshes.east, props.congestedShaft === "EAST", 0xef4444);
+  apply(built.shaftMeshes.west, props.congestedShaft === "WEST", 0xf59e0b);
+}
+
 watch(
   () => props.autoWalk,
   (val) => {
@@ -924,6 +1047,11 @@ watch(
     updateRoomHighlights();
   },
   { deep: true }
+);
+
+watch(
+  () => props.congestedShaft,
+  () => applyShaftHighlight()
 );
 
 watch(
@@ -1005,6 +1133,9 @@ onMounted(() => {
 
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", onWindowBlur);
+  canvas.addEventListener("webglcontextlost", onCanvasContextLost);
+  canvas.addEventListener("webglcontextrestored", onCanvasContextRestored);
 
   syncPlayerToRouteStart();
 
@@ -1017,19 +1148,32 @@ onMounted(() => {
   camera = new THREE.PerspectiveCamera(props.compact ? 68 : 40, w / h, 0.2, 560);
   camera.position.copy(desiredCamPos);
 
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(w, h, false);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.98;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.98;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  pmremEnv = pmrem.fromScene(new RoomEnvironment(), 0.04);
-  scene.environment = pmremEnv.texture;
-  scene.environmentIntensity = 0.58;
-  pmrem.dispose();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const env = new RoomEnvironment();
+    pmremEnv = pmrem.fromScene(env, 0.04);
+    // The room environment geometry/material is only needed for the bake.
+    env.dispose();
+    scene.environment = pmremEnv.texture;
+    scene.environmentIntensity = 0.58;
+    pmrem.dispose();
+  } catch (error) {
+    renderer = null;
+    webglError.value =
+      error instanceof Error && error.message
+        ? `3D 渲染初始化失败：${error.message}`
+        : "3D 渲染初始化失败：浏览器未能创建 WebGL 上下文。";
+    return;
+  }
+  if (!renderer) return;
 
   scene.add(new THREE.HemisphereLight(0xf0f7ff, 0x7c8ea3, 0.8));
 
@@ -1063,12 +1207,12 @@ onMounted(() => {
 
   built = buildHospital3DModel("PATIENT");
   scene.add(built.root);
+  applyShaftHighlight();
 
   routeGroup = new THREE.Group();
   scene.add(routeGroup);
 
   // Patient 3D Blue Marker (visible in FLOOR / EXTERIOR views)
-  glowTex = createGlowTexture("#ffffff", "rgba(14,165,233,0)");
   patientGroup = new THREE.Group();
   const pDot = new THREE.Mesh(
     new THREE.SphereGeometry(1.15, 24, 24),
@@ -1135,18 +1279,28 @@ onMounted(() => {
 
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
-  renderer.domElement.addEventListener("click", (ev: MouseEvent) => {
+  canvasClickHandler = (ev: MouseEvent) => {
     if (camPreset.value === "FIRST_PERSON" || !camera || !built || !renderer) return;
     const rect = renderer.domElement.getBoundingClientRect();
+    // A zero-sized canvas (hidden tab / not laid out yet) would divide by zero.
+    if (rect.width <= 0 || rect.height <= 0) return;
     pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObjects(Array.from(built.roomMeshes.values()), false);
     if (hits.length > 0) {
+      // In the FLOOR view hidden upper storeys still sit in the scene graph, so
+      // walk the parent chain and reject any hit whose ancestors are invisible.
+      let target: THREE.Object3D | null = hits[0].object;
+      while (target) {
+        if (!target.visible) return;
+        target = target.parent;
+      }
       const node = hits[0].object.userData?.node as NavNode | undefined;
       if (node) emit("select-node", node);
     }
-  });
+  };
+  renderer.domElement.addEventListener("click", canvasClickHandler);
 
   rebuildRouteVisuals();
   updateRoomHighlights();
@@ -1209,8 +1363,9 @@ onMounted(() => {
       velX += (desiredVx - velX) * velBlend;
       velZ += (desiredVz - velZ) * velBlend;
 
-      let nextX = Math.max(-40, Math.min(41, fpState.x + velX * dt));
-      let nextZ = Math.max(-28, Math.min(22, fpState.z + velZ * dt));
+      const bounds = floorBounds(fpState.floor);
+      let nextX = Math.max(bounds.minX, Math.min(bounds.maxX, fpState.x + velX * dt));
+      let nextZ = Math.max(bounds.minZ, Math.min(bounds.maxZ, fpState.z + velZ * dt));
 
       // Wall-sliding AABB collision on current floor (bypassed while on escalator incline)
       if (built && !activeEscalator) {
@@ -1399,7 +1554,10 @@ onMounted(() => {
           // Auto-walk cinematic first-person follow (smooth human stroll pace & gentle turn damping)
           const bob = Math.sin(t * 3.6) * 0.026;
           const lookStep = Math.min(0.055, 0.025 + 0.03 / Math.max(1, routeNodes.value.length * 0.25));
-          const ahead = sampleRouteAt(routeNodes.value, Math.min(1, props.simProgress + lookStep), 1.0);
+          const ahead = sampleWaypointsAt(
+            corridorWaypoints.value,
+            Math.min(1, props.simProgress + lookStep)
+          );
           const dirX = ahead.x - p.x;
           const dirZ = ahead.z - p.z;
           const dirLen = Math.hypot(dirX, dirZ);
@@ -1435,18 +1593,54 @@ onMounted(() => {
     }
   };
   animate();
+  resumeAnimation = () => {
+    if (animId) return;
+    animate();
+  };
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("keyup", onKeyUp);
+  window.removeEventListener("blur", onWindowBlur);
+  const canvas = canvasRef.value;
+  if (canvas) {
+    canvas.removeEventListener("webglcontextlost", onCanvasContextLost);
+    canvas.removeEventListener("webglcontextrestored", onCanvasContextRestored);
+  }
+  if (canvasClickHandler && renderer) {
+    renderer.domElement.removeEventListener("click", canvasClickHandler);
+  }
+  canvasClickHandler = null;
+  resumeAnimation = null;
   cancelAnimationFrame(animId);
+  animId = 0;
   resizeObs?.disconnect();
   controls?.dispose();
+  disposeObject3D(routeGroup);
+  disposeObject3D(patientGroup);
+  disposeObject3D(targetBeaconGroup);
+  routeGroup = null;
+  patientGroup = null;
+  targetBeaconGroup = null;
+  patientRing = null;
+  targetBeaconRing = null;
+  chevronMeshes = [];
   built?.dispose();
-  glowTex?.dispose();
+  built = null;
+  scene?.clear();
   pmremEnv?.dispose();
+  pmremEnv = null;
+  try {
+    window.speechSynthesis?.cancel();
+  } catch {
+    // ignore speech synthesis availability errors
+  }
+  renderer?.forceContextLoss();
   renderer?.dispose();
+  renderer = null;
+  scene = null;
+  camera = null;
 });
 </script>
 
@@ -1481,6 +1675,37 @@ onBeforeUnmount(() => {
 
 .webgl-canvas:active {
   cursor: grabbing;
+}
+
+.webgl-error-card {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  z-index: 45;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(255, 251, 235, 0.97);
+  border: 1px solid #f3d28e;
+  box-shadow: 0 12px 28px rgba(120, 80, 10, 0.16);
+  color: #7c4a03;
+}
+
+.webgl-error-card strong {
+  display: block;
+  font-size: 13.5px;
+  color: #92400e;
+  margin-bottom: 4px;
+}
+
+.webgl-error-card p {
+  margin: 0 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.webgl-error-hint {
+  color: #8a6414;
 }
 
 .ar-hud {

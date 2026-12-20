@@ -17,11 +17,21 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
-            { name: "vendor-three", test: /node_modules[\\/]three/ },
-            { name: "vendor-echarts", test: /node_modules[\\/](echarts|zrender)/ },
-            { name: "vendor-element-icons", test: /node_modules[\\/]@element-plus[\\/]icons-vue/ },
-            { name: "vendor-element-plus", test: /node_modules[\\/]element-plus/ },
-            { name: "vendor-vue", test: /node_modules[\\/](vue|vue-router|pinia|@vueuse)/ }
+            // Highest priority first: @vue/runtime-* must land in vendor-vue
+            // instead of being swallowed by the element-plus chunk.
+            {
+              name: "vendor-vue",
+              test: /node_modules[\\/](vue|@vue|vue-router|pinia|@vueuse)/,
+              priority: 40
+            },
+            { name: "vendor-three", test: /node_modules[\\/]three/, priority: 30 },
+            { name: "vendor-echarts", test: /node_modules[\\/](echarts|zrender)/, priority: 20 },
+            {
+              name: "vendor-element-icons",
+              test: /node_modules[\\/]@element-plus[\\/]icons-vue/,
+              priority: 15
+            },
+            { name: "vendor-element-plus", test: /node_modules[\\/]element-plus/, priority: 10 }
           ]
         }
       }
