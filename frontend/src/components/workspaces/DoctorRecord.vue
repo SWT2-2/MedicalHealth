@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
-import { DocumentChecked, MagicStick, Refresh, Search } from "@element-plus/icons-vue";
+import { DocumentChecked, Lock, MagicStick, Refresh, Search } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import dayjs from "dayjs";
+import { medicalRecordApi } from "../../api/services";
 import { useWorkflowStore } from "../../stores/workflow";
 import PatientSummary from "../common/PatientSummary.vue";
 import MedicalRecordAgentPanel from "../ai/MedicalRecordAgentPanel.vue";
-import type { FormalMedicalRecord, MedicalRecordAgentContent, MedicalRecordReadback } from "../../types";
+import type {
+  FormalMedicalRecord,
+  MedicalRecordAgentContent,
+  MedicalRecordIntegrity,
+  MedicalRecordReadback
+} from "../../types";
 import { fields, parseContent, verifiedState } from "../ai/medicalRecordResponse";
 
 const props = defineProps<{ mode: string }>();
@@ -17,6 +23,9 @@ const router = useRouter();
 const loading = ref(false);
 const loadError = ref("");
 const recordAction = ref("");
+const integrityLoading = ref(false);
+const integrityResult = ref<MedicalRecordIntegrity | null>(null);
+const integrityError = ref("");
 const assistantBusy = ref(false);
 const assistantDirty = ref(false);
 const verifyBeforeWriting = ref(false);
@@ -195,6 +204,13 @@ const saveConfirmedDisabledReason = computed(() => {
   if (recordEditLocked.value) return recordConfirmed.value ? "正式病历已保存，不能重复保存" : "病案已归档，不能继续编辑";
   if (pendingMedicalTechResults.value.length) return "仍有检查/检验项目未完成或未确认结果";
   if (pendingTreatmentResults.value.length) return "仍有处置项目未完成";
+  return "";
+});
+const integrityDisabledReason = computed(() => {
+  if (!currentRecord.value?.id) return "请先保存完整病历后再进行 MD5 完整性校验";
+  if (loading.value) return "病例首页加载中";
+  if (recordAction.value || workflow.busy) return "当前有病例操作正在处理中，请稍后再校验";
+  if (integrityLoading.value) return "正在校验病历完整性";
   return "";
 });
 const recordFields = [
@@ -446,6 +462,8 @@ async function load() {
   recordDetailVisible.value = false;
   selectedRecord.value = null;
   recordQuery.value = "";
+  integrityResult.value = null;
+  integrityError.value = "";
   snapshot.value = { homeUpdated: false };
   baseline.value = undefined;
   workflow.medicalRecords = [];
@@ -1042,6 +1060,31 @@ async function checkArchive() {
   });
 }
 
+async function verifyIntegrity() {
+  const recordId = currentRecord.value?.id;
+  if (!recordId) {
+    ElMessage.warning("请先保存完整病历后再进行 MD5 完整性校验");
+    return;
+  }
+  if (integrityLoading.value) return;
+  integrityLoading.value = true;
+  integrityError.value = "";
+  try {
+    const result = await medicalRecordApi.getIntegrity(recordId);
+    if (currentRecord.value?.id !== recordId) return;
+    integrityResult.value = result;
+    if (result.verified) ElMessage.success("MD5 完整性校验通过，病历完整未篡改");
+    else ElMessage.warning("MD5 完整性校验未通过，请核对病历内容");
+  } catch (error) {
+    if (currentRecord.value?.id !== recordId) return;
+    integrityResult.value = null;
+    integrityError.value = error instanceof Error && error.message ? error.message : "病历完整性校验失败";
+    ElMessage.error(integrityError.value);
+  } finally {
+    integrityLoading.value = false;
+  }
+}
+
 async function searchRecords() {
   const keyword = recordQuery.value.trim();
   const params = keyword
@@ -1104,6 +1147,10 @@ watch(() => route.query.visitCaseId, () => { void load(); });
 watch(() => workflow.visitCase?.id, () => {
   if (!loading.value) void load();
 });
+watch(() => currentRecord.value?.id, () => {
+  integrityResult.value = null;
+  integrityError.value = "";
+});
 onBeforeUnmount(() => { loadSequence++; });
 onMounted(load);
 </script>
@@ -1152,6 +1199,9 @@ onMounted(load);
         <h2 class="section-title">{{ isDiagnosis ? "确诊信息录入" : "病例首页" }}</h2>
         <el-tag v-if="archived" type="success">已归档</el-tag>
         <el-tag v-else type="warning">{{ terminalLocked ? '结果待核实' : '未归档' }}</el-tag>
+        <el-tag v-if="integrityResult" :type="integrityResult.verified ? 'success' : 'danger'" effect="plain">
+          {{ integrityResult.verified ? "完整未篡改" : "完整性异常" }}
+        </el-tag>
       </div>
 
       <el-alert
@@ -1316,6 +1366,19 @@ onMounted(load);
               </el-button>
             </span>
           </el-tooltip>
+          <el-tooltip :disabled="!integrityDisabledReason" :content="integrityDisabledReason" placement="top">
+            <span class="inline-action">
+              <el-button
+                class="record-soft-button"
+                :icon="Lock"
+                :loading="integrityLoading"
+                :disabled="Boolean(integrityDisabledReason)"
+                @click="verifyIntegrity"
+              >
+                MD5 完整性校验
+              </el-button>
+            </span>
+          </el-tooltip>
           <el-button class="record-soft-button" :icon="Search" :loading="recordAction === 'archive-check' || workflow.busy" :disabled="operationDisabled" @click="checkArchive">
             归档材料检查
           </el-button>
@@ -1334,6 +1397,22 @@ onMounted(load);
           </el-tooltip>
           <el-button class="record-soft-button" :icon="Refresh" :disabled="operationDisabled || recordEditLocked" @click="clear">清空</el-button>
         </div>
+
+        <el-alert
+          v-if="integrityResult"
+          class="terminal-alert"
+          :type="integrityResult.verified ? 'success' : 'error'"
+          :closable="false"
+          :title="integrityResult.verified ? 'MD5 完整性校验通过 · 完整未篡改' : 'MD5 完整性校验未通过'"
+          :description="`算法：${integrityResult.digestAlgorithm || '-'} · 摘要：${integrityResult.contentDigest || '-'} · 校验时间：${integrityResult.checkedAt || '-'}`"
+        />
+        <el-alert
+          v-if="integrityError"
+          class="terminal-alert"
+          type="error"
+          :closable="false"
+          :title="integrityError"
+        />
 
         <el-divider />
 

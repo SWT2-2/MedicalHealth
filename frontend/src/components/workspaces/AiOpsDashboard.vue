@@ -11,7 +11,7 @@ import {
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import { aiOpsApi } from "../../api/services";
-import type { AiMcpToolsMetaResponse, AiOpsDashboardResponse } from "../../types";
+import type { AiAnomalyDetectionResponse, AiMcpToolsMetaResponse, AiOpsDashboardResponse } from "../../types";
 
 echarts.use([
   BarChart,
@@ -29,6 +29,9 @@ const error = ref("");
 const demoMode = ref(false);
 const realDashboard = ref<AiOpsDashboardResponse | null>(null);
 const mcpMeta = ref<AiMcpToolsMetaResponse | null>(null);
+const realAnomaly = ref<AiAnomalyDetectionResponse | null>(null);
+const anomalyLoading = ref(false);
+const anomalyError = ref("");
 
 const scenarioChartEl = ref<HTMLElement | null>(null);
 const modeChartEl = ref<HTMLElement | null>(null);
@@ -95,9 +98,38 @@ const DEMO_SNAPSHOT: AiOpsDashboardResponse = {
   }
 };
 
+const DEMO_ANOMALY: AiAnomalyDetectionResponse = {
+  generatedAt: new Date().toISOString(),
+  overallRiskLevel: "MEDIUM",
+  anomalyCount: 2,
+  anomalies: [
+    {
+      code: "AI_DEGRADED_RATE_SPIKE",
+      severity: "MEDIUM",
+      message: "确定性降级率高于运行基线，建议检查 AI 服务可用性。",
+      metric: "modeAndStatusSummary.degradedRate",
+      observedValue: "8.6%",
+      threshold: "5.0%"
+    },
+    {
+      code: "CIRCUIT_BREAKER_HALF_OPEN",
+      severity: "LOW",
+      message: "LangGraph 侧车熔断器处于半开探测状态。",
+      metric: "governanceStatus.circuitBreakers.langchainSidecar.state",
+      observedValue: "HALF_OPEN",
+      threshold: "CLOSED"
+    }
+  ]
+};
+
 const activeData = computed<AiOpsDashboardResponse | null>(() => {
   if (demoMode.value) return DEMO_SNAPSHOT;
   return realDashboard.value;
+});
+
+const activeAnomaly = computed<AiAnomalyDetectionResponse | null>(() => {
+  if (demoMode.value) return DEMO_ANOMALY;
+  return realAnomaly.value;
 });
 
 const summary = computed(() => activeData.value?.modeAndStatusSummary);
@@ -127,6 +159,37 @@ const formattedGeneratedAt = computed(() => {
   const date = new Date(raw);
   return Number.isNaN(date.getTime()) ? raw : date.toLocaleString("zh-CN", { hour12: false });
 });
+
+const anomalyCount = computed(() => {
+  const data = activeAnomaly.value;
+  if (!data) return 0;
+  return typeof data.anomalyCount === "number" && Number.isFinite(data.anomalyCount)
+    ? data.anomalyCount
+    : data.anomalies?.length ?? 0;
+});
+
+const formattedAnomalyGeneratedAt = computed(() => {
+  const raw = activeAnomaly.value?.generatedAt;
+  if (!raw) return "--";
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime()) ? raw : date.toLocaleString("zh-CN", { hour12: false });
+});
+
+function anomalyRiskText(level?: string) {
+  const normalized = String(level || "").toUpperCase();
+  if (normalized === "LOW") return "低风险";
+  if (normalized === "MEDIUM") return "中风险";
+  if (normalized === "HIGH") return "高风险";
+  return "待检测";
+}
+
+function anomalyRiskTagType(level?: string): "success" | "warning" | "danger" | "info" {
+  const normalized = String(level || "").toUpperCase();
+  if (normalized === "HIGH") return "danger";
+  if (normalized === "MEDIUM") return "warning";
+  if (normalized === "LOW") return "success";
+  return "info";
+}
 
 function breakerTagType(state: string) {
   if (state === "CLOSED") return "success";
@@ -275,6 +338,7 @@ function resizeAll() {
 async function load() {
   loading.value = true;
   error.value = "";
+  const anomalyTask = loadAnomalyDetection();
   try {
     const [dashboardRes, mcpRes] = await Promise.all([
       aiOpsApi.dashboard(),
@@ -287,7 +351,21 @@ async function load() {
   } catch (err: any) {
     error.value = err?.response?.data?.message || err?.message || "加载 AI 运营驾驶舱失败";
   } finally {
+    await anomalyTask;
     loading.value = false;
+  }
+}
+
+async function loadAnomalyDetection() {
+  anomalyLoading.value = true;
+  anomalyError.value = "";
+  try {
+    realAnomaly.value = await aiOpsApi.getAnomalyDetection();
+  } catch (err: any) {
+    realAnomaly.value = null;
+    anomalyError.value = err?.response?.data?.message || err?.message || "异常检测数据加载失败";
+  } finally {
+    anomalyLoading.value = false;
   }
 }
 
@@ -451,6 +529,49 @@ onBeforeUnmount(() => {
       </el-card>
     </div>
 
+    <el-card shadow="never" v-loading="anomalyLoading && !demoMode" class="anomaly-card">
+      <template #header>
+        <div class="card-title">
+          <span>医疗数据异常检测</span>
+          <div class="anomaly-header-tags">
+            <el-tag size="small" :type="anomalyRiskTagType(activeAnomaly?.overallRiskLevel)">
+              总体风险：{{ anomalyRiskText(activeAnomaly?.overallRiskLevel) }}
+            </el-tag>
+            <el-tag size="small" type="info" effect="plain">异常 {{ anomalyCount }} 条</el-tag>
+            <el-tag v-if="demoMode" size="small" type="warning" effect="plain">演示示例</el-tag>
+          </div>
+        </div>
+      </template>
+      <el-alert
+        v-if="!demoMode && anomalyError"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="anomalyError"
+      />
+      <template v-else>
+        <div class="anomaly-meta">
+          <span>检测时间：{{ formattedAnomalyGeneratedAt }}</span>
+          <span>快照为空时按低风险、零异常兜底展示</span>
+        </div>
+        <el-table v-if="activeAnomaly?.anomalies?.length" :data="activeAnomaly.anomalies" size="small" stripe>
+          <el-table-column label="严重级别" width="110">
+            <template #default="{ row }">
+              <el-tag :type="anomalyRiskTagType(row.severity)" size="small" effect="light">
+                {{ anomalyRiskText(row.severity) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="code" label="规则编码" min-width="170" />
+          <el-table-column prop="message" label="异常说明" min-width="260" show-overflow-tooltip />
+          <el-table-column prop="metric" label="指标" min-width="170" show-overflow-tooltip />
+          <el-table-column prop="observedValue" label="观测值" width="110" />
+          <el-table-column prop="threshold" label="阈值" width="110" />
+        </el-table>
+        <el-empty v-else description="当前未发现医疗数据异常，整体处于低风险状态" :image-size="56" />
+      </template>
+    </el-card>
+
     <div class="detail-grid">
       <el-card shadow="never">
         <template #header>
@@ -599,6 +720,24 @@ onBeforeUnmount(() => {
 }
 .chart-card {
   border-radius: 10px;
+}
+.anomaly-card {
+  border-radius: 10px;
+}
+.anomaly-header-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.anomaly-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  color: #64748b;
+  font-size: 12px;
+  margin-bottom: 10px;
 }
 .card-title {
   display: flex;

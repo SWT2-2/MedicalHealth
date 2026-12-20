@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch, onMounted } from "vue";
-import { DocumentChecked, MagicStick, Refresh, Select, VideoPlay } from "@element-plus/icons-vue";
+import { DocumentChecked, MagicStick, Refresh, Select, Sort, VideoPlay } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { medicalTechApi } from "../../api/services";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { MedicalTask } from "../../types";
+import { sortTasksByTriage } from "../../utils/triage";
 import DataTable from "../common/DataTable.vue";
 import EvidenceDrawer from "../common/EvidenceDrawer.vue";
 import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
@@ -16,6 +17,7 @@ const patientIdQuery = ref("");
 const patientNameQuery = ref("");
 const currentPage = ref(1);
 const pageSize = ref(12);
+const triageEnabled = ref(false);
 const rawRows = computed(() => isLab.value ? workflow.labTasks : workflow.examTasks);
 const pageKind = computed<"queue" | "entry" | "result" | "management">(() => {
   const key = props.pageKey || "";
@@ -57,10 +59,21 @@ const pageRows = computed(() => {
   const statuses = statusesByPage[pageKind.value];
   return rows.value.filter((task) => statuses.includes(String(task.status || "").toUpperCase()));
 });
-const displayRows = computed(() => pageRows.value.map((task) => ({
-  ...task,
-  statusText: formatStatus(task.status)
-})));
+const displayRows = computed(() => {
+  if (!triageEnabled.value) {
+    return pageRows.value.map((task) => ({
+      ...task,
+      statusText: formatStatus(task.status)
+    }));
+  }
+  return sortTasksByTriage(pageRows.value).map(({ task, priority, priorityLabel, waitingMinutes }) => ({
+    ...task,
+    statusText: formatStatus(task.status),
+    triagePriority: priority,
+    triagePriorityLabel: priorityLabel,
+    triageWaitingMinutes: waitingMinutes
+  }));
+});
 const pagedRows = computed(() => {
   const start = (currentPage.value - 1) * pageSize.value;
   return displayRows.value.slice(start, start + pageSize.value);
@@ -226,6 +239,13 @@ function formatStatus(status?: string) {
   return map[String(status || "").toUpperCase()] || status || "-";
 }
 
+function triagePriorityTagType(priority?: string): "danger" | "warning" | "success" | "info" {
+  if (priority === "EMERGENCY") return "danger";
+  if (priority === "HIGH") return "warning";
+  if (priority === "FASTING") return "success";
+  return "info";
+}
+
 function formatTaskType(type?: string) {
   const map: Record<string, string> = {
     LAB_TEST: "检验",
@@ -254,6 +274,10 @@ function parseJsonObject(value: unknown) {
   } catch {
     return undefined;
   }
+}
+
+function toggleTriageSort() {
+  triageEnabled.value = !triageEnabled.value;
 }
 
 function structuredReportSummary(report: any) {
@@ -733,7 +757,7 @@ watch(selectedTask, (task) => {
 
 onMounted(refreshCurrentTasks);
 
-watch([patientIdQuery, patientNameQuery, () => props.pageKey], () => {
+watch([patientIdQuery, patientNameQuery, () => props.pageKey, triageEnabled], () => {
   currentPage.value = 1;
 });
 
@@ -813,6 +837,16 @@ watch(pageRows, (nextRows) => {
         <el-button v-if="showSampleAction" :icon="Select" :loading="actionInProgress === 'sample'" :disabled="Boolean(actionInProgress) || workflow.busy || !canCollectSample" @click="collectSample">标本采集</el-button>
         <el-button v-if="showAcceptAction" :icon="Select" :loading="actionInProgress === 'accept'" :disabled="Boolean(actionInProgress) || workflow.busy || !canAccept" @click="acceptTask">接收任务</el-button>
         <el-button v-if="showEntryActions" :icon="VideoPlay" type="primary" :loading="actionInProgress === 'start'" :disabled="Boolean(actionInProgress) || workflow.busy || !canStart" @click="startTask">开始执行</el-button>
+        <el-button
+          :icon="Sort"
+          :type="triageEnabled ? 'success' : 'info'"
+          plain
+          :aria-pressed="triageEnabled"
+          :title="triageEnabled ? '关闭后恢复原始队列顺序' : '按急症/高优、空腹与等待时长重排队列'"
+          @click="toggleTriageSort"
+        >
+          AI 智能分诊排序{{ triageEnabled ? "（已开启）" : "" }}
+        </el-button>
       </div>
       <div class="tech-scope-note">
         {{ roleScopeHint }}
@@ -829,6 +863,16 @@ watch(pageRows, (nextRows) => {
           { prop: 'statusText', label: '状态', width: 130 }
         ]"
       >
+        <el-table-column v-if="triageEnabled" label="分诊优先级" width="150">
+          <template #default="{ row }">
+            <div class="triage-cell">
+              <el-tag :type="triagePriorityTagType(row.triagePriority)" size="small" effect="light">
+                {{ row.triagePriorityLabel }}
+              </el-tag>
+              <small>等待 {{ row.triageWaitingMinutes }} 分钟</small>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" width="190" fixed="right">
           <template #default="{ row }">
             <div class="tech-row-actions">
@@ -1183,7 +1227,7 @@ watch(pageRows, (nextRows) => {
 
 .tech-filterbar {
   display: grid;
-  grid-template-columns: minmax(180px, 240px) minmax(180px, 260px) repeat(3, max-content);
+  grid-template-columns: minmax(180px, 240px) minmax(180px, 260px) repeat(5, max-content);
   gap: 10px;
   align-items: center;
   margin-bottom: 14px;
@@ -1191,6 +1235,17 @@ watch(pageRows, (nextRows) => {
   border: 1px solid rgba(217, 229, 238, 0.78);
   border-radius: 8px;
   background: rgba(248, 251, 253, 0.72);
+}
+
+.triage-cell {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.triage-cell small {
+  color: #7a8797;
+  font-size: 11px;
 }
 
 .tech-scope-note {

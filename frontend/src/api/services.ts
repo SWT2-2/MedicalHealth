@@ -150,6 +150,13 @@ export const patientApi = {
       headers: withBearer(token)
     });
   },
+  getMaskedProfile(token?: string) {
+    return request<import("../types").PatientMaskedProfile>({
+      method: "GET",
+      url: "/api/patient/profile/masked",
+      headers: withBearer(token)
+    });
+  },
   search(keyword: string) {
     return request<any[]>({
       method: "GET",
@@ -936,6 +943,12 @@ export const medicalRecordApi = {
       silent: true
     });
   },
+  getIntegrity(recordId: number) {
+    return request<import("../types").MedicalRecordIntegrity>({
+      method: "GET",
+      url: `/api/medical-records/${recordId}/integrity`
+    });
+  },
   generate(data: any) {
     return request<any>({
       method: "POST",
@@ -1285,6 +1298,12 @@ export const aiOpsApi = {
     return request<import("../types").AiOpsDashboardResponse>({
       method: "GET",
       url: "/api/ai/ops/dashboard"
+    });
+  },
+  getAnomalyDetection() {
+    return request<import("../types").AiAnomalyDetectionResponse>({
+      method: "GET",
+      url: "/api/ai/ops/anomaly-detection"
     });
   },
   mcpTools() {

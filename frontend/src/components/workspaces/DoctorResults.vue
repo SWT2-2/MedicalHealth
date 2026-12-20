@@ -1,13 +1,34 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { Refresh } from "@element-plus/icons-vue";
+import { Printer, Refresh } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
+import * as echarts from "echarts/core";
+import { LineChart } from "echarts/charts";
+import {
+  GridComponent,
+  LegendComponent,
+  TitleComponent,
+  TooltipComponent
+} from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
 import { medicalTechApi } from "../../api/services";
 import { useWorkflowStore } from "../../stores/workflow";
 import PatientSummary from "../common/PatientSummary.vue";
 import EvidenceDrawer from "../common/EvidenceDrawer.vue";
 import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
+import { buildLabTrend } from "../../utils/labTrend";
+import type { LabTrendData } from "../../utils/labTrend";
+import { buildLabResultsPrintHtml } from "../../utils/printReport";
+
+echarts.use([
+  LineChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  TitleComponent,
+  CanvasRenderer
+]);
 
 const props = defineProps<{ mode: string }>();
 const route = useRoute();
@@ -28,6 +49,18 @@ const aiReportsByTask = ref<Record<number, any[]>>({});
 const imageAnalysesByTask = ref<Record<number, any[]>>({});
 const title = computed(() => props.mode === "LAB_TEST" ? "检验结果" : "检查结果");
 const filteredResults = computed(() => results.value.filter((item) => item.taskType === props.mode));
+const showTrendCard = computed(() => props.mode === "LAB_TEST");
+const labTrend = computed<LabTrendData>(() => showTrendCard.value
+  ? buildLabTrend(filteredResults.value)
+  : { labels: [], series: [], totalReadings: 0 });
+const trendHasData = computed(() => labTrend.value.labels.length > 0 && labTrend.value.series.length > 0);
+const selectedTrendIndicator = ref("");
+const trendSeries = computed(() =>
+  labTrend.value.series.find((item) => item.name === selectedTrendIndicator.value)
+  || labTrend.value.series[0]
+);
+const trendChartEl = ref<HTMLElement | null>(null);
+let trendChart: echarts.ECharts | null = null;
 const selectedVisitOverview = computed(() => visitOptions.value.find((item) => item.visitCaseId === selectedVisitCaseId.value));
 const currentPatientName = computed(() => workflow.visitCase?.patientName || selectedVisitOverview.value?.patientName || workflow.patient.realName || "当前患者");
 const displayPatientName = computed(() => friendlyPatientName(currentPatientName.value));
@@ -163,6 +196,86 @@ function statusClass(status?: string) {
   if (["CREATED", "SAMPLE_COLLECTED", "ACCEPTED", "IN_PROGRESS"].includes(normalized)) return "is-warning";
   if (["FAILED", "REJECTED", "CANCELLED"].includes(normalized)) return "is-danger";
   return "is-muted";
+}
+
+function disposeTrendChart() {
+  if (trendChart && !trendChart.isDisposed()) trendChart.dispose();
+  trendChart = null;
+}
+
+function renderTrendChart() {
+  const series = trendSeries.value;
+  if (!showTrendCard.value || !trendHasData.value || !series || !trendChartEl.value) {
+    disposeTrendChart();
+    return;
+  }
+  if (!trendChart || trendChart.isDisposed()) {
+    trendChart = echarts.init(trendChartEl.value);
+  }
+  trendChart.setOption({
+    tooltip: { trigger: "axis" },
+    grid: { left: 52, right: 24, top: 36, bottom: 34 },
+    xAxis: {
+      type: "category",
+      boundaryGap: false,
+      data: labTrend.value.labels,
+      axisLabel: { color: "#6e6e73", fontSize: 11 },
+      axisLine: { lineStyle: { color: "#d1d5db" } }
+    },
+    yAxis: {
+      type: "value",
+      name: series.unit || undefined,
+      scale: true,
+      axisLabel: { color: "#6e6e73", fontSize: 11 },
+      splitLine: { lineStyle: { color: "#e5e7eb" } }
+    },
+    series: [
+      {
+        name: series.unit ? `${series.name}（${series.unit}）` : series.name,
+        type: "line",
+        smooth: true,
+        connectNulls: true,
+        symbol: "circle",
+        symbolSize: 7,
+        lineStyle: { width: 3, color: "#0a84ff" },
+        itemStyle: { color: "#0a84ff" },
+        areaStyle: { color: "rgba(10, 132, 255, 0.12)" },
+        data: series.values
+      }
+    ]
+  }, true);
+}
+
+function resizeTrendChart() {
+  if (trendChart && !trendChart.isDisposed()) trendChart.resize();
+}
+
+function exportPdfReport() {
+  if (!filteredResults.value.length) {
+    ElMessage.warning("暂无可导出的检验结果");
+    return;
+  }
+  const printWindow = window.open("", "_blank", "width=980,height=760");
+  if (!printWindow) {
+    ElMessage.warning("打印预览窗口被浏览器拦截，请允许弹出窗口后重试");
+    return;
+  }
+  const html = buildLabResultsPrintHtml({
+    title: title.value,
+    patientName: displayPatientName.value,
+    visitLabel: currentVisitLabel.value,
+    generatedAt: new Date().toLocaleString("zh-CN", { hour12: false }),
+    rows: filteredResults.value.map((row) => ({
+      itemName: row.itemName,
+      resultContent: resultContent(row),
+      conclusion: resultConclusion(row),
+      statusText: formatStatus(row.status)
+    }))
+  });
+  printWindow.document.open();
+  printWindow.document.write(html);
+  printWindow.document.close();
+  printWindow.focus();
 }
 
 function historyRows(rows: any[], type: "report" | "image") {
@@ -342,8 +455,26 @@ async function load() {
   }
 }
 
+watch(labTrend, async (data) => {
+  if (!data.series.some((item) => item.name === selectedTrendIndicator.value)) {
+    selectedTrendIndicator.value = data.series[0]?.name || "";
+  }
+  await nextTick();
+  renderTrendChart();
+});
+watch(selectedTrendIndicator, async () => {
+  await nextTick();
+  renderTrendChart();
+});
 watch(() => props.mode, load);
-onMounted(load);
+onMounted(() => {
+  window.addEventListener("resize", resizeTrendChart);
+  void load();
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("resize", resizeTrendChart);
+  disposeTrendChart();
+});
 </script>
 
 <template>
@@ -382,6 +513,15 @@ onMounted(load);
               </el-option>
             </el-select>
           </div>
+          <el-button
+            v-if="showTrendCard"
+            :icon="Printer"
+            plain
+            :disabled="!filteredResults.length"
+            @click="exportPdfReport"
+          >
+            导出 PDF 报告
+          </el-button>
           <el-button :icon="Refresh" type="primary" :loading="loading" @click="load">刷新结果</el-button>
         </div>
       </div>
@@ -403,6 +543,35 @@ onMounted(load);
           <span>最近回流</span>
           <strong>{{ resultSummaryText }}</strong>
         </div>
+      </div>
+
+      <div v-if="showTrendCard" class="trend-panel">
+        <div class="trend-head">
+          <div>
+            <span class="command-kicker">检验趋势</span>
+            <h2 class="section-title">检验指标趋势分析</h2>
+          </div>
+          <el-select
+            v-if="trendHasData"
+            v-model="selectedTrendIndicator"
+            size="small"
+            class="trend-select"
+            placeholder="选择指标"
+          >
+            <el-option
+              v-for="item in labTrend.series"
+              :key="item.name"
+              :label="item.unit ? `${item.name}（${item.unit}）` : item.name"
+              :value="item.name"
+            />
+          </el-select>
+        </div>
+        <div v-if="trendHasData" ref="trendChartEl" class="trend-chart" />
+        <el-empty
+          v-else
+          description="暂无检验指标趋势数据，完成检验结果回流后将自动生成趋势图"
+          :image-size="64"
+        />
       </div>
 
       <el-table v-loading="loading" :data="filteredResults" empty-text="暂无结果" class="full-width results-table">
@@ -556,6 +725,32 @@ onMounted(load);
   white-space: nowrap;
 }
 
+.trend-panel {
+  background:
+    linear-gradient(180deg, rgba(248, 250, 252, 0.92), rgba(255, 255, 255, 0.96));
+  border: 1px solid rgba(15, 23, 42, 0.055);
+  border-radius: 16px;
+  margin-bottom: 18px;
+  padding: 16px;
+}
+
+.trend-head {
+  align-items: flex-start;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.trend-select {
+  width: 220px;
+}
+
+.trend-chart {
+  height: 280px;
+  width: 100%;
+}
+
 .results-table {
   margin-top: 4px;
 }
@@ -656,6 +851,14 @@ onMounted(load);
 
   .result-overview {
     grid-template-columns: 1fr;
+  }
+
+  .trend-head {
+    flex-direction: column;
+  }
+
+  .trend-select {
+    width: 100%;
   }
 }
 </style>

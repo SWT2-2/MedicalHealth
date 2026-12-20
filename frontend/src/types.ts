@@ -101,6 +101,15 @@ export interface PatientDraft {
   emergencyContactPhone?: string
 }
 
+export interface PatientMaskedProfile {
+  patientId: number
+  patientNo?: string
+  maskedName?: string
+  maskedPhone?: string
+  maskedIdDocumentNo?: string
+  idDocumentType?: 'ID_CARD' | 'PASSPORT' | 'OTHER' | string
+}
+
 export interface CaptchaChallenge {
   captchaId: string
   imageDataUri: string
@@ -857,10 +866,18 @@ export interface MedicalTask {
   taskType?: 'EXAMINATION' | 'LAB_TEST'
   status: string
   executionSummary?: string
+  taskNo?: string
+  sampleCollectedAt?: string
+  acceptedAt?: string
+  startedAt?: string
+  completedAt?: string
+  createdAt?: string
+  updatedAt?: string
   finalResult?: {
     id: number
     resultContent: string
     conclusion: string
+    confirmedAt?: string
   }
 }
 
@@ -1186,6 +1203,14 @@ export interface MedicalRecordReadback {
   homeUpdated: boolean
 }
 
+export interface MedicalRecordIntegrity {
+  recordId: number
+  digestAlgorithm: string
+  contentDigest: string
+  verified: boolean
+  checkedAt: string
+}
+
 export type MedicalRecordPending = AiPendingActionView & {
   actionType: 'SAVE_AND_ARCHIVE_RECORD' | 'ARCHIVE_EXISTING_RECORD'
 }
@@ -1306,6 +1331,24 @@ export interface AiOpsDashboardResponse {
   drugSafetyRiskDistribution: AiOpsDrugSafetyRiskDistribution
   governanceStatus: AiOpsGovernanceStatus
   departmentSummary: AiOpsDepartmentSummary
+}
+
+export type AiAnomalyRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | string
+
+export interface AiAnomalyItem {
+  code: string
+  severity: AiAnomalyRiskLevel
+  message: string
+  metric: string
+  observedValue: string
+  threshold: string
+}
+
+export interface AiAnomalyDetectionResponse {
+  generatedAt: string
+  overallRiskLevel: AiAnomalyRiskLevel
+  anomalyCount: number
+  anomalies: AiAnomalyItem[]
 }
 
 export interface AiMcpToolDescriptor {
