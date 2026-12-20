@@ -9,6 +9,7 @@ MedicalHealth CloudClinic 是一个面向门诊诊疗全流程的微服务智慧
 - 修复记录：[FIXES_APPLIED.md](FIXES_APPLIED.md)
 - 待处理清单：[PENDING_FIXES.md](PENDING_FIXES.md)
 - 技术栈升级方案：[docs/TECH_STACK_UPGRADE_PLAN.md](docs/TECH_STACK_UPGRADE_PLAN.md)
+- 院内 3D 智能导航与数字孪生设计说明：[docs/HOSPITAL_3D_NAVIGATION_DESIGN.md](docs/HOSPITAL_3D_NAVIGATION_DESIGN.md)
 
 ---
 
@@ -36,7 +37,7 @@ MedicalHealth CloudClinic 是一个面向门诊诊疗全流程的微服务智慧
 | **AI 协议标准化** | Spring AI MCP Server `1.1.8`（`protocol: STREAMABLE`，端点 `/mcp`） | 面向内部可信客户端暴露 4 个严格只读临床工具（`listDepartments`、`searchMedicines`、`checkDrugInteractions`、`resolveClinicalRule`），并由角色 RBAC 保护 |
 | **高可用与容错治理** | Resilience4j `2.2.0`（`@CircuitBreaker` + `@RateLimiter`）、Spring AOP、Outbox/Inbox 模式、幂等拦截（`Idempotency-Key`） | 保护 DeepSeek 大模型与 LangGraph 侧车调用，自动熔断/限流并优雅降级；跨服务写操作通过 Outbox/Inbox + 死信重放保障最终一致性 |
 | **可观测性与监控** | Spring Boot Actuator、Micrometer、Prometheus `v2.55.1`、Grafana `11.3.1` | 7 个核心微服务内部暴露 `/actuator/prometheus`，自动挂载 `cloudclinic-overview.json` 大盘，监控 HTTP QPS/P95/P99、JVM、HikariCP、Resilience4j 与 `cloudclinic_ai_calls_total` |
-| **Web 前端与可视化** | Vue `3.5`、TypeScript `6`、Vite `8`、Pinia `3`、Vue Router `4`、Element Plus `2.14`、Apache ECharts `5.6`、Axios、Nginx | 角色化动态菜单与 15+ 业务工作台、WebSocket 实时站内通知、SSE 流式渲染、AI 工具调用轨迹面板、管理员 **AI 运营驾驶舱**（6 KPI + 4 响应式 ECharts 图表） |
+| **Web 前端与可视化** | Vue `3.5`、TypeScript `6`、Vite `8`、Pinia `3`、Vue Router `4`、Element Plus `2.14`、Apache ECharts `5.6`、Three.js `0.187`、Axios、Nginx | 角色化动态菜单与 15+ 业务工作台、WebSocket 实时站内通知、SSE 流式渲染、AI 工具调用轨迹面板、管理员 **AI 运营驾驶舱**（6 KPI + 4 响应式 ECharts 图表），以及**院内 3D 智能导航与实景数字孪生子系统** |
 | **移动端与鸿蒙** | HarmonyOS ArkTS（Stage 模型 + 万能卡片） | `frontend/harmony/CloudClinicHarmonyModule` 患者登录、AI 预问诊、挂号、候诊时间线与桌面卡片 |
 | **容器化与工程质量** | Docker、Docker Compose v2（多 Profile 编排）、Maven Enforcer、JUnit 5 / Mockito、`pytest`、Vitest、Node 24 E2E 套件 | 一键启动标准/完整演示栈；Maven Enforcer 依赖收敛检查；全链路 0-Mock 自动化业务回归脚本 `scripts/e2e-business-verify.mjs`（29 项校验） |
 
@@ -134,6 +135,13 @@ MedicalHealth
 ### 4.7 HarmonyOS 鸿蒙端与 KingbaseES 适配
 - **HarmonyOS 模块**（`frontend/harmony/CloudClinicHarmonyModule`）：支持患者登录、AI 预问诊分诊、排班挂号、候诊时间线及桌面万能卡片（`ClinicCardWidget.ets`）；
 - **KingbaseES V8 适配**（`backend-services/database/kingbase`）：提供建表/种子/CRUD SQL 与独立演示服务（`/api/kingbase/visit-records` 与 `kingbase-visit-records.html`）。
+
+### 4.8 院内 3D 智能导航与全院数字孪生（Three.js + 临床 AI 调度）
+以北京协和医院东单院区新门急诊楼及手术科室楼（B1–8F，64 节点 / 82 条边 / 9 层）为原型，作为可插拔子模块（`useHospitalNavigation.ts`）无缝融入患者全流程诊疗（挂号 → 候诊 → 多项检查 → 取药），详见 [docs/HOSPITAL_3D_NAVIGATION_DESIGN.md](docs/HOSPITAL_3D_NAVIGATION_DESIGN.md)：
+- **临床医学硬约束 + 双目标 AI 调度**：内置空腹优先（`FASTING_FIRST`）、憋尿窗口穿插（`BLADDER_FILL`）、造影剂互斥（`CONTRAST_AFTER_BLOOD`）先验图；支持「我很忙（少排队省时）」与「我很累（少走路少跨层）」双模式，引入在途负荷预测（`enRouteCount`）实现防“羊群效应”全院削峰填谷，并提供前方排队 `≤2` 人的防过号预警与一键折返保顺位；
+- **低成本室内定位与高拟真第一人称 3D 体验**：采用 BLE 5.0 信标 + 手机 IMU（PDR）融合思路，首创**扫码报到即定位锚点（零误差纠偏 `0.0m`）**消除惯导累积漂移；Three.js 建筑级日光建模（含写实不锈钢电梯门/LED 梯显与无穿墙走廊贴地箭标）配合虚拟游戏摇杆、惯性墙体滑动防穿墙、可行走中庭扶梯斜坡物理与自然步速逐站平滑自动导航（`/nav-demo`）；
+- **有温度的人文细节**：无障碍模式在 A* 底层硬过滤所有扶梯边（100% 纯直梯）并接入 Web Speech API 中文语音播报；支持「顺路找（卫生间/饮水处/取报告机/轮椅借用）」临时绕行与到达自动回接主线；支持**家属陪诊只读实时同步视角**（`/nav-demo?companion=1`）；
+- **管理员端浅色医疗风 3D 数字孪生大屏**（`/app/admin-hospital-twin` & `/nav-demo?tab=admin`）：以 3D 人形标记实时追踪 52 名不同偏好患者与 24 名在岗医护（点击人物可查账号、任务去向并高亮无穿墙路线），提供 08:30 / 10:15 / 11:30 潮汐高峰工况推演、楼层人流热力光晕层、院内急救绿色通道一键清道、科室停诊演练及 AI 均衡 Before/After 量化对比，并通过 `BroadcastChannel` + `localStorage` 实现三端实时联动。
 
 ---
 

@@ -29,6 +29,7 @@ export type PageKind =
   | 'ai-workspace'
   | 'ops-workspace'
   | 'ai-ops-dashboard'
+  | 'hospital-twin-dashboard'
 
 export interface RoleOption {
   code: RoleCode
