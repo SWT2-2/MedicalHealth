@@ -13,6 +13,7 @@ import com.neusoft.cloudclinic.ai.domain.AiInteractionRecord;
 import com.neusoft.cloudclinic.ai.domain.AiScenario;
 import com.neusoft.cloudclinic.ai.domain.DrugRiskLevel;
 import com.neusoft.cloudclinic.ai.dto.AiOpsDashboardResponse;
+import com.neusoft.cloudclinic.ai.dto.AiAnomalyDetectionResponse;
 import com.neusoft.cloudclinic.ai.dto.AiOpsDashboardResponse.CircuitBreakerStat;
 import com.neusoft.cloudclinic.ai.dto.AiOpsDashboardResponse.DepartmentItem;
 import com.neusoft.cloudclinic.ai.dto.AiOpsDashboardResponse.DepartmentSummary;
@@ -137,6 +138,133 @@ public class AiOpsDashboardService {
                 drugSafetyRiskDistribution(records),
                 governanceStatus(traceId),
                 departmentSummary(traceId));
+    }
+
+    /**
+     * Medical-business anomaly detection over the existing AI interaction log, degradation rate,
+     * circuit breaker state and high-risk prescription interception records.
+     *
+     * <p>The detector never throws for an empty database or an unavailable governance registry;
+     * no evidence means no anomaly and an overall {@code LOW} risk. Anomalies are ordered from
+     * call quality to prescription safety to infrastructure governance for stable tests/UI.</p>
+     */
+    public AiAnomalyDetectionResponse getAnomalyDetection() {
+        List<AiInteractionRecord> records = interactionRecords();
+        List<AiAnomalyDetectionResponse.Anomaly> anomalies = new ArrayList<>();
+
+        if (!records.isEmpty()) {
+            long totalCalls = records.size();
+            long degradedCalls = countMode(records, AiCallMode.DEGRADED);
+            long failedCalls = countStatus(records, AiCallStatus.FAILED);
+            double degradedRate = percent(degradedCalls, totalCalls);
+            double failedRate = percent(failedCalls, totalCalls);
+
+            if (degradedRate >= 50.0) {
+                anomalies.add(new AiAnomalyDetectionResponse.Anomaly(
+                        "AI_DEGRADATION_RATE_HIGH", "HIGH",
+                        "AI 调用降级率超过 50%，可能影响临床辅助结果质量",
+                        "degradedRate", oneDecimal(degradedRate) + "%", ">= 50.0%"));
+            } else if (degradedRate >= 30.0) {
+                anomalies.add(new AiAnomalyDetectionResponse.Anomaly(
+                        "AI_DEGRADATION_RATE_MEDIUM", "MEDIUM",
+                        "AI 调用降级率达到 30%，需要关注模型与侧车可用性",
+                        "degradedRate", oneDecimal(degradedRate) + "%", ">= 30.0%"));
+            }
+
+            if (failedRate >= 30.0) {
+                anomalies.add(new AiAnomalyDetectionResponse.Anomaly(
+                        "AI_FAILED_CALL_RATE_HIGH", "HIGH",
+                        "AI 调用失败率超过 30%，业务连续性存在风险",
+                        "failedRate", oneDecimal(failedRate) + "%", ">= 30.0%"));
+            } else if (failedRate >= 10.0) {
+                anomalies.add(new AiAnomalyDetectionResponse.Anomaly(
+                        "AI_FAILED_CALL_RATE_MEDIUM", "MEDIUM",
+                        "AI 调用失败率达到 10%，建议排查下游模型或业务服务",
+                        "failedRate", oneDecimal(failedRate) + "%", ">= 10.0%"));
+            }
+
+            long prescriptionCalls = records.stream()
+                    .filter(record -> PRESCRIPTION_SCENARIOS.contains(record.getScenario()))
+                    .count();
+            long highRiskInterceptions = records.stream()
+                    .filter(record -> PRESCRIPTION_SCENARIOS.contains(record.getScenario()))
+                    .filter(record -> {
+                        DrugRiskLevel level = parseRiskLevel(record.getResultJson());
+                        return level != null && level.rank() >= DrugRiskLevel.HIGH.rank();
+                    })
+                    .count();
+            if (highRiskInterceptions > 0) {
+                double ratio = percent(highRiskInterceptions, Math.max(1L, prescriptionCalls));
+                String severity = highRiskInterceptions >= 3 || ratio >= 50.0 ? "HIGH" : "MEDIUM";
+                anomalies.add(new AiAnomalyDetectionResponse.Anomaly(
+                        "HIGH_RISK_PRESCRIPTION_INTERCEPTION", severity,
+                        "检测到高危处方拦截记录，需要药师/医生复核用药安全",
+                        "highRiskPrescriptionCount",
+                        highRiskInterceptions + " (" + oneDecimal(ratio) + "%)", "> 0"));
+            }
+        }
+
+        anomalies.addAll(circuitBreakerAnomalies());
+
+        return new AiAnomalyDetectionResponse(Instant.now().toString(), overallRiskLevel(anomalies),
+                anomalies.size(), List.copyOf(anomalies));
+    }
+
+    private List<AiAnomalyDetectionResponse.Anomaly> circuitBreakerAnomalies() {
+        CircuitBreakerRegistry registry = circuitBreakerRegistryProvider == null ? null
+                : circuitBreakerRegistryProvider.getIfAvailable();
+        if (registry == null) {
+            return List.of();
+        }
+        List<AiAnomalyDetectionResponse.Anomaly> anomalies = new ArrayList<>();
+        for (CircuitBreaker breaker : registry.getAllCircuitBreakers()) {
+            if (breaker == null) {
+                continue;
+            }
+            CircuitBreaker.State state = breaker.getState();
+            if (state == CircuitBreaker.State.OPEN || state == CircuitBreaker.State.FORCED_OPEN) {
+                anomalies.add(new AiAnomalyDetectionResponse.Anomaly(
+                        "AI_CIRCUIT_BREAKER_OPEN", "HIGH",
+                        "AI 熔断器 " + breaker.getName() + " 已打开，调用正在降级",
+                        "circuitBreaker." + breaker.getName() + ".state", state.name(), "OPEN"));
+                continue;
+            }
+            if (state == CircuitBreaker.State.HALF_OPEN) {
+                anomalies.add(new AiAnomalyDetectionResponse.Anomaly(
+                        "AI_CIRCUIT_BREAKER_HALF_OPEN", "MEDIUM",
+                        "AI 熔断器 " + breaker.getName() + " 处于半开探测状态",
+                        "circuitBreaker." + breaker.getName() + ".state", state.name(), "HALF_OPEN"));
+                continue;
+            }
+            CircuitBreaker.Metrics metrics = breaker.getMetrics();
+            if (metrics.getNumberOfBufferedCalls() >= 3 && failureRate(metrics) >= 50.0) {
+                anomalies.add(new AiAnomalyDetectionResponse.Anomaly(
+                        "AI_CIRCUIT_BREAKER_FAILURE_RATE_HIGH", "HIGH",
+                        "AI 熔断器 " + breaker.getName() + " 失败率达到 50%",
+                        "circuitBreaker." + breaker.getName() + ".failureRate",
+                        oneDecimal(failureRate(metrics)) + "%", ">= 50.0%"));
+            }
+        }
+        return List.copyOf(anomalies);
+    }
+
+    private String overallRiskLevel(List<AiAnomalyDetectionResponse.Anomaly> anomalies) {
+        int highest = 0;
+        for (AiAnomalyDetectionResponse.Anomaly anomaly : anomalies) {
+            if ("HIGH".equals(anomaly.severity())) {
+                highest = Math.max(highest, 2);
+            } else if ("MEDIUM".equals(anomaly.severity())) {
+                highest = Math.max(highest, 1);
+            }
+        }
+        if (highest >= 2) {
+            return "HIGH";
+        }
+        return highest == 1 ? "MEDIUM" : "LOW";
+    }
+
+    private String oneDecimal(double value) {
+        return BigDecimal.valueOf(value).setScale(PERCENT_SCALE, RoundingMode.HALF_UP).toPlainString();
     }
 
     private List<AiInteractionRecord> interactionRecords() {

@@ -22,6 +22,7 @@ import com.neusoft.cloudclinic.auth.dto.RefreshRequest;
 import com.neusoft.cloudclinic.auth.dto.RefreshResponse;
 import com.neusoft.cloudclinic.auth.dto.RoleDefinitionResponse;
 import com.neusoft.cloudclinic.auth.dto.ReplaceRolePermissionsRequest;
+import com.neusoft.cloudclinic.auth.dto.SecurityPolicyResponse;
 import com.neusoft.cloudclinic.auth.dto.SwitchRoleRequest;
 import com.neusoft.cloudclinic.auth.dto.SwitchRoleResponse;
 import com.neusoft.cloudclinic.auth.dto.TokenVersionValidationResponse;
@@ -42,6 +43,8 @@ import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.repository.OutboxEventRepository;
 import com.neusoft.cloudclinic.common.security.JwtProperties;
 import com.neusoft.cloudclinic.common.security.JwtTokenProvider;
+import com.neusoft.cloudclinic.common.security.AesGcmPayloadCipher;
+import com.neusoft.cloudclinic.common.util.ContentDigestUtil;
 import com.neusoft.cloudclinic.common.transaction.AfterCommitExecutor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -49,6 +52,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -84,6 +88,7 @@ public class AuthApplicationService {
     private final IdempotencyService idempotencyService;
     private final LoginAttemptService loginAttemptService;
     private final AuthCacheService authCacheService;
+    private final LoginLockService loginLockService;
 
     public AuthApplicationService(UserAccountRepository userAccountRepository,
             RoleDefinitionRepository roleDefinitionRepository,
@@ -101,7 +106,27 @@ public class AuthApplicationService {
         this(userAccountRepository, roleDefinitionRepository, permissionDefinitionRepository,
                 rolePermissionBindingRepository, refreshTokenRepository, outboxEventRepository,
                 jwtTokenProvider, jwtProperties, passwordEncoder, objectMapper, captchaService,
-                idempotencyService, loginAttemptService, AuthCacheService.noop());
+                idempotencyService, loginAttemptService, AuthCacheService.noop(), LoginLockService.noop());
+    }
+
+    public AuthApplicationService(UserAccountRepository userAccountRepository,
+            RoleDefinitionRepository roleDefinitionRepository,
+            PermissionDefinitionRepository permissionDefinitionRepository,
+            RolePermissionBindingRepository rolePermissionBindingRepository,
+            RefreshTokenRepository refreshTokenRepository,
+            OutboxEventRepository outboxEventRepository,
+            JwtTokenProvider jwtTokenProvider,
+            JwtProperties jwtProperties,
+            PasswordEncoder passwordEncoder,
+            ObjectMapper objectMapper,
+            CaptchaService captchaService,
+            IdempotencyService idempotencyService,
+            LoginAttemptService loginAttemptService,
+            AuthCacheService authCacheService) {
+        this(userAccountRepository, roleDefinitionRepository, permissionDefinitionRepository,
+                rolePermissionBindingRepository, refreshTokenRepository, outboxEventRepository,
+                jwtTokenProvider, jwtProperties, passwordEncoder, objectMapper, captchaService,
+                idempotencyService, loginAttemptService, authCacheService, LoginLockService.noop());
     }
 
     @Autowired
@@ -118,7 +143,8 @@ public class AuthApplicationService {
             CaptchaService captchaService,
             IdempotencyService idempotencyService,
             LoginAttemptService loginAttemptService,
-            AuthCacheService authCacheService) {
+            AuthCacheService authCacheService,
+            LoginLockService loginLockService) {
         this.userAccountRepository = userAccountRepository;
         this.roleDefinitionRepository = roleDefinitionRepository;
         this.permissionDefinitionRepository = permissionDefinitionRepository;
@@ -133,17 +159,23 @@ public class AuthApplicationService {
         this.idempotencyService = idempotencyService;
         this.loginAttemptService = loginAttemptService;
         this.authCacheService = authCacheService == null ? AuthCacheService.noop() : authCacheService;
+        this.loginLockService = loginLockService == null ? LoginLockService.noop() : loginLockService;
     }
 
     @Transactional
     public LoginResponse login(LoginRequest request) {
         captchaService.verify(request.getCaptchaId(), request.getCaptcha());
+        if (loginLockService.isLocked(request.getUsername())) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT, "登录失败次数过多，请稍后再试");
+        }
         UserAccount account = userAccountRepository.findByUsername(request.getUsername())
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CREDENTIALS));
         if (!passwordEncoder.matches(request.getPassword(), account.getPasswordHash())) {
             loginAttemptService.registerFailure(account.getAccountId());
+            loginLockService.recordFailure(request.getUsername());
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
         }
+        loginLockService.reset(request.getUsername());
         loginAttemptService.reset(account.getAccountId());
         ensureActive(account);
         validateLoginTenant(account, request);
@@ -161,6 +193,24 @@ public class AuthApplicationService {
         response.setPermissionsVersion(valueOrZero(account.getPermissionsVersion()));
         response.setTokenVersion(valueOrZero(account.getTokenVersion()));
         return response;
+    }
+
+    /**
+     * Read-only manifest for {@code GET /api/auth/security/policy}. It reports the capabilities of
+     * the shared security utilities and the live login-lock configuration without exposing secrets.
+     */
+    @Transactional(readOnly = true)
+    public SecurityPolicyResponse securityPolicy() {
+        return new SecurityPolicyResponse(
+                Instant.now().toString(),
+                List.of("SENSITIVE_DATA_MASKING", "LOGIN_BRUTE_FORCE_LOCK",
+                        "CONTENT_MD5_INTEGRITY", "AES_256_GCM_ENCRYPTION"),
+                new SecurityPolicyResponse.LoginLockPolicy(loginLockService.isEnabled(),
+                        loginLockService.maxAttempts(), loginLockService.lockMinutes(),
+                        loginLockService.keyPattern()),
+                List.of("PHONE", "ID_CARD", "NAME"),
+                ContentDigestUtil.ALGORITHM,
+                AesGcmPayloadCipher.ALGORITHM);
     }
 
     @Transactional

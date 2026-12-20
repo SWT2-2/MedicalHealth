@@ -4,6 +4,7 @@ import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.exception.BusinessException;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
+import com.neusoft.cloudclinic.common.security.SensitiveDataMasker;
 import com.neusoft.cloudclinic.patient.domain.AccountBindingStatus;
 import com.neusoft.cloudclinic.patient.domain.IdDocumentType;
 import com.neusoft.cloudclinic.patient.domain.PatientProfile;
@@ -12,6 +13,7 @@ import com.neusoft.cloudclinic.patient.domain.PreConsultationSession;
 import com.neusoft.cloudclinic.patient.domain.ProfileStatus;
 import com.neusoft.cloudclinic.patient.dto.InternalPatientSummaryResponse;
 import com.neusoft.cloudclinic.patient.dto.PatientInfoResponse;
+import com.neusoft.cloudclinic.patient.dto.PatientMaskedProfileResponse;
 import com.neusoft.cloudclinic.patient.dto.PatientProfileResponse;
 import com.neusoft.cloudclinic.patient.dto.PatientProfileUpdateRequest;
 import com.neusoft.cloudclinic.patient.dto.PatientRegisterRequest;
@@ -104,6 +106,20 @@ public class PatientApplicationService {
     @Transactional(readOnly = true)
     public PatientProfileResponse getProfile(CurrentUserInfo currentUser) {
         return toProfileResponse(loadCurrentProfile(currentUser));
+    }
+
+    /**
+     * Returns only masked personal fields for the logged-in patient. Existing profile responses
+     * (for staff and for the patient's own complete view) are intentionally left unchanged.
+     */
+    @Transactional(readOnly = true)
+    public PatientMaskedProfileResponse getMaskedProfile(CurrentUserInfo currentUser) {
+        PatientProfile profile = loadCurrentProfile(currentUser);
+        return new PatientMaskedProfileResponse(profile.getId(), profile.getPatientNo(),
+                SensitiveDataMasker.maskName(profile.getRealName()),
+                SensitiveDataMasker.maskPhone(profile.getPhone()),
+                SensitiveDataMasker.maskIdCard(profile.getIdDocumentNo()),
+                profile.getIdDocumentType());
     }
 
     @Transactional(readOnly = true)

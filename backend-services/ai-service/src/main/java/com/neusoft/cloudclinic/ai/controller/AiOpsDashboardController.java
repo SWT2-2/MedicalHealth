@@ -1,6 +1,7 @@
 package com.neusoft.cloudclinic.ai.controller;
 
 import com.neusoft.cloudclinic.ai.application.AiOpsDashboardService;
+import com.neusoft.cloudclinic.ai.dto.AiAnomalyDetectionResponse;
 import com.neusoft.cloudclinic.ai.dto.AiOpsDashboardResponse;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
 import com.neusoft.cloudclinic.common.api.Result;
@@ -38,6 +39,12 @@ public class AiOpsDashboardController {
             @RequestHeader(value = SecurityConstants.X_TRACE_ID, required = false) String traceId) {
         requireAdminOrRoot(currentUser);
         return Result.success(aiOpsDashboardService.getDashboard(traceId));
+    }
+
+    @GetMapping("/anomaly-detection")
+    public Result<AiAnomalyDetectionResponse> anomalyDetection(@CurrentUser CurrentUserInfo currentUser) {
+        requireAdminOrRoot(currentUser);
+        return Result.success(aiOpsDashboardService.getAnomalyDetection());
     }
 
     private void requireAdminOrRoot(CurrentUserInfo currentUser) {

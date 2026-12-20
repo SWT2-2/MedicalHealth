@@ -13,6 +13,7 @@ import com.neusoft.cloudclinic.common.notification.NotificationRequestedEventReq
 import com.neusoft.cloudclinic.common.repository.InboxEventRepository;
 import com.neusoft.cloudclinic.common.security.CurrentUserInfo;
 import com.neusoft.cloudclinic.common.security.InternalActorEnvelope;
+import com.neusoft.cloudclinic.common.util.ContentDigestUtil;
 import com.neusoft.cloudclinic.medicalrecord.domain.ArchiveIssue;
 import com.neusoft.cloudclinic.medicalrecord.domain.ArchiveIssueSeverity;
 import com.neusoft.cloudclinic.medicalrecord.domain.CaseArchive;
@@ -35,6 +36,7 @@ import com.neusoft.cloudclinic.medicalrecord.dto.CaseArchiveResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.GenerateMedicalRecordRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordContentRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordDraftResponse;
+import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordIntegrityResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.SaveMedicalRecordDraftRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.SaveMedicalRecordRequest;
@@ -47,6 +49,7 @@ import com.neusoft.cloudclinic.medicalrecord.repository.CaseArchiveReadinessRepo
 import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordDraftRepository;
 import com.neusoft.cloudclinic.medicalrecord.repository.MedicalRecordRepository;
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -498,6 +501,41 @@ public class MedicalRecordApplicationService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         requireRecordAccess(currentUser, record);
         return toRecordResponse(record);
+    }
+
+    /**
+     * Computes the read-only MD5 integrity digest of the record's core clinical text. Access
+     * control is identical to {@link #detail(CurrentUserInfo, Long)}: doctors only see their own
+     * records, patients only their own, administrators all records.
+     */
+    @Transactional(readOnly = true)
+    public MedicalRecordIntegrityResponse integrity(CurrentUserInfo currentUser, Long recordId) {
+        MedicalRecord record = recordRepository.findById(recordId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        requireRecordAccess(currentUser, record);
+        String contentDigest = ContentDigestUtil.md5Hex(coreText(record));
+        return new MedicalRecordIntegrityResponse(record.getId(), ContentDigestUtil.ALGORITHM,
+                contentDigest, true, Instant.now().toString());
+    }
+
+    /**
+     * Canonical text over the clinical fields. Field labels make a value moved between two fields
+     * produce a different digest while keeping the representation deterministic for re-reads.
+     */
+    static String coreText(MedicalRecord record) {
+        return String.join("\n",
+                "chiefComplaint=" + nullToEmpty(record.getChiefComplaint()),
+                "presentIllness=" + nullToEmpty(record.getPresentIllness()),
+                "pastHistory=" + nullToEmpty(record.getPastHistory()),
+                "physicalExam=" + nullToEmpty(record.getPhysicalExam()),
+                "auxiliaryExamSummary=" + nullToEmpty(record.getAuxiliaryExamSummary()),
+                "treatmentSummary=" + nullToEmpty(record.getTreatmentSummary()),
+                "diagnosis=" + nullToEmpty(record.getDiagnosis()),
+                "treatmentAdvice=" + nullToEmpty(record.getTreatmentAdvice()));
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     private void requireRecordAccess(CurrentUserInfo currentUser, MedicalRecord record) {

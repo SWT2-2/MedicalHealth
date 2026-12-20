@@ -14,6 +14,7 @@ import com.neusoft.cloudclinic.auth.dto.RefreshRequest;
 import com.neusoft.cloudclinic.auth.dto.RefreshResponse;
 import com.neusoft.cloudclinic.auth.dto.ReplaceRolePermissionsRequest;
 import com.neusoft.cloudclinic.auth.dto.RoleDefinitionResponse;
+import com.neusoft.cloudclinic.auth.dto.SecurityPolicyResponse;
 import com.neusoft.cloudclinic.auth.dto.SwitchRoleRequest;
 import com.neusoft.cloudclinic.auth.dto.SwitchRoleResponse;
 import com.neusoft.cloudclinic.common.api.ErrorCode;
@@ -84,6 +85,11 @@ public class AuthController {
     public Result<PermissionResponse> permissions(@CurrentUser CurrentUserInfo currentUser) {
         CurrentUserInfo user = requireCurrentUser(currentUser);
         return Result.success(authApplicationService.permissions(user.getAccountId(), user.getActiveRole()));
+    }
+
+    @GetMapping("/security/policy")
+    public Result<SecurityPolicyResponse> securityPolicy() {
+        return Result.success(authApplicationService.securityPolicy());
     }
 
     @GetMapping("/admin/roles")

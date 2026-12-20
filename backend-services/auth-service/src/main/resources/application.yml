@@ -41,6 +41,13 @@ cloudclinic:
     redis:
       enabled: ${REDIS_ENABLED:false}
 
+app:
+  security:
+    login-lock:
+      enabled: ${LOGIN_LOCK_ENABLED:true}
+      max-attempts: ${LOGIN_LOCK_MAX_ATTEMPTS:10}
+      lock-minutes: ${LOGIN_LOCK_LOCK_MINUTES:5}
+
 management:
   health:
     redis:

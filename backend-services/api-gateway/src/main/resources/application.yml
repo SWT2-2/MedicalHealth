@@ -40,7 +40,7 @@ spring:
             - id: patient-service
               uri: ${PATIENT_SERVICE_URL:http://127.0.0.1:8103}
               predicates:
-                - Path=/api/patient/**,/api/triage/**
+                - Path=/api/patient/**,/api/patients/**,/api/triage/**
             - id: registration-service
               uri: ${REGISTRATION_SERVICE_URL:http://127.0.0.1:8104}
               predicates:

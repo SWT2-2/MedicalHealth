@@ -259,6 +259,20 @@ services:
     networks:
       - cloudclinic
 
+  # Optional Nacos registry/config center (Phase 2+). Starts only with
+  # `docker compose --profile nacos up`; the default `docker compose up` is unchanged.
+  nacos:
+    image: nacos/nacos-server:v2.3.2
+    restart: unless-stopped
+    profiles: ["nacos"]
+    environment:
+      MODE: standalone
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:8848:8848"
+    networks:
+      - cloudclinic
+
 volumes:
   cloudclinic-mysql-data:
 
