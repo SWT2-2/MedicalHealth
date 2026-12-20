@@ -1,5 +1,14 @@
 import { matchDepartmentToNodeId, NAV_NODE_MAP } from "./pumchModel";
-import type { ChargeBill, DispenseOrder, MedicalTask, PrescriptionRecord, RegistrationRecord, TreatmentTask } from "../../types";
+import type {
+  ChargeBill,
+  DispenseOrder,
+  MedicalTask,
+  PrescriptionRecord,
+  RegistrationRecord,
+  TreatmentTask,
+  VisitCase,
+  VisitOverview
+} from "../../types";
 
 export type JourneyStageKey = "REGISTER" | "CONSULT" | "EXAMS" | "PHARMACY" | "EXIT";
 
@@ -48,6 +57,26 @@ export interface WorkflowNavInput {
   /** Deprecated: retained for caller compatibility only; never affects journey completion. */
   hasArchivedRecord?: boolean;
   visitCaseId?: number;
+  visitOverviews?: VisitOverview[];
+}
+
+export function resolveActiveVisitCaseId(
+  registration: RegistrationRecord | undefined,
+  registrations: RegistrationRecord[],
+  visitCase?: VisitCase,
+  visitOverviews?: VisitOverview[]
+): number | undefined {
+  const latestReg = [registration, ...registrations]
+    .filter((r): r is RegistrationRecord => Boolean(r))
+    .sort((a, b) => (b.id ?? 0) - (a.id ?? 0))[0];
+  if (!latestReg || String(latestReg.status || "").toUpperCase() === "CANCELLED") {
+    return undefined;
+  }
+  if (visitCase && visitCase.registrationId === latestReg.id) {
+    return visitCase.id;
+  }
+  const matchedOverview = visitOverviews?.find((item) => item.registrationId === latestReg.id);
+  return matchedOverview?.visitCaseId;
 }
 
 /**
@@ -250,24 +279,41 @@ export function buildPatientJourney(
   const hasConsult = Boolean(activeReg) || Boolean(rawDept);
 
   // Orders are only meaningful for the currently active visit.
+  const matchedOverview = activeReg
+    ? wf.visitOverviews?.find((item) => item.registrationId === activeReg.id)
+    : undefined;
+  const effectiveVisitCaseId = wf.visitCaseId ?? matchedOverview?.visitCaseId;
+  // A returning patient who just created a new registration has historical visitOverviews
+  // but no VisitCase for the new registration yet; do not let older visit tasks bleed in.
+  const awaitingNewVisitCase = Boolean(
+    hasActiveReg &&
+      effectiveVisitCaseId == null &&
+      wf.visitOverviews &&
+      wf.visitOverviews.length > 0
+  );
+  const canAttachOrders = hasActiveReg && !awaitingNewVisitCase;
   const matchesVisit = (id?: number | null) =>
-    wf.visitCaseId == null || id == null || id === wf.visitCaseId;
+    effectiveVisitCaseId == null || id == null || id === effectiveVisitCaseId;
 
-  const visitExamTasks = hasActiveReg ? wf.examTasks.filter((task) => matchesVisit(task.visitCaseId)) : [];
-  const visitLabTasks = hasActiveReg ? wf.labTasks.filter((task) => matchesVisit(task.visitCaseId)) : [];
-  const visitTreatmentTasks = hasActiveReg
+  const visitExamTasks = canAttachOrders
+    ? wf.examTasks.filter((task) => matchesVisit(task.visitCaseId))
+    : [];
+  const visitLabTasks = canAttachOrders
+    ? wf.labTasks.filter((task) => matchesVisit(task.visitCaseId))
+    : [];
+  const visitTreatmentTasks = canAttachOrders
     ? wf.treatmentTasks.filter((task) => matchesVisit(task.visitCaseId))
     : [];
-  const visitPrescriptions = hasActiveReg
+  const visitPrescriptions = canAttachOrders
     ? wf.prescriptions.filter((prescription) => matchesVisit(prescription.visitCaseId))
     : [];
   const selectedPrescriptionIds = new Set(visitPrescriptions.map((prescription) => prescription.id));
-  const visitDispenseOrders = hasActiveReg
+  const visitDispenseOrders = canAttachOrders
     ? wf.dispenseOrders.filter(
         (order) =>
-          wf.visitCaseId == null ||
+          effectiveVisitCaseId == null ||
           order.visitCaseId == null ||
-          order.visitCaseId === wf.visitCaseId ||
+          order.visitCaseId === effectiveVisitCaseId ||
           selectedPrescriptionIds.has(order.prescriptionId)
       )
     : [];

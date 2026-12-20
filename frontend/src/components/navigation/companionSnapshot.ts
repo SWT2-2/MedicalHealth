@@ -288,12 +288,18 @@ export function clearNavLiveSnapshot(): void {
  * snapshots untouched, and resets the in-memory live AI plan.
  */
 export function clearLiveCompanionSnapshot(): void {
+  const clearedCodes = new Set<string>();
+  const memLiveCode = memorySyncCodes.get("live");
+  if (memLiveCode) clearedCodes.add(memLiveCode);
+  if (lastLiveSnapshotCode) clearedCodes.add(lastLiveSnapshotCode);
+
   try {
     if (typeof localStorage !== "undefined") {
       const liveCode = readStoredSyncCode("live");
-      if (liveCode) localStorage.removeItem(snapshotKey(liveCode));
-      const liveCodes = new Set<string>();
-      if (lastLiveSnapshotCode) liveCodes.add(lastLiveSnapshotCode);
+      if (liveCode) {
+        clearedCodes.add(liveCode);
+        localStorage.removeItem(snapshotKey(liveCode));
+      }
       for (let index = 0; index < localStorage.length; index++) {
         const key = localStorage.key(index);
         if (!key || !key.startsWith(SNAPSHOT_KEY_PREFIX)) continue;
@@ -301,7 +307,7 @@ export function clearLiveCompanionSnapshot(): void {
           const raw = localStorage.getItem(key);
           const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
           if (parsed && parsed.scope === "live") {
-            liveCodes.add(
+            clearedCodes.add(
               typeof parsed.code === "string" && parsed.code.trim()
                 ? parsed.code.trim()
                 : key.slice(SNAPSHOT_KEY_PREFIX.length)
@@ -311,12 +317,31 @@ export function clearLiveCompanionSnapshot(): void {
           // Ignore malformed entries while clearing live snapshots.
         }
       }
-      for (const code of liveCodes) {
+      for (const code of clearedCodes) {
         localStorage.removeItem(snapshotKey(code));
       }
+      // Rotate live sync code on logout and purge legacy un-scoped key.
+      localStorage.removeItem(syncCodeKey("live"));
+      localStorage.removeItem("medicalhealth-companion-snapshot");
     }
   } catch {
     // Ignore storage failures while clearing.
   }
+
+  memorySyncCodes.delete("live");
+  lastLiveSnapshotCode = "";
+
+  if (clearedCodes.size > 0) {
+    try {
+      const channel = getBroadcastChannel("medicalhealth-twin-sync");
+      channel?.postMessage({
+        type: "COMPANION_CLEAR",
+        codes: Array.from(clearedCodes)
+      });
+    } catch {
+      // Ignore cross-tab serialization errors.
+    }
+  }
+
   clearNavLiveSnapshot();
 }

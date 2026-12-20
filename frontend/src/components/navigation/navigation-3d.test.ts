@@ -588,4 +588,67 @@ describe("P1-8 simulation store hardening", () => {
     expect(compare.peakShavingPct).toBeGreaterThanOrEqual(0);
     expect(compare.peakQueueWithAI).toBeLessThanOrEqual(compare.peakQueueNoAI);
   });
+
+  it("honors explicit focus/detour targets in completed and exit states without turning them into exit actions", () => {
+    const completedJourney = buildPatientJourney(
+      {
+        registration: {
+          id: 301,
+          registrationNo: "REG-301",
+          patientId: 1,
+          scheduleId: 30,
+          departmentId: 1,
+          departmentName: "呼吸内科",
+          doctorProfileId: 1,
+          doctorStaffId: 31,
+          doctorName: "张医生",
+          doctorTitle: "主任医师",
+          appointmentDate: "2026-12-20",
+          timeSlot: "MORNING",
+          registrationFee: 25,
+          status: "COMPLETED",
+          paymentStatus: "PAID"
+        },
+        registrations: [],
+        bills: [],
+        examTasks: [],
+        labTasks: [],
+        treatmentTasks: [],
+        prescriptions: [],
+        dispenseOrders: []
+      },
+      new Set(),
+      false
+    );
+
+    // At entrance with all clinical stops done, explicit focus ("导航去药房") must still route.
+    const completedWithFocus = computeNavigationPlan({
+      journey: completedJourney,
+      mode: "SHORTEST_TIME",
+      elderlyAccessible: false,
+      currentStartNodeId: "f1_entrance",
+      queueMap: sim.hospitalSimStore.queueMap,
+      closedNodeIds: [],
+      focusNodeId: "f1_pharmacy"
+    });
+    expect(completedWithFocus.planState).toBe("normal");
+    expect(completedWithFocus.nextTarget?.nodeId).toBe("f1_pharmacy");
+    expect(completedWithFocus.nextTarget?.isExitTask).toBeFalsy();
+    expect(completedWithFocus.isExitTask).toBe(false);
+
+    // Away from entrance with an active detour ("顺路找卫生间"), nextTarget is the detour, NOT exit.
+    const exitWithDetour = computeNavigationPlan({
+      journey: completedJourney,
+      mode: "SHORTEST_TIME",
+      elderlyAccessible: false,
+      currentStartNodeId: "f3_resp",
+      queueMap: sim.hospitalSimStore.queueMap,
+      closedNodeIds: [],
+      detourNodeId: "f3_restroom"
+    });
+    expect(exitWithDetour.nextTarget?.nodeId).toBe("f3_restroom");
+    expect(exitWithDetour.nextTarget?.isExitTask).toBeFalsy();
+    expect(exitWithDetour.isExitTask).toBe(false);
+    expect(exitWithDetour.tasks.some((t) => t.isExitTask)).toBe(true);
+  });
 });

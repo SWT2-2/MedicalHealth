@@ -10,6 +10,7 @@ import {
   buildPatientJourney,
   mapDepartmentToNodeId,
   mapMedicalItemToNodeId,
+  resolveActiveVisitCaseId,
   type WorkflowNavInput
 } from "./patientJourney";
 import { buildCorridorWaypoints } from "./corridorRouting";
@@ -725,8 +726,123 @@ describe("useHospitalNavigation and companionSnapshot", () => {
       const message = posted.find((entry) => entry.name === "medicalhealth-twin-sync")?.data;
       expect(message?.type).toBe("COMPANION_SYNC");
       expect(message?.snapshot?.code).toBe(code);
+
+      // Logout rotates the live sync code, removes legacy key, and broadcasts COMPANION_CLEAR.
+      localStorage.setItem("medicalhealth-companion-snapshot", "{}");
+      clearLiveCompanionSnapshot();
+      expect(localStorage.getItem("medicalhealth-companion-snapshot")).toBeNull();
+      expect(getOrCreateSyncCode("live")).not.toBe(code);
+      expect(posted.some((entry) => entry.data?.type === "COMPANION_CLEAR")).toBe(true);
     } finally {
       (globalThis as { BroadcastChannel?: typeof BroadcastChannel }).BroadcastChannel = original;
     }
+  });
+
+  it("isolates returning patients' historical tasks via visitOverviews even when visitCase is undefined", () => {
+    const oldReg = {
+      id: 101,
+      registrationNo: "REG-OLD",
+      patientId: 1,
+      scheduleId: 10,
+      departmentId: 1,
+      departmentName: "呼吸内科",
+      doctorProfileId: 1,
+      doctorStaffId: 11,
+      doctorName: "张医生",
+      doctorTitle: "主任医师",
+      appointmentDate: "2026-12-01",
+      timeSlot: "MORNING",
+      registrationFee: 25,
+      status: "COMPLETED",
+      paymentStatus: "PAID"
+    };
+    const newReg = {
+      id: 202,
+      registrationNo: "REG-NEW",
+      patientId: 1,
+      scheduleId: 20,
+      departmentId: 2,
+      departmentName: "心内科",
+      doctorProfileId: 2,
+      doctorStaffId: 22,
+      doctorName: "李医生",
+      doctorTitle: "副主任医师",
+      appointmentDate: "2026-12-20",
+      timeSlot: "MORNING",
+      registrationFee: 25,
+      status: "WAITING",
+      paymentStatus: "PAID"
+    };
+    const historicalOverview = {
+      visitCaseId: 80100,
+      visitNo: "VC-OLD",
+      registrationId: 101,
+      patientId: 1,
+      departmentId: 1,
+      departmentName: "呼吸内科",
+      doctorProfileId: 1,
+      doctorName: "张医生",
+      appointmentDate: "2026-12-01",
+      status: "COMPLETED",
+      hasInitialConsultation: true,
+      diagnosisCount: 1,
+      orderCount: 2
+    };
+    const oldExam = {
+      id: 901,
+      visitCaseId: 80100,
+      itemName: "胸部CT平扫",
+      taskType: "EXAMINATION" as const,
+      status: "COMPLETED"
+    };
+    const oldRx = {
+      id: 902,
+      visitCaseId: 80100,
+      patientId: 1,
+      status: "CONFIRMED",
+      items: []
+    };
+
+    // Before doctor accepts the new registration, visitOverviews only has the historical visit.
+    expect(resolveActiveVisitCaseId(newReg, [newReg, oldReg], undefined, [historicalOverview])).toBeUndefined();
+    const awaitingDoctor = buildPatientJourney(
+      {
+        registration: newReg,
+        registrations: [newReg, oldReg],
+        bills: [],
+        examTasks: [oldExam],
+        labTasks: [],
+        treatmentTasks: [],
+        prescriptions: [oldRx],
+        dispenseOrders: [],
+        visitOverviews: [historicalOverview]
+      },
+      new Set(),
+      false
+    );
+    expect(awaitingDoctor.currentStage).toBe("CONSULT");
+    expect(awaitingDoctor.pendingTasks.map((t) => t.nodeId)).toEqual(["f2_cardio"]);
+
+    // Once doctor accepts reg 202 and creates visitCase 80200, only visit 80200 orders attach.
+    const newOverview = { ...historicalOverview, visitCaseId: 80200, visitNo: "VC-NEW", registrationId: 202, departmentName: "心内科", status: "IN_CONSULTATION" };
+    const newLab = { id: 903, visitCaseId: 80200, itemName: "血常规", taskType: "LAB_TEST" as const, status: "PENDING" };
+    expect(resolveActiveVisitCaseId(newReg, [newReg, oldReg], undefined, [newOverview, historicalOverview])).toBe(80200);
+    const activeVisit = buildPatientJourney(
+      {
+        registration: newReg,
+        registrations: [newReg, oldReg],
+        bills: [],
+        examTasks: [oldExam],
+        labTasks: [newLab],
+        treatmentTasks: [],
+        prescriptions: [oldRx],
+        dispenseOrders: [],
+        visitOverviews: [newOverview, historicalOverview]
+      },
+      new Set(),
+      false
+    );
+    expect(activeVisit.currentStage).toBe("EXAMS");
+    expect(activeVisit.pendingTasks.map((t) => t.nodeId)).toEqual(["f2_blood"]);
   });
 });

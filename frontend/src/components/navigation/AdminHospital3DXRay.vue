@@ -695,6 +695,8 @@ onMounted(() => {
   camera = new THREE.PerspectiveCamera(40, w / h, 0.5, 580);
   camera.position.copy(desiredCamPos);
 
+  let pmrem: THREE.PMREMGenerator | null = null;
+  let env: RoomEnvironment | null = null;
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -704,14 +706,22 @@ onMounted(() => {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const env = new RoomEnvironment();
+    pmrem = new THREE.PMREMGenerator(renderer);
+    env = new RoomEnvironment();
     pmremEnv = pmrem.fromScene(env, 0.04);
     env.dispose();
+    env = null;
     scene.environment = pmremEnv.texture;
     scene.environmentIntensity = 0.55;
     pmrem.dispose();
+    pmrem = null;
   } catch (error) {
+    try { env?.dispose(); } catch { /* ignore */ }
+    try { pmrem?.dispose(); } catch { /* ignore */ }
+    try { pmremEnv?.dispose(); } catch { /* ignore */ }
+    pmremEnv = null;
+    try { renderer?.forceContextLoss(); } catch { /* ignore */ }
+    try { renderer?.dispose(); } catch { /* ignore */ }
     renderer = null;
     webglError.value =
       error instanceof Error && error.message

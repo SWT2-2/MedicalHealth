@@ -239,19 +239,19 @@
 
       <!-- Primary Action Row -->
       <div class="sheet-actions">
+        <button type="button" class="act-btn primary" @click="toggleWalk">
+          {{ simRunning ? "切回摇杆" : "自动走" }}
+        </button>
         <button
-          v-if="planState === 'exit'"
+          v-if="nextTarget?.isExitTask"
           type="button"
-          class="act-btn primary"
+          class="act-btn success"
           @click="finishExitNavigation"
         >
           已到达出口，结束导航
         </button>
-        <button v-else type="button" class="act-btn primary" @click="toggleWalk">
-          {{ simRunning ? "切回摇杆" : "自动走" }}
-        </button>
         <button
-          v-if="nextTarget && !nextTarget.isExitTask"
+          v-else-if="nextTarget"
           type="button"
           class="act-btn success"
           @click="completeCurrentStop"
@@ -335,7 +335,12 @@ import { useWorkflowStore } from "../../stores/workflow";
 import Hospital3DViewer from "./Hospital3DViewer.vue";
 import { floorLabel, NAV_NODE_MAP, type AmenityKind, type NavNode } from "./pumchModel";
 import { computeNavigationPlan, type PlanState } from "./navigationPlan";
-import { buildPatientJourney, journeySignature, type JourneyTaskSeed } from "./patientJourney";
+import {
+  buildPatientJourney,
+  journeySignature,
+  resolveActiveVisitCaseId,
+  type JourneyTaskSeed
+} from "./patientJourney";
 import { findNearestAmenity, type NavMode } from "./pathfinding";
 import {
   getEffectiveCongestedShaft,
@@ -431,6 +436,15 @@ function completeNode(nodeId: string, navTargetNodeId?: string) {
   markNodeCompleted(nodeId, navTargetNodeId);
 }
 
+const activeVisitCaseId = computed(() =>
+  resolveActiveVisitCaseId(
+    workflow.registration,
+    workflow.registrations,
+    workflow.visitCase,
+    workflow.visitOverviews
+  )
+);
+
 const journey = computed(() =>
   buildPatientJourney(
     {
@@ -438,7 +452,8 @@ const journey = computed(() =>
         props.recommendedDeptName ||
         workflow.triage?.recommendedDepartmentName ||
         workflow.triage?.departmentName ||
-        workflow.triage?.department,
+        workflow.triage?.department ||
+        workflow.triage?.recommendedDepartment,
       registration: workflow.registration,
       registrations: workflow.registrations,
       bills: workflow.bills,
@@ -449,7 +464,9 @@ const journey = computed(() =>
       dispenseOrders: workflow.dispenseOrders,
       hasArchivedRecord: workflow.medicalRecords.some(
         (m) => String(m.status).toUpperCase() === "ARCHIVED"
-      )
+      ),
+      visitCaseId: activeVisitCaseId.value,
+      visitOverviews: workflow.visitOverviews
     },
     localCompletedSet.value,
     props.demoFallback
@@ -734,6 +751,7 @@ function openCompanionPreview() {
 }
 
 function finishExitNavigation() {
+  if (!nextTarget.value?.isExitTask) return;
   // Exit completion is a pure position update: no completedNodeIds write and
   // no check-in toast, exactly like walking out of the building.
   setStartNode("f1_entrance");

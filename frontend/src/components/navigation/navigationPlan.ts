@@ -155,11 +155,21 @@ export function computeNavigationPlan(input: NavigationPlanInput): NavigationPla
   const allPendingClosed = pendingSeeds.length === 0 && input.journey.pendingTasks.length > 0;
   const clinicalPending = input.journey.pendingTasks.length > 0;
 
+  const hasValidExplicitTarget = Boolean(
+    (input.detourNodeId && NAV_NODE_MAP[input.detourNodeId] && !isClosedTarget(input.detourNodeId)) ||
+      (input.urgentNodeId && NAV_NODE_MAP[input.urgentNodeId] && !isClosedTarget(input.urgentNodeId)) ||
+      (input.focusNodeId && NAV_NODE_MAP[input.focusNodeId] && !isClosedTarget(input.focusNodeId))
+  );
+
   let planState: PlanState;
-  if (allPendingClosed) {
+  if (allPendingClosed && !hasValidExplicitTarget) {
     planState = "blocked_closed";
   } else if (!clinicalPending) {
-    planState = input.currentStartNodeId === "f1_entrance" ? "completed" : "exit";
+    if (input.currentStartNodeId === "f1_entrance") {
+      planState = hasValidExplicitTarget ? "normal" : "completed";
+    } else {
+      planState = "exit";
+    }
   } else {
     planState = "normal";
   }
@@ -379,10 +389,13 @@ export function computeNavigationPlan(input: NavigationPlanInput): NavigationPla
         reason: "离院指引",
         isExitTask: true
       });
-      isExitTask = true;
       cursor = "f1_entrance";
     }
   }
+
+  // Only treat the active leg as an exit task when the next immediate stop is actually the exit task
+  // (e.g., an active focus/detour target placed ahead of the exit task still uses normal check-in/walk).
+  isExitTask = Boolean(tasks[0]?.isExitTask);
 
   const clinicalTaskCount = tasks.filter((task) => !task.isExitTask).length;
   const totalMinutes = Math.round((totalWalk + totalWait + totalSvc) * 10) / 10;

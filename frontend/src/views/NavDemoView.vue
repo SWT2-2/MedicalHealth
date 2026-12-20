@@ -185,8 +185,15 @@ const companionDisplay = computed<CompanionSnapshot>(
 let companionChannel: BroadcastChannel | null = null;
 
 function onCompanionSyncMessage(ev: MessageEvent) {
-  const data = ev.data as { type?: unknown; snapshot?: CompanionSnapshot } | null;
-  if (!data || typeof data !== "object" || data.type !== "COMPANION_SYNC") return;
+  const data = ev.data as { type?: unknown; snapshot?: CompanionSnapshot; codes?: unknown } | null;
+  if (!data || typeof data !== "object") return;
+  if (data.type === "COMPANION_CLEAR") {
+    if (Array.isArray(data.codes) && data.codes.includes(resolvedCode.value)) {
+      companionSnapshot.value = null;
+    }
+    return;
+  }
+  if (data.type !== "COMPANION_SYNC") return;
   const snapshot = data.snapshot;
   if (!snapshot || typeof snapshot.code !== "string") return;
   if (snapshot.code !== resolvedCode.value) return;

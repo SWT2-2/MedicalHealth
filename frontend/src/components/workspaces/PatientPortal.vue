@@ -32,7 +32,7 @@ import { useWorkflowStore } from "../../stores/workflow";
 import type { ChargeBill, DispenseOrder, PrescriptionRecord, ScheduleItem } from "../../types";
 import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
 import TriageAgentPanel from "../ai/TriageAgentPanel.vue";
-import { buildPatientJourney, journeySignature } from "../navigation/patientJourney";
+import { buildPatientJourney, journeySignature, resolveActiveVisitCaseId } from "../navigation/patientJourney";
 import { floorLabel, NAV_NODE_MAP } from "../navigation/pumchModel";
 import { useHospitalNavigation } from "../navigation/useHospitalNavigation";
 import {
@@ -89,6 +89,23 @@ const unpaidBills = computed(() => workflow.bills.filter((bill) => bill.status =
 const paidBills = computed(() => workflow.bills.filter((bill) => bill.status === "PAID"));
 const hasArchivedRecord = computed(() => workflow.medicalRecords.some((item) => String(item.status).toUpperCase() === "ARCHIVED"));
 
+const activeNavVisitCaseId = computed(() =>
+  resolveActiveVisitCaseId(
+    workflow.registration,
+    workflow.registrations,
+    workflow.visitCase,
+    workflow.visitOverviews
+  )
+);
+
+const activeNavRegistrationId = computed(() => {
+  const latest = [workflow.registration, ...workflow.registrations]
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    .sort((a, b) => (b.id ?? 0) - (a.id ?? 0))[0];
+  if (!latest || String(latest.status || "").toUpperCase() === "CANCELLED") return null;
+  return latest.id ?? null;
+});
+
 const navJourney = computed(() =>
   buildPatientJourney(
     {
@@ -106,7 +123,8 @@ const navJourney = computed(() =>
       prescriptions: workflow.prescriptions,
       dispenseOrders: workflow.dispenseOrders,
       hasArchivedRecord: hasArchivedRecord.value,
-      visitCaseId: workflow.visitCase?.id
+      visitCaseId: activeNavVisitCaseId.value,
+      visitOverviews: workflow.visitOverviews
     },
     new Set(navState.completedNodeIds),
     false
@@ -1242,11 +1260,21 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
 });
 
 watch(
-  () => workflow.patient.patientId,
-  (nextPatientId, previousPatientId) => {
-    if (nextPatientId === previousPatientId) return;
-    lastCompanionBroadcastKey = "";
-    resetNavProgress();
+  () => [workflow.patient.patientId, activeNavRegistrationId.value, activeNavVisitCaseId.value] as const,
+  ([nextPatientId, nextRegId, nextVisitCaseId], [prevPatientId, prevRegId, prevVisitCaseId]) => {
+    if (nextPatientId !== prevPatientId) {
+      lastCompanionBroadcastKey = "";
+      resetNavProgress();
+      return;
+    }
+    const visitSwitched =
+      (prevRegId != null && nextRegId != null && nextRegId !== prevRegId) ||
+      (prevVisitCaseId != null && nextVisitCaseId != null && nextVisitCaseId !== prevVisitCaseId);
+    if (visitSwitched) {
+      lastCompanionBroadcastKey = "";
+      navState.completedNodeIds = [];
+      navState.currentNodeId = "f1_entrance";
+    }
   }
 );
 
