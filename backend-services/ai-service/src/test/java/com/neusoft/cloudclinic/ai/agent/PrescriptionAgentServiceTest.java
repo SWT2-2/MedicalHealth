@@ -744,6 +744,84 @@ class PrescriptionAgentServiceTest {
                 + ", followUpStatus=" + AiPendingActionStatus.PENDING);
     }
 
+    // ------------------------------------------------- medicine intent fallback
+
+    @Test
+    void assistFallsBackToUnfilteredCatalogWhenKeywordReturnsNoMedicine() {
+        String traceId = "trace-rx-search-fallback-1";
+        stubVisitCase(traceId, "无药物过敏史", "否认慢性病史");
+        when(catalogClient.searchMedicines(any(), any(), anyInt(), eq(traceId))).thenAnswer(invocation -> {
+            Object keyword = invocation.getArgument(0);
+            if (keyword == null || keyword.toString().isBlank()) {
+                return List.of(medicine(31L, "MED-DIG-001", "奥美拉唑肠溶胶囊", "20mg×14 粒", "胶囊"));
+            }
+            return List.of();
+        });
+        stubChat(prompt -> "{\"reply\":\"已根据真实目录生成草案。\",\"diagnosisSummary\":\"急性支气管炎\"}",
+                prompt -> List.of(
+                        new AssistantMessage.ToolCall("call-bundle-fb-1", "function", "getVisitClinicalBundle",
+                                "{}"),
+                        new AssistantMessage.ToolCall("call-search-fb-1", "function", "searchMedicines",
+                                "{\"keyword\":\"急性支气管炎\"}"),
+                        new AssistantMessage.ToolCall("call-ddi-fb-1", "function", "checkDrugInteractions",
+                                "{}")));
+
+        AiAgentResponse response = prescriptionAgentService.assist(doctor(3001L, 77L),
+                new PrescriptionAssistRequest(8001L, null, "咳嗽三天，需要开具处方", null), traceId);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> draftItems = (List<Map<String, Object>>) response.structuredData()
+                .get("draftItems");
+        assertThat(draftItems).isNotEmpty();
+        assertThat(draftItems.get(0)).containsEntry("drugId", 31L)
+                .containsEntry("drugName", "奥美拉唑肠溶胶囊");
+        assertThat(response.structuredData()).doesNotContainKey("draftUnavailableReason");
+        assertThat(response.pendingAction()).isNotNull();
+        assertThat(response.pendingAction().actionType()).isEqualTo(AiPendingActionType.SAVE_PRESCRIPTION);
+    }
+
+    @Test
+    void tcmIntentPrefersMedTcmCatalogEntriesAndStillIssuesPendingAction() {
+        String traceId = "trace-rx-search-tcm-1";
+        stubVisitCase(traceId, "无药物过敏史", "否认慢性病史");
+        when(catalogClient.searchMedicines(any(), any(), anyInt(), eq(traceId))).thenAnswer(invocation -> {
+            Object keyword = invocation.getArgument(0);
+            if (keyword != null && keyword.toString().startsWith("MED-TCM-")) {
+                return List.of(
+                        medicine(1101L, "MED-TCM-001", "川贝母", "3g/袋", "中药饮片"),
+                        medicine(1105L, "MED-TCM-005", "甘草", "6g/袋", "中药饮片"));
+            }
+            return List.of();
+        });
+        stubChat(prompt -> "{\"reply\":\"中医辨证考虑痰热咳嗽，已按真实中药饮片目录生成草案。\"}",
+                prompt -> List.of(
+                        new AssistantMessage.ToolCall("call-bundle-tcm-1", "function",
+                                "getVisitClinicalBundle", "{}"),
+                        new AssistantMessage.ToolCall("call-search-tcm-1", "function", "searchMedicines",
+                                "{\"keyword\":\"痰热咳嗽\"}"),
+                        new AssistantMessage.ToolCall("call-ddi-tcm-1", "function", "checkDrugInteractions",
+                                "{}")));
+
+        AiAgentResponse response = prescriptionAgentService.assist(doctor(3001L, 77L),
+                new PrescriptionAssistRequest(8001L, null, "中医辨证，痰热咳嗽，需开具中药饮片处方", null),
+                traceId);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> recommendedMedicines = (List<Map<String, Object>>) response.structuredData()
+                .get("recommendedMedicines");
+        assertThat(recommendedMedicines).hasSize(2);
+        assertThat(recommendedMedicines).allSatisfy(medicine ->
+                assertThat(String.valueOf(medicine.get("medicineCode"))).startsWith("MED-TCM-"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> draftItems = (List<Map<String, Object>>) response.structuredData()
+                .get("draftItems");
+        assertThat(draftItems).isNotEmpty();
+        assertThat(draftItems.get(0)).containsEntry("drugId", 1101L).containsEntry("drugName", "川贝母");
+        assertThat(response.structuredData()).doesNotContainKey("draftUnavailableReason");
+        assertThat(response.pendingAction()).isNotNull();
+        assertThat(response.pendingAction().actionType()).isEqualTo(AiPendingActionType.SAVE_PRESCRIPTION);
+    }
+
     // ------------------------------------------------------------- fixtures
 
     private void stubVisitCase(String traceId, String allergyHistory, String pastMedicalHistory) {

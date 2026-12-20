@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +56,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class MedicalTechApplicationService {
 
     private static final Logger log = LoggerFactory.getLogger(MedicalTechApplicationService.class);
+    private static final Set<MedicalTechTaskStatus> ARCHIVE_TERMINAL_STATUSES = Set.of(
+            MedicalTechTaskStatus.FINAL_RESULT_CONFIRMED,
+            MedicalTechTaskStatus.CANCELLED,
+            MedicalTechTaskStatus.MANUAL_CLOSED);
 
     private final MedicalTechTaskRepository taskRepository;
     private final AiPreliminaryReportRepository aiReportRepository;
@@ -119,6 +124,7 @@ public class MedicalTechApplicationService {
                 task.setStatus(MedicalTechTaskStatus.CANCELLED);
             }
             publishRefundCompleted(task, request);
+            syncMedicalTechArchiveReadiness(task);
             return toTaskResponse(task);
         }
         if ("RefundManuallyClosedEvent".equals(request.eventType())) {
@@ -126,6 +132,7 @@ public class MedicalTechApplicationService {
                 task.setStatus(MedicalTechTaskStatus.MANUAL_CLOSED);
             }
             publishRefundManualClosed(task, request);
+            syncMedicalTechArchiveReadiness(task);
             return toTaskResponse(task);
         }
         if ("RefundRejectedEvent".equals(request.eventType()) || "RefundFailedEvent".equals(request.eventType())) {
@@ -402,7 +409,7 @@ public class MedicalTechApplicationService {
         finalResultRepository.save(result);
         task.setStatus(MedicalTechTaskStatus.FINAL_RESULT_CONFIRMED);
         publishTaskCompleted(task, result);
-        archiveReadinessClient.markMedicalTechResultCompleted(task);
+        syncMedicalTechArchiveReadiness(task);
         return toFinalResultResponse(result);
     }
 
@@ -426,8 +433,22 @@ public class MedicalTechApplicationService {
         task.setItemName(request.itemName() == null || request.itemName().isBlank()
                 ? defaultItemName(taskType) : request.itemName());
         taskRepository.save(task);
+        if (task.getVisitCaseId() != null) {
+            archiveReadinessClient.markMedicalTechResultPending(task);
+        }
         publishTaskCreated(task, request);
         return toTaskResponse(task);
+    }
+
+    private void syncMedicalTechArchiveReadiness(MedicalTechTask task) {
+        if (task.getVisitCaseId() == null) {
+            return;
+        }
+        boolean hasUnfinishedTask = taskRepository.existsByVisitCaseIdAndStatusNotIn(task.getVisitCaseId(),
+                ARCHIVE_TERMINAL_STATUSES);
+        if (!hasUnfinishedTask) {
+            archiveReadinessClient.markMedicalTechResultCompleted(task);
+        }
     }
 
     private void recordInboxIfNew(String eventId, Long aggregateId, String traceId) {

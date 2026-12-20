@@ -432,12 +432,15 @@ public class RegistrationApplicationService {
         String reason = request == null || request.reason() == null || request.reason().isBlank()
                 ? "患者取消已支付挂号，申请退号退费"
                 : request.reason().trim();
+        // A rejected/failed refund restores the registration to PAID and bumps its optimistic
+        // version. Binding the idempotency key to that version lets a second cancellation create
+        // a brand new APPLIED refund instead of replaying the terminal billing record.
+        String refundKey = "registration-refund-" + registration.getId() + "-v" + registration.getVersion();
         try {
             return billingServiceClient.applyRefund(registration.getChargeBillId(),
                     new ApplyRefundCommand(registration.getRegistrationFee(), reason,
                             "registration-service", "REGISTRATION", registration.getId()),
-                    "registration-refund-" + registration.getId(),
-                    "registration-refund-" + registration.getId());
+                    refundKey, refundKey);
         } catch (RuntimeException e) {
             markCompensation(registration, "APPLY_PAID_REGISTRATION_REFUND", Map.of(
                     "registrationId", registration.getId(),

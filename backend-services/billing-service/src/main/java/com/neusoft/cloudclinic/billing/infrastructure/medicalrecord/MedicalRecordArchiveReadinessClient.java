@@ -34,12 +34,24 @@ public class MedicalRecordArchiveReadinessClient {
     }
 
     public void markPaymentCompleted(ChargeBill bill, Long paymentRecordId, String traceId) {
+        updatePaymentCompleted(bill, true, paymentRecordId, traceId);
+    }
+
+    public void markPaymentPending(ChargeBill bill, String traceId) {
+        updatePaymentCompleted(bill, false, null, traceId);
+    }
+
+    private void updatePaymentCompleted(ChargeBill bill, boolean paymentCompleted, Long paymentRecordId,
+            String traceId) {
         if (bill.getVisitCaseId() == null) {
             return;
         }
         Map<String, Object> snapshot = snapshot(bill);
-        snapshot.put("paymentRecordId", paymentRecordId);
-        update(new UpdateArchiveReadinessRequest(bill.getVisitCaseId(), true, false,
+        if (paymentRecordId != null) {
+            snapshot.put("paymentRecordId", paymentRecordId);
+        }
+        update(new UpdateArchiveReadinessRequest(bill.getVisitCaseId(), paymentCompleted,
+                paymentCompleted ? false : null,
                 null, null, null, snapshot), traceId);
     }
 

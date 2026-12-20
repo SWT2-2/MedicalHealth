@@ -34,6 +34,14 @@ public class MedicalRecordArchiveReadinessClient {
     }
 
     public void markMedicalTechResultCompleted(MedicalTechTask task) {
+        updateTask(task, true);
+    }
+
+    public void markMedicalTechResultPending(MedicalTechTask task) {
+        updateTask(task, false);
+    }
+
+    private void updateTask(MedicalTechTask task, boolean completed) {
         if (task.getVisitCaseId() == null) {
             return;
         }
@@ -44,7 +52,7 @@ public class MedicalRecordArchiveReadinessClient {
         snapshot.put("chargeBillId", task.getChargeBillId());
         snapshot.put("status", task.getStatus().name());
         update(new UpdateArchiveReadinessRequest(task.getVisitCaseId(), null, null,
-                true, null, null, snapshot));
+                completed, null, null, snapshot));
     }
 
     private void update(UpdateArchiveReadinessRequest request) {

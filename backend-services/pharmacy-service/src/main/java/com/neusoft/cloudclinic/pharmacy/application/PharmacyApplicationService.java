@@ -45,6 +45,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,6 +59,8 @@ public class PharmacyApplicationService {
 
     private static final List<DispenseStatus> ACTIVE_QUEUE_STATUSES = List.of(
             DispenseStatus.WAITING, DispenseStatus.PREPARING, DispenseStatus.PREPARED);
+    private static final Set<DispenseStatus> ARCHIVE_TERMINAL_STATUSES = Set.of(
+            DispenseStatus.DISPENSED, DispenseStatus.CANCELLED);
 
     private final DispenseOrderRepository dispenseOrderRepository;
     private final DispenseItemRepository dispenseItemRepository;
@@ -289,7 +292,7 @@ public class PharmacyApplicationService {
         List<DispenseItem> orderItems = items(orderId);
         consumeLockedInventory(orderItems);
         publishDispenseCompleted(order, orderItems);
-        archiveReadinessClient.markDispenseCompleted(order);
+        syncDispenseArchiveReadiness(order);
         return toResponse(order, orderItems);
     }
 
@@ -320,6 +323,10 @@ public class PharmacyApplicationService {
                 .map(item -> toItem(order.getId(), item))
                 .toList();
         dispenseItemRepository.saveAll(orderItems);
+        archiveReadinessClient.markDispensePending(order);
+        if (order.getStatus() == DispenseStatus.CANCELLED) {
+            syncDispenseArchiveReadiness(order);
+        }
         return toResponse(order, orderItems);
     }
 
@@ -496,7 +503,19 @@ public class PharmacyApplicationService {
                 ? "" : "：" + reason.trim())));
         outboxEventPublisher.publish("DispenseCancelledEvent", "DispenseOrder", order.getId(),
                 order.getVersion(), "pharmacy.dispense.cancelled.v1", orderPayload(order, items(order.getId())));
+        syncDispenseArchiveReadiness(order);
         return new CancelDispenseResult(true, false, false, "CANCELLED", "发药单已取消");
+    }
+
+    private void syncDispenseArchiveReadiness(DispenseOrder order) {
+        if (order.getVisitCaseId() == null) {
+            return;
+        }
+        boolean hasUnfinishedOrder = dispenseOrderRepository.existsByVisitCaseIdAndStatusNotIn(
+                order.getVisitCaseId(), ARCHIVE_TERMINAL_STATUSES);
+        if (!hasUnfinishedOrder) {
+            archiveReadinessClient.markDispenseCompleted(order);
+        }
     }
 
     private PrescriptionDispenseCancellation lockDispenseState(Long prescriptionId, String reason) {

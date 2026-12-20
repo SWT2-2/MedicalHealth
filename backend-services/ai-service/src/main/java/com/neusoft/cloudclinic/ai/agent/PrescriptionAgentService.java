@@ -132,8 +132,11 @@ public class PrescriptionAgentService {
     private static final int MAX_FAILURE_LENGTH = 240;
     private static final int MIN_OVERRIDE_REASON_LENGTH = 4;
     private static final int DEFAULT_SEARCH_LIMIT = 5;
+    private static final int TCM_SEARCH_LIMIT = 20;
+    private static final int FALLBACK_CATALOG_LIMIT = 20;
     private static final int MAX_DRAFT_LINES = 5;
     private static final int DEGRADED_DRAFT_LINES = 3;
+    private static final String TCM_MEDICINE_CODE_PREFIX = "MED-TCM-";
     private static final Set<Long> TCM_TEMPLATE_IDS = Set.of(3101L, 3102L);
     private static final List<String> TCM_INTENT_KEYWORDS = List.of(
             "中医", "中药", "中草药", "草药", "饮片", "药典", "汤剂", "煎剂", "方剂", "辨证", "丸散膏丹");
@@ -721,9 +724,9 @@ public class PrescriptionAgentService {
                             Integer limit = optionalInt(arguments.get("limit"));
                             int effectiveLimit = limit == null || limit <= 0 ? DEFAULT_SEARCH_LIMIT
                                     : Math.min(limit, 20);
-                            List<AiCatalogClient.Medicine> medicines = catalogClient.searchMedicines(keyword,
-                                    dosageForm, effectiveLimit, traceIdOf(context, effectiveTraceId));
-                            toolState.medicines.set(medicines == null ? List.of() : List.copyOf(medicines));
+                            List<AiCatalogClient.Medicine> medicines = searchCatalogMedicines(keyword, dosageForm,
+                                    effectiveLimit, traceIdOf(context, effectiveTraceId), toolState);
+                            toolState.medicines.set(medicines);
                             Map<String, Object> result = new LinkedHashMap<>();
                             result.put("count", toolState.medicines.get().size());
                             result.put("keyword", keyword);
@@ -1590,10 +1593,109 @@ public class PrescriptionAgentService {
     }
 
     private String defaultSearchKeyword(PrescriptionToolState toolState) {
+        if (containsTcmKeyword(toolState.doctorIntent.get())) {
+            return TCM_MEDICINE_CODE_PREFIX;
+        }
         VisitClinicalBundleLoader.VisitClinicalContext clinical = toolState.clinicalContext.get();
         return firstNonBlank(clinical == null ? null : clinical.primaryDiagnosisName(),
                 clinical == null ? null : clinical.chiefComplaint(), toolState.doctorIntent.get(),
                 "门诊常用药品");
+    }
+
+    /**
+     * Natural-language intents rarely equal a catalog medicine name. When the requested keyword
+     * yields nothing, retry with tokens extracted from the intent and finally fall back to the first
+     * enabled catalog entries instead of leaving the assistant with zero draftable medicines.
+     */
+    private List<AiCatalogClient.Medicine> searchCatalogMedicines(String keyword, String dosageForm, int limit,
+            String traceId, PrescriptionToolState toolState) {
+        boolean tcmIntent = containsTcmKeyword(toolState.doctorIntent.get());
+        if (tcmIntent && !isTcmCatalogKeyword(keyword)) {
+            List<AiCatalogClient.Medicine> tcmMedicines = safeSearchMedicines(TCM_MEDICINE_CODE_PREFIX,
+                    dosageForm, TCM_SEARCH_LIMIT, traceId);
+            if (!tcmMedicines.isEmpty()) {
+                return prioritizeTcmMedicines(tcmMedicines, true);
+            }
+        }
+        List<AiCatalogClient.Medicine> direct = safeSearchMedicines(keyword, dosageForm, limit, traceId);
+        if (!direct.isEmpty()) {
+            return prioritizeTcmMedicines(direct, tcmIntent);
+        }
+        for (String candidate : fallbackSearchKeywords(keyword, defaultSearchKeyword(toolState),
+                toolState.doctorIntent.get())) {
+            if (tcmIntent && isTcmCatalogKeyword(candidate)) {
+                continue;
+            }
+            List<AiCatalogClient.Medicine> fallback = safeSearchMedicines(candidate, dosageForm, limit, traceId);
+            if (!fallback.isEmpty()) {
+                return prioritizeTcmMedicines(fallback, tcmIntent);
+            }
+        }
+        List<AiCatalogClient.Medicine> broad = safeSearchMedicines(null, dosageForm,
+                Math.max(limit, FALLBACK_CATALOG_LIMIT), traceId);
+        return prioritizeTcmMedicines(broad, tcmIntent);
+    }
+
+    private List<AiCatalogClient.Medicine> safeSearchMedicines(String keyword, String dosageForm, int limit,
+            String traceId) {
+        try {
+            List<AiCatalogClient.Medicine> medicines = catalogClient.searchMedicines(keyword, dosageForm, limit,
+                    traceId);
+            return medicines == null ? List.of() : List.copyOf(medicines);
+        } catch (RuntimeException ex) {
+            log.warn("AI prescription medicine search failed keyword={} reason={}", keyword, sanitize(ex));
+            return List.of();
+        }
+    }
+
+    private List<AiCatalogClient.Medicine> prioritizeTcmMedicines(List<AiCatalogClient.Medicine> medicines,
+            boolean tcmIntent) {
+        if (!tcmIntent || medicines.size() < 2) {
+            return medicines;
+        }
+        List<AiCatalogClient.Medicine> ordered = new ArrayList<>(medicines.size());
+        for (AiCatalogClient.Medicine medicine : medicines) {
+            if (medicine != null && isTcmCatalogKeyword(medicine.medicineCode())) {
+                ordered.add(medicine);
+            }
+        }
+        if (ordered.isEmpty()) {
+            return medicines;
+        }
+        for (AiCatalogClient.Medicine medicine : medicines) {
+            if (medicine != null && !isTcmCatalogKeyword(medicine.medicineCode())) {
+                ordered.add(medicine);
+            }
+        }
+        return List.copyOf(ordered);
+    }
+
+    private boolean isTcmCatalogKeyword(String keyword) {
+        return keyword != null
+                && keyword.trim().toUpperCase(Locale.ROOT).startsWith(TCM_MEDICINE_CODE_PREFIX);
+    }
+
+    private List<String> fallbackSearchKeywords(String keyword, String defaultKeyword, String doctorIntent) {
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        addSearchKeywordCandidates(candidates, keyword);
+        addSearchKeywordCandidates(candidates, defaultKeyword);
+        addSearchKeywordCandidates(candidates, doctorIntent);
+        candidates.removeIf(candidate -> candidate.length() > 64);
+        return List.copyOf(candidates);
+    }
+
+    private void addSearchKeywordCandidates(Set<String> target, String raw) {
+        if (isBlank(raw)) {
+            return;
+        }
+        String trimmed = raw.trim();
+        target.add(trimmed);
+        for (String token : trimmed.split("[\\s,，。；;、/|()（）]+")) {
+            String value = token.trim();
+            if (value.length() >= 2) {
+                target.add(value);
+            }
+        }
     }
 
     private String resolveDiagnosisSummary(Map<String, Object> modelResult,

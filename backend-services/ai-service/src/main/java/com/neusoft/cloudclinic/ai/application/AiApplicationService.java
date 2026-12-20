@@ -62,6 +62,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
@@ -675,9 +676,24 @@ public class AiApplicationService {
         PromptTemplateVersion version = templateVersionRepository
                 .findByTemplateIdAndTemplateVersion(templateId, targetVersion)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "prompt version not found"));
+        Long replacementTemplateId = request.replacementTemplateId();
         if (version.getStatus() == PromptTemplateStatus.PUBLISHED
-                && (request.replacementTemplateId() == null || request.replacementTemplateId().equals(templateId))) {
+                && (replacementTemplateId == null || replacementTemplateId.equals(templateId))) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT, "active prompt requires replacement before disable");
+        }
+        PromptTemplateDefinition replacement = null;
+        PromptTemplateVersion replacementVersion = null;
+        if (replacementTemplateId != null && !replacementTemplateId.equals(templateId)) {
+            replacement = requireTemplate(replacementTemplateId);
+            if (replacement.getScenario() != template.getScenario()) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                        "replacement prompt template must belong to the same scenario");
+            }
+            replacementVersion = templateVersionRepository
+                    .findFirstByTemplateIdOrderByIdDesc(replacementTemplateId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.STATE_CONFLICT,
+                            "replacement prompt template has no publishable version"));
+            validateContent(replacementVersion.getTemplateBody());
         }
         version.setStatus(PromptTemplateStatus.DISABLED);
         version.setDisabledAt(LocalDateTime.now());
@@ -686,7 +702,38 @@ public class AiApplicationService {
             template.setActive(false);
             template.setVersionNote(version.getVersionNote());
         }
+        if (replacement != null) {
+            activateReplacementTemplate(replacement, replacementVersion);
+        }
         return toTemplateResponse(template);
+    }
+
+    private void activateReplacementTemplate(PromptTemplateDefinition template, PromptTemplateVersion target) {
+        LocalDateTime now = LocalDateTime.now();
+        templateVersionRepository.findByTemplateIdAndStatusOrderByIdDesc(template.getId(),
+                        PromptTemplateStatus.PUBLISHED)
+                .stream()
+                .filter(existing -> !Objects.equals(existing.getId(), target.getId()))
+                .forEach(existing -> {
+                    existing.setStatus(PromptTemplateStatus.DISABLED);
+                    existing.setDisabledAt(now);
+                });
+        target.setStatus(PromptTemplateStatus.PUBLISHED);
+        target.setPublishedAt(now);
+        target.setPublishedBy(textOrDefault(target.getPublishedBy(), "replacement"));
+        target.setDisabledAt(null);
+        template.setTemplateVersion(target.getTemplateVersion());
+        template.setTitle(target.getTitle());
+        template.setTemplateBody(target.getTemplateBody());
+        template.setActive(true);
+        template.setOwner(target.getPublishedBy());
+        template.setVersionNote(target.getVersionNote());
+        templateRepository.findByScenarioOrderByIdDesc(template.getScenario()).forEach(existing -> {
+            if (!Objects.equals(existing.getId(), template.getId())) {
+                existing.setActive(false);
+            }
+        });
+        publishPromptTemplateEvent(template, target, "activate-replacement");
     }
 
     @Transactional

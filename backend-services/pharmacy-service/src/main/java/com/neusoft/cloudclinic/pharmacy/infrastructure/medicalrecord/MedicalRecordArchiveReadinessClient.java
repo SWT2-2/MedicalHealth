@@ -34,6 +34,14 @@ public class MedicalRecordArchiveReadinessClient {
     }
 
     public void markDispenseCompleted(DispenseOrder order) {
+        updateOrder(order, true);
+    }
+
+    public void markDispensePending(DispenseOrder order) {
+        updateOrder(order, false);
+    }
+
+    private void updateOrder(DispenseOrder order, boolean completed) {
         if (order.getVisitCaseId() == null) {
             return;
         }
@@ -44,7 +52,7 @@ public class MedicalRecordArchiveReadinessClient {
         snapshot.put("chargeBillId", order.getChargeBillId());
         snapshot.put("status", order.getStatus().name());
         update(new UpdateArchiveReadinessRequest(order.getVisitCaseId(), null, null,
-                null, null, true, snapshot));
+                null, null, completed, snapshot));
     }
 
     private void update(UpdateArchiveReadinessRequest request) {

@@ -33,6 +33,7 @@ class ErrorCodeTest {
         assertThat(ErrorCode.CAPABILITY_NOT_READY.message()).isEqualTo("该能力尚未进入当前实施阶段");
         assertThat(ErrorCode.INTERNAL_ERROR.message()).isEqualTo("系统内部错误");
         assertThat(ErrorCode.VALIDATION_FAILED.message()).isEqualTo("参数校验失败");
+        assertThat(ErrorCode.METHOD_NOT_ALLOWED.message()).isEqualTo("请求方法不支持");
     }
 
     @Test
@@ -50,6 +51,7 @@ class ErrorCodeTest {
         assertThat(ErrorCode.FORBIDDEN.httpStatus()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(ErrorCode.SERVICE_SCOPE_DENIED.httpStatus()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(ErrorCode.VALIDATION_FAILED.httpStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(ErrorCode.METHOD_NOT_ALLOWED.httpStatus()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
         assertThat(ErrorCode.NOT_FOUND.httpStatus()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(ErrorCode.STATE_CONFLICT.httpStatus()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(ErrorCode.IDEMPOTENCY_REPLAY.httpStatus()).isEqualTo(HttpStatus.CONFLICT);
@@ -61,10 +63,9 @@ class ErrorCodeTest {
     }
 
     @Test
-    @DisplayName("枚举包含全部 20 个常量")
+    @DisplayName("枚举包含全部 21 个常量")
     void allConstantsPresent() {
-        assertThat(ErrorCode.values()).hasSize(20);
+        assertThat(ErrorCode.values()).hasSize(21);
     }
 }
-
 

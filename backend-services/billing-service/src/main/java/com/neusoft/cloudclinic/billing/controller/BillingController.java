@@ -49,21 +49,13 @@ public class BillingController {
     @GetMapping("/charge-bills")
     public Result<List<ChargeBillResponse>> list(@CurrentUser CurrentUserInfo currentUser,
             @RequestParam(required = false) Long patientId,
+            @RequestParam(required = false) Long visitCaseId,
             @RequestParam(required = false) ChargeBillStatus status,
             @RequestParam(required = false) BillingBusinessType businessType,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo) {
-        if (!isBillingOperator(currentUser)
-                || (patientId == null && status == null && businessType == null && dateFrom == null && dateTo == null)) {
-            return Result.success(billingApplicationService.listForCurrentPatient(currentUser));
-        }
-        return Result.success(billingApplicationService.listForCurrentPatient(currentUser, patientId, status,
-                businessType, dateFrom, dateTo));
-    }
-
-    private boolean isBillingOperator(CurrentUserInfo currentUser) {
-        return currentUser != null && currentUser.getAccountId() != null
-                && ("CASHIER".equals(currentUser.getActiveRole()) || "ADMIN".equals(currentUser.getActiveRole()));
+        return Result.success(billingApplicationService.listChargeBills(currentUser, patientId, visitCaseId,
+                status, businessType, dateFrom, dateTo));
     }
 
     @GetMapping("/charge-bills/{chargeBillId}")

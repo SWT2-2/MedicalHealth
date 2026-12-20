@@ -16,6 +16,7 @@ public enum ErrorCode {
     SERVICE_SCOPE_DENIED(HttpStatus.FORBIDDEN, "服务权限不足"),
     SERVICE_TOKEN_EXPIRED(HttpStatus.UNAUTHORIZED, "服务令牌已过期"),
     VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "参数校验失败"),
+    METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "请求方法不支持"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "资源不存在"),
     STATE_CONFLICT(HttpStatus.CONFLICT, "当前状态不允许该操作"),
     IDEMPOTENCY_REPLAY(HttpStatus.CONFLICT, "幂等重放"),

@@ -103,7 +103,8 @@ class AuthControllerTest {
         assertThat(requestCaptor.getValue().getTenant()).isEqualTo("default");
         assertThat(requestCaptor.getValue().getCaptcha()).isEqualTo("7K4D");
         mockMvc.perform(get("/api/auth/login"))
-                .andExpect(status().isInternalServerError())
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"))
                 .andExpect(result -> assertThat(result.getResolvedException())
                         .isInstanceOf(HttpRequestMethodNotSupportedException.class));
     }

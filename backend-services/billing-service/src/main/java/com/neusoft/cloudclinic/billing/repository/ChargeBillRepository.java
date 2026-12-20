@@ -2,6 +2,7 @@ package com.neusoft.cloudclinic.billing.repository;
 
 import com.neusoft.cloudclinic.billing.domain.BillingBusinessType;
 import com.neusoft.cloudclinic.billing.domain.ChargeBill;
+import com.neusoft.cloudclinic.billing.domain.ChargeBillStatus;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -24,4 +25,6 @@ public interface ChargeBillRepository extends JpaRepository<ChargeBill, Long>, J
     List<ChargeBill> findByPatientIdOrderByCreatedAtDesc(Long patientId);
 
     List<ChargeBill> findAllByOrderByCreatedAtDesc();
+
+    boolean existsByVisitCaseIdAndStatus(Long visitCaseId, ChargeBillStatus status);
 }

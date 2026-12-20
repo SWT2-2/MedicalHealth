@@ -42,6 +42,10 @@ cloudclinic:
     pharmacy:
       base-url: ${PHARMACY_SERVICE_URL:http://127.0.0.1:8110}
 
+services:
+  medical-record:
+    base-url: ${MEDICAL_RECORD_SERVICE_URL:http://127.0.0.1:8111}
+
 management:
   endpoints:
     web:

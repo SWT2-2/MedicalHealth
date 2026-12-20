@@ -109,31 +109,47 @@ public class BillingApplicationService {
 
     @Transactional(readOnly = true)
     public List<ChargeBillResponse> listForCurrentPatient(CurrentUserInfo currentUser) {
-        return listForCurrentPatient(currentUser, null, null, null, null, null);
+        return listChargeBills(currentUser, null, null, null, null, null, null);
     }
 
     @Transactional(readOnly = true)
     public List<ChargeBillResponse> listForCurrentPatient(CurrentUserInfo currentUser, Long patientId,
             ChargeBillStatus status, BillingBusinessType businessType, LocalDate dateFrom, LocalDate dateTo) {
+        return listChargeBills(currentUser, patientId, null, status, businessType, dateFrom, dateTo);
+    }
+
+    /**
+     * Read-only charge bill query. Cashiers/admins may query across patients, a doctor is restricted
+     * to bills whose {@code doctorStaffId} is their own staff id, and a patient only sees own bills.
+     * {@code patientId} / {@code visitCaseId} narrow the query without widening the caller's scope.
+     */
+    @Transactional(readOnly = true)
+    public List<ChargeBillResponse> listChargeBills(CurrentUserInfo currentUser, Long patientId, Long visitCaseId,
+            ChargeBillStatus status, BillingBusinessType businessType, LocalDate dateFrom, LocalDate dateTo) {
         if (dateFrom != null && dateTo != null && dateFrom.isAfter(dateTo)) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "dateFrom must be before or equal dateTo");
         }
         if (isBillingOperator(currentUser)) {
-            if (isUnfiltered(status, businessType, dateFrom, dateTo) && patientId == null) {
+            if (isUnfiltered(status, businessType, dateFrom, dateTo) && patientId == null && visitCaseId == null) {
                 return chargeBillRepository.findAllByOrderByCreatedAtDesc().stream()
                         .map(this::toChargeBillResponse).toList();
             }
-            return searchChargeBills(patientId, status, businessType, dateFrom, dateTo);
+            return searchChargeBills(patientId, visitCaseId, null, status, businessType, dateFrom, dateTo);
+        }
+        if (isDoctor(currentUser)) {
+            Long doctorStaffId = requireDoctorStaffId(currentUser);
+            return searchChargeBills(patientId, visitCaseId, doctorStaffId, status, businessType, dateFrom,
+                    dateTo);
         }
         Long currentPatientId = requirePatientId(currentUser);
         if (patientId != null && !currentPatientId.equals(patientId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
-        if (isUnfiltered(status, businessType, dateFrom, dateTo)) {
+        if (isUnfiltered(status, businessType, dateFrom, dateTo) && visitCaseId == null) {
             return chargeBillRepository.findByPatientIdOrderByCreatedAtDesc(currentPatientId).stream()
                     .map(this::toChargeBillResponse).toList();
         }
-        return searchChargeBills(currentPatientId, status, businessType, dateFrom, dateTo);
+        return searchChargeBills(currentPatientId, visitCaseId, null, status, businessType, dateFrom, dateTo);
     }
 
     @Transactional(readOnly = true)
@@ -180,6 +196,7 @@ public class BillingApplicationService {
         }
         bill.setStatus(ChargeBillStatus.CANCELLED);
         publishChargeBillCancelled(bill, reason);
+        syncPaymentArchiveReadiness(bill, null, null);
         return new CancelChargeBillResult(bill.getId(), bill.getStatus().name(), true);
     }
 
@@ -204,7 +221,7 @@ public class BillingApplicationService {
         bill.setPaidAmount(bill.getTotalAmount());
         bill.setPaidAt(payment.getPaidAt());
         publishPaymentSucceeded(bill, payment, request.traceId());
-        archiveReadinessClient.markPaymentCompleted(bill, payment.getId(), request.traceId());
+        syncPaymentArchiveReadiness(bill, payment.getId(), request.traceId());
         AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
         return new PaymentResponse(payment.getId(), payment.getPaymentNo(), bill.getId(), payment.getAmount(),
                 payment.getStatus().name(), payment.getPaidAt());
@@ -243,6 +260,17 @@ public class BillingApplicationService {
                 || "ADMIN".equals(currentUser.getActiveRole()));
     }
 
+    private boolean isDoctor(CurrentUserInfo currentUser) {
+        return currentUser != null && "DOCTOR".equals(currentUser.getActiveRole());
+    }
+
+    private Long requireDoctorStaffId(CurrentUserInfo currentUser) {
+        if (currentUser.getStaffId() == null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "doctor staff id is required to query charge bills");
+        }
+        return currentUser.getStaffId();
+    }
+
     private void requirePatientOwnership(ChargeBill bill, Long currentPatientId) {
         if (!currentPatientId.equals(bill.getPatientId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
@@ -255,14 +283,20 @@ public class BillingApplicationService {
                 .map(this::toChargeBillResponse).toList();
     }
 
-    private List<ChargeBillResponse> searchChargeBills(Long patientId, ChargeBillStatus status,
-            BillingBusinessType businessType, LocalDate dateFrom, LocalDate dateTo) {
+    private List<ChargeBillResponse> searchChargeBills(Long patientId, Long visitCaseId, Long doctorStaffId,
+            ChargeBillStatus status, BillingBusinessType businessType, LocalDate dateFrom, LocalDate dateTo) {
         LocalDateTime start = dateFrom == null ? null : dateFrom.atStartOfDay();
         LocalDateTime endExclusive = dateTo == null ? null : dateTo.plusDays(1).atStartOfDay();
         return chargeBillRepository.findAll((root, query, cb) -> {
             var predicates = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();
             if (patientId != null) {
                 predicates.add(cb.equal(root.get("patientId"), patientId));
+            }
+            if (visitCaseId != null) {
+                predicates.add(cb.equal(root.get("visitCaseId"), visitCaseId));
+            }
+            if (doctorStaffId != null) {
+                predicates.add(cb.equal(root.get("doctorStaffId"), doctorStaffId));
             }
             if (status != null) {
                 predicates.add(cb.equal(root.get("status"), status));
@@ -407,7 +441,7 @@ public class BillingApplicationService {
             refund.setProcessedAt(LocalDateTime.now());
             refund.setOperatorId(operatorId);
             bill.setStatus(ChargeBillStatus.PAID);
-            archiveReadinessClient.markRefundTerminal(bill, null);
+            markRefundArchiveTerminal(bill);
             publishRefund("RefundFailedEvent", "billing.refund.failed.v1", refund, bill);
             AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
             return toRefundResponse(refund);
@@ -423,7 +457,7 @@ public class BillingApplicationService {
         if (bill.getStatus() == ChargeBillStatus.REFUNDED) {
             voidIssuedInvoices(bill);
         }
-        archiveReadinessClient.markRefundTerminal(bill, null);
+        markRefundArchiveTerminal(bill);
         publishRefund("RefundSucceededEvent", "billing.refund.succeeded.v1", refund, bill);
         AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
         return toRefundResponse(refund);
@@ -471,7 +505,7 @@ public class BillingApplicationService {
         refund.setOperatorId(operatorId);
         refund.setProcessedAt(LocalDateTime.now());
         bill.setStatus(ChargeBillStatus.PAID);
-        archiveReadinessClient.markRefundTerminal(bill, null);
+        markRefundArchiveTerminal(bill);
         publishRefund("RefundRejectedEvent", "billing.refund.rejected.v1", refund, bill);
         AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
         return toRefundResponse(refund);
@@ -523,7 +557,7 @@ public class BillingApplicationService {
         refund.setAllowArchive(Boolean.TRUE.equals(safeRequest.allowArchive()));
         refund.setClosedAt(LocalDateTime.now());
         bill.setStatus(ChargeBillStatus.PAID);
-        archiveReadinessClient.markRefundTerminal(bill, null);
+        markRefundArchiveTerminal(bill);
         publishRefund("RefundManuallyClosedEvent", "billing.refund.manually-closed.v1", refund, bill);
         AfterCommitExecutor.run(outboxDispatcher::dispatchNewEvents);
         return toRefundResponse(refund);
@@ -810,6 +844,9 @@ public class BillingApplicationService {
         bill.setDepartmentId(request.departmentId());
         bill.setDepartmentName(request.departmentName());
         chargeBillRepository.save(bill);
+        if (bill.getVisitCaseId() != null) {
+            archiveReadinessClient.markPaymentPending(bill, null);
+        }
 
         ChargeItem item = new ChargeItem();
         item.setChargeBillId(bill.getId());
@@ -823,6 +860,22 @@ public class BillingApplicationService {
 
         publishChargeBillCreated(bill);
         return new CreateChargeBillResult(bill.getId(), bill.getStatus().name(), true);
+    }
+
+    private void syncPaymentArchiveReadiness(ChargeBill bill, Long paymentRecordId, String traceId) {
+        if (bill.getVisitCaseId() == null) {
+            return;
+        }
+        boolean hasUnpaidBill = chargeBillRepository.existsByVisitCaseIdAndStatus(bill.getVisitCaseId(),
+                ChargeBillStatus.UNPAID);
+        if (!hasUnpaidBill) {
+            archiveReadinessClient.markPaymentCompleted(bill, paymentRecordId, traceId);
+        }
+    }
+
+    private void markRefundArchiveTerminal(ChargeBill bill) {
+        archiveReadinessClient.markRefundTerminal(bill, null);
+        syncPaymentArchiveReadiness(bill, null, null);
     }
 
     private BillingBusinessType parseBusinessType(String businessType) {

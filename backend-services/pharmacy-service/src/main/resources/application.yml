@@ -38,6 +38,8 @@ cloudclinic:
 services:
   patient:
     base-url: ${PATIENT_SERVICE_URL:http://127.0.0.1:8103}
+  medical-record:
+    base-url: ${MEDICAL_RECORD_SERVICE_URL:http://127.0.0.1:8111}
 
 management:
   endpoints:

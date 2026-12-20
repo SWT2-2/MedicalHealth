@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.validation.FieldError;
 import org.slf4j.Logger;
@@ -91,6 +92,18 @@ public class GlobalExceptionHandler {
         return ResponseEntity
                 .badRequest()
                 .body(Result.failure(ErrorCode.VALIDATION_FAILED, "参数格式或枚举值非法: " + ex.getName()));
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<Result<Void>> handleHttpRequestMethodNotSupported(
+            HttpRequestMethodNotSupportedException ex) {
+        String message = "请求方法不支持: " + ex.getMethod();
+        if (ex.getSupportedHttpMethods() != null && !ex.getSupportedHttpMethods().isEmpty()) {
+            message += "，允许的方法: " + ex.getSupportedHttpMethods();
+        }
+        return ResponseEntity
+                .status(ErrorCode.METHOD_NOT_ALLOWED.httpStatus())
+                .body(Result.failure(ErrorCode.METHOD_NOT_ALLOWED, message));
     }
 
     @ExceptionHandler(AuthenticationException.class)
