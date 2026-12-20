@@ -2212,8 +2212,8 @@ public class PrescriptionAgentService {
         List<AiPrescriptionClient.DraftItem> items = new ArrayList<>();
         for (DraftLine line : lines) {
             items.add(new AiPrescriptionClient.DraftItem(line.drugId(), line.drugName(), line.dosage(),
-                    line.usageMethod(), line.frequency(), line.durationDays(), line.quantity(), null,
-                    line.remarks()));
+                    line.usageMethod(), line.frequency(), line.durationDays(), line.quantity(),
+                    java.math.BigDecimal.ZERO, line.remarks()));
         }
         return items;
     }
