@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1960" height="1340" viewBox="0 0 1960 1340" style="background:#ffffff;font-family:'Noto Sans CJK SC','WenQuanYi Zen Hei',sans-serif;">
+  <defs>
+    <marker id="ah" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#333333"/>
+    </marker>
+  </defs>
+  <rect x="24" y="24" width="1806" height="1255" fill="#ffffff" stroke="#111" stroke-width="2"/>
+  <rect x="24" y="24" width="46" height="1255" fill="#f7f8fa" stroke="#111" stroke-width="1.6"/>
+  <text x="47" y="651.5" text-anchor="middle" font-size="18" font-weight="700" fill="#111" transform="rotate(-90 47 651.5)">MedicalHealth 智慧云脑诊疗平台（完整业务流程图）</text>
+  <rect x="70" y="24" width="54" height="150" fill="#fafbfc" stroke="#111" stroke-width="1.4"/>
+  <rect x="124" y="24" width="1706" height="150" fill="#ffffff" stroke="#111" stroke-width="1.4"/>
+  <text x="97" y="99" text-anchor="middle" font-size="15" font-weight="700" fill="#111" transform="rotate(-90 97 99)">患者</text>
+  <rect x="70" y="174" width="54" height="170" fill="#fafbfc" stroke="#111" stroke-width="1.4"/>
+  <rect x="124" y="174" width="1706" height="170" fill="#ffffff" stroke="#111" stroke-width="1.4"/>
+  <text x="97" y="259" text-anchor="middle" font-size="15" font-weight="700" fill="#111" transform="rotate(-90 97 259)">挂号收费员</text>
+  <rect x="70" y="344" width="54" height="255" fill="#fafbfc" stroke="#111" stroke-width="1.4"/>
+  <rect x="124" y="344" width="1706" height="255" fill="#ffffff" stroke="#111" stroke-width="1.4"/>
+  <text x="97" y="471.5" text-anchor="middle" font-size="15" font-weight="700" fill="#111" transform="rotate(-90 97 471.5)">门诊医生</text>
+  <rect x="70" y="599" width="54" height="130" fill="#fafbfc" stroke="#111" stroke-width="1.4"/>
+  <rect x="124" y="599" width="1706" height="130" fill="#ffffff" stroke="#111" stroke-width="1.4"/>
+  <text x="97" y="664" text-anchor="middle" font-size="15" font-weight="700" fill="#111" transform="rotate(-90 97 664)">检查医生</text>
+  <rect x="70" y="729" width="54" height="130" fill="#fafbfc" stroke="#111" stroke-width="1.4"/>
+  <rect x="124" y="729" width="1706" height="130" fill="#ffffff" stroke="#111" stroke-width="1.4"/>
+  <text x="97" y="794" text-anchor="middle" font-size="15" font-weight="700" fill="#111" transform="rotate(-90 97 794)">检验医生</text>
+  <rect x="70" y="859" width="54" height="120" fill="#fafbfc" stroke="#111" stroke-width="1.4"/>
+  <rect x="124" y="859" width="1706" height="120" fill="#ffffff" stroke="#111" stroke-width="1.4"/>
+  <text x="97" y="919" text-anchor="middle" font-size="15" font-weight="700" fill="#111" transform="rotate(-90 97 919)">处置医生</text>
+  <rect x="70" y="979" width="54" height="155" fill="#fafbfc" stroke="#111" stroke-width="1.4"/>
+  <rect x="124" y="979" width="1706" height="155" fill="#ffffff" stroke="#111" stroke-width="1.4"/>
+  <text x="97" y="1056.5" text-anchor="middle" font-size="15" font-weight="700" fill="#111" transform="rotate(-90 97 1056.5)">药房管理员</text>
+  <rect x="70" y="1134" width="54" height="145" fill="#fafbfc" stroke="#111" stroke-width="1.4"/>
+  <rect x="124" y="1134" width="1706" height="145" fill="#ffffff" stroke="#111" stroke-width="1.4"/>
+  <text x="97" y="1206.5" text-anchor="middle" font-size="15" font-weight="700" fill="#111" transform="rotate(-90 97 1206.5)">管理员</text>
+  <path d="M 233 107 L 275 107" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 385 107 L 437 107" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 593 107 L 649 107" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 781 107 L 847 107" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 1003 107 L 1071 107" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 1155 79 L 1155 38 L 515 38 L 515 79" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="818" y="27" width="34" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="835" y="41" text-anchor="middle" font-size="12" font-weight="600" fill="#222">复诊</text>
+  <path d="M 715 134 L 715 164 L 252 164 L 252 471.5 L 264 471.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 233 259 L 268 259" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 392 259 L 441 259" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 549 259 L 597 259" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="564" y="248" width="22" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="575" y="262" text-anchor="middle" font-size="12" font-weight="600" fill="#222">否</text>
+  <path d="M 655 233 L 655 192 L 1895 192 L 1895 617" fill="none" stroke="#333333" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#ah)"/>
+  <path d="M 495 293 L 495 328 L 330 328 L 330 444.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="399" y="317" width="22" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="410" y="331" text-anchor="middle" font-size="12" font-weight="600" fill="#222">是</text>
+  <path d="M 1098 259 L 1143 259" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 1247 259 L 1293 259" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="1263" y="248" width="22" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="1274" y="262" text-anchor="middle" font-size="12" font-weight="600" fill="#222">否</text>
+  <path d="M 1355 232 L 1355 208 L 1895 208 L 1895 617" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 1195 293 L 1195 336 L 222 336 L 222 1046.5" fill="none" stroke="#333333" stroke-width="1.5" />
+  <rect x="855" y="325" width="110" height="18" rx="2" fill="#ffffff" fill-opacity="0.95"/>
+<text x="910" y="339" text-anchor="middle" font-size="12" font-weight="600" fill="#222">是（已缴费派发）</text>
+  <path d="M 222 664 L 256 664" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 222 794 L 256 794" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 222 919 L 256 919" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 222 1046.5 L 264 1046.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 396 471.5 L 408 471.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 552 471.5 L 572 471.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 708 471.5 L 732 471.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 790 435.5 L 790 395.5 L 892 395.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="835" y="384.5" width="34" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="852" y="398.5" text-anchor="middle" font-size="12" font-weight="600" fill="#222">检查</text>
+  <path d="M 848 471.5 L 892 471.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="849" y="460.5" width="34" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="866" y="474.5" text-anchor="middle" font-size="12" font-weight="600" fill="#222">检验</text>
+  <path d="M 790 507.5 L 790 547.5 L 892 547.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="835" y="536.5" width="34" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="852" y="550.5" text-anchor="middle" font-size="12" font-weight="600" fill="#222">处置</text>
+  <path d="M 1028 395.5 L 1040 395.5" fill="none" stroke="#333333" stroke-width="1.5" />
+  <path d="M 1028 471.5 L 1040 471.5" fill="none" stroke="#333333" stroke-width="1.5" />
+  <path d="M 1028 547.5 L 1040 547.5" fill="none" stroke="#333333" stroke-width="1.5" />
+  <path d="M 1040 547.5 L 1040 286" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 1391 409.5 L 1418 409.5" fill="none" stroke="#333333" stroke-width="1.5" />
+  <path d="M 1391 483.5 L 1418 483.5" fill="none" stroke="#333333" stroke-width="1.5" />
+  <path d="M 1391 551.5 L 1418 551.5" fill="none" stroke="#333333" stroke-width="1.5" />
+  <path d="M 1418 409.5 L 1418 551.5" fill="none" stroke="#333333" stroke-width="1.5" />
+  <path d="M 1418 449.5 L 1447 449.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 1525 417.5 L 1525 356 L 1064 356 L 1064 286" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="1256" y="345" width="58" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="1285" y="359" text-anchor="middle" font-size="12" font-weight="600" fill="#222">处方缴费</text>
+  <path d="M 1603 449.5 L 1621 449.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 1705 481.5 L 1705 513.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 1771 537.5 L 1802 537.5 L 1802 107 L 1239 107" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="1471" y="96" width="58" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="1500" y="110" text-anchor="middle" font-size="12" font-weight="600" fill="#222">归档同步</text>
+  <path d="M 404 664 L 462 664" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 578 664 L 648 664" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 832 664 L 1091 664" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 1239 664 L 1252 664 L 1252 409.5 L 1259 409.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 404 794 L 462 794" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 578 794 L 664 794" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 816 794 L 1091 794" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 1239 794 L 1274 794 L 1274 483.5 L 1259 483.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 404 919 L 456 919" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 584 919 L 1091 919" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 1239 919 L 1296 919 L 1296 551.5 L 1259 551.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 396 1046.5 L 448 1046.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 552 1046.5 L 595 1046.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="557" y="1035.5" width="22" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="568" y="1049.5" text-anchor="middle" font-size="12" font-weight="600" fill="#222">否</text>
+  <path d="M 755 1046.5 L 1432 1046.5 L 1432 311 L 1355 311 L 1355 286" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="1403" y="908" width="58" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="1432" y="922" text-anchor="middle" font-size="12" font-weight="600" fill="#222">联动退费</text>
+  <path d="M 500 1080.5 L 500 1120 L 1895 1120 L 1895 661" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/><rect x="1033" y="1109" width="94" height="18" rx="2" fill="#ffffff" fill-opacity="0.92"/>
+    <text x="1080" y="1123" text-anchor="middle" font-size="12" font-weight="600" fill="#222">是（完成取药）</text>
+  <path d="M 233 1206.5 L 287 1206.5" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <path d="M 355 1179.5 L 355 1146 L 140 1146 L 140 198 L 330 198 L 330 234" fill="none" stroke="#333333" stroke-width="1.5"  marker-end="url(#ah)"/>
+  <rect x="147" y="86" width="86" height="42" rx="21" ry="21" fill="#ffffff" stroke="#222" stroke-width="1.6"/>
+  <text x="190" y="112" text-anchor="middle" font-size="14" font-weight="600" fill="#111">Start</text>
+  <rect x="275" y="83" width="110" height="48" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="330" y="112">注册 / 登录</tspan></text>
+  <rect x="437" y="79" width="156" height="56" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="515" y="103">AI 智能导诊 / 预问诊</tspan><tspan x="515" y="121">（T4-1 LangGraph）</tspan></text>
+  <rect x="649" y="80" width="132" height="54" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="715" y="103">自助线上挂号</tspan><tspan x="715" y="121">（选科/号源/缴费）</tspan></text>
+  <rect x="847" y="80" width="156" height="54" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="925" y="103">院内 3D 智能导航</tspan><tspan x="925" y="121">（无障碍 / 家属陪诊）</tspan></text>
+  <rect x="1071" y="80" width="168" height="54" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1155" y="103">电子病历 / 处方 /</tspan><tspan x="1155" y="121">检验检查报告查看</tspan></text>
+  <rect x="147" y="238" width="86" height="42" rx="21" ry="21" fill="#ffffff" stroke="#222" stroke-width="1.6"/>
+  <text x="190" y="264" text-anchor="middle" font-size="14" font-weight="600" fill="#111">Start</text>
+  <rect x="268" y="234" width="124" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="330" y="264">窗口线下挂号</tspan></text>
+  <polygon points="495,225 549,259 495,293 441,259" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="12.5" font-weight="500" fill="#111111"><tspan x="495" y="263">继续看诊?</tspan></text>
+  <rect x="597" y="234" width="116" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="655" y="264">窗口退号</tspan></text>
+  <rect x="982" y="232" width="116" height="54" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1040" y="264">门诊收费</tspan></text>
+  <polygon points="1195,225 1247,259 1195,293 1143,259" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="12.5" font-weight="500" fill="#111111"><tspan x="1195" y="263">继续?</tspan></text>
+  <rect x="1293" y="232" width="124" height="54" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1355" y="264">退费审批</tspan></text>
+  <rect x="1577" y="257" width="156" height="56" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1655" y="281">费用记录查询</tspan><tspan x="1655" y="299">电子发票 / 日结</tspan></text>
+  <rect x="264" y="444.5" width="132" height="54" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="330" y="476.5">患者叫号接诊</tspan></text>
+  <rect x="408" y="444.5" width="144" height="54" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="480" y="467.5">预问诊摘要带入</tspan><tspan x="480" y="485.5">&amp; 患者自述初诊</tspan></text>
+  <rect x="572" y="444.5" width="136" height="54" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="640" y="467.5">AI 智能诊断</tspan><tspan x="640" y="485.5">（辅助诊断建议）</tspan></text>
+  <polygon points="790,435.5 848,471.5 790,507.5 732,471.5" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="12.5" font-weight="500" fill="#111111"><tspan x="790" y="467.5">需深入检查/</tspan><tspan x="790" y="483.5">检验/处置?</tspan></text>
+  <rect x="892" y="371.5" width="136" height="48" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="960" y="400.5">AI 辅助开立检查</tspan></text>
+  <rect x="892" y="447.5" width="136" height="48" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="960" y="476.5">AI 辅助开立检验</tspan></text>
+  <rect x="892" y="523.5" width="136" height="48" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="960" y="552.5">AI 辅助开立处置</tspan></text>
+  <rect x="1259" y="386.5" width="132" height="46" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1325" y="414.5">查看检查结果</tspan></text>
+  <rect x="1259" y="460.5" width="132" height="46" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1325" y="488.5">查看检验结果</tspan></text>
+  <rect x="1259" y="528.5" width="132" height="46" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1325" y="556.5">查看处置结果</tspan></text>
+  <rect x="1447" y="417.5" width="156" height="64" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="1525" y="445.5">AI 处方助手（T4-2）</tspan><tspan x="1525" y="463.5">药典RAG / 十八反审方</tspan></text>
+  <rect x="1621" y="417.5" width="168" height="64" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="1705" y="445.5">AI 病历助手（T4-3）</tspan><tspan x="1705" y="463.5">规则校验 / 依据质控复核</tspan></text>
+  <rect x="1639" y="513.5" width="132" height="48" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1705" y="542.5">归档前检查 &amp; 归档</tspan></text>
+  <rect x="256" y="639" width="148" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="330" y="669">检查队列 / 到检录入</tspan></text>
+  <rect x="462" y="639" width="116" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="520" y="669">执行检查</tspan></text>
+  <rect x="648" y="637" width="184" height="54" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="740" y="660">AI 智能检查报告</tspan><tspan x="740" y="678">&amp; 影像辅助分析</tspan></text>
+  <rect x="1091" y="639" width="148" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1165" y="669">人工复核并录入结果</tspan></text>
+  <rect x="256" y="769" width="148" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="330" y="799">检验队列 / 采样录入</tspan></text>
+  <rect x="462" y="769" width="116" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="520" y="799">执行检验</tspan></text>
+  <rect x="664" y="768" width="152" height="52" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="740" y="799">AI 智能检验报告</tspan></text>
+  <rect x="1091" y="769" width="148" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1165" y="799">人工复核并录入结果</tspan></text>
+  <rect x="256" y="894" width="148" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="330" y="924">处置队列 / 患者录入</tspan></text>
+  <rect x="456" y="894" width="128" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="520" y="924">执行处置治疗</tspan></text>
+  <rect x="1091" y="894" width="148" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1165" y="924">处置录入与复核完成</tspan></text>
+  <rect x="264" y="1021.5" width="132" height="50" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="330" y="1051.5">备药与发药</tspan></text>
+  <polygon points="500,1012.5 552,1046.5 500,1080.5 448,1046.5" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="12.5" font-weight="500" fill="#111111"><tspan x="500" y="1050.5">是否需要?</tspan></text>
+  <rect x="595" y="1019.5" width="160" height="54" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="675" y="1042.5">药房退药</tspan><tspan x="675" y="1060.5">（自动回滚库存）</tspan></text>
+  <rect x="1485" y="1024.5" width="180" height="56" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1575" y="1048.5">药库管理（含药典养护）</tspan><tspan x="1575" y="1066.5">&amp; 出入库交易记录</tspan></text>
+  <rect x="147" y="1185.5" width="86" height="42" rx="21" ry="21" fill="#ffffff" stroke="#222" stroke-width="1.6"/>
+  <text x="190" y="1211.5" text-anchor="middle" font-size="14" font-weight="600" fill="#111">Start</text>
+  <rect x="287" y="1179.5" width="136" height="54" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="355" y="1211.5">AI 医生排班</tspan></text>
+  <rect x="495" y="1178.5" width="180" height="56" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="585" y="1202.5">基础资料 / 医生排班</tspan><tspan x="585" y="1220.5">RBAC 权限 / 处方模板</tspan></text>
+  <rect x="750" y="1178.5" width="180" height="56" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="840" y="1202.5">知识库 / 中医药 RAG</tspan><tspan x="840" y="1220.5">&amp; Prompt 模板管理</tspan></text>
+  <rect x="1012" y="1178.5" width="196" height="56" rx="3" ry="3" fill="#ee8882" stroke="#d66861" stroke-width="1.5"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="600" fill="#1a1a1a"><tspan x="1110" y="1202.5">AI 运营驾驶舱（ECharts）</tspan><tspan x="1110" y="1220.5">&amp; 院内 3D 数字孪生</tspan></text>
+  <rect x="1274" y="1179.5" width="132" height="54" rx="3" ry="3" fill="#ffffff" stroke="#222222" stroke-width="1.4"/>
+  <text text-anchor="middle" font-size="13.5" font-weight="500" fill="#111111"><tspan x="1340" y="1211.5">运维事件监控</tspan></text>
+  <rect x="1852" y="617" width="86" height="44" rx="22" ry="22" fill="#ffffff" stroke="#222" stroke-width="1.6"/>
+  <text x="1895" y="644" text-anchor="middle" font-size="14" font-weight="600" fill="#111">End</text>
+  
+  <rect x="24" y="1299" width="26" height="18" rx="3" fill="#ffffff" stroke="#222" stroke-width="1.4"/>
+  <text x="60" y="1313" font-size="13.5" fill="#222">标准 HIS 业务节点</text>
+
+  <rect x="214" y="1299" width="26" height="18" rx="3" fill="#ee8882" stroke="#d66861" stroke-width="1.4"/>
+  <text x="250" y="1313" font-size="13.5" fill="#222">AI 智能赋能节点（LangGraph / DeepSeek / 中医药药典 RAG / MCP / ECharts）</text>
+
+  <polygon points="764,1298 780,1308 764,1318 748,1308" fill="#ffffff" stroke="#222" stroke-width="1.4"/>
+  <text x="790" y="1313" font-size="13.5" fill="#222">业务决策分支</text>
+
+</svg>
