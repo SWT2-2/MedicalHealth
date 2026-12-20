@@ -667,9 +667,29 @@ async function saveRolePermissions() {
 }
 
 async function generateDraft() {
-  const doctorIds = staff.value.filter((item) => item.status === "ACTIVE").slice(0, 3).map((item) => item.id);
-  if (!departments.value[0]?.id || doctorIds.length === 0) {
-    ElMessage.error("缺少可用科室或医生，无法生成真实草案。");
+  const targetDepartment = departments.value.find((item) => item.status === "ENABLED") || departments.value[0];
+  if (!targetDepartment?.id) {
+    ElMessage.error("缺少可用科室，无法生成真实草案。");
+    return;
+  }
+  let doctorIds: number[] = [];
+  try {
+    const deptDoctors = await catalogApi.doctors({ departmentId: targetDepartment.id });
+    doctorIds = (deptDoctors || [])
+      .map((item: any) => Number(item.doctorProfileId ?? item.id))
+      .filter((id: number) => Number.isFinite(id) && id > 0)
+      .slice(0, 3);
+  } catch {
+    doctorIds = [];
+  }
+  if (doctorIds.length === 0) {
+    doctorIds = staff.value
+      .filter((item: any) => item.status === "ACTIVE" && item.departmentId === targetDepartment.id && Number(item.doctorProfileId) > 0)
+      .slice(0, 3)
+      .map((item: any) => Number(item.doctorProfileId));
+  }
+  if (doctorIds.length === 0) {
+    ElMessage.error("当前科室缺少可用医生档案，无法生成真实草案。");
     return;
   }
   await runAction("generate-draft", async () => {
@@ -683,12 +703,12 @@ async function generateDraft() {
       cancelButtonText: "取消"
     });
     await ElMessageBox.confirm(
-      `确认调用 catalog-service 创建 AI 排班草案？\n科室：${departments.value[0].name}\n周期：${startDate} 至 ${endDate}\n医生数：${doctorIds.length}\n原因：${reason.trim()}`,
+      `确认调用 catalog-service 创建 AI 排班草案？\n科室：${targetDepartment.name}\n周期：${startDate} 至 ${endDate}\n医生数：${doctorIds.length}\n原因：${reason.trim()}`,
       "排班草案生成终态确认",
       { type: "warning", confirmButtonText: "确认生成", cancelButtonText: "取消" }
     );
     selectedDraft.value = await catalogApi.createScheduleSuggestion({
-      departmentId: departments.value[0].id,
+      departmentId: targetDepartment.id,
       startDate,
       endDate,
       doctorProfileIds: doctorIds,
@@ -1119,7 +1139,7 @@ onMounted(load);
         <template v-if="dialogKind === 'department'">
           <el-form-item label="编码"><el-input v-model="form.code" /></el-form-item>
           <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
-          <el-form-item label="类型"><el-select v-model="form.departmentType"><el-option label="临床" value="CLINICAL" /><el-option label="医技" value="MEDICAL_TECH" /><el-option label="管理" value="ADMINISTRATION" /></el-select></el-form-item>
+          <el-form-item label="类型"><el-select v-model="form.departmentType"><el-option label="临床" value="CLINICAL" /><el-option label="医技" value="MEDICAL_TECH" /><el-option label="药房" value="PHARMACY" /><el-option label="处置" value="TREATMENT" /><el-option label="管理" value="ADMIN" /></el-select></el-form-item>
           <el-form-item label="位置"><el-input v-model="form.location" /></el-form-item>
           <el-form-item label="状态"><el-select v-model="form.status"><el-option label="启用" value="ENABLED" /><el-option label="停用" value="DISABLED" /></el-select></el-form-item>
         </template>

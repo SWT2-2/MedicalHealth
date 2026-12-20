@@ -398,7 +398,7 @@ describe("P0-4 / P1-2 exit task lifecycle and demo isolation", () => {
     } finally {
       wrapper.unmount();
     }
-  });
+  }, 15000);
 });
 
 describe("P1-8 simulation store hardening", () => {

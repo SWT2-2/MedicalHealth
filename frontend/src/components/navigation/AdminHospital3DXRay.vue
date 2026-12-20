@@ -704,7 +704,7 @@ onMounted(() => {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.02;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     pmrem = new THREE.PMREMGenerator(renderer);
     env = new RoomEnvironment();
@@ -805,10 +805,10 @@ onMounted(() => {
   });
   resizeObs.observe(container);
 
-  const clock = new THREE.Clock();
+  const startTimeMs = performance.now();
   const animate = () => {
     animId = requestAnimationFrame(animate);
-    const t = clock.getElapsedTime();
+    const t = (performance.now() - startTimeMs) / 1000;
 
     if (built) {
       for (const car of built.elevatorCars) {

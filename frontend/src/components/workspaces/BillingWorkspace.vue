@@ -19,7 +19,8 @@ const isRefund = computed(() => props.mode.includes("refund"));
 const isCancel = computed(() => props.mode.includes("cancel"));
 const isRecords = computed(() => props.mode.includes("records") || props.mode.includes("fees"));
 const isReadOnly = computed(() => props.mode === "doctor-fees");
-const canQueryBilling = computed(() => Boolean(workflow.patientToken) || ["CASHIER", "ADMIN", "ROOT"].includes(auth.role));
+const canQueryBilling = computed(() => Boolean(workflow.patientToken) || ["CASHIER", "ADMIN", "ROOT", "DOCTOR"].includes(auth.role));
+const canQuerySettlements = computed(() => ["CASHIER", "ADMIN", "ROOT"].includes(auth.role));
 const latestInvoices = ref<InvoiceRecord[]>([]);
 const refundRecords = ref<RefundRecord[]>([]);
 const settlements = ref<SettlementRecord[]>([]);
@@ -521,7 +522,7 @@ async function refreshBillingEvidence() {
   refundRecords.value = refundResults
     .flatMap((result) => result.status === "fulfilled" ? result.value : [])
     .sort((left, right) => String(right.appliedAt || "").localeCompare(String(left.appliedAt || "")));
-  if (isRecords.value) {
+  if (isRecords.value && canQuerySettlements.value) {
     settlements.value = await billingApi.settlements({
       dateFrom: query.dateRange?.[0],
       dateTo: query.dateRange?.[1]

@@ -98,9 +98,11 @@ function hasMenuPermission(item: MenuItemConfig, permissions?: string[]) {
 
 export function visibleMenus(role: string, permissions?: string[]) {
   if (role === "ROOT") return menuItems;
-  const normalizedRole = role === "MEDICAL_TECH" ? "EXAM_DOCTOR" : role;
   return menuItems.filter((item) => {
-    const roleMatched = item.role === normalizedRole || (role === "ADMIN" && item.role === "ADMIN");
+    const roleMatched =
+      role === "MEDICAL_TECH"
+        ? (item.role === "EXAM_DOCTOR" || item.role === "LAB_DOCTOR")
+        : (item.role === role || (role === "ADMIN" && item.role === "ADMIN"));
     return roleMatched && hasMenuPermission(item, permissions);
   });
 }

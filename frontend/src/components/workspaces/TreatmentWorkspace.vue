@@ -11,8 +11,24 @@ import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "
 
 const props = defineProps<{ pageKey: string }>();
 const workflow = useWorkflowStore();
-const title = computed(() => props.pageKey.includes("management") ? "处置管理" : props.pageKey.includes("result") ? "录入处置结果" : "处置申请");
+const title = computed(() =>
+  props.pageKey.includes("management")
+    ? "处置管理"
+    : props.pageKey.includes("result")
+      ? "录入处置结果"
+      : props.pageKey.includes("entry")
+        ? "患者录入"
+        : "处置申请"
+);
 const pageMeta = computed(() => {
+  if (props.pageKey.includes("entry")) {
+    return {
+      kicker: "处置登记",
+      title: "处置患者录入与报到",
+      description: "核对已缴费处置患者的报到信息、执行科室与材料准备，完成接单登记并进入执行流程。",
+      focus: "核对报到后接单"
+    };
+  }
   if (props.pageKey.includes("result")) {
     return {
       kicker: "处置执行",

@@ -36,7 +36,7 @@ function defaultState(): AuthState {
   };
 }
 
-const knownRoleCodes = new Set<RoleCode>(roleOptions.map((item) => item.code));
+const knownRoleCodes = new Set<RoleCode>([...roleOptions.map((item) => item.code), "MEDICAL_TECH"]);
 let sessionSync: Promise<void> | undefined;
 let tokenRefresh: Promise<string | undefined> | undefined;
 const REFRESH_LEEWAY_MS = 120000;
@@ -254,11 +254,11 @@ export const useAuthStore = defineStore("auth", {
       }
       sessionSync = authApi.me()
         .then(async (data) => {
-          const activeRole = normalizeRole(data?.activeRole, this.role === "ROOT" ? "ADMIN" : this.role);
+          const activeRole = sessionRole(this.role, { activeRole: data?.activeRole, roles: data?.roles } as LoginResponse);
           this.role = activeRole;
           this.roles = normalizeRoles(data?.roles, activeRole);
           this.username = typeof data?.username === "string" ? data.username : this.username;
-          this.displayName = roleOptions.find((item) => item.code === activeRole)?.label || activeRole;
+          this.displayName = roleOptions.find((item) => item.code === activeRole)?.label || (activeRole === "MEDICAL_TECH" ? "医技医生" : activeRole);
           this.staffId = typeof data?.staffId === "number" ? data.staffId : this.staffId;
           this.departmentId = typeof data?.departmentId === "number" ? data.departmentId : this.departmentId;
           this.profileId = typeof data?.profileId === "number" ? data.profileId : this.profileId;
@@ -273,7 +273,7 @@ export const useAuthStore = defineStore("auth", {
     },
     nextLanding() {
       const role = this.role === "ROOT" ? "ADMIN" : this.role;
-      return visibleMenus(role, this.permissions).find((item) => item.role === role || (role === "ADMIN" && item.role === "ADMIN"))?.path || "/app/access-denied";
+      return visibleMenus(role, this.permissions)[0]?.path || "/app/access-denied";
     },
     canAccessPath(path: string) {
       const targetPath = pathWithoutQuery(path);

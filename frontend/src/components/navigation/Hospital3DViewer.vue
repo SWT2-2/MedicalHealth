@@ -1329,14 +1329,14 @@ onMounted(() => {
   resizeObs.observe(container);
 
   let prevTime = performance.now();
-  const clock = new THREE.Clock();
+  const startTimeMs = prevTime;
 
   const animate = () => {
     animId = requestAnimationFrame(animate);
     const now = performance.now();
     const dt = Math.min(0.05, (now - prevTime) / 1000);
     prevTime = now;
-    const t = clock.getElapsedTime();
+    const t = (now - startTimeMs) / 1000;
     const ex = currentExplode();
 
     // 1. Smooth Physical First-Person Movement (Inertia + Wall-Sliding + Walkable Escalators)

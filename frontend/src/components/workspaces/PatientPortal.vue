@@ -1259,22 +1259,32 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
   syncRouteTab();
 });
 
+let lastActiveNavRegId: number | null | undefined;
+let lastActiveNavVisitCaseId: number | null | undefined;
+
 watch(
   () => [workflow.patient.patientId, activeNavRegistrationId.value, activeNavVisitCaseId.value] as const,
   ([nextPatientId, nextRegId, nextVisitCaseId], [prevPatientId, prevRegId, prevVisitCaseId]) => {
     if (nextPatientId !== prevPatientId) {
+      lastActiveNavRegId = nextRegId;
+      lastActiveNavVisitCaseId = nextVisitCaseId;
       lastCompanionBroadcastKey = "";
       resetNavProgress();
       return;
     }
+    const visitCleared =
+      (prevRegId != null && nextRegId == null) ||
+      (prevVisitCaseId != null && nextVisitCaseId == null);
     const visitSwitched =
-      (prevRegId != null && nextRegId != null && nextRegId !== prevRegId) ||
-      (prevVisitCaseId != null && nextVisitCaseId != null && nextVisitCaseId !== prevVisitCaseId);
-    if (visitSwitched) {
+      (nextRegId != null && lastActiveNavRegId != null && nextRegId !== lastActiveNavRegId) ||
+      (nextVisitCaseId != null && lastActiveNavVisitCaseId != null && nextVisitCaseId !== lastActiveNavVisitCaseId);
+    if (visitCleared || visitSwitched) {
       lastCompanionBroadcastKey = "";
       navState.completedNodeIds = [];
       navState.currentNodeId = "f1_entrance";
     }
+    if (nextRegId != null) lastActiveNavRegId = nextRegId;
+    if (nextVisitCaseId != null) lastActiveNavVisitCaseId = nextVisitCaseId;
   }
 );
 
