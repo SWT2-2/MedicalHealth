@@ -109,12 +109,28 @@ export function buildCorridorWaypoints(nodes: NavNode[], ex = 1.0): RouteWaypoin
     // Vertical shaft transition (elevator or escalator)
     if (curr.floor !== next.floor) {
       if (isElevatorNode(curr)) {
-        const lpFrom = getElevatorLobbyPoint(curr);
-        pushPt(lpFrom.x, lpFrom.z, curr.floor);
+        const prevNode = nodes[i - 1];
+        const followingNode = nodes[i + 2];
+        const continuingShaft =
+          Boolean(prevNode) &&
+          isElevatorNode(prevNode) &&
+          prevNode.floor !== curr.floor;
+        const leavingShaft =
+          !followingNode ||
+          !isElevatorNode(followingNode) ||
+          followingNode.floor === next.floor;
+        // Only push the lobby door points when entering / leaving the shaft so
+        // multi-floor elevator rides do not spike through intermediate doors.
+        if (!continuingShaft) {
+          const lpFrom = getElevatorLobbyPoint(curr);
+          pushPt(lpFrom.x, lpFrom.z, curr.floor);
+        }
         pushPt(curr.x, curr.z, curr.floor);
         pushPt(next.x, next.z, next.floor);
-        const lpTo = getElevatorLobbyPoint(next);
-        pushPt(lpTo.x, lpTo.z, next.floor);
+        if (leavingShaft) {
+          const lpTo = getElevatorLobbyPoint(next);
+          pushPt(lpTo.x, lpTo.z, next.floor);
+        }
       } else {
         pushPt(curr.x, curr.z, curr.floor);
         pushPt(next.x, next.z, next.floor);
@@ -146,8 +162,13 @@ export function buildCorridorWaypoints(nodes: NavNode[], ex = 1.0): RouteWaypoin
     // Special case: 1F East Main Entrance (36, 17) skirts south of f1_register wall (z=16.5) before entering East corridor
     const isEastEntranceStart = curr.id === "f1_entrance" && endPt.x < 30;
     const isEastEntranceEnd = next.id === "f1_entrance" && startPt.x < 30;
+    // Wall-free east entrance forecourt (entrance + wheelchair amenity): direct link.
+    const isEastExteriorZone = (pt: { x: number; z: number }) => pt.x > 30 && pt.z > 16.8;
+    const bothInEastExteriorZone = isEastExteriorZone(startPt) && isEastExteriorZone(endPt);
 
-    if (isEastEntranceStart) {
+    if (bothInEastExteriorZone) {
+      // Both points sit outside the east wall — no corridor detour needed.
+    } else if (isEastEntranceStart) {
       pushPt(36, 18.2, fl);
       pushPt(18.3, 18.2, fl);
       if (endPt.x < 14) {
@@ -246,19 +267,35 @@ export function buildCorridorWaypoints(nodes: NavNode[], ex = 1.0): RouteWaypoin
       } else {
         // Both points are in the central atrium or elevator lobbies (|x| <= 13.5)
         const spineZ = 4.0;
+        // Non-walled amenities such as f1_printer (13, 13.5) sit inside the
+        // east shaft's X band. Pull them out to the safe lobby line x = ±11.6
+        // before any Z traversal so routes never cut through the shaft.
+        const safeLobbyX = (x: number) => (x < 0 ? -11.6 : 11.6);
+        const startNeedsShaftBypass = Math.abs(startPt.x) > 12.2;
+        const endNeedsShaftBypass = Math.abs(endPt.x) > 12.2;
+        const safeStart = startNeedsShaftBypass
+          ? { x: safeLobbyX(startPt.x), z: startPt.z }
+          : startPt;
+        const safeEnd = endNeedsShaftBypass ? { x: safeLobbyX(endPt.x), z: endPt.z } : endPt;
+        if (startNeedsShaftBypass) {
+          pushPt(safeStart.x, safeStart.z, fl);
+        }
         const crossesColumns =
-          (startPt.x > 8.5 && endPt.x < 8.5) ||
-          (startPt.x < -8.5 && endPt.x > -8.5) ||
-          Math.abs(startPt.x - endPt.x) > 10;
+          (safeStart.x > 8.5 && safeEnd.x < 8.5) ||
+          (safeStart.x < -8.5 && safeEnd.x > -8.5) ||
+          Math.abs(safeStart.x - safeEnd.x) > 10;
         if (crossesColumns) {
-          if (Math.abs(startPt.z - spineZ) > 0.6) {
-            pushPt(startPt.x, spineZ, fl);
+          if (Math.abs(safeStart.z - spineZ) > 0.6) {
+            pushPt(safeStart.x, spineZ, fl);
           }
-          if (Math.abs(endPt.z - spineZ) > 0.6) {
-            pushPt(endPt.x, spineZ, fl);
+          if (Math.abs(safeEnd.z - spineZ) > 0.6) {
+            pushPt(safeEnd.x, spineZ, fl);
           }
-        } else if (Math.abs(startPt.x - endPt.x) > 0.6 && Math.abs(startPt.z - endPt.z) > 0.6) {
-          pushPt(startPt.x, endPt.z, fl);
+        } else if (Math.abs(safeStart.x - safeEnd.x) > 0.6 && Math.abs(safeStart.z - safeEnd.z) > 0.6) {
+          pushPt(safeStart.x, safeEnd.z, fl);
+        }
+        if (endNeedsShaftBypass) {
+          pushPt(safeEnd.x, safeEnd.z, fl);
         }
       }
     }

@@ -1,5 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  h,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch
+} from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
@@ -21,16 +32,35 @@ import { useWorkflowStore } from "../../stores/workflow";
 import type { ChargeBill, DispenseOrder, PrescriptionRecord, ScheduleItem } from "../../types";
 import type { EvidenceDetailItem, EvidenceSection, EvidenceTimelineItem } from "../common/evidence";
 import TriageAgentPanel from "../ai/TriageAgentPanel.vue";
-import SmartNavigationPanel from "../navigation/SmartNavigationPanel.vue";
-import { buildPatientJourney } from "../navigation/patientJourney";
+import { buildPatientJourney, journeySignature } from "../navigation/patientJourney";
 import { floorLabel, NAV_NODE_MAP } from "../navigation/pumchModel";
 import { useHospitalNavigation } from "../navigation/useHospitalNavigation";
+import {
+  getOrCreateSyncCode,
+  navLiveSnapshot,
+  writeCompanionSnapshot,
+  type CompanionSnapshot
+} from "../navigation/companionSnapshot";
+
+const NavPanelLoading = defineComponent({
+  name: "NavPanelLoading",
+  setup() {
+    return () => h("div", { class: "nav-panel-loading", role: "status" }, "正在加载院内 3D 导航…");
+  }
+});
+
+const SmartNavigationPanel = defineAsyncComponent({
+  loader: () => import("../navigation/SmartNavigationPanel.vue"),
+  loadingComponent: NavPanelLoading,
+  delay: 150,
+  timeout: 20000
+});
 
 const auth = useAuthStore();
 const route = useRoute();
 const notifications = useNotificationStore();
 const workflow = useWorkflowStore();
-const { navState, openNavigation, clearFocus, closeNavigation } = useHospitalNavigation();
+const { navState, openNavigation, clearFocus, closeNavigation, resetNavProgress } = useHospitalNavigation();
 const activeTab = ref("triage");
 const tabsAnchorRef = ref<HTMLElement | null>(null);
 const streamText = computed(() => workflow.patientStreamText);
@@ -62,7 +92,11 @@ const hasArchivedRecord = computed(() => workflow.medicalRecords.some((item) => 
 const navJourney = computed(() =>
   buildPatientJourney(
     {
-      triageDepartment: workflow.triage?.recommendedDepartmentName || workflow.triage?.departmentName || workflow.triage?.department,
+      triageDepartment:
+        workflow.triage?.recommendedDepartmentName ||
+        workflow.triage?.departmentName ||
+        workflow.triage?.department ||
+        workflow.triage?.recommendedDepartment,
       registration: workflow.registration,
       registrations: workflow.registrations,
       bills: workflow.bills,
@@ -71,7 +105,8 @@ const navJourney = computed(() =>
       treatmentTasks: workflow.treatmentTasks,
       prescriptions: workflow.prescriptions,
       dispenseOrders: workflow.dispenseOrders,
-      hasArchivedRecord: hasArchivedRecord.value
+      hasArchivedRecord: hasArchivedRecord.value,
+      visitCaseId: workflow.visitCase?.id
     },
     new Set(navState.completedNodeIds),
     false
@@ -81,11 +116,88 @@ const navJourney = computed(() =>
 const navNextDestination = computed(() => {
   const first = navJourney.value.pendingTasks[0];
   if (!first) return "1F 东门出口 · 就诊已完成";
-  const node = NAV_NODE_MAP[first.nodeId];
+  const node = NAV_NODE_MAP[first.navTargetNodeId || first.nodeId];
   const fl = node ? floorLabel(node.floor) : "1F";
   const rawLabel = (first.customLabel || node?.shortName || "门诊大厅").trim();
   return rawLabel.startsWith(fl) ? rawLabel : `${fl} ${rawLabel}`;
 });
+
+const COMPANION_BROADCAST_DEBOUNCE_MS = 1000;
+let companionBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
+let lastCompanionBroadcastKey = "";
+
+function companionNowLabel(): string {
+  return new Date().toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+function fallbackCompanionEtaMinutes(): number {
+  const pendingCount = navJourney.value.pendingTasks.length;
+  return pendingCount > 0 ? Math.max(1, pendingCount * 4) : 0;
+}
+
+function buildLiveCompanionSnapshot(): CompanionSnapshot {
+  const journey = navJourney.value;
+  const currentFloor = NAV_NODE_MAP[navState.currentNodeId]?.floor ?? 1;
+  const planMatchesCurrentJourney =
+    Boolean(navLiveSnapshot.journeySignature) &&
+    navLiveSnapshot.journeySignature === journeySignature(journey);
+  if (planMatchesCurrentJourney) {
+    return {
+      code: getOrCreateSyncCode("live"),
+      stageBadge: navLiveSnapshot.stageBadge || journey.stageBadge,
+      currentFloor:
+        typeof navLiveSnapshot.currentFloor === "number" && Number.isFinite(navLiveSnapshot.currentFloor)
+          ? navLiveSnapshot.currentFloor
+          : currentFloor,
+      nextStopLabel: navLiveSnapshot.nextStopLabel || navNextDestination.value,
+      etaMinutes:
+        typeof navLiveSnapshot.etaMinutes === "number" && Number.isFinite(navLiveSnapshot.etaMinutes)
+          ? navLiveSnapshot.etaMinutes
+          : fallbackCompanionEtaMinutes(),
+      modeLabel: navLiveSnapshot.modeLabel || "智能导航 · 全程陪同",
+      updatedAt: companionNowLabel(),
+      scope: "live"
+    };
+  }
+  return {
+    code: getOrCreateSyncCode("live"),
+    stageBadge: journey.stageBadge,
+    currentFloor,
+    nextStopLabel: navNextDestination.value,
+    etaMinutes: fallbackCompanionEtaMinutes(),
+    modeLabel: "标准导航 · 全程陪同",
+    updatedAt: companionNowLabel(),
+    scope: "live"
+  };
+}
+
+const liveCompanionSnapshot = computed<CompanionSnapshot>(() => buildLiveCompanionSnapshot());
+
+// Always-on, debounced companion sync. A matching AI live snapshot keeps the
+// panel's more precise plan; otherwise we fall back to the live journey state.
+watch(
+  liveCompanionSnapshot,
+  () => {
+    if (companionBroadcastTimer) clearTimeout(companionBroadcastTimer);
+    companionBroadcastTimer = setTimeout(() => {
+      companionBroadcastTimer = null;
+      const snapshot = buildLiveCompanionSnapshot();
+      const valueKey = [
+        snapshot.code,
+        snapshot.stageBadge,
+        snapshot.currentFloor,
+        snapshot.nextStopLabel,
+        snapshot.etaMinutes,
+        snapshot.modeLabel,
+        snapshot.scope || ""
+      ].join("|");
+      if (valueKey === lastCompanionBroadcastKey) return;
+      lastCompanionBroadcastKey = valueKey;
+      writeCompanionSnapshot(snapshot, "medicalhealth-twin-sync");
+    }, COMPANION_BROADCAST_DEBOUNCE_MS);
+  },
+  { immediate: true }
+);
 
 async function scrollToTabs() {
   await nextTick();
@@ -1109,7 +1221,9 @@ async function cancelRegistration(item: any) {
 
 async function syncRouteTab() {
   const targetTab = String(route.query.patientTab || "");
-  if (targetTab && portalActions.value.some((item) => item.key === targetTab)) {
+  if (targetTab === "nav") {
+    openNavigation();
+  } else if (targetTab && portalActions.value.some((item) => item.key === targetTab)) {
     activeTab.value = targetTab;
   }
   await nextTick();
@@ -1127,9 +1241,26 @@ watch(() => [route.query.patientTab, route.query.patientSection, route.query.not
   syncRouteTab();
 });
 
+watch(
+  () => workflow.patient.patientId,
+  (nextPatientId, previousPatientId) => {
+    if (nextPatientId === previousPatientId) return;
+    lastCompanionBroadcastKey = "";
+    resetNavProgress();
+  }
+);
+
 watch(activeTab, (tab) => {
   if (tab === "register" && !currentRegistration.value && !workflow.schedules.length && !workflow.busy) {
     loadSchedules();
+  }
+});
+
+onBeforeUnmount(() => {
+  closeNavigation();
+  if (companionBroadcastTimer) {
+    clearTimeout(companionBroadcastTimer);
+    companionBroadcastTimer = null;
   }
 });
 </script>
@@ -1235,7 +1366,7 @@ watch(activeTab, (tab) => {
                     size="small"
                     type="primary"
                     plain
-                    @click="openNavigation({ departmentName: workflow.triage.departmentName || workflow.triage.department })"
+                    @click="openNavigation({ departmentName: workflow.triage.recommendedDepartmentName || workflow.triage.departmentName || workflow.triage.department || workflow.triage.recommendedDepartment })"
                   >
                     3D 导航
                   </el-button>
@@ -1424,6 +1555,15 @@ watch(activeTab, (tab) => {
               <el-button v-if="hasCareTasks" size="small" type="primary" plain @click="openNavigation()">
                 AI 导航排序
               </el-button>
+              <el-button
+                v-if="workflow.prescriptions.length"
+                size="small"
+                type="primary"
+                plain
+                @click="openNavigation({ nodeId: 'f1_pharmacy', label: '门诊药房取药' })"
+              >
+                导航去药房
+              </el-button>
             </div>
             <div class="record-list">
               <article v-for="item in workflow.examTasks" :key="`exam-${item.id}`" class="care-card">
@@ -1463,6 +1603,14 @@ watch(activeTab, (tab) => {
                     {{ formatOrderStatus(item.payment.refundStatus) || item.payment.refundStatus }}
                   </el-tag>
                   <el-button size="small" plain @click.stop="openPrescriptionDetail(item)">查看详情</el-button>
+                  <el-button
+                    size="small"
+                    type="primary"
+                    plain
+                    @click.stop="openNavigation({ nodeId: 'f1_pharmacy', label: '门诊药房取药' })"
+                  >
+                    导航去药房
+                  </el-button>
                 </div>
               </article>
               <article v-for="item in workflow.dispenseOrders" :key="`drug-${item.id}`" class="care-card">
@@ -1541,7 +1689,7 @@ watch(activeTab, (tab) => {
             :demo-fallback="false"
             :focus-node-id="navState.focusNodeId"
             :focus-label="navState.focusLabel"
-            :recommended-dept-name="workflow.triage?.recommendedDepartmentName || workflow.triage?.departmentName || ''"
+            :recommended-dept-name="workflow.triage?.recommendedDepartmentName || workflow.triage?.departmentName || workflow.triage?.department || workflow.triage?.recommendedDepartment || ''"
             @close="closeNavigation"
             @clear-focus="clearFocus"
             @navigate-tab="handleNavJumpTab"
@@ -3115,6 +3263,16 @@ watch(activeTab, (tab) => {
   display: flex;
   flex-direction: column;
   padding-top: 38px;
+}
+
+.nav-panel-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #0f4c6e;
+  font-size: 13px;
+  background: linear-gradient(180deg, #eef6fc 0%, #dfeef9 100%);
 }
 
 .nav-screen-slide-enter-active,

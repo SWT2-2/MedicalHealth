@@ -37,6 +37,7 @@ export interface PathResult {
   floorChanges: number;
   totalMinutes: number;
   steps: string[];
+  reachable: boolean;
 }
 
 export interface ScheduledTaskItem {
@@ -53,6 +54,8 @@ export interface ScheduledTaskItem {
   checkedIn: boolean;
   reason: string;
   clinicalTag?: string;
+  isExitTask?: boolean;
+  navTargetNodeId?: string;
 }
 
 export interface SchedulePlan {
@@ -107,10 +110,54 @@ export function computeQueueCongestion(queueCount: number, waitMinutes: number):
   return "LOW";
 }
 
-function heuristic(a: NavNode, b: NavNode): number {
+const ELEVATOR_CONTINUATION_MINUTES = 0.15;
+const ELEVATOR_CONGESTION_PENALTY_MINUTES = 4.5;
+
+export function floorIndex(floor: number): number {
+  // Continuous floor ordinal: B1 = 0, 1F = 1 ... 8F = 8.
+  return floor < 0 ? 0 : floor;
+}
+
+export function heuristic(a: NavNode, b: NavNode): number {
   const d2d = Math.hypot(a.x - b.x, a.z - b.z);
-  const dFloor = Math.abs(a.floor - b.floor) * 4.5;
+  const dFloor = Math.abs(floorIndex(a.floor) - floorIndex(b.floor)) * 4.5;
   return d2d + dFloor;
+}
+
+function elevatorShaftOf(nodeId: string): "EAST" | "WEST" | null {
+  if (nodeId.includes("_elev_e")) return "EAST";
+  if (nodeId.includes("_elev_w")) return "WEST";
+  return null;
+}
+
+function elevatorCongestionPenalty(
+  nodeId: string,
+  congestedShaft: "EAST" | "WEST" | null
+): number {
+  if (!congestedShaft) return 0;
+  return elevatorShaftOf(nodeId) === congestedShaft ? ELEVATOR_CONGESTION_PENALTY_MINUTES : 0;
+}
+
+function stateKey(nodeId: string, inShaft: boolean): string {
+  return `${nodeId}|${inShaft ? "1" : "0"}`;
+}
+
+function stateNodeId(key: string): string {
+  return key.split("|")[0] || "";
+}
+
+function unreachablePath(reason: string): PathResult {
+  return {
+    nodeIds: [],
+    segments: [],
+    totalDistance: 0,
+    walkMinutes: 0,
+    elevatorWaitMinutes: 0,
+    floorChanges: 0,
+    totalMinutes: 0,
+    steps: [reason],
+    reachable: false
+  };
 }
 
 /**
@@ -126,6 +173,12 @@ export function findPath(
   queueMap: Record<string, QueueState>,
   congestedShaft: "EAST" | "WEST" | null = null
 ): PathResult {
+  const startNode = NAV_NODE_MAP[startId];
+  const goalNode = NAV_NODE_MAP[goalId];
+  if (!startNode || !goalNode) {
+    return unreachablePath("未找到有效路径节点");
+  }
+
   if (startId === goalId) {
     return {
       nodeIds: [startId],
@@ -135,48 +188,43 @@ export function findPath(
       elevatorWaitMinutes: 0,
       floorChanges: 0,
       totalMinutes: 0,
-      steps: [`当前已位于「${NAV_NODE_MAP[startId]?.shortName || startId}」`]
+      steps: [`当前已位于「${startNode.shortName || startId}」`],
+      reachable: true
     };
   }
 
   const walkSpeedMpm = elderlyAccessible ? 45 : 68; // meters per minute
-  const openSet = new Set<string>([startId]);
-  const cameFrom = new Map<string, { prev: string; edge: NavEdge }>();
-  const gScore = new Map<string, number>([[startId, 0]]);
+  const heuristicsWeight = mode === "SHORTEST_TIME" ? 0.5 : 1;
+  const startKey = stateKey(startId, false);
+  const openSet = new Set<string>([startKey]);
+  const cameFrom = new Map<string, { prevState: string; edge: NavEdge }>();
+  const gScore = new Map<string, number>([[startKey, 0]]);
   const fScore = new Map<string, number>();
 
-  const startNode = NAV_NODE_MAP[startId];
-  const goalNode = NAV_NODE_MAP[goalId];
-  if (!startNode || !goalNode) {
-    return {
-      nodeIds: [startId, goalId],
-      segments: [],
-      totalDistance: 0,
-      walkMinutes: 0,
-      elevatorWaitMinutes: 0,
-      floorChanges: 0,
-      totalMinutes: 0,
-      steps: ["未找到有效路径节点"]
-    };
-  }
-
-  fScore.set(startId, heuristic(startNode, goalNode));
+  fScore.set(startKey, heuristic(startNode, goalNode) * heuristicsWeight);
+  let goalStateKey: string | null = null;
 
   while (openSet.size > 0) {
-    let current = "";
+    let currentState = "";
     let bestF = Infinity;
-    for (const id of openSet) {
-      const f = fScore.get(id) ?? Infinity;
+    for (const key of openSet) {
+      const f = fScore.get(key) ?? Infinity;
       if (f < bestF) {
         bestF = f;
-        current = id;
+        currentState = key;
       }
     }
 
-    if (current === goalId) break;
-    openSet.delete(current);
+    if (!currentState) break;
+    const currentNodeId = stateNodeId(currentState);
+    if (currentNodeId === goalId) {
+      goalStateKey = currentState;
+      break;
+    }
+    openSet.delete(currentState);
+    const inShaft = currentState.endsWith("|1");
 
-    const neighbors = ADJACENCY[current] || [];
+    const neighbors = ADJACENCY[currentNodeId] || [];
     for (const { to, edge } of neighbors) {
       const targetNode = NAV_NODE_MAP[to];
       if (!targetNode) continue;
@@ -186,71 +234,92 @@ export function findPath(
         continue;
       }
 
-      let cost = edge.distance;
+      const continuingElevator = edge.type === "ELEVATOR" && inShaft;
+      let edgeMinutes = 0;
+      if (edge.type === "WALK") {
+        edgeMinutes = edge.distance / walkSpeedMpm;
+      } else if (edge.type === "ELEVATOR") {
+        edgeMinutes = continuingElevator
+          ? ELEVATOR_CONTINUATION_MINUTES
+          : (edge.baseWaitMinutes ?? 0) + elevatorCongestionPenalty(to, congestedShaft);
+      } else {
+        edgeMinutes = edge.baseWaitMinutes ?? 0;
+      }
+
+      let cost: number;
 
       if (mode === "SHORTEST_TIME") {
-        const walkMin = edge.distance / walkSpeedMpm;
-        let waitMin = edge.baseWaitMinutes ?? 0;
-        if (edge.type === "ELEVATOR") {
-          const isEast = to.includes("_elev_e") || current.includes("_elev_e");
-          const isWest = to.includes("_elev_w") || current.includes("_elev_w");
-          if (congestedShaft === "EAST" && isEast) waitMin += 4.5;
-          if (congestedShaft === "WEST" && isWest) waitMin += 4.5;
-        }
         const corridorCrowd = (queueMap[to]?.waitMinutes ?? 0) * 0.04;
-        cost = (walkMin + waitMin + corridorCrowd) * 40;
+        cost = (edgeMinutes + corridorCrowd) * 40;
       } else {
         // SHORTEST_DISTANCE still adds tiny penalty for switching floors unnecessarily
-        if (edge.type === "ELEVATOR") cost += 2;
+        cost = edge.distance + (edge.type === "ELEVATOR" ? 2 : 0);
       }
 
-      const tentativeG = (gScore.get(current) ?? Infinity) + cost;
-      if (tentativeG < (gScore.get(to) ?? Infinity)) {
-        cameFrom.set(to, { prev: current, edge });
-        gScore.set(to, tentativeG);
-        fScore.set(to, tentativeG + heuristic(targetNode, goalNode) * (mode === "SHORTEST_TIME" ? 0.5 : 1));
-        openSet.add(to);
+      const nextState = stateKey(to, edge.type === "ELEVATOR");
+      const tentativeG = (gScore.get(currentState) ?? Infinity) + cost;
+      if (tentativeG < (gScore.get(nextState) ?? Infinity)) {
+        cameFrom.set(nextState, { prevState: currentState, edge });
+        gScore.set(nextState, tentativeG);
+        fScore.set(nextState, tentativeG + heuristic(targetNode, goalNode) * heuristicsWeight);
+        openSet.add(nextState);
       }
     }
+  }
+
+  if (!goalStateKey) {
+    return unreachablePath("未找到可达路径");
   }
 
   // Reconstruct path
-  const nodeIds: string[] = [goalId];
-  const segments: RouteSegment[] = [];
-  let cursor = goalId;
-  while (cameFrom.has(cursor)) {
-    const step = cameFrom.get(cursor)!;
-    const isEast = cursor.includes("_elev_e") || step.prev.includes("_elev_e");
-    const isWest = cursor.includes("_elev_w") || step.prev.includes("_elev_w");
-    let extraWait = 0;
-    if (step.edge.type === "ELEVATOR") {
-      if (congestedShaft === "EAST" && isEast) extraWait = 4.5;
-      if (congestedShaft === "WEST" && isWest) extraWait = 4.5;
-    }
-    const walkMin = step.edge.type === "WALK" ? step.edge.distance / walkSpeedMpm : (step.edge.baseWaitMinutes ?? 0.5) + extraWait;
-    segments.unshift({
-      from: step.prev,
-      to: cursor,
-      distance: step.edge.distance,
-      walkMinutes: Number(walkMin.toFixed(1)),
-      edgeType: step.edge.type
+  const pathSteps: Array<{ from: string; to: string; edge: NavEdge }> = [];
+  let cursorState = goalStateKey;
+  while (cursorState !== startKey) {
+    const step = cameFrom.get(cursorState);
+    if (!step) return unreachablePath("路径回溯失败");
+    pathSteps.unshift({
+      from: stateNodeId(step.prevState),
+      to: stateNodeId(cursorState),
+      edge: step.edge
     });
-    nodeIds.unshift(step.prev);
-    cursor = step.prev;
+    cursorState = step.prevState;
   }
 
+  const nodeIds: string[] = [startId, ...pathSteps.map((step) => step.to)];
+  const segments: RouteSegment[] = [];
   let totalDistance = 0;
   let walkMinutes = 0;
   let elevatorWaitMinutes = 0;
   let floorChanges = 0;
-  for (const seg of segments) {
-    totalDistance += seg.distance;
-    if (seg.edgeType === "WALK") {
-      walkMinutes += seg.walkMinutes;
+  let previousEdgeType: NavEdge["type"] | null = null;
+  for (const step of pathSteps) {
+    const { edge } = step;
+    let segmentMinutes = 0;
+    if (edge.type === "WALK") {
+      segmentMinutes = edge.distance / walkSpeedMpm;
+    } else if (edge.type === "ELEVATOR") {
+      const continuingElevator = previousEdgeType === "ELEVATOR";
+      segmentMinutes = continuingElevator
+        ? ELEVATOR_CONTINUATION_MINUTES
+        : (edge.baseWaitMinutes ?? 0) + elevatorCongestionPenalty(step.to, congestedShaft);
     } else {
-      elevatorWaitMinutes += seg.walkMinutes;
+      segmentMinutes = edge.baseWaitMinutes ?? 0;
+    }
+    segments.push({
+      from: step.from,
+      to: step.to,
+      distance: edge.distance,
+      walkMinutes: Number(segmentMinutes.toFixed(2)),
+      edgeType: edge.type
+    });
+    totalDistance += edge.distance;
+    if (edge.type === "WALK") {
+      walkMinutes += segmentMinutes;
+    } else {
+      elevatorWaitMinutes += segmentMinutes;
       floorChanges += 1;
     }
+    previousEdgeType = edge.type;
   }
 
   const steps = buildTurnByTurnSteps(segments);
@@ -258,11 +327,12 @@ export function findPath(
     nodeIds,
     segments,
     totalDistance: Math.round(totalDistance),
-    walkMinutes: Number(walkMinutes.toFixed(1)),
-    elevatorWaitMinutes: Number(elevatorWaitMinutes.toFixed(1)),
+    walkMinutes: Number(walkMinutes.toFixed(2)),
+    elevatorWaitMinutes: Number(elevatorWaitMinutes.toFixed(2)),
     floorChanges,
-    totalMinutes: Number((walkMinutes + elevatorWaitMinutes).toFixed(1)),
-    steps
+    totalMinutes: Number((walkMinutes + elevatorWaitMinutes).toFixed(2)),
+    steps,
+    reachable: true
   };
 }
 
@@ -346,43 +416,49 @@ export function buildSchedulePlan(
 
   while (remaining.size > 0) {
     const remList = Array.from(remaining);
-    const stage1 = remList.filter((id) => (NAV_NODE_MAP[id].priorityStage ?? 3) === 1);
-    const fasting = remList.filter(
-      (id) => NAV_NODE_MAP[id].fastingRequired || NAV_NODE_MAP[id].clinicalRule === "FASTING_FIRST"
+    const priorityStageOf = (id: string) => NAV_NODE_MAP[id].priorityStage ?? 3;
+    const minStage = remList.reduce(
+      (min, id) => Math.min(min, priorityStageOf(id)),
+      Number.POSITIVE_INFINITY
     );
-    const nonPharmacy = remList.filter((id) => (NAV_NODE_MAP[id].priorityStage ?? 3) < 5);
+    const stagePool = remList.filter((id) => priorityStageOf(id) === minStage);
 
     let candidates: string[];
     let reasonBase = "";
     let forcedTag: string | undefined;
 
-    if (stage1.length > 0) {
-      candidates = stage1;
+    if (minStage <= 1) {
+      candidates = stagePool;
       reasonBase = "前置手续优先";
-    } else if (fasting.length > 0) {
-      candidates = fasting;
-      reasonBase = "空腹检查优先（防久等低血糖）";
-      forcedTag = "空腹优先";
-    } else if (nonPharmacy.length > 0) {
-      let eligible = completedBloodDraw
-        ? nonPharmacy
-        : nonPharmacy.filter((id) => NAV_NODE_MAP[id].clinicalRule !== "CONTRAST_AFTER_BLOOD");
-      if (!eligible.length) eligible = nonPharmacy;
-
-      const hasBladder = eligible.some((id) => NAV_NODE_MAP[id].clinicalRule === "BLADDER_FILL");
-      const nonBladder = eligible.filter((id) => NAV_NODE_MAP[id].clinicalRule !== "BLADDER_FILL");
-      if (hasBladder && nonBladder.length > 0 && !interleavedBeforeBladder) {
-        candidates = nonBladder;
-        interleavedBeforeBladder = true;
-        reasonBase = "趁饮水憋尿窗口穿插检查";
-        forcedTag = "憋尿穿插省时";
-      } else {
-        candidates = eligible;
-        reasonBase = mode === "SHORTEST_TIME" ? "避开拥堵最优耗时" : "最少步行距离优先";
-      }
     } else {
-      candidates = remList;
-      reasonBase = "药房取药收尾";
+      const fasting = stagePool.filter(
+        (id) => NAV_NODE_MAP[id].fastingRequired || NAV_NODE_MAP[id].clinicalRule === "FASTING_FIRST"
+      );
+      if (fasting.length > 0) {
+        candidates = fasting;
+        reasonBase = "空腹检查优先（防久等低血糖）";
+        forcedTag = "空腹优先";
+      } else if (minStage < 5) {
+        let eligible = completedBloodDraw
+          ? stagePool
+          : stagePool.filter((id) => NAV_NODE_MAP[id].clinicalRule !== "CONTRAST_AFTER_BLOOD");
+        if (!eligible.length) eligible = stagePool;
+
+        const hasBladder = eligible.some((id) => NAV_NODE_MAP[id].clinicalRule === "BLADDER_FILL");
+        const nonBladder = eligible.filter((id) => NAV_NODE_MAP[id].clinicalRule !== "BLADDER_FILL");
+        if (hasBladder && nonBladder.length > 0 && !interleavedBeforeBladder) {
+          candidates = nonBladder;
+          interleavedBeforeBladder = true;
+          reasonBase = "趁饮水憋尿窗口穿插检查";
+          forcedTag = "憋尿穿插省时";
+        } else {
+          candidates = eligible;
+          reasonBase = mode === "SHORTEST_TIME" ? "避开拥堵最优耗时" : "最少步行距离优先";
+        }
+      } else {
+        candidates = stagePool;
+        reasonBase = "药房取药收尾";
+      }
     }
 
     let bestId = candidates[0];
@@ -563,6 +639,7 @@ export function findNearestAmenity(
   let best: { node: NavNode; path: PathResult } | null = null;
   for (const node of candidates) {
     const path = findPath(fromNodeId, node.id, "SHORTEST_DISTANCE", elderlyAccessible, queueMap, congestedShaft);
+    if (!path.reachable) continue;
     if (!best || path.totalDistance + path.floorChanges * 18 < best.path.totalDistance + best.path.floorChanges * 18) {
       best = { node, path };
     }

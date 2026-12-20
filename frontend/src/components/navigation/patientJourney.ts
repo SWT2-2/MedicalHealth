@@ -1,4 +1,4 @@
-import { NAV_NODE_MAP } from "./pumchModel";
+import { matchDepartmentToNodeId, NAV_NODE_MAP } from "./pumchModel";
 import type { ChargeBill, DispenseOrder, MedicalTask, PrescriptionRecord, RegistrationRecord, TreatmentTask } from "../../types";
 
 export type JourneyStageKey = "REGISTER" | "CONSULT" | "EXAMS" | "PHARMACY" | "EXIT";
@@ -6,11 +6,13 @@ export type JourneyStageKey = "REGISTER" | "CONSULT" | "EXAMS" | "PHARMACY" | "E
 export interface JourneyStageProgress {
   key: JourneyStageKey;
   label: string;
-  status: "done" | "active" | "upcoming";
+  status: "done" | "active" | "upcoming" | "skipped";
 }
 
 export interface JourneyTaskSeed {
   nodeId: string;
+  /** Optional real navigation node when `nodeId` is a logical/unmapped placeholder. */
+  navTargetNodeId?: string;
   stage: JourneyStageKey;
   customLabel?: string;
   done: boolean;
@@ -43,10 +45,36 @@ export interface WorkflowNavInput {
   treatmentTasks: TreatmentTask[];
   prescriptions: PrescriptionRecord[];
   dispenseOrders: DispenseOrder[];
-  hasArchivedRecord: boolean;
+  /** Deprecated: retained for caller compatibility only; never affects journey completion. */
+  hasArchivedRecord?: boolean;
+  visitCaseId?: number;
+}
+
+/**
+ * Stable identifier for the current journey plan, used to decide whether a
+ * cached AI live snapshot still belongs to the current journey.
+ */
+export function journeySignature(journey: JourneySnapshot): string {
+  return [
+    journey.currentStage,
+    journey.stageBadge,
+    ...journey.pendingTasks.map((task) => task.navTargetNodeId || task.nodeId)
+  ].join("|");
 }
 
 const TERMINAL_TASK_KEYWORDS = ["COMPLETED", "FINISHED", "REPORTED", "FINAL_RESULT", "DONE"];
+
+const REG_COMPLETED_STATUSES = new Set([
+  "WAITING",
+  "CALLED",
+  "SKIPPED",
+  "IN_CONSULTATION",
+  "COMPLETED",
+  "DONE",
+  "ORDER_CONFIRMED"
+]);
+
+const REG_PAYMENT_PENDING_STATUSES = new Set(["WAIT_PAY_BILL_PENDING", "WAITING_PAYMENT"]);
 
 function isTaskDone(status?: string): boolean {
   const s = String(status || "").toUpperCase();
@@ -58,26 +86,24 @@ function isDispenseDone(status?: string): boolean {
   return s === "DISPENSED" || s === "COMPLETED";
 }
 
-export function mapDepartmentToNodeId(deptName?: string): string {
-  const name = String(deptName || "").trim();
-  if (!name) return "f3_resp";
-  if (name.includes("急诊")) return "f1_emergency";
-  if (name.includes("心") || name.includes("循环")) return "f2_cardio";
-  if (name.includes("呼吸") || name.includes("肺")) return "f3_resp";
-  if (name.includes("消化") || name.includes("胃") || name.includes("内分泌")) return "f3_gastro";
-  if (name.includes("儿")) return "f4_pediatrics";
-  if (name.includes("卫干")) return "f4_weigan";
-  if (name.includes("皮肤") || name.includes("激光")) return "f5_derm";
-  if (name.includes("神经") || name.includes("风湿") || name.includes("免疫")) return "f6_neuro";
-  if (name.includes("中医") || name.includes("针灸")) return "f7_tcm";
-  if (name.includes("特需")) return "f8_vip";
-  if (name.includes("外科") || name.includes("骨科") || name.includes("普外")) return "f1_surgery";
-  return "f3_resp";
+/**
+ * Backward-compatible alias. Department mapping now lives solely in pumchModel
+ * and returns null for unknown / excluded departments (never a fake default).
+ */
+export function mapDepartmentToNodeId(deptName?: string | null): string | null {
+  return matchDepartmentToNodeId(deptName);
 }
 
 export function mapMedicalItemToNodeId(itemName?: string, kind?: "EXAM" | "LAB" | "TREATMENT"): string {
   const name = String(itemName || "").toUpperCase();
-  if (name.includes("CT") || name.includes("MRI") || name.includes("核磁") || name.includes("X线") || name.includes("DR") || name.includes("胸片") || name.includes("放射")) {
+  const hasLatinImagingAbbrev = /(?<![A-Z])(CT|MRI|DR)(?![A-Z])/.test(name);
+  if (
+    hasLatinImagingAbbrev ||
+    name.includes("核磁") ||
+    name.includes("X线") ||
+    name.includes("胸片") ||
+    name.includes("放射")
+  ) {
     return "b1_radiology";
   }
   if (name.includes("胃镜") || name.includes("肠镜") || name.includes("支气管镜") || name.includes("内镜")) {
@@ -87,6 +113,9 @@ export function mapMedicalItemToNodeId(itemName?: string, kind?: "EXAM" | "LAB" 
     return name.includes("心") ? "f2_internal_exam" : "f3_ultrasound";
   }
   if (name.includes("心电") || name.includes("肺功能") || name.includes("平板") || name.includes("血气")) {
+    return "f2_internal_exam";
+  }
+  if (name.includes("血压")) {
     return "f2_internal_exam";
   }
   if (name.includes("血") || name.includes("生化") || name.includes("尿") || name.includes("检验") || name.includes("化验")) {
@@ -110,8 +139,36 @@ export function buildPatientJourney(
   localCompletedNodeIds: Set<string>,
   demoFallback: boolean
 ): JourneySnapshot {
-  const activeReg = wf.registration || wf.registrations.find((r) => String(r.status).toUpperCase() !== "CANCELLED");
   const unpaidCount = wf.bills.filter((b) => b.status === "UNPAID").length;
+
+  // Always resolve the newest registration by ID. Historical COMPLETED records
+  // must never shadow a newer CANCELLED / payment-pending registration.
+  const latestReg = [wf.registration, ...wf.registrations]
+    .filter((r): r is RegistrationRecord => Boolean(r))
+    .sort((a, b) => (b.id ?? 0) - (a.id ?? 0))[0];
+  const latestStatus = String(latestReg?.status || "").toUpperCase();
+  const latestPaymentStatus = String(latestReg?.paymentStatus || "").toUpperCase();
+
+  let activeReg: RegistrationRecord | undefined = latestReg;
+  let regDone = false;
+  let regPaymentPending = false;
+
+  if (!latestReg) {
+    activeReg = undefined;
+    regDone = false;
+  } else if (latestStatus === "CANCELLED") {
+    activeReg = undefined;
+    regDone = false;
+  } else if (REG_COMPLETED_STATUSES.has(latestStatus)) {
+    regDone = true;
+  } else if (REG_PAYMENT_PENDING_STATUSES.has(latestStatus) || latestPaymentStatus === "UNPAID") {
+    // Keep the registration for context, but surface a pending-payment prompt.
+    regDone = false;
+    regPaymentPending = true;
+  } else {
+    regDone = false;
+  }
+
   const hasRealClinicalData = Boolean(
     activeReg ||
     wf.examTasks.length ||
@@ -123,7 +180,11 @@ export function buildPatientJourney(
 
   // Full-process demo journey (used on /nav-demo or when explicitly previewing full journey)
   if (!hasRealClinicalData && demoFallback) {
-    const clinicNodeId = mapDepartmentToNodeId(wf.triageDepartment || "呼吸内科");
+    const demoDeptName = String(wf.triageDepartment || "呼吸内科").trim() || "呼吸内科";
+    const clinicNodeId =
+      matchDepartmentToNodeId(demoDeptName) ??
+      matchDepartmentToNodeId("呼吸内科") ??
+      "f3_resp";
     const seeds: JourneyTaskSeed[] = [
       {
         nodeId: "f1_register",
@@ -183,45 +244,101 @@ export function buildPatientJourney(
 
   // Live HIS workflow mode
   const seeds: JourneyTaskSeed[] = [];
-  const clinicNodeId = mapDepartmentToNodeId(activeReg?.departmentName || wf.triageDepartment);
-  const regDone = Boolean(activeReg);
+  const hasActiveReg = Boolean(activeReg);
+  const rawDept = String(activeReg?.departmentName || wf.triageDepartment || "").trim();
+  const clinicNodeId = rawDept ? matchDepartmentToNodeId(rawDept) : null;
+  const hasConsult = Boolean(activeReg) || Boolean(rawDept);
 
-  // Stage 1: Registration
+  // Orders are only meaningful for the currently active visit.
+  const matchesVisit = (id?: number | null) =>
+    wf.visitCaseId == null || id == null || id === wf.visitCaseId;
+
+  const visitExamTasks = hasActiveReg ? wf.examTasks.filter((task) => matchesVisit(task.visitCaseId)) : [];
+  const visitLabTasks = hasActiveReg ? wf.labTasks.filter((task) => matchesVisit(task.visitCaseId)) : [];
+  const visitTreatmentTasks = hasActiveReg
+    ? wf.treatmentTasks.filter((task) => matchesVisit(task.visitCaseId))
+    : [];
+  const visitPrescriptions = hasActiveReg
+    ? wf.prescriptions.filter((prescription) => matchesVisit(prescription.visitCaseId))
+    : [];
+  const selectedPrescriptionIds = new Set(visitPrescriptions.map((prescription) => prescription.id));
+  const visitDispenseOrders = hasActiveReg
+    ? wf.dispenseOrders.filter(
+        (order) =>
+          wf.visitCaseId == null ||
+          order.visitCaseId == null ||
+          order.visitCaseId === wf.visitCaseId ||
+          selectedPrescriptionIds.has(order.prescriptionId)
+      )
+    : [];
+
+  // Stage 1: Registration / registration-fee payment
+  let regLabel = "1F 门诊大厅挂号 / 自助机";
+  let regTab: JourneyTaskSeed["portalTab"] = "register";
+  let regAction = "线上挂号";
+  if (activeReg && regDone) {
+    regLabel = `已挂号 · ${activeReg.departmentName || "门诊"}`;
+  } else if (activeReg && !regDone) {
+    if (regPaymentPending) {
+      regLabel = `已选号 · ${activeReg.departmentName || "门诊"}（待完成挂号缴费）`;
+      regTab = "billing";
+      regAction = "去缴费";
+    } else {
+      regLabel = `1F 门诊大厅挂号 · ${activeReg.departmentName || "门诊"}（待完成挂号）`;
+    }
+  }
   seeds.push({
     nodeId: "f1_register",
     stage: "REGISTER",
-    customLabel: regDone ? `已挂号 · ${activeReg?.departmentName || "门诊"}` : "1F 门诊大厅挂号 / 自助机",
+    customLabel: regLabel,
     done: regDone || localCompletedNodeIds.has("f1_register"),
-    portalTab: "register",
-    portalActionLabel: "线上挂号"
+    portalTab: regTab,
+    portalActionLabel: regAction
   });
 
   // Stage 2: See Doctor
   const regStatus = String(activeReg?.status || "").toUpperCase();
   const hasOrdersAfterConsult = Boolean(
-    wf.examTasks.length ||
-    wf.labTasks.length ||
-    wf.treatmentTasks.length ||
-    wf.prescriptions.length ||
-    wf.dispenseOrders.length ||
-    wf.hasArchivedRecord
+    visitExamTasks.length ||
+    visitLabTasks.length ||
+    visitTreatmentTasks.length ||
+    visitPrescriptions.length ||
+    visitDispenseOrders.length
   );
+  const consultSeedId = clinicNodeId ?? "dept_unmapped";
+  // Archived historical records must never mark the current consultation complete,
+  // and IN_CONSULTATION alone is not a completed consultation.
   const consultDone =
     hasOrdersAfterConsult ||
     regStatus === "COMPLETED" ||
     regStatus === "DONE" ||
-    localCompletedNodeIds.has(clinicNodeId);
+    localCompletedNodeIds.has(consultSeedId);
 
-  seeds.push({
-    nodeId: clinicNodeId,
-    stage: "CONSULT",
-    customLabel: activeReg
-      ? `${activeReg.departmentName} · ${activeReg.doctorName || "门诊看诊"}`
-      : `${NAV_NODE_MAP[clinicNodeId]?.shortName || "推荐科室"} · 看医生`,
-    done: consultDone,
-    portalTab: "queue",
-    portalActionLabel: "候诊叫号"
-  });
+  if (hasConsult) {
+    const consultDeptLabel = rawDept || "门诊";
+    if (clinicNodeId) {
+      seeds.push({
+        nodeId: clinicNodeId,
+        stage: "CONSULT",
+        customLabel: activeReg
+          ? `${activeReg.departmentName || consultDeptLabel} · ${activeReg.doctorName || "门诊看诊"}`
+          : `${NAV_NODE_MAP[clinicNodeId]?.shortName || consultDeptLabel} · 看医生`,
+        done: consultDone,
+        portalTab: "queue",
+        portalActionLabel: "候诊叫号"
+      });
+    } else {
+      seeds.push({
+        nodeId: "dept_unmapped",
+        navTargetNodeId: "f1_register",
+        stage: "CONSULT",
+        customLabel: `1F 综合服务台 · ${consultDeptLabel}导诊`,
+        done: consultDone,
+        portalTab: "queue",
+        portalActionLabel: "候诊叫号"
+      });
+    }
+  }
 
   // Stage 3: Exams / Labs / Treatments (deduplicated by nodeId, preserving real item names)
   const examMap = new Map<string, { names: string[]; allDone: boolean }>();
@@ -237,9 +354,9 @@ export function buildPatientJourney(
     }
   };
 
-  for (const t of wf.examTasks) registerMedicalTask(t.itemName || "影像/功能检查", t.status, "EXAM");
-  for (const t of wf.labTasks) registerMedicalTask(t.itemName || "化验检验", t.status, "LAB");
-  for (const t of wf.treatmentTasks) registerMedicalTask(t.itemName || "门诊处置", t.status, "TREATMENT");
+  for (const t of visitExamTasks) registerMedicalTask(t.itemName || "影像/功能检查", t.status, "EXAM");
+  for (const t of visitLabTasks) registerMedicalTask(t.itemName || "化验检验", t.status, "LAB");
+  for (const t of visitTreatmentTasks) registerMedicalTask(t.itemName || "门诊处置", t.status, "TREATMENT");
 
   for (const [nodeId, info] of examMap.entries()) {
     seeds.push({
@@ -252,9 +369,8 @@ export function buildPatientJourney(
     });
   }
 
-  // When HIS has no doctor-issued exams yet, provide standard clinical exam stops so
-  // patients & demos can preview and walk through the full 4-stage journey step by step.
-  if (examMap.size === 0) {
+  // Standard demo stops are injected ONLY in demo mode — never for a real patient.
+  if (examMap.size === 0 && demoFallback) {
     const standardExams: Array<{ nodeId: string; label: string }> = [
       { nodeId: "f2_blood", label: "抽血检验（空腹优先）" },
       { nodeId: "f2_internal_exam", label: "心电图 / 肺功能检查" },
@@ -273,22 +389,52 @@ export function buildPatientJourney(
     }
   }
 
-  // Stage 4: Pharmacy (always present as final clinical stage)
-  const hasPharmacy = wf.dispenseOrders.length > 0 || wf.prescriptions.length > 0;
-  const allDispensed =
-    hasPharmacy && wf.dispenseOrders.length > 0
-      ? wf.dispenseOrders.every((d) => isDispenseDone(d.status))
-      : false;
-  seeds.push({
-    nodeId: "f1_pharmacy",
-    stage: "PHARMACY",
-    customLabel: "1F 门诊药房取药",
-    done: allDispensed || localCompletedNodeIds.has("f1_pharmacy"),
-    portalTab: "medicine",
-    portalActionLabel: "取药详情"
+  // Stage 4: Pharmacy (only when there are active prescriptions / dispense orders)
+  const eligibleDispenseOrders = visitDispenseOrders.filter((order) => {
+    const status = String(order.status || "").toUpperCase();
+    const returnStatus = String(order.returnStatus || "").toUpperCase();
+    return status !== "CANCELLED" && returnStatus !== "RETURNED";
   });
+  const hasEligibleDispense = eligibleDispenseOrders.length > 0;
+  const hasPrescriptions = visitPrescriptions.length > 0;
 
-  return finalizeSnapshot(seeds, hasRealClinicalData, unpaidCount);
+  if (hasEligibleDispense || hasPrescriptions) {
+    if (hasEligibleDispense) {
+      const allDispensed = eligibleDispenseOrders.every((order) => isDispenseDone(order.status));
+      seeds.push({
+        nodeId: "f1_pharmacy",
+        stage: "PHARMACY",
+        customLabel: "1F 门诊药房取药",
+        done: allDispensed || localCompletedNodeIds.has("f1_pharmacy"),
+        portalTab: "medicine",
+        portalActionLabel: "取药详情"
+      });
+    } else {
+      // Prescriptions without dispense orders: decide billing vs medicine from
+      // prescription-specific bills / payment state, not the global unpaid count.
+      const hasUnpaidPrescription = visitPrescriptions.some((prescription) => {
+        const unpaidBill =
+          prescription.chargeBillId != null &&
+          wf.bills.some(
+            (bill) =>
+              bill.id === prescription.chargeBillId && String(bill.status || "").toUpperCase() === "UNPAID"
+          );
+        const paymentUnpaid =
+          String(prescription.payment?.paymentStatus || "").toUpperCase() === "UNPAID";
+        return unpaidBill || paymentUnpaid;
+      });
+      seeds.push({
+        nodeId: "f1_pharmacy",
+        stage: "PHARMACY",
+        customLabel: "1F 门诊药房取药（待缴费/待药房接单）",
+        done: localCompletedNodeIds.has("f1_pharmacy"),
+        portalTab: hasUnpaidPrescription ? "billing" : "medicine",
+        portalActionLabel: hasUnpaidPrescription ? "去缴费" : "查看处方"
+      });
+    }
+  }
+
+  return finalizeSnapshot(seeds, true, unpaidCount);
 }
 
 function finalizeSnapshot(
@@ -316,11 +462,20 @@ function finalizeSnapshot(
       ? stageOrder.length
       : stageOrder.findIndex((s) => s.key === currentStage);
 
-  const stages: JourneyStageProgress[] = stageOrder.map((s, idx) => ({
-    key: s.key,
-    label: s.label,
-    status: idx < activeIdx ? "done" : idx === activeIdx ? "active" : "upcoming"
-  }));
+  const stages: JourneyStageProgress[] = stageOrder.map((s, idx) => {
+    const stageSeeds = seeds.filter((seed) => seed.stage === s.key);
+    if (isLiveWorkflow && stageSeeds.length === 0) {
+      return { key: s.key, label: s.label, status: "skipped" };
+    }
+    if (stageSeeds.length > 0 && stageSeeds.every((seed) => seed.done)) {
+      return { key: s.key, label: s.label, status: "done" };
+    }
+    return {
+      key: s.key,
+      label: s.label,
+      status: idx < activeIdx ? "done" : idx === activeIdx ? "active" : "upcoming"
+    };
+  });
 
   const badgeMap: Record<JourneyStageKey, string> = {
     REGISTER: "第 1 步 · 挂号报到",

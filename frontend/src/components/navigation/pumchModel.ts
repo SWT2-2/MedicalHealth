@@ -789,15 +789,20 @@ for (let i = 0; i < escFloors.length - 1; i++) {
 
 export const NAV_EDGES: NavEdge[] = RAW_EDGES;
 
-export function matchDepartmentToNodeId(deptName?: string): string | null {
-  if (!deptName) return null;
-  const text = deptName.toLowerCase();
+export function matchDepartmentToNodeId(name?: string | null): string | null {
+  if (!name) return null;
+  const text = String(name).trim().toLowerCase();
+  if (!text) return null;
   if (text.includes("急诊")) return "f1_emergency";
+  // Explicitly keep mental-health / physical-exam / wellness-management clinics
+  // away from the cardiology node.
+  if (text.includes("心理") || text.includes("体检") || text.includes("健康管理")) return null;
+  // Endoscopy must be checked before cardiology (e.g. names containing both).
+  if (text.includes("内镜") || text.includes("胃镜") || text.includes("肠镜")) return "f5_endoscopy";
   if (text.includes("呼吸")) return "f3_resp";
-  if (text.includes("心内")) return "f2_cardio";
+  if (text.includes("心内") || text.includes("心血管") || text.includes("心脏")) return "f2_cardio";
   if (text.includes("心电") || text.includes("肺功能")) return "f2_internal_exam";
   if (text.includes("消化") || text.includes("内分泌")) return "f3_gastro";
-  if (text.includes("内镜") || text.includes("胃镜") || text.includes("肠镜")) return "f5_endoscopy";
   if (text.includes("儿科") || text.includes("专病")) return "f4_pediatrics";
   if (text.includes("卫干")) return "f4_weigan";
   if (text.includes("外科")) return "f1_surgery";
@@ -819,5 +824,8 @@ export const TASK_PRESET_NODE_IDS = [
 ];
 
 export function floorLabel(floor: number): string {
-  return floor === -1 ? "B1" : `${floor}F`;
+  if (!Number.isFinite(floor)) return "1F";
+  if (floor < 0) return `B${Math.abs(floor)}`;
+  if (floor === 0) return "1F";
+  return `${floor}F`;
 }

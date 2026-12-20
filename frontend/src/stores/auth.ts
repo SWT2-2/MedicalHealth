@@ -2,6 +2,8 @@ import { defineStore } from "pinia";
 import { authApi, patientApi } from "../api/services";
 import { apiBaseUrl } from "../api/http";
 import { roleOptions, visibleMenus } from "../config/menu";
+import { useHospitalNavigation } from "../components/navigation/useHospitalNavigation";
+import { clearLiveCompanionSnapshot } from "../components/navigation/companionSnapshot";
 import type { AuthPermissionDefinition, AuthRoleDefinition, LoginResponse, RoleCode } from "../types";
 
 interface AuthState {
@@ -293,6 +295,8 @@ export const useAuthStore = defineStore("auth", {
       this.expiresAt = undefined;
       this.lastSyncedAt = undefined;
       this.persist();
+      useHospitalNavigation().resetNavProgress();
+      clearLiveCompanionSnapshot();
     }
   }
 });

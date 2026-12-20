@@ -37,6 +37,8 @@ import type {
   VisitCase
 } from "../types";
 import { demoResidentIdCard, isValidResidentIdCard, normalizeResidentIdCard } from "../utils/idCard";
+import { useHospitalNavigation } from "../components/navigation/useHospitalNavigation";
+import { clearLiveCompanionSnapshot } from "../components/navigation/companionSnapshot";
 
 function defaultPatient(): PatientDraft {
   const suffix = String((Date.now() + Math.floor(Math.random() * 1000000)) % 1000000).padStart(6, "0");
@@ -533,6 +535,8 @@ export const useWorkflowStore = defineStore("workflow", {
       this.aiRecords = [];
       this.promptTemplates = [];
       this.knowledgeDocs = [];
+      useHospitalNavigation().resetNavProgress();
+      clearLiveCompanionSnapshot();
     },
     async run<T>(fn: () => Promise<T>, success?: string) {
       this.busy = true;
