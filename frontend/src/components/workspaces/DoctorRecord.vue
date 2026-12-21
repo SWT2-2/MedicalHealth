@@ -470,8 +470,22 @@ async function load() {
   for (const key of Object.keys(form) as RecordFormKey[]) form[key] = "";
   try {
     const routeVisitCaseId = Number(route.query.visitCaseId || 0);
+    let expectedVisitCaseId = routeVisitCaseId;
     if (routeVisitCaseId) {
-      await workflow.loadVisitCaseById(routeVisitCaseId);
+      try {
+        await workflow.loadVisitCaseById(routeVisitCaseId);
+      } catch (err: any) {
+        if (err?.response?.status === 403 || String(err?.message || "").includes("权限不足")) {
+          const requestedDate = dayjs().format("YYYY-MM-DD");
+          await workflow.restoreActiveDoctorVisit({ appointmentDate: requestedDate }).catch(() => undefined);
+          if (!workflow.visitCase?.id) {
+            throw new Error(props.mode === "doctor-diagnosis" ? "请先从患者队列接诊本人名下患者，再完成门诊确诊" : "请先从患者队列接诊本人名下患者，再填写病历首页");
+          }
+          expectedVisitCaseId = workflow.visitCase.id;
+        } else {
+          throw err;
+        }
+      }
     } else if (workflow.visitCase?.id) {
       await workflow.loadMedicalRecordHome(workflow.visitCase.id);
     } else {
@@ -481,10 +495,10 @@ async function load() {
         await restoreNearbyActiveDoctorVisit(requestedDate);
       }
       if (!workflow.visitCase?.id) {
-        throw new Error("请先从患者队列接诊患者，再填写病例首页");
+        throw new Error(props.mode === "doctor-diagnosis" ? "请先从患者队列接诊患者，再完成门诊确诊" : "请先从患者队列接诊患者，再填写病历首页");
       }
     }
-    if (sequence !== loadSequence || (routeVisitCaseId && workflow.visitCase?.id !== routeVisitCaseId)) return;
+    if (sequence !== loadSequence || (expectedVisitCaseId && workflow.visitCase?.id !== expectedVisitCaseId)) return;
     const id = workflow.visitCase?.id;
     if (id) {
       await Promise.allSettled([
@@ -1166,7 +1180,7 @@ onMounted(load);
         :patient="currentRecordPatient"
         :fallback-to-workflow="false"
         empty-title="未选择患者"
-        empty-meta="请先从患者队列接诊患者，再填写病例首页"
+        :empty-meta="mode === 'doctor-diagnosis' ? '请先从患者队列接诊患者，再完成门诊确诊' : '请先从患者队列接诊患者，再填写病历首页'"
       />
     </section>
 

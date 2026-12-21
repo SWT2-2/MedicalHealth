@@ -89,7 +89,12 @@ const displayBills = computed(() => {
 const displayTotal = computed(() => displayBills.value.reduce((sum, bill) => sum + billAmount(bill), 0));
 const paidDisplayTotal = computed(() => displayBills.value.reduce((sum, bill) => sum + Number(bill.paidAmount || 0), 0));
 const refundedDisplayTotal = computed(() => displayBills.value.reduce((sum, bill) => sum + Number(bill.refundedAmount || 0), 0));
-const visibleDisplayBills = computed(() => hasScopedBillQuery.value ? displayBills.value : displayBills.value.slice(0, 80));
+const billPage = ref(1);
+const billPageSize = ref(15);
+const visibleDisplayBills = computed(() => {
+  const start = (billPage.value - 1) * billPageSize.value;
+  return displayBills.value.slice(start, start + billPageSize.value);
+});
 const visibleSettlements = computed(() => hasScopedBillQuery.value ? settlements.value : settlements.value.slice(0, 24));
 const visibleUnpaidBills = computed(() => displayBills.value.filter((bill) => bill.status === "UNPAID"));
 const visibleBillIds = computed(() => new Set(displayBills.value.map((bill) => bill.id)));
@@ -907,7 +912,7 @@ onMounted(refresh);
   <div :class="['page', isReadOnly ? 'doctor-glass-page' : 'cashier-billing-page']">
     <section class="surface section billing-hero">
       <div>
-        <p class="billing-eyebrow">柜台业务</p>
+        <p class="billing-eyebrow">{{ isReadOnly ? "医生诊疗" : "柜台业务" }}</p>
         <h2 class="section-title">{{ pageSummaryTitle }}</h2>
         <p class="billing-subtitle">{{ pageSummaryText }}</p>
       </div>
@@ -990,13 +995,6 @@ onMounted(refresh);
       <h2 class="section-title">患者信息确认</h2>
       <PatientSummary />
     </section>
-    <section v-else class="surface section billing-context-section">
-      <div class="billing-context-card">
-        <span>当前视图</span>
-        <strong>{{ pageSummaryTitle }}</strong>
-        <p>{{ billingContextHint }}</p>
-      </div>
-    </section>
 
     <section class="surface section">
       <div class="section-head">
@@ -1004,7 +1002,7 @@ onMounted(refresh);
         <div class="billing-tag-row">
           <el-tag type="success">项目金额 {{ formatCurrency(displayTotal) }}</el-tag>
           <el-tag v-if="isRefund && refundedDisplayTotal > 0" type="warning">已退 {{ formatCurrency(refundedDisplayTotal) }}</el-tag>
-          <el-tag v-if="displayBills.length > visibleDisplayBills.length" type="info">已显示最近 {{ visibleDisplayBills.length }} 条，请输入条件缩小范围</el-tag>
+          <el-tag type="info">共 {{ displayBills.length }} 条</el-tag>
         </div>
       </div>
       <el-table :data="visibleDisplayBills" empty-text="暂无费用项目" class="billing-table" stripe>
@@ -1045,7 +1043,7 @@ onMounted(refresh);
         <el-table-column label="开立时间" width="145" show-overflow-tooltip>
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="252" align="center" class-name="billing-action-column">
+        <el-table-column label="操作" width="252" fixed="right" align="center" class-name="billing-action-column">
           <template #default="{ row }">
             <div class="bill-actions-cell">
               <el-button class="bill-action bill-action-quiet" size="small" plain @click="openBillDetail(row)">详情</el-button>
@@ -1058,6 +1056,16 @@ onMounted(refresh);
           </template>
         </el-table-column>
       </el-table>
+      <div v-if="displayBills.length > billPageSize" style="display:flex;justify-content:flex-end;margin-top:12px;">
+        <el-pagination
+          v-model:current-page="billPage"
+          :page-size="billPageSize"
+          :total="displayBills.length"
+          layout="total, prev, pager, next"
+          background
+          small
+        />
+      </div>
     </section>
 
     <section v-if="isRefund && filteredRefundRecords.length" class="surface section">

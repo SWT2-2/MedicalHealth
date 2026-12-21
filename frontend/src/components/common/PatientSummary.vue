@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { Calendar, Hide, Postcard, User, Van, View } from "@element-plus/icons-vue";
+import { Calendar, Hide, Iphone, Postcard, User, View } from "@element-plus/icons-vue";
 import { useWorkflowStore } from "../../stores/workflow";
 import type { PatientDraft } from "../../types";
 import { maskSensitiveValue } from "../../utils/privacy";
@@ -68,7 +68,7 @@ const metaText = computed(() => {
     <div class="patient-summary-grid">
       <div><User /><span>性别</span><strong>{{ genderText }}</strong></div>
       <div><Calendar /><span>出生日期</span><strong>{{ summary.birthDate || '-' }}</strong></div>
-      <div><Van /><span>手机号</span><strong>{{ phoneText }}</strong></div>
+      <div><Iphone /><span>手机号</span><strong>{{ phoneText }}</strong></div>
       <div><Postcard /><span>证件号</span><strong>{{ idDocumentText }}</strong></div>
     </div>
   </div>
@@ -77,8 +77,8 @@ const metaText = computed(() => {
 <style scoped>
 .patient-summary {
   display: grid;
-  gap: 14px;
-  padding: 16px;
+  gap: 10px;
+  padding: 12px 16px;
   background:
     linear-gradient(135deg, rgba(255, 255, 255, 0.94), rgba(240, 249, 250, 0.92));
 }
@@ -101,14 +101,14 @@ const metaText = computed(() => {
 .patient-summary h3 {
   margin: 0;
   color: var(--ink);
-  font-size: 20px;
+  font-size: 18px;
   letter-spacing: 0;
 }
 
 .patient-summary p {
-  margin: 6px 0 0;
+  margin: 3px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .patient-badge {
@@ -143,9 +143,9 @@ const metaText = computed(() => {
 .patient-summary-grid div {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr);
-  gap: 4px 8px;
+  gap: 2px 8px;
   align-items: center;
-  padding: 12px;
+  padding: 8px 10px;
   border: 1px solid rgba(217, 229, 238, 0.9);
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.72);

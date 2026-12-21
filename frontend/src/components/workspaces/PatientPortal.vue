@@ -79,10 +79,10 @@ const currentBillDetail = ref<ChargeBill | null>(null);
 const MOBILE_PHONE_PATTERN = /^1[3-9]\d{9}$/;
 
 const triageForm = reactive({
-  chiefComplaint: "咳嗽、咽痛两天，低热",
-  symptomDescription: "受凉后出现咽痛、鼻塞、干咳，体温 37.8℃，无胸闷气促。",
-  medicalHistory: "既往体健，无药物过敏史。",
-  visitPurpose: "希望完成 AI 预问诊并预约合适医生。"
+  chiefComplaint: "",
+  symptomDescription: "",
+  medicalHistory: "",
+  visitPurpose: ""
 });
 
 const unpaidBills = computed(() => workflow.bills.filter((bill) => bill.status === "UNPAID"));
@@ -1498,11 +1498,12 @@ onBeforeUnmount(() => {
                     <span class="reg-date">{{ item.appointmentDate }} {{ formatTimeSlot(item.timeSlot) }}</span>
                   </div>
                   <div class="record-tags">
-                    <el-tag>{{ registrationStatusText(item) }}</el-tag>
-                    <el-tag :type="item.paymentStatus === 'PAID' ? 'success' : 'warning'">{{ formatPaymentStatus(item.paymentStatus) }}</el-tag>
+                    <el-tag :type="String(item.status || '').toUpperCase() === 'CANCELLED' ? 'info' : 'primary'">{{ registrationStatusText(item) }}</el-tag>
+                    <el-tag v-if="formatPaymentStatus(item.paymentStatus) !== registrationStatusText(item)" :type="item.paymentStatus === 'PAID' ? 'success' : item.paymentStatus === 'CANCELLED' ? 'info' : 'warning'">{{ formatPaymentStatus(item.paymentStatus) }}</el-tag>
                     <el-tag v-if="item.compensationStatus === 'PENDING'" type="warning">需刷新确认</el-tag>
                     <el-tag v-if="item.queueTicketId" type="success">候诊序号 {{ item.queueTicketId }}</el-tag>
                     <el-button
+                      v-if="!TERMINAL_REGISTRATION_STATUSES.has(String(item.status || '').toUpperCase())"
                       size="small"
                       type="primary"
                       plain
@@ -1642,6 +1643,16 @@ onBeforeUnmount(() => {
                   </el-tag>
                   <el-button size="small" plain @click.stop="openPrescriptionDetail(item)">查看详情</el-button>
                   <el-button
+                    v-if="String(item.payment?.paymentStatus || '').toUpperCase() === 'UNPAID' || String(item.status || '').toUpperCase() === 'WAITING_PAYMENT'"
+                    size="small"
+                    type="warning"
+                    plain
+                    @click.stop="activeTab = 'billing'"
+                  >
+                    去缴费
+                  </el-button>
+                  <el-button
+                    v-else
                     size="small"
                     type="primary"
                     plain
@@ -2094,6 +2105,11 @@ onBeforeUnmount(() => {
   box-shadow: inset 0 0 0 1px rgba(31, 122, 168, 0.28), 0 12px 24px rgba(34, 136, 158, 0.12);
 }
 
+.action-grid button.done .action-icon {
+  background: linear-gradient(135deg, #52d8c4 0%, #4fb8ff 100%);
+  color: #ffffff;
+}
+
 .action-grid button.active {
   transform: translateY(-1px);
   background: linear-gradient(145deg, #e3f6fd 0%, #eafaf5 100%);
@@ -2107,11 +2123,6 @@ onBeforeUnmount(() => {
 
 .patient-tabs-anchor {
   scroll-margin-top: 12px;
-}
-
-.action-grid button.done .action-icon {
-  background: linear-gradient(135deg, #52d8c4 0%, #4fb8ff 100%);
-  color: #ffffff;
 }
 
 .action-icon {
@@ -3137,7 +3148,7 @@ onBeforeUnmount(() => {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: #fff;
+  color: #ffffff !important;
 }
 
 .care-badge-exam { background: #2563eb; }

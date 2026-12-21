@@ -545,14 +545,13 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="showTrendCard" class="trend-panel">
+      <div v-if="showTrendCard && trendHasData" class="trend-panel">
         <div class="trend-head">
           <div>
             <span class="command-kicker">检验趋势</span>
             <h2 class="section-title">检验指标趋势分析</h2>
           </div>
           <el-select
-            v-if="trendHasData"
             v-model="selectedTrendIndicator"
             size="small"
             class="trend-select"
@@ -566,12 +565,7 @@ onBeforeUnmount(() => {
             />
           </el-select>
         </div>
-        <div v-if="trendHasData" ref="trendChartEl" class="trend-chart" />
-        <el-empty
-          v-else
-          description="暂无检验指标趋势数据，完成检验结果回流后将自动生成趋势图"
-          :image-size="64"
-        />
+        <div ref="trendChartEl" class="trend-chart" />
       </div>
 
       <el-table v-loading="loading" :data="filteredResults" empty-text="暂无结果" class="full-width results-table">

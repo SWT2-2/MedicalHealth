@@ -3,17 +3,17 @@
     <div class="agent-head">
       <div>
         <div class="agent-title-row">
-          <h3>AI 处方助手（T4-2）</h3>
-          <el-tag size="small" type="primary" effect="light">诊断分析 · 药品匹配 · DDI 检查 · Tool Calling 保存</el-tag>
+          <h3>AI 处方助手</h3>
+          <el-tag size="small" type="primary" effect="light">诊断分析 · 药品匹配 · 用药安全审查</el-tag>
           <el-tag v-if="isDualEngine" size="small" type="success" effect="dark">
-            Spring AI + LangGraph 双引擎{{ langGraphMode ? ` (${langGraphMode})` : "" }}
+            临床规则 + 智能推理双引擎
           </el-tag>
           <el-tag v-if="riskLevel" size="small" :type="riskTagType(riskLevel)">
             风险等级：{{ riskLevel }}
           </el-tag>
         </div>
         <p class="agent-sub">
-          基于本次就诊体征/病史/检查结果自动匹配药品知识库并进行药物相互作用分析，经医生审核确认后通过 Tool Calling 安全保存电子处方。
+          结合本次就诊体征、病史与检验结果智能匹配药品知识库并进行相互作用审查，经医生确认后安全生成电子处方。
         </p>
       </div>
       <el-button type="primary" :loading="loading" :disabled="!visitCaseId" @click="runAssist">

@@ -2,7 +2,7 @@
   <el-drawer
     :model-value="modelValue"
     :title="drawerTitle"
-    size="480px"
+    size="min(480px, 94vw)"
     destroy-on-close
     @update:model-value="$emit('update:modelValue', $event)"
   >
@@ -63,7 +63,7 @@
         <el-collapse-item title="检索技术详情" name="tech">
           <div class="tech-row">
             <span>检索模式</span>
-            <strong>{{ monograph.retrievalMode || "BM25_ONLY" }}</strong>
+            <strong>{{ retrievalModeLabel(monograph.retrievalMode) }}</strong>
           </div>
           <div class="tech-row">
             <span>检索耗时</span>
@@ -111,6 +111,15 @@ const drawerTitle = computed(() => {
   const name = monograph.value?.genericName || props.medicineName || "中药饮片";
   return `药典信息 · ${name}`;
 });
+
+function retrievalModeLabel(mode?: string | null) {
+  const map: Record<string, string> = {
+    BM25_ONLY: "全文关键词检索（BM25）",
+    HYBRID: "混合语义检索（向量 + BM25）",
+    DENSE_ONLY: "语义向量检索"
+  };
+  return map[String(mode || "").toUpperCase()] || "全文关键词检索";
+}
 
 async function loadMonograph() {
   if (!props.medicineId) {

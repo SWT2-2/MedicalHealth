@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Bell, Fold, SwitchButton, User, ArrowLeft } from "@element-plus/icons-vue";
+import { Bell, Fold, Hide, Search, SwitchButton, User, ArrowLeft, View } from "@element-plus/icons-vue";
 import { CircleCheck, Document, FirstAidKit, Tickets, Wallet, ChatDotRound } from "@element-plus/icons-vue";
 import NotificationCenter from "../components/common/NotificationCenter.vue";
 import { visibleMenus } from "../config/menu";
@@ -11,6 +11,7 @@ import { useNotificationStore } from "../stores/notification";
 import { useWorkflowStore } from "../stores/workflow";
 import { authApi } from "../api/services";
 import { demoResidentIdCard, isValidResidentIdCard, normalizeResidentIdCard } from "../utils/idCard";
+import { maskSensitiveValue } from "../utils/privacy";
 
 const route = useRoute();
 const router = useRouter();
@@ -18,6 +19,9 @@ const auth = useAuthStore();
 const notifications = useNotificationStore();
 const workflow = useWorkflowStore();
 const collapsed = ref(false);
+const mobileDrawerVisible = ref(false);
+const menuSearch = ref("");
+const showProfilePlain = ref(false);
 const notificationVisible = ref(false);
 const lastRouteNotice = ref("");
 const isPatient = computed(() => auth.role === "PATIENT");
@@ -28,14 +32,26 @@ const MOBILE_PHONE_PATTERN = /^1[3-9]\d{9}$/;
 const menus = computed(() => visibleMenus(auth.role, auth.permissions));
 const activeNotificationToken = computed(() => workflow.patientToken || auth.token);
 const grouped = computed(() => {
+  const kw = menuSearch.value.trim().toLowerCase();
+  const filtered = kw
+    ? menus.value.filter((item) => item.title.toLowerCase().includes(kw) || item.group.toLowerCase().includes(kw))
+    : menus.value;
   const map = new Map<string, typeof menus.value>();
-  menus.value.forEach((item) => {
+  filtered.forEach((item) => {
     const list = map.get(item.group) || [];
     list.push(item);
     map.set(item.group, list);
   });
   return Array.from(map.entries());
 });
+
+function toggleSidebar() {
+  if (typeof window !== "undefined" && window.innerWidth <= 720) {
+    mobileDrawerVisible.value = !mobileDrawerVisible.value;
+    return;
+  }
+  collapsed.value = !collapsed.value;
+}
 
 async function logout() {
   // Server-side revocation: bump tokenVersion so the 12h access token cannot be replayed.
@@ -228,7 +244,13 @@ async function saveProfile() {
                   </div>
                   <div class="p-profile-info-item">
                     <span class="muted">手机号</span>
-                    <strong>{{ workflow.patient.phone }}</strong>
+                    <strong>{{ showProfilePlain ? (workflow.patient.phone || "-") : maskSensitiveValue(workflow.patient.phone, "phone") }}</strong>
+                  </div>
+                  <div class="p-profile-info-item">
+                    <span class="muted">隐私显示</span>
+                    <el-button size="small" text :icon="showProfilePlain ? Hide : View" @click="showProfilePlain = !showProfilePlain">
+                      {{ showProfilePlain ? "隐藏明文" : "查看明文" }}
+                    </el-button>
                   </div>
                 </div>
 
@@ -297,10 +319,14 @@ async function saveProfile() {
         <span class="logo-mark">HIS</span>
         <strong v-if="!collapsed">东软云医院</strong>
       </div>
+      <div v-if="!collapsed && menus.length > 15" class="sidebar-search">
+        <el-input v-model="menuSearch" size="small" clearable placeholder="搜索功能菜单..." :prefix-icon="Search" />
+      </div>
       <el-scrollbar>
         <el-menu
           :default-active="String(route.name || '')"
           :collapse="collapsed"
+          :unique-opened="menus.length > 15"
           router
           background-color="transparent"
           text-color="#6e6e73"
@@ -323,7 +349,7 @@ async function saveProfile() {
     <el-container>
       <el-header class="topbar">
         <div class="toolbar">
-          <el-button :icon="Fold" circle @click="collapsed = !collapsed" />
+          <el-button :icon="Fold" circle @click="toggleSidebar" />
           <div>
             <strong>{{ route.meta.title || "工作台" }}</strong>
             <div class="muted topbar-subtitle">当前岗位：{{ auth.roleLabel }}</div>
@@ -335,7 +361,6 @@ async function saveProfile() {
             <el-button class="notification-trigger" @click="openNotifications">
               <el-icon><Bell /></el-icon>
               <span>通知中心</span>
-              <i v-if="notifications.unreadCount" aria-hidden="true"></i>
             </el-button>
           </el-badge>
           <el-button :icon="SwitchButton" type="danger" plain @click="logout">退出</el-button>
@@ -355,6 +380,24 @@ async function saveProfile() {
       </el-main>
     </el-container>
     <NotificationCenter v-model="notificationVisible" />
+    <el-drawer v-model="mobileDrawerVisible" title="功能导航" direction="ltr" size="min(280px, 82vw)">
+      <el-menu
+        :default-active="String(route.name || '')"
+        router
+        @select="mobileDrawerVisible = false"
+      >
+        <el-sub-menu v-for="[group, items] in grouped" :key="group" :index="group">
+          <template #title>
+            <el-icon><component :is="items[0].icon" /></el-icon>
+            <span>{{ group }}</span>
+          </template>
+          <el-menu-item v-for="item in items" :key="item.key" :index="item.key" :route="item.path">
+            <el-icon><component :is="item.icon" /></el-icon>
+            <template #title>{{ item.title }}</template>
+          </el-menu-item>
+        </el-sub-menu>
+      </el-menu>
+    </el-drawer>
   </el-container>
 </template>
 
@@ -396,14 +439,14 @@ async function saveProfile() {
 .p-phone-screen::after {
   content: "";
   position: absolute;
-  bottom: 8px;
+  bottom: 6px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 100;
-  width: 110px;
-  height: 5px;
+  width: 104px;
+  height: 4px;
   border-radius: 100px;
-  background: #1d1d1f;
+  background: rgba(29, 29, 31, 0.24);
   pointer-events: none;
 }
 
@@ -502,7 +545,11 @@ async function saveProfile() {
 
 .p-phone-content {
   min-height: 100%;
-  padding: 8px 18px 76px;
+  padding: 8px 18px 92px;
+}
+
+.sidebar-search {
+  padding: 10px 12px 2px;
 }
 
 .app-shell {
@@ -684,13 +731,46 @@ async function saveProfile() {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .patient-shell {
-    padding: 10px 8px 20px;
+    padding: 0;
+    justify-content: flex-start;
+    background: #f5f5f7;
   }
 
   .p-phone-frame {
-    width: min(430px, calc(100vw - 16px), calc((100vh - 40px) * 0.47669));
+    width: 100%;
+    max-width: 100%;
+    min-height: 100vh;
+    height: auto;
+    aspect-ratio: auto;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible;
+  }
+
+  .p-phone-screen {
+    min-height: 100vh;
+    height: auto;
+  }
+
+  .p-phone-scroll {
+    flex: 1 1 auto;
+    overflow: visible;
+  }
+
+  .p-dynamic-island,
+  .p-phone-screen::after {
+    display: none;
+  }
+
+  .p-phone-native-header {
+    padding: 14px 16px 10px;
+  }
+
+  .p-phone-content {
+    padding: 8px 14px 28px;
   }
 }
 </style>
@@ -967,9 +1047,10 @@ async function saveProfile() {
 }
 
 .p-profile-form-card :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
-  background: #ffffff;
-  color: #1d1d1f;
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.1);
+  background: #0f766e;
+  color: #ffffff;
+  border-color: #0f766e;
+  box-shadow: 0 3px 10px rgba(15, 118, 110, 0.24);
 }
 
 .p-profile-form-card :deep(.el-button--primary) {

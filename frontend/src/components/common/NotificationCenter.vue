@@ -70,6 +70,7 @@ function statusLabel(status?: string) {
 function displayContent(item: NotificationItem) {
   const raw = item.content || "暂无通知详情";
   const normalized = raw
+    .replace(/模拟支付/g, "支付")
     .replace(/\bPRESCRIPTION\b/g, "处方")
     .replace(/\bTREATMENT\b/g, "处置")
     .replace(/\bDISPENSE\b/g, "发药")
@@ -384,7 +385,7 @@ watch(() => props.modelValue, (visible) => {
 
 .notification-list {
   flex: 1 1 auto;
-  min-height: 240px;
+  min-height: 160px;
   overflow-y: auto;
   padding: 0 18px 18px 24px;
   scrollbar-width: thin;

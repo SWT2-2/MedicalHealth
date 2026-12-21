@@ -234,7 +234,8 @@ function formatStatus(status?: string) {
     ADOPTED: "已采纳",
     MODIFIED: "已修改采纳",
     MODIFIED_ADOPTED: "已修改采纳",
-    REJECTED: "已拒绝"
+    REJECTED: "已拒绝",
+    CANCELLED: "已取消"
   };
   return map[String(status || "").toUpperCase()] || status || "-";
 }
@@ -854,7 +855,6 @@ watch(pageRows, (nextRows) => {
       <DataTable
         :rows="pagedRows"
         :empty-text="emptyText"
-        max-height="520"
         :columns="[
           { prop: 'id', label: '编号', width: 90 },
           { prop: 'visitCaseId', label: '就诊ID', width: 110 },
@@ -1319,6 +1319,10 @@ watch(pageRows, (nextRows) => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+}
+
+.tech-form-block:only-child {
+  grid-column: 1 / -1;
 }
 
 .tech-form-block {

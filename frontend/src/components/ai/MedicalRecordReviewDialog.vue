@@ -78,7 +78,7 @@ const invalid = computed(() => {
 
 <style scoped>
 .review { max-height: 54vh; overflow: auto; border: 1px solid #dde6ef; border-radius: 8px; }
-.line { display: grid; grid-template-columns: 98px 1fr 1fr 90px 1fr; gap: 14px; padding: 10px 14px; min-width: 680px; line-height: 1.6; }
+.line { display: grid; grid-template-columns: 98px 1fr 1fr 90px 1fr; gap: 14px; padding: 10px 14px; min-width: min(680px, 100%); line-height: 1.6; }
 .resume .line { grid-template-columns: 98px 1fr; min-width: 0; }
 .line + .line { border-top: 1px solid #e6edf4; }
 .line span { white-space: pre-wrap; overflow-wrap: anywhere; }

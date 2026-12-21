@@ -26,15 +26,15 @@ import {
 import type { MenuItemConfig, RoleOption } from "../types";
 
 export const roleOptions: RoleOption[] = [
-  { code: "PATIENT", label: "患者端", username: "", password: "password" },
-  { code: "CASHIER", label: "挂号收费员", username: "cashier_demo", password: "password" },
-  { code: "DOCTOR", label: "门诊医生", username: "doctor_resp_demo", password: "password" },
-  { code: "EXAM_DOCTOR", label: "检查医生", username: "exam_doctor_demo", password: "password" },
-  { code: "LAB_DOCTOR", label: "检验医生", username: "lab_doctor_demo", password: "password" },
-  { code: "PHARMACY", label: "药房管理员", username: "pharmacy_demo", password: "password" },
-  { code: "TREATMENT", label: "处置医生", username: "treatment_demo", password: "password" },
-  { code: "ADMIN", label: "管理员", username: "admin_demo", password: "password" },
-  { code: "ROOT", label: "全功能查看", username: "admin_demo", password: "password" }
+  { code: "PATIENT", label: "患者端", username: "", password: "" },
+  { code: "CASHIER", label: "挂号收费员", username: "cashier_demo", password: "" },
+  { code: "DOCTOR", label: "门诊医生", username: "doctor_resp_demo", password: "" },
+  { code: "EXAM_DOCTOR", label: "检查医生", username: "exam_doctor_demo", password: "" },
+  { code: "LAB_DOCTOR", label: "检验医生", username: "lab_doctor_demo", password: "" },
+  { code: "PHARMACY", label: "药房管理员", username: "pharmacy_demo", password: "" },
+  { code: "TREATMENT", label: "处置医生", username: "treatment_demo", password: "" },
+  { code: "ADMIN", label: "管理员", username: "admin_demo", password: "" },
+  { code: "ROOT", label: "全功能查看", username: "admin_demo", password: "" }
 ];
 
 export const menuItems: MenuItemConfig[] = [
@@ -51,8 +51,8 @@ export const menuItems: MenuItemConfig[] = [
   { key: "doctor-exam-order", title: "检查申请", path: "/app/doctor-exam-order", role: "DOCTOR", permission: "menu.doctor.order.exam", group: "医生诊疗", icon: FirstAidKit, kind: "doctor-order", orderType: "EXAMINATION" },
   { key: "doctor-lab-order", title: "检验申请", path: "/app/doctor-lab-order", role: "DOCTOR", permission: "menu.doctor.order.lab", group: "医生诊疗", icon: DataLine, kind: "doctor-order", orderType: "LAB_TEST" },
   { key: "doctor-visit-records", title: "看诊记录", path: "/app/doctor-visit-records", role: "DOCTOR", permission: "menu.doctor.queue", group: "门诊医生", icon: List, kind: "doctor-queue" },
-  { key: "doctor-exam-results", title: "检查结果", path: "/app/doctor-exam-results", role: "DOCTOR", permission: "menu.doctor.results", group: "医生诊疗", icon: Files, kind: "doctor-results", serviceMode: "EXAMINATION" },
-  { key: "doctor-lab-results", title: "检验结果", path: "/app/doctor-lab-results", role: "DOCTOR", permission: "menu.doctor.results", group: "医生诊疗", icon: Files, kind: "doctor-results", serviceMode: "LAB_TEST" },
+  { key: "doctor-exam-results", title: "检查结果", path: "/app/doctor-exam-results", role: "DOCTOR", permission: "menu.doctor.results", group: "医生诊疗", icon: Document, kind: "doctor-results", serviceMode: "EXAMINATION" },
+  { key: "doctor-lab-results", title: "检验结果", path: "/app/doctor-lab-results", role: "DOCTOR", permission: "menu.doctor.results", group: "医生诊疗", icon: DataLine, kind: "doctor-results", serviceMode: "LAB_TEST" },
   { key: "doctor-diagnosis", title: "门诊确诊", path: "/app/doctor-diagnosis", role: "DOCTOR", permission: "menu.doctor.record", group: "医生诊疗", icon: Memo, kind: "doctor-record" },
   { key: "doctor-prescription", title: "开立处方", path: "/app/doctor-prescription", role: "DOCTOR", permission: "menu.doctor.prescription", group: "医生诊疗", icon: Collection, kind: "doctor-prescription" },
   { key: "doctor-treatment-order", title: "处置申请", path: "/app/doctor-treatment-order", role: "DOCTOR", permission: "menu.doctor.order.treatment", group: "医生诊疗", icon: SetUp, kind: "doctor-order", orderType: "TREATMENT" },

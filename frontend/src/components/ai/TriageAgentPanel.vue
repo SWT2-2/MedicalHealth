@@ -3,12 +3,12 @@
     <div class="agent-head">
       <div>
         <div class="agent-title-row">
-          <h3>AI 智能导诊助手（T4-1）</h3>
-          <el-tag size="small" type="primary" effect="light">多轮问诊 · Tool Calling 挂号</el-tag>
+          <h3>AI 智能导诊助手</h3>
+          <el-tag size="small" type="primary" effect="light">多轮问诊 · 智能推荐挂号</el-tag>
           <el-tag v-if="sessionId" size="small" type="info" effect="plain">会话 #{{ sessionId }}</el-tag>
         </div>
         <p class="agent-sub">
-          大模型逐步收集您的症状与既往史，自动查询真实科室与出诊医生排班，经您确认后通过 Tool Calling 完成挂号。
+          智能收集您的症状与既往史，自动匹配对症科室与出诊排班，经您确认后一键完成预约挂号。
         </p>
       </div>
       <el-button size="small" plain :disabled="loading" @click="resetConversation">开启新问诊</el-button>
@@ -23,7 +23,8 @@
           <strong>{{ msg.role === "user" ? "患者" : "AI 导诊助手" }}</strong>
           <span v-if="msg.stage" class="stage-chip">{{ stageLabel(msg.stage) }}</span>
         </div>
-        <div class="bubble-text">{{ msg.text }}</div>
+        <div v-if="msg.role === 'assistant'" class="bubble-text bubble-markdown" v-html="renderMarkdown(msg.text)"></div>
+        <div v-else class="bubble-text">{{ msg.text }}</div>
       </div>
     </div>
 
@@ -118,11 +119,11 @@
 
     <div v-if="pendingAction" class="confirm-banner">
       <div class="confirm-info">
-        <div class="confirm-title">待确认挂号动作（两阶段人工确认门禁）</div>
+        <div class="confirm-title">待确认挂号信息</div>
         <p class="confirm-desc">{{ pendingAction.payloadSummary }}</p>
       </div>
       <el-button type="success" :loading="confirming" @click="confirmRegistration">
-        确认并由 AI Tool Calling 挂号
+        确认并提交挂号
       </el-button>
     </div>
 
@@ -132,7 +133,7 @@
       show-icon
       :closable="false"
       class="result-alert"
-      :title="`Tool Calling 挂号成功！挂号单号：${registrationResult.registrationNo || '-'}，状态：${registrationResult.status || 'WAITING_PAYMENT'}，挂号费 ¥${Number(registrationResult.registrationFee ?? 0).toFixed(2)}`"
+      :title="`预约挂号成功！挂号单号：${registrationResult.registrationNo || '-'}，状态：${registrationResult.status === 'PAID' ? '已缴费' : '待缴费'}，挂号费 ¥${Number(registrationResult.registrationFee ?? 0).toFixed(2)}`"
       description="挂号后请前往“缴费”或“挂号”标签完成支付，支付完成后系统将自动签发候诊队列号。"
     />
 
@@ -213,6 +214,35 @@ const extractedEntries = computed(() => {
   }
   return map;
 });
+
+function renderMarkdown(raw: string) {
+  const escaped = String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  const lines = escaped.split(/\r?\n/);
+  const html: string[] = [];
+  let inList = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const formatted = trimmed.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    if (/^([-*•]|\d+\.)\s+/.test(trimmed)) {
+      if (!inList) {
+        html.push("<ul>");
+        inList = true;
+      }
+      html.push(`<li>${formatted.replace(/^([-*•]|\d+\.)\s+/, "")}</li>`);
+    } else {
+      if (inList) {
+        html.push("</ul>");
+        inList = false;
+      }
+      if (trimmed) html.push(`<p>${formatted}</p>`);
+    }
+  }
+  if (inList) html.push("</ul>");
+  return html.join("");
+}
 
 function stageLabel(stage: string) {
   const labels: Record<string, string> = {
@@ -320,10 +350,10 @@ async function confirmRegistration() {
     registrationResult.value = res.structuredData?.registration || res.structuredData || {};
     messages.value.push({
       role: "assistant",
-      text: res.reply || "已通过 Tool Calling 为您创建挂号单。",
+      text: res.reply || "已为您创建挂号单。",
       stage: res.stage
     });
-    ElMessage.success("AI Tool Calling 挂号成功");
+    ElMessage.success("预约挂号成功");
     emit("registered", registrationResult.value || {});
   } catch (error: any) {
     ElMessage.error(error?.message || "AI 挂号确认失败");
@@ -334,6 +364,23 @@ async function confirmRegistration() {
 </script>
 
 <style scoped>
+.bubble-markdown {
+  white-space: normal !important;
+  line-height: 1.6;
+}
+.bubble-markdown :deep(p) {
+  margin: 0 0 6px;
+}
+.bubble-markdown :deep(p:last-child) {
+  margin-bottom: 0;
+}
+.bubble-markdown :deep(ul) {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+}
+.bubble-markdown :deep(li) {
+  margin: 2px 0;
+}
 .agent-panel {
   border: 1px solid #d9e6f5;
   border-radius: 14px;

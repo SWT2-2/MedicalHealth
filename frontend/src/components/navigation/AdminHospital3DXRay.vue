@@ -980,22 +980,22 @@ onBeforeUnmount(() => {
 }
 .xray-legend {
   position: absolute;
-  top: 14px;
-  left: 14px;
-  max-width: 540px;
-  padding: 10px 12px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(14px);
-  border: 1px solid rgba(217, 229, 238, 0.95);
-  box-shadow: 0 8px 20px rgba(19, 43, 64, 0.08);
+  bottom: 12px;
+  left: 12px;
+  max-width: min(560px, calc(100% - 24px));
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(217, 229, 238, 0.92);
+  box-shadow: 0 6px 16px rgba(19, 43, 64, 0.08);
   color: #203243;
 }
 .legend-title {
   font-size: 11px;
   font-weight: 700;
   color: #1f7aa8;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 .legend-items {
   display: flex;

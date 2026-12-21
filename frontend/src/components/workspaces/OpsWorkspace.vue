@@ -42,15 +42,7 @@ function flattenAggregate(aggregate: OpsAggregate | null) {
   return aggregate.services.flatMap((service) => {
     const payload = service.data as any;
     const events = Array.isArray(payload) ? payload : Array.isArray(payload?.items) ? payload.items : Array.isArray(payload?.events) ? payload.events : [];
-    if (!events.length) {
-      return [{
-        serviceName: service.serviceName,
-        stream: service.stream || activeStream.value,
-        status: service.status,
-        lastError: service.message,
-        eventType: "NO_EVENTS"
-      }];
-    }
+    if (!events.length) return [];
     return events.map((event: any) => ({
       ...event,
       serviceName: service.serviceName,
@@ -152,10 +144,32 @@ async function command(action: "replay" | "skip", row: OpsEventRow) {
 }
 
 function statusType(status?: string) {
-  if (["OK", "PUBLISHED", "PROCESSED", "SUCCESS"].includes(status || "")) return "success";
-  if (["FAILED", "DEAD_LETTERED", "DEGRADED"].includes(status || "")) return "danger";
-  if (["NEW", "PUBLISHING", "RETRYING", "PARTIAL_FAILED"].includes(status || "")) return "warning";
+  const s = String(status || "").toUpperCase();
+  if (["OK", "PUBLISHED", "PROCESSED", "SUCCESS", "SENT"].includes(s)) return "success";
+  if (["FAILED", "DEAD_LETTERED", "DEGRADED"].includes(s)) return "danger";
+  if (["NEW", "PUBLISHING", "RETRYING", "PARTIAL_FAILED", "PENDING"].includes(s)) return "warning";
   return "info";
+}
+
+function statusLabel(status?: string) {
+  const map: Record<string, string> = {
+    NEW: "待投递",
+    PENDING: "处理中",
+    PUBLISHING: "投递中",
+    PUBLISHED: "已投递",
+    SENT: "已发送",
+    PROCESSED: "已处理",
+    SUCCESS: "成功",
+    OK: "正常",
+    RETRYING: "重试中",
+    PARTIAL_FAILED: "部分失败",
+    FAILED: "失败",
+    DEAD_LETTERED: "已进死信",
+    SKIPPED: "已跳过",
+    DEGRADED: "降级"
+  };
+  const key = String(status || "").toUpperCase();
+  return map[key] || status || "已记录";
 }
 </script>
 
@@ -199,14 +213,14 @@ function statusType(status?: string) {
         class="mb-12"
       />
       <el-table :data="rows" empty-text="暂无事件">
-        <el-table-column prop="serviceName" label="服务" width="150" />
-        <el-table-column prop="eventType" label="事件类型" min-width="190" />
-        <el-table-column label="业务对象" min-width="180">
+        <el-table-column prop="serviceName" label="服务" width="150" show-overflow-tooltip />
+        <el-table-column prop="eventType" label="事件类型" min-width="210" show-overflow-tooltip />
+        <el-table-column label="业务对象" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ row.aggregateType || row.sourceService || '-' }} / {{ row.aggregateId || row.eventId || '-' }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="150">
+        <el-table-column label="状态" width="130">
           <template #default="{ row }">
-            <el-tag :type="statusType(row.status || row.deliveryStatus)">{{ row.status || row.deliveryStatus || '-' }}</el-tag>
+            <el-tag :type="statusType(row.status || row.deliveryStatus)">{{ statusLabel(row.status || row.deliveryStatus) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="重试" width="80">
@@ -240,7 +254,7 @@ function statusType(status?: string) {
       </el-space>
     </section>
 
-    <el-dialog v-model="drawer" title="事件详情" width="760px" class="ops-detail-dialog">
+    <el-dialog v-model="drawer" title="事件详情" width="min(760px, 94vw)" class="ops-detail-dialog">
       <el-descriptions v-if="detail" :column="2" border>
         <el-descriptions-item label="服务">{{ detail.serviceName }}</el-descriptions-item>
         <el-descriptions-item label="流">{{ detail.stream }}</el-descriptions-item>

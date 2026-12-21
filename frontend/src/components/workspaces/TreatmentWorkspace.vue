@@ -21,20 +21,20 @@ const title = computed(() =>
         : "处置申请"
 );
 const pageMeta = computed(() => {
-  if (props.pageKey.includes("entry")) {
-    return {
-      kicker: "处置登记",
-      title: "处置患者录入与报到",
-      description: "核对已缴费处置患者的报到信息、执行科室与材料准备，完成接单登记并进入执行流程。",
-      focus: "核对报到后接单"
-    };
-  }
   if (props.pageKey.includes("result")) {
     return {
       kicker: "处置执行",
       title: "处置结果录入",
       description: "完成接收、开始、执行记录、完成回流和异常复核，保证处置结果能进入医生端与患者端。",
       focus: "先保存记录再完成"
+    };
+  }
+  if (props.pageKey.includes("entry")) {
+    return {
+      kicker: "处置登记",
+      title: "处置患者录入与报到",
+      description: "核对已缴费处置患者的报到信息、执行科室与材料准备，完成接单登记并进入执行流程。",
+      focus: "核对报到后接单"
     };
   }
   if (props.pageKey.includes("management")) {
@@ -554,8 +554,8 @@ onMounted(refreshTasks);
         class="scope-alert"
         type="info"
         :closable="false"
-        :title="selectedTask ? `当前已选择处置任务 ${selectedTask.id} / ${selectedTask.patientName || '-'} / ${selectedTask.itemName} / ${formatStatus(selectedTask.status)}` : '请先在列表中点击“选择”，再执行接收、开始、保存执行记录和完成回流。'"
-        :description="taskActionHint(selectedTask)"
+        :title="selectedTask ? `当前已选择处置任务 ${selectedTask.id} / ${selectedTask.patientName || '-'} / ${selectedTask.itemName} / ${formatStatus(selectedTask.status)}` : '请先在下方列表中点击“选择”以操作处置任务'"
+        :description="selectedTask ? taskActionHint(selectedTask) : ''"
       />
       <DataTable
         :rows="displayRows"

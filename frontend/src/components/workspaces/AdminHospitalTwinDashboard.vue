@@ -3,13 +3,10 @@
     <div class="twin-head">
       <div>
         <div class="twin-title-row">
-          <h2>院内 3D 数字孪生与 AI 全局调度指挥大屏</h2>
+          <h2>院内 3D 数字孪生与 AI 全局调度</h2>
           <span class="med-pill cyan">实景透视 3D</span>
           <span class="med-pill emerald">{{ HOSPITAL_META.shortName }}</span>
         </div>
-        <p class="twin-sub">
-          {{ HOSPITAL_META.builtInfo }}
-        </p>
       </div>
       <div class="twin-actions">
         <el-switch

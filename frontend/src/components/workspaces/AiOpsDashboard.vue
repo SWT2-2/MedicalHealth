@@ -214,26 +214,27 @@ function renderCharts() {
     scenarioChart.setOption({
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
       legend: { bottom: 0, textStyle: { color: "#475569" } },
-      grid: { left: 42, right: 20, top: 24, bottom: 44 },
-      xAxis: {
+      grid: { left: 108, right: 24, top: 14, bottom: 56 },
+      xAxis: { type: "value", minInterval: 1, splitLine: { lineStyle: { color: "#e2e8f0" } } },
+      yAxis: {
         type: "category",
+        inverse: true,
         data: items.length ? items.map((i) => i.label || i.scenario) : ["暂无调用"],
-        axisLabel: { color: "#475569", interval: 0, rotate: items.length > 4 ? 18 : 0 }
+        axisLabel: { color: "#475569", width: 96, overflow: "truncate" }
       },
-      yAxis: { type: "value", minInterval: 1, splitLine: { lineStyle: { color: "#e2e8f0" } } },
       series: [
         {
           name: "总调用次数",
           type: "bar",
-          barMaxWidth: 32,
-          itemStyle: { color: "#2563eb", borderRadius: [6, 6, 0, 0] },
+          barMaxWidth: 18,
+          itemStyle: { color: "#2563eb", borderRadius: [0, 6, 6, 0] },
           data: items.length ? items.map((i) => i.count) : [0]
         },
         {
           name: "确定性降级",
           type: "bar",
-          barMaxWidth: 32,
-          itemStyle: { color: "#f59e0b", borderRadius: [6, 6, 0, 0] },
+          barMaxWidth: 18,
+          itemStyle: { color: "#f59e0b", borderRadius: [0, 6, 6, 0] },
           data: items.length ? items.map((i) => i.degradedCount) : [0]
         }
       ]
@@ -246,22 +247,26 @@ function renderCharts() {
     const pieData =
       m.totalCalls > 0
         ? [
-            { value: m.springAiCalls, name: "Spring AI 正常", itemStyle: { color: "#10b981" } },
+            { value: m.springAiCalls, name: "大模型正常响应", itemStyle: { color: "#10b981" } },
             { value: m.degradedCalls, name: "确定性工具降级", itemStyle: { color: "#f59e0b" } },
             { value: m.failedCalls, name: "调用失败", itemStyle: { color: "#ef4444" } }
           ]
         : [{ value: 1, name: "暂无调用记录", itemStyle: { color: "#cbd5e1" } }];
     modeChart.setOption({
       tooltip: { trigger: "item", formatter: "{b}: {c} ({d}%)" },
-      legend: { bottom: 0, textStyle: { color: "#475569" } },
+      legend: { bottom: 0, textStyle: { color: "#475569", fontSize: 12 } },
       series: [
         {
           name: "调用模式",
           type: "pie",
-          radius: ["45%", "72%"],
-          center: ["50%", "44%"],
+          radius: ["48%", "74%"],
+          center: ["50%", "42%"],
           avoidLabelOverlap: true,
-          label: { show: true, formatter: "{b}\n{c}" },
+          label: { show: false },
+          emphasis: {
+            label: { show: true, fontSize: 13, fontWeight: 700, formatter: "{b}\n{c} ({d}%)" }
+          },
+          labelLine: { show: false },
           data: pieData
         }
       ]
@@ -273,15 +278,17 @@ function renderCharts() {
     const r = data.drugSafetyRiskDistribution;
     ddiChart.setOption({
       tooltip: { trigger: "item", formatter: "{a}<br/>{b}: {c} ({d}%)" },
-      legend: { bottom: 0, textStyle: { color: "#475569" } },
+      legend: { bottom: 0, textStyle: { color: "#475569", fontSize: 12 } },
       series: [
         {
           name: "已启用 DDI 规则",
           type: "pie",
           roseType: "radius",
-          radius: ["24%", "68%"],
-          center: ["50%", "44%"],
+          radius: ["26%", "70%"],
+          center: ["50%", "42%"],
           itemStyle: { borderRadius: 6 },
+          label: { show: false },
+          labelLine: { show: false },
           data: [
             { value: r.highRuleCount, name: "高危 / 严重禁忌", itemStyle: { color: "#dc2626" } },
             { value: r.mediumRuleCount, name: "中危需谨慎", itemStyle: { color: "#f59e0b" } },
@@ -402,16 +409,20 @@ onBeforeUnmount(() => {
       <div>
         <h2>AI 医疗运营驾驶舱</h2>
         <p class="subtitle">
-          Spring AI Tool Calling · LangGraph 侧车 · MCP Server · Resilience4j · Apache ECharts 实时治理总览
+          全院 AI 诊疗调用趋势 · 用药安全规则风控 · 高可用健康度实时总览
         </p>
       </div>
       <div class="header-actions">
         <span class="snapshot-time">快照时间：{{ formattedGeneratedAt }}</span>
+        <el-tag :type="demoMode ? 'warning' : 'success'" effect="dark" size="small">
+          {{ demoMode ? "当前：演示数据" : "当前：实时数据" }}
+        </el-tag>
         <el-switch
           v-model="demoMode"
           inline-prompt
-          active-text="演示预览"
-          inactive-text="真实数据"
+          active-text="演示"
+          inactive-text="实时"
+          style="--el-switch-off-color: #059669; --el-switch-on-color: #d97706;"
         />
         <el-button type="primary" :icon="Refresh" :loading="loading" @click="load">
           刷新指标
@@ -620,13 +631,18 @@ onBeforeUnmount(() => {
 
         <div class="section-sub mt-12">
           <div class="sub-heading">
-            在岗科室目录（{{ deptSummary?.totalDepartments ?? 0 }} 个）
+            在岗科室目录（{{ (deptSummary?.departments || []).filter((d) => !String(d.name || '').startsWith('已停用') && !String(d.code || '').startsWith('DEPT-ADM-')).length }} 个）
             <el-tag v-if="deptSummary && !deptSummary.catalogAvailable" size="small" type="warning">
               目录服务暂不可达，已优雅降级
             </el-tag>
           </div>
           <div v-if="deptSummary?.departments?.length" class="tag-list">
-            <el-tag v-for="dept in deptSummary.departments" :key="dept.id" type="info" effect="light">
+            <el-tag
+              v-for="dept in deptSummary.departments.filter((d) => !String(d.name || '').startsWith('已停用') && !String(d.code || '').startsWith('DEPT-ADM-'))"
+              :key="dept.id"
+              type="info"
+              effect="light"
+            >
               {{ dept.name }} ({{ dept.code }})
             </el-tag>
           </div>
@@ -678,7 +694,7 @@ onBeforeUnmount(() => {
 }
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 .kpi-card {
@@ -715,8 +731,17 @@ onBeforeUnmount(() => {
 }
 .chart-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+}
+
+@media (max-width: 1080px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .chart-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .chart-card {
   border-radius: 10px;

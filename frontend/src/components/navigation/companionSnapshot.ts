@@ -80,13 +80,13 @@ function generateSyncCode(scope: CompanionScope): string {
   const otherScope: CompanionScope = scope === "demo" ? "live" : "demo";
   const otherCode = readStoredSyncCode(otherScope) || memorySyncCodes.get(otherScope) || "";
   for (let attempt = 0; attempt < 24; attempt++) {
-    const candidate = `PUMCH-${Math.floor(1000 + Math.random() * 9000)}`;
+    const candidate = `NEU-${Math.floor(1000 + Math.random() * 9000)}`;
     if (candidate !== otherCode && candidate !== lastGeneratedCode) {
       lastGeneratedCode = candidate;
       return candidate;
     }
   }
-  const fallback = `PUMCH-${Date.now().toString().slice(-4)}`;
+  const fallback = `NEU-${Date.now().toString().slice(-4)}`;
   lastGeneratedCode = fallback;
   return fallback;
 }

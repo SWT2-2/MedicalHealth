@@ -27,17 +27,16 @@ function logout() {
 <template>
   <section class="surface access-denied">
     <div>
-      <h1>权限不足</h1>
-      <p class="muted">当前账号没有可访问的功能菜单，或权限信息暂时无法同步。</p>
+      <h2>当前页面无访问权限</h2>
+      <p class="muted">当前账号角色暂无此功能模块的访问权限，或权限信息尚未同步。</p>
     </div>
     <el-descriptions :column="1" border>
       <el-descriptions-item label="当前角色">{{ auth.roleLabel }}</el-descriptions-item>
-      <el-descriptions-item label="权限版本">{{ auth.permissionsVersion || "-" }}</el-descriptions-item>
-      <el-descriptions-item label="权限数量">{{ auth.permissions.length }}</el-descriptions-item>
+      <el-descriptions-item label="处理建议">请返回当前角色首页，或联系系统管理员分配对应岗位权限。</el-descriptions-item>
     </el-descriptions>
     <div class="actions">
-      <el-button type="primary" :icon="Refresh" @click="refreshPermissions">重新同步权限</el-button>
-      <el-button :icon="SwitchButton" @click="logout">退出登录</el-button>
+      <el-button type="primary" :icon="Refresh" @click="refreshPermissions">返回首页 / 同步权限</el-button>
+      <el-button :icon="SwitchButton" @click="logout">切换账号</el-button>
     </div>
   </section>
 </template>

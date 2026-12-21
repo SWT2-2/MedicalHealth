@@ -49,7 +49,10 @@ const initialRegisterIdCard = workflow.patient.idDocumentNo && workflow.patient.
   : demoResidentIdCard(workflow.patient.phone);
 const registerForm = reactive<PatientDraft>({
   ...workflow.patient,
-  idDocumentNo: initialRegisterIdCard,
+  realName: "",
+  phone: "",
+  idDocumentNo: "",
+  address: "",
   idDocumentType: workflow.patient.idDocumentType || "ID_CARD"
 });
 
@@ -269,7 +272,7 @@ onMounted(() => {
                     <span>安全认证 · 权限隔离 · 审计留痕</span>
                   </div>
                   <h2>{{ loginScope === 'PATIENT' ? (patientMode === 'register' ? '创建患者账户' : '欢迎回来') : '工作人员登录' }}</h2>
-                  <p class="muted">{{ loginScope === 'PATIENT' ? '居民身份证注册 · 注册后登录患者端' : '统一身份认证 · 进入门诊工作台' }}</p>
+                  <p class="muted">{{ loginScope === 'PATIENT' ? (patientMode === 'register' ? '居民身份证注册 · 注册后登录患者端' : '使用注册手机号与密码登录患者端') : '统一身份认证 · 进入门诊工作台' }}</p>
                 </header>
                 <el-alert v-if="route.query.reason === 'expired'" type="warning" :closable="false" show-icon title="登录已失效，请重新登录" />
 
@@ -302,9 +305,9 @@ onMounted(() => {
                           <el-form-item label="验证码">
                             <div class="captcha-row">
                               <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
-                              <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
-                                <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
-                              </button>
+                                <button type="button" class="captcha-box" :disabled="captchaLoading" title="点击刷新验证码" aria-label="刷新验证码" @click="refreshCaptcha">
+                                  <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
+                                </button>
                             </div>
                           </el-form-item>
                         </div>
@@ -367,9 +370,9 @@ onMounted(() => {
                           <el-form-item label="验证码">
                             <div class="captcha-row">
                               <el-input v-model="loginForm.captcha" placeholder="请输入验证码" />
-                              <button type="button" class="captcha-box" :disabled="captchaLoading" aria-label="刷新验证码" @click="refreshCaptcha">
-                                <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
-                              </button>
+                                <button type="button" class="captcha-box" :disabled="captchaLoading" title="点击刷新验证码" aria-label="刷新验证码" @click="refreshCaptcha">
+                                  <img v-if="captcha.imageDataUri" class="captcha-image" :src="captcha.imageDataUri" alt="验证码" />
+                                </button>
                             </div>
                           </el-form-item>
                         </div>
@@ -389,7 +392,7 @@ onMounted(() => {
       </div>
     </section>
 
-    <div class="login-version">受保护的企业入口 - v1.0</div>
+    <div class="login-version">东软云医院 · 智慧诊疗平台</div>
   </main>
 </template>
 
@@ -876,7 +879,11 @@ onMounted(() => {
   align-items: center;
 }
 
-.is-mobile-mockup .captcha-row,
+.is-mobile-mockup .captcha-row {
+  grid-template-columns: minmax(0, 1fr) 118px;
+  width: 100%;
+}
+
 .is-mobile-mockup .id-card-row {
   grid-template-columns: 1fr;
   width: 100%;
@@ -930,8 +937,8 @@ onMounted(() => {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  opacity: 0.14;
+  object-fit: contain;
+  opacity: 1;
 }
 
 
@@ -1310,56 +1317,140 @@ onMounted(() => {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-height: 780px) {
   .login-shell {
-    padding: 12px 12px 28px;
-  }
-
-  .floating-role-switcher {
-    flex-direction: column;
+    padding: 8px 16px 14px;
     gap: 8px;
-    top: 14px;
-    right: 14px;
-    padding: 10px;
-  }
-
-  .floating-role-switcher :deep(.role-segmented) {
-    width: min(300px, calc(100vw - 48px));
-  }
-
-  .morph-container.is-pc-terminal {
-    display: block;
-    width: min(420px, calc(100vw - 24px));
-    height: auto;
   }
 
   .morph-container.is-mobile-mockup {
-    width: min(430px, calc(100vw - 24px), calc((100vh - 40px) * 0.47669));
+    width: min(390px, calc(100vw - 32px));
+    height: auto !important;
+    aspect-ratio: auto !important;
+  }
+
+  .is-mobile-mockup .phone-frame {
+    height: auto !important;
+    aspect-ratio: auto !important;
+    border-width: 8px;
+    border-radius: 32px;
+  }
+
+  .is-mobile-mockup .phone-screen {
+    height: auto !important;
+  }
+
+  .is-mobile-mockup .dynamic-island,
+  .is-mobile-mockup .home-indicator {
+    display: none !important;
+  }
+
+  .is-mobile-mockup .phone-content {
+    padding: 18px 18px 20px !important;
+  }
+
+  .is-mobile-mockup .form-panel-head {
+    margin-bottom: 10px !important;
+  }
+
+  .is-mobile-mockup .form-panel-head h2 {
+    font-size: 24px !important;
+  }
+
+  .is-mobile-mockup :deep(.el-form-item) {
+    margin-bottom: 10px !important;
+  }
+
+  .login-version {
+    position: static !important;
+    margin-top: 8px;
+  }
+}
+
+@media (max-width: 768px) {
+  .login-shell {
+    padding: 12px 12px 24px;
+    justify-content: flex-start;
+    gap: 10px;
+  }
+
+  .floating-role-switcher {
+    position: static;
+    width: 100%;
+    max-width: 440px;
+    min-width: 0;
+    justify-content: space-between;
+    flex-direction: row;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 16px;
+  }
+
+  .floating-role-switcher :deep(.role-segmented) {
+    width: auto;
+    min-width: 170px;
+  }
+
+  .morph-container.is-pc-terminal,
+  .morph-container.is-mobile-mockup {
+    display: block;
+    width: 100% !important;
+    max-width: 440px;
+    height: auto !important;
+    aspect-ratio: auto !important;
+  }
+
+  .is-mobile-mockup .phone-frame {
+    border: 1px solid rgba(15, 23, 42, 0.08) !important;
+    border-radius: 20px !important;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08) !important;
+    height: auto !important;
+    aspect-ratio: auto !important;
+  }
+
+  .is-mobile-mockup .phone-screen {
+    height: auto !important;
+  }
+
+  .is-mobile-mockup .dynamic-island,
+  .is-mobile-mockup .home-indicator {
+    display: none !important;
+  }
+
+  .is-mobile-mockup .phone-scroll {
+    overflow: visible;
+  }
+
+  .is-mobile-mockup .phone-content {
+    padding: 20px 16px 22px;
   }
 
   .pc-brand-panel {
     width: 100%;
-    padding: 28px 24px 0;
+    padding: 24px 20px 0;
   }
 
   .pc-brand-panel h1 {
-    font-size: 30px;
+    font-size: 28px;
   }
 
   .is-pc-terminal .form-panel {
     width: 100%;
-    padding: 28px 24px;
+    padding: 24px 20px;
   }
 
   .mini-form-grid,
-  .captcha-row,
   .id-card-row {
     grid-template-columns: 1fr;
   }
 
+  .captcha-row {
+    grid-template-columns: minmax(0, 1fr) 114px;
+  }
+
   .login-options {
-    flex-direction: column;
-    align-items: flex-start;
+    flex-direction: row;
+    align-items: center;
     gap: 8px;
   }
 }

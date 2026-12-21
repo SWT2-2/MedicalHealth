@@ -73,10 +73,10 @@ function clearStoredAuth() {
 
 function showError(message: string) {
   const now = Date.now();
-  if (message === lastErrorMessage && now - lastErrorAt < 1500) return;
+  if (message === lastErrorMessage && now - lastErrorAt < 3500) return;
   lastErrorMessage = message;
   lastErrorAt = now;
-  ElMessage.error(message);
+  ElMessage.error({ message, grouping: true });
 }
 
 function errorMessage(error: any) {

@@ -7,16 +7,16 @@
         </div>
         <div>
           <div class="brand-title">东软云医院 · 院内 3D 智能导航与数字孪生</div>
-          <div class="brand-sub">北京协和医院（东单院区）新门急诊楼及手术科室楼 B1–8F</div>
+          <div class="brand-sub">智慧门诊楼 B1–8F 实时空间导引与负载均衡演示</div>
         </div>
       </div>
 
       <div class="demo-switch">
-        <div class="seg-tabs">
+        <div v-if="!isCompanionView" class="seg-tabs">
           <button
             type="button"
             class="seg-btn"
-            :class="{ active: activeView === 'PATIENT' && !isCompanionView }"
+            :class="{ active: activeView === 'PATIENT' }"
             @click="switchView('PATIENT')"
           >
             患者手机端 · 3D 导航
@@ -24,21 +24,12 @@
           <button
             type="button"
             class="seg-btn"
-            :class="{ active: activeView === 'ADMIN' && !isCompanionView }"
+            :class="{ active: activeView === 'ADMIN' }"
             @click="switchView('ADMIN')"
           >
             管理员端 · X-Ray 数字孪生
           </button>
         </div>
-
-        <button
-          v-if="activeView === 'ADMIN' && !isCompanionView"
-          type="button"
-          class="source-btn"
-          @click="sourceModalOpen = true"
-        >
-          数据出处与仿真边界
-        </button>
 
         <button type="button" class="login-link" @click="$router.push('/login')">
           进入完整云医院 →
@@ -55,7 +46,7 @@
               <span class="comp-dot"></span>
               <span>家属陪诊实时同步视角 · 只读</span>
             </div>
-            <h2 class="comp-title">北京协和医院 · 新门诊楼</h2>
+            <h2 class="comp-title">东软云医院 · 智慧门诊楼</h2>
             <p class="comp-code">同步码：<strong>{{ companionDisplay.code }}</strong> · 更新于 {{ companionDisplay.updatedAt }}</p>
 
             <div class="comp-card">
@@ -532,5 +523,23 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
+}
+@media (max-width: 768px) {
+  .demo-patient-stage {
+    padding: 0;
+  }
+  .demo-phone-frame {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: calc(100vh - 64px);
+    aspect-ratio: auto !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+  .demo-dynamic-island {
+    display: none !important;
+  }
 }
 </style>

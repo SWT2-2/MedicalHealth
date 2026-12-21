@@ -440,6 +440,9 @@ function scenarioLabel(value?: string) {
 function sourceTypeLabel(value?: string) {
   const map: Record<string, string> = {
     ADMIN_IMPORT: "管理员导入",
+    CURATED_PUBLIC: "权威公开语料",
+    CLINICAL_GUIDELINE: "临床指南",
+    PHARMACOPOEIA: "药典语料",
     COURSE_TASK: "课程任务",
     COURSES_TASK: "课程任务",
     SYSTEM: "系统内置",
@@ -513,10 +516,10 @@ onMounted(load);
           </div>
           <div style="display: flex; gap: 6px; flex-wrap: wrap">
             <el-tag :type="tcmRagStatus.status === 'UP' ? 'success' : tcmRagStatus.enabled ? 'danger' : 'info'" size="small">
-              状态：{{ tcmRagStatus.status }}
+              状态：{{ tcmRagStatus.status === 'UP' ? '运行正常' : tcmRagStatus.status }}
             </el-tag>
             <el-tag v-if="tcmRagStatus.retrievalMode" type="primary" size="small" effect="plain">
-              检索模式：{{ tcmRagStatus.retrievalMode }}
+              检索模式：{{ tcmRagStatus.retrievalMode === 'BM25_ONLY' ? '全文关键词检索' : tcmRagStatus.retrievalMode === 'HYBRID' ? '混合语义检索' : tcmRagStatus.retrievalMode }}
             </el-tag>
             <el-tag v-if="tcmRagStatus.herbCount != null" type="success" size="small" effect="plain">
               药材数：{{ tcmRagStatus.herbCount }}
@@ -561,8 +564,10 @@ onMounted(load);
             <h3>向量索引</h3>
           </div>
           <el-table :data="vectorIndexes" empty-text="暂无索引" :max-height="300">
-            <el-table-column prop="indexVersion" label="索引版本" />
-            <el-table-column prop="provider" label="Provider" />
+            <el-table-column prop="indexVersion" label="索引版本" min-width="150" show-overflow-tooltip />
+            <el-table-column label="检索引擎" min-width="130" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.provider === 'LOCAL_DETERMINISTIC' ? '本地确定性向量' : (row.provider || '-') }}</template>
+            </el-table-column>
             <el-table-column prop="chunkCount" label="片段" width="90" />
             <el-table-column label="状态" width="140">
               <template #default="{ row }">
@@ -668,7 +673,7 @@ onMounted(load);
       </el-table>
     </section>
 
-    <el-dialog v-model="promptDialog" :title="promptActionDialog === 'create' ? (activeMode === 'AI_KNOWLEDGE' ? '导入知识文档' : '新增 Prompt') : 'Prompt 操作'" width="760px">
+    <el-dialog v-model="promptDialog" :title="promptActionDialog === 'create' ? (activeMode === 'AI_KNOWLEDGE' ? '导入知识文档' : '新增 Prompt') : 'Prompt 操作'" width="min(760px, 94vw)">
       <el-form label-width="120px" :model="form">
         <template v-if="activeMode === 'AI_KNOWLEDGE'">
           <el-form-item label="标题"><el-input v-model="form.title" /></el-form-item>

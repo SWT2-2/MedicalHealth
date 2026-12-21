@@ -499,10 +499,10 @@ function openInventoryDetail(row: PharmacyInventory) {
       { title: "当前状态", status: formatStatus(row.status), description: `可用库存 ${available} ${row.unit || ""}。`, type: timelineType(row.status) }
     ],
     sections: [{
-      title: "库存验收证据",
+      title: "库存核对概览",
       records: [
-        `库存 - 锁定 = 可用：${row.stockQuantity} - ${row.lockedQuantity} = ${available}`,
-        `自动发药：${row.autoDispenseEnabled ? "开启" : "关闭"}`
+        `当前总库存 ${row.stockQuantity} ${row.unit || ""}，待发药锁定 ${row.lockedQuantity} ${row.unit || ""}，实际可用 ${available} ${row.unit || ""}`,
+        `自动发药策略：${row.autoDispenseEnabled ? "已开启" : "已关闭"}`
       ]
     }],
     raw: row
@@ -958,7 +958,7 @@ onMounted(refresh);
         <el-table
           v-if="isReturnPage"
           :data="returnRows"
-          empty-text="当前发药单暂无真实退药记录"
+          empty-text="当前发药单暂无退药记录"
           :max-height="260"
           class="full-width pharmacy-table return-table"
         >

@@ -1593,7 +1593,7 @@ export function buildHospital3DModel(mode: "PATIENT" | "XRAY"): BuiltHospitalSce
   const mainSign = new THREE.Mesh(
     new THREE.BoxGeometry(0.45, 2.6, 15.6),
     new THREE.MeshBasicMaterial({
-      map: createSignCanvasTexture("北京协和医院 · 新门诊楼", "PUMCH DONGDAN OUTPATIENT", "#0b3b2e", "#34d399")
+      map: createSignCanvasTexture("东软云医院 · 智慧门诊楼", "NEUSOFT CLOUD CLINIC", "#0b3b2e", "#34d399")
     })
   );
   mainSign.position.set(51.1, y1F + 6.05, 16);

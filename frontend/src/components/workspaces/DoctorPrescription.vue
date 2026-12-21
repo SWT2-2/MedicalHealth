@@ -953,18 +953,21 @@ async function viewPrescriptionBills() {
           </template>
         </el-table-column>
       </el-table>
-      <DataTable
-        class="mt-12"
-        :rows="workflow.medicines"
-        :columns="[
-          { prop: 'medicineCode', label: '药品编码', width: 120 },
-          { prop: 'genericName', label: '药品名称' },
-          { prop: 'specification', label: '药品规格' },
-          { prop: 'dosageForm', label: '剂型' },
-          { prop: 'unit', label: '单位' },
-          { prop: 'price', label: '单价' }
-        ]"
-      />
+      <el-collapse class="mt-12">
+        <el-collapse-item :title="`院内药品目录参考（共 ${workflow.medicines.length} 种，点击展开）`" name="medicine-catalog">
+          <DataTable
+            :rows="workflow.medicines.filter((m) => !String(m.genericName || '').includes('超库存边界'))"
+            :columns="[
+              { prop: 'medicineCode', label: '药品编码', width: 165 },
+              { prop: 'genericName', label: '药品名称' },
+              { prop: 'specification', label: '药品规格' },
+              { prop: 'dosageForm', label: '剂型', width: 100 },
+              { prop: 'unit', label: '单位', width: 80 },
+              { prop: 'price', label: '单价', width: 90 }
+            ]"
+          />
+        </el-collapse-item>
+      </el-collapse>
     </section>
 
     <section v-if="workflow.prescription" class="surface section">

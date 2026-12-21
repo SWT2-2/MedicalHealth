@@ -785,8 +785,13 @@ function displayStatus(status?: string) {
     CREATED: "已创建",
     RUNNING: "运行中",
     CHECKED: "已检查",
+    READY_FOR_REVIEW: "待审核",
     PARTIAL_APPLIED: "部分应用",
+    PARTIALLY_APPLIED: "部分应用",
     PENDING_CONFLICT_CHECK: "待冲突检查",
+    PUBLIC: "全院通用",
+    DEPARTMENT: "科室专用",
+    DOCTOR: "医生私有",
     OPEN: "开放",
     SUSPENDED: "暂停",
     FULL: "满号",
@@ -1066,19 +1071,20 @@ onMounted(load);
         </div>
       </div>
       <el-table :data="templates" empty-text="暂无处方模板">
-        <el-table-column prop="templateCode" label="编码" width="140" />
-        <el-table-column prop="name" label="模板名称" />
-        <el-table-column prop="scope" label="范围" width="120" />
-        <el-table-column prop="departmentId" label="科室ID" width="100" />
+        <el-table-column prop="templateCode" label="编码" width="160" show-overflow-tooltip />
+        <el-table-column prop="name" label="模板名称" min-width="160" />
+        <el-table-column label="适用范围" width="120">
+          <template #default="{ row }">{{ displayStatus(row.scope) }}</template>
+        </el-table-column>
+        <el-table-column label="归属科室" width="140">
+          <template #default="{ row }">{{ departments.find((d) => d.id === row.departmentId)?.name || (row.departmentId ? `科室 #${row.departmentId}` : "全院通用") }}</template>
+        </el-table-column>
         <el-table-column prop="status" label="状态" width="110">
           <template #default="{ row }"><el-tag :type="statusTag(row.status)">{{ displayStatus(row.status) }}</el-tag></template>
         </el-table-column>
-        <el-table-column label="操作" width="260">
+        <el-table-column label="操作" width="180">
           <template #default="{ row }">
             <el-button :icon="Edit" link type="primary" @click="openTemplate(row)">编辑</el-button>
-            <el-tooltip content="catalog-service 当前只有启停状态，没有发布语义">
-              <el-button :icon="Check" link disabled>发布未就绪</el-button>
-            </el-tooltip>
             <el-button :icon="Remove" link type="danger" :disabled="row.status === 'DISABLED'" @click="disableResource('template', row)">停用</el-button>
           </template>
         </el-table-column>
@@ -1127,7 +1133,7 @@ onMounted(load);
       </el-table>
     </section>
 
-    <el-dialog v-model="dialogVisible" class="admin-form-dialog admin-resource-dialog" width="780px" align-center>
+    <el-dialog v-model="dialogVisible" class="admin-form-dialog admin-resource-dialog" width="min(780px, 94vw)" align-center>
       <template #header>
         <div class="admin-dialog-head">
           <span>{{ pageMeta.kicker }}</span>
@@ -1220,7 +1226,7 @@ onMounted(load);
       </template>
     </el-dialog>
 
-    <el-dialog v-model="scheduleDialogVisible" class="admin-form-dialog admin-resource-dialog" width="700px" align-center>
+    <el-dialog v-model="scheduleDialogVisible" class="admin-form-dialog admin-resource-dialog" width="min(700px, 94vw)" align-center>
       <template #header>
         <div class="admin-dialog-head">
           <span>正式排班</span>
@@ -1275,7 +1281,7 @@ onMounted(load);
       </template>
     </el-dialog>
 
-    <el-dialog v-model="rolePermissionDialogVisible" class="admin-form-dialog admin-permission-dialog" width="820px" align-center>
+    <el-dialog v-model="rolePermissionDialogVisible" class="admin-form-dialog admin-permission-dialog" width="min(820px, 94vw)" align-center>
       <template #header>
         <div class="admin-dialog-head">
           <span>权限治理</span>
