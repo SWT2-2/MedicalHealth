@@ -35,6 +35,7 @@ MedicalHealth CloudClinic 是一个面向门诊诊疗全流程的微服务智慧
 | [AI_PROMPT_INTERACTION_LOG.md](docs/deliverables/AI_PROMPT_INTERACTION_LOG.md) | 按天分节的 AI 辅助提示词交互记录（架构升级、安全治理、T4-1/T4-2/T4-3 与中医药 RAG、前端大屏与 3D 导航） |
 | [ONE_PAGE_DEPLOYMENT_GUIDE.md](docs/deliverables/ONE_PAGE_DEPLOYMENT_GUIDE.md) | 一页部署说明：环境要求、一键启动（含 `sidecar`/`monitoring`/`nacos`）、演示账号与排查 |
 | [NACOS_DEPLOYMENT.md](docs/deliverables/NACOS_DEPLOYMENT.md) | 可选 Nacos 2.3.2 服务注册与配置中心说明、接入边界与配置示例 |
+| [MANUAL_ACCEPTANCE_GUIDE.md](docs/MANUAL_ACCEPTANCE_GUIDE.md) | 逐页逐按钮全流程人工验收操作手册（9 角色、3 大 AI 助手、3D 导航与孪生、ECharts 驾驶舱、ROOT 43 菜单） |
 | [使用说明.md](使用说明.md) | 面向演示与验收的角色操作手册 |
 | [开发指南.md](开发指南.md) | 开发环境、分层规范、测试与提交前检查 |
 
@@ -77,7 +78,7 @@ MedicalHealth CloudClinic 是一个面向门诊诊疗全流程的微服务智慧
 | **安全治理** | Spring Security + JWT + BCrypt、Captcha、Redis 防爆破锁定、数据脱敏、MD5 完整性、AES-256-GCM、医疗业务异常检测 | `LoginLockService`（默认 10 次失败/5 分钟，数据库连续 5 次失败锁定账号）；`SensitiveDataMasker` + `GET /api/patient/profile/masked` + 前端脱敏切换；`ContentDigestUtil` + `GET /api/medical-records/{id}/integrity`；`AesGcmPayloadCipher`；`GET /api/auth/security/policy`；`GET /api/ai/ops/anomaly-detection`；启动期 `SecuritySecretPolicy` 强校验 |
 | **高可用与容错治理** | Resilience4j `2.2.0`（`@CircuitBreaker` + `@RateLimiter`）、Spring AOP、Outbox/Inbox 模式、幂等拦截（`Idempotency-Key`） | 保护 DeepSeek 大模型与 LangGraph 侧车调用，自动熔断/限流并优雅降级；跨服务写操作通过 Outbox/Inbox + 死信重放保障最终一致性 |
 | **可观测性与监控** | Spring Boot Actuator、Micrometer、Prometheus `v2.55.1`、Grafana `11.3.1` | 7 个核心微服务内部暴露 `/actuator/prometheus`，自动挂载 `CloudClinic AI Observability Overview` 大盘，监控 HTTP QPS/P95/P99、JVM、HikariCP、Resilience4j 与 `cloudclinic_ai_calls_total`；`monitoring` Profile 一键启动 |
-| **Web 前端与可视化** | Vue `3.5`、TypeScript `6`、Vite `8`、Pinia `3`、Vue Router `4`、Element Plus `2.14`、Apache ECharts `5.6`、Three.js `0.187`（WebGL2 渲染）、Axios、Nginx | 角色化动态菜单与 15+ 业务工作台、WebSocket 实时通知、SSE 流式渲染；管理员 **AI 运营驾驶舱**（6 KPI + 4 图表 + 异常检测卡片）、**院内 3D 智能导航与数字孪生**；新增患者摘要脱敏切换、MD5 完整性徽标、医技 AI 分诊排序、检验指标趋势折线图与 PDF 导出 |
+| **Web 前端与可视化** | Vue `3.5`、TypeScript `6`、Vite `8`、Pinia `3`、Vue Router `4`、Element Plus `2.14`、Apache ECharts `5.6`、Three.js `0.187`（WebGL2 渲染）、Axios、Nginx | 角色化动态菜单与 16 个业务工作台（含 ROOT 43 菜单快捷搜索、移动端响应式抽屉）、WebSocket 实时通知、AI 导诊安全 Markdown 渲染与 SSE 流式响应；管理员 **AI 运营驾驶舱**（3×2 KPI + 2×2 无重叠 ECharts + 异常检测卡片）、**东软云医院院内 3D 智能导航与数字孪生**；支持患者摘要脱敏切换、MD5 完整性徽标、医技 AI 分诊排序、检验指标趋势折线图与 PDF 导出 |
 | **移动端与鸿蒙** | HarmonyOS ArkTS（Stage 模型 + 万能卡片） | `frontend/harmony/CloudClinicHarmonyModule` 患者登录、AI 预问诊、挂号、候诊时间线与桌面卡片 |
 | **容器化与工程质量** | Docker、Docker Compose v2（`sidecar` / `monitoring` / `nacos` Profile）、Maven Enforcer、JUnit 5 / Mockito、`pytest`、Vitest、Node 24 E2E、k6 / WebRunner | 22+ 容器编排；Maven Enforcer 依赖收敛；`scripts/e2e-business-verify.mjs` 29 项 0-Mock 业务回归；`scripts/perf/swt3-load-test.js` 与 `scripts/perf/webrunner-scenarios.md` 压测口径 |
 
