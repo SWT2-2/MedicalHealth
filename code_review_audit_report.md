@@ -285,7 +285,7 @@ flowchart LR
 19. **未鉴权公开 Swagger/OpenAPI 文档（含 `/api/internal/**` 内部契约）**，全业务服务均 `permitAll()` 无生产开关。
 20. **`catalog-service` 无界分页 `?size=1000000` DoS & 任意 `sortBy` 触发 500**（[PageSupport.java](file:///home/rinderleboney/MedicalHealth/backend-services/catalog-service/src/main/java/com/neusoft/cloudclinic/catalog/application/PageSupport.java#L12-L24)）。
 21. **前端路由守卫每次切换页面强制 `syncSession(true)` 双重阻塞请求**，非 401 错返回 `false` 导致界面卡死无法导航；日结状态映射 `CREATED` 与后端 `GENERATED` 不符（[router/index.ts](file:///home/rinderleboney/MedicalHealth/frontend/src/router/index.ts#L48-L58)、[BillingWorkspace.vue](file:///home/rinderleboney/MedicalHealth/frontend/src/components/workspaces/BillingWorkspace.vue#L187-L195)）。
-22. **HarmonyOS 模块为纯静态伪实现且硬编码明文公网 IP**（`http://162.243.120.49:15173`，[CloudClinicApi.ets](file:///home/rinderleboney/MedicalHealth/frontend/harmony/CloudClinicHarmonyModule/entry/src/main/ets/service/CloudClinicApi.ets#L30-L99)），登录按钮无网络校验直接跳主页，且 `kingbase-visit-records.html` 的医生筛选框未接入查询逻辑。
+22. **HarmonyOS 模块为纯静态伪实现且硬编码明文公网 IP**（`http://<redacted-ip>:15173`，[CloudClinicApi.ets](file:///home/rinderleboney/MedicalHealth/frontend/harmony/CloudClinicHarmonyModule/entry/src/main/ets/service/CloudClinicApi.ets#L30-L99)），登录按钮无网络校验直接跳主页，且 `kingbase-visit-records.html` 的医生筛选框未接入查询逻辑。
 
 ---
 

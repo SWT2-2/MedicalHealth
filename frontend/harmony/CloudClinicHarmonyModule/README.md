@@ -53,7 +53,7 @@ MedicalHealth 主系统已经提供 Vue 3 前端、Spring Boot 3 微服务后端
 
 ## 可扩展方向
 
-当前模块保留了清晰的接口映射和演示数据。继续开发时，可以在 `CloudClinicApi.ets` 中使用 HarmonyOS 网络能力调用部署环境 `http://162.243.120.49:15173` 同源网关或后端网关地址，并把 `CloudClinicStore.ets` 中的推荐号源、支付状态和候诊队列演示数据替换为真实接口响应。
+当前模块保留了清晰的接口映射和演示数据。继续开发时，可以在 `CloudClinicApi.ets` 中使用 HarmonyOS 网络能力调用部署环境 `http://127.0.0.1:15173` 同源网关或后端网关地址，并把 `CloudClinicStore.ets` 中的推荐号源、支付状态和候诊队列演示数据替换为真实接口响应。
 
 ## 高分材料说明
 
