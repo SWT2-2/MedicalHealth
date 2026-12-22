@@ -10,7 +10,7 @@
 
 - **提出的问题/需求**：在不破坏既有 Spring AI T4-1/T4-2/T4-3 闭环与 Redis 缓存的前提下，为项目补齐可展示、可回退的高级技术栈，重点覆盖 Spring Boot 3 / Spring Cloud Gateway / Spring Security + JWT / JPA + Flyway / MySQL 8 / Redis 7 / Outbox / Resilience4j / Spring AI + MCP / Knife4j，以及 Python 侧车、Vue 3 前端与监控栈。
 - **AI 回复要点**：建议采用“轻量外挂、零侵入核心链路、全部可开关回退”的增量架构；将 Resilience4j、Prometheus/Grafana 作为 Phase 1，Python LangChain/LangGraph 侧车作为 Phase 2，MCP Server 作为 Phase 3，ECharts AI 运营驾驶舱作为 Phase 4；所有外部依赖默认关闭或优雅降级，保证无外部容器时 `mvn test` 与前端构建仍通过。
-- **修改与取舍**：采纳分阶段方案，但拒绝把侧车/MCP 做成主链路强依赖；MCP 只暴露 4 个只读医疗工具（`listDepartments`、`searchMedicines`、`checkDrugInteractions`、`resolveClinicalRule`），不开放写库工具。落地 `docs/TECH_STACK_UPGRADE_PLAN.md`，对应提交 `c696259`、`cc34c8b`、`a8e6764`、`3a6bc4c`。
+- **修改与取舍**：采纳分阶段方案，但拒绝把侧车/MCP 做成主链路强依赖；MCP 只暴露 4 个只读医疗工具（`listDepartments`、`searchMedicines`、`checkDrugInteractions`、`resolveClinicalRule`），不开放写库工具。对应提交 `c696259`、`cc34c8b`、`a8e6764`、`3a6bc4c`。
 - **最终验证方式**：`mvn -B -f backend-services/pom.xml test` 全量通过；`scripts/e2e-business-verify.mjs` 29 项 0-Mock E2E 与 `scripts/smoke-swt3-agents.sh` 三分支冒烟；开启 `--profile monitoring --profile sidecar` 后核对 Prometheus `/actuator/prometheus` 目标与 Grafana 大盘。
 
 ### 02 · 数据层与缓存架构升级
@@ -31,7 +31,7 @@
 
 - **提出的问题/需求**：代码审查发现网关伪造身份头、通知主题越权、待确认接口幂等、患者预问诊越权、密钥弱默认值等风险，需要在不改业务契约的前提下修复。
 - **AI 回复要点**：优先在网关统一剥离 `X-Account-Id`、`X-Active-Role`、`X-Tenant`、`X-Permissions-Version` 等可伪造头；阻断外部访问 `/api/internal/**`；通知主题按患者/责任医生定向；写操作统一 Idempotency-Key；JWT/服务令牌启动期强制 32 字节以上随机密钥。
-- **修改与取舍**：采纳纵深防御与 fail-closed；对历史迁移不做原地修改，新增修复脚本。对应安全修复贯穿 12-18 多批提交，详见 `FIXES_APPLIED.md` 与 `docs/deliverables/SECURITY_GOVERNANCE_REPORT.md`。
+- **修改与取舍**：采纳纵深防御与 fail-closed；对历史迁移不做原地修改，新增修复脚本。对应安全修复贯穿 12-18 多批提交，详见 `docs/deliverables/SECURITY_GOVERNANCE_REPORT.md`。
 - **最终验证方式**：`api-gateway`、`auth-service`、`common-lib-core`、`patient-service`、`notification-service` 等模块测试；`SecuritySecretPolicyTest` 验证空值/短值/示例值拒绝；E2E 的认证、越权与脏输入断言。
 
 ### 05 · 中医药药典 RAG 侧车落地

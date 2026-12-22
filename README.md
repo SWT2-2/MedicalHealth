@@ -41,11 +41,7 @@ MedicalHealth CloudClinic 是一个面向门诊诊疗全流程的微服务智慧
 
 相关文档：
 
-- 修复记录：[FIXES_APPLIED.md](FIXES_APPLIED.md)
-- 待处理清单：[PENDING_FIXES.md](PENDING_FIXES.md)
-- 技术栈升级方案：[docs/TECH_STACK_UPGRADE_PLAN.md](docs/TECH_STACK_UPGRADE_PLAN.md)
 - 院内 3D 智能导航与数字孪生设计说明：[docs/HOSPITAL_3D_NAVIGATION_DESIGN.md](docs/HOSPITAL_3D_NAVIGATION_DESIGN.md)
-- 中医药药典 RAG 方案：[docs/PRESCRIPTION_TCM_RAG_PLAN.md](docs/PRESCRIPTION_TCM_RAG_PLAN.md)
 - T4-1/T4-2/T4-3 API 契约：[docs/api/T4-1-ai-triage-api.md](docs/api/T4-1-ai-triage-api.md)、[docs/api/T4-2-prescription-assistant-api.md](docs/api/T4-2-prescription-assistant-api.md)、[docs/api/T4-3-medical-record-assistant-api.md](docs/api/T4-3-medical-record-assistant-api.md)
 
 ---
