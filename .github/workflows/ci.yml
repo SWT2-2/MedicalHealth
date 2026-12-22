@@ -12,12 +12,18 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' }}
+
 jobs:
   frontend:
+    name: Frontend (Vitest + Build + Bundle Guard)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,12 +31,28 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Run unit tests (Vitest)
+        working-directory: frontend
+        run: npm test
+      - name: Type-check and production build
+        working-directory: frontend
+        run: npm run build
+      - name: Verify chunk splitting & lazy-loading hygiene
+        run: node scripts/assert-dist.mjs
+      - name: Upload frontend dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist-${{ github.sha }}
+          path: frontend/dist
+          retention-days: 3
 
   backend:
+    name: Backend (18 Maven Modules + Enforcer + JUnit 5)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: backend-services
@@ -41,4 +63,133 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: maven
-      - run: mvn test
+      - name: Run Maven Enforcer & full unit tests
+        run: mvn -B -T 1C test
+      - name: Upload Surefire reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-surefire-reports-${{ github.sha }}
+          path: backend-services/**/target/surefire-reports
+          retention-days: 5
+
+  langchain-sidecar:
+    name: Python LangGraph Sidecar (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ai-langchain-sidecar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            ai-langchain-sidecar/requirements.txt
+            ai-langchain-sidecar/requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements-dev.txt
+      - name: Run LangGraph sidecar tests
+        run: pytest -v tests
+
+  rag-sidecar:
+    name: Python TCM Pharmacopoeia RAG Sidecar (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ai-rag-sidecar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            ai-rag-sidecar/requirements.txt
+            ai-rag-sidecar/requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements-dev.txt
+      - name: Run Pharmacopoeia RAG tests
+        run: pytest -v tests
+
+  hygiene-and-config:
+    name: Config, Compose, Script & Secret Hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Docker Compose (all profiles)
+        env:
+          JWT_SIGNING_SECRET: ci-dummy-jwt-signing-secret-32-bytes-minimum
+          SERVICE_TOKEN_SECRET: ci-dummy-service-token-secret-32-bytes-min
+          MYSQL_ROOT_PASSWORD: ci_dummy_mysql_password
+          REDIS_PASSWORD: ci_dummy_redis_password
+        run: docker compose --profile monitoring --profile sidecar --profile nacos config -q
+      - name: Validate Grafana JSON & Monitoring/Workflow YAML
+        run: |
+          python3 -m json.tool monitoring/grafana/dashboards/cloudclinic-overview.json > /dev/null
+          python3 -c '
+          import glob, yaml
+          files = (
+              glob.glob("monitoring/**/*.yml", recursive=True)
+              + glob.glob("monitoring/**/*.yaml", recursive=True)
+              + glob.glob(".github/workflows/*.yml")
+          )
+          for path in sorted(files):
+              with open(path, "r", encoding="utf-8") as fh:
+                  yaml.safe_load(fh)
+              print(f"[yaml-ok] {path}")
+          '
+      - name: Validate shell scripts syntax
+        run: |
+          for f in scripts/*.sh; do
+            bash -n "$f"
+            echo "[sh-ok] $f"
+          done
+      - name: Secret leak hygiene scan (tracked files)
+        run: |
+          if git grep -nE '(sk-[A-Za-z0-9]{24,}|ghp_[A-Za-z0-9]{30,}|gho_[A-Za-z0-9]{30,})' -- . ':!.github/workflows/ci.yml'; then
+            echo "::error::Potential real API key or GitHub token detected in tracked files!"
+            exit 1
+          fi
+          echo "[secret-scan-ok] No hardcoded API keys or tokens found."
+
+  ci-summary:
+    name: CI Gate Summary
+    runs-on: ubuntu-latest
+    needs:
+      - frontend
+      - backend
+      - langchain-sidecar
+      - rag-sidecar
+      - hygiene-and-config
+    if: always()
+    steps:
+      - name: Publish CI Summary
+        run: |
+          {
+            echo "## CloudClinic CI Gate Summary"
+            echo ""
+            echo "| Gate | Result |"
+            echo "| :--- | :---: |"
+            echo "| Frontend (Vitest + Build + Bundle Guard) | \`${{ needs.frontend.result }}\` |"
+            echo "| Backend (18 Maven Modules + JUnit 5) | \`${{ needs.backend.result }}\` |"
+            echo "| Python LangGraph Sidecar (pytest) | \`${{ needs.langchain-sidecar.result }}\` |"
+            echo "| Python TCM RAG Sidecar (pytest) | \`${{ needs.rag-sidecar.result }}\` |"
+            echo "| Config, Compose & Secret Hygiene | \`${{ needs.hygiene-and-config.result }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for r in \
+            "${{ needs.frontend.result }}" \
+            "${{ needs.backend.result }}" \
+            "${{ needs.langchain-sidecar.result }}" \
+            "${{ needs.rag-sidecar.result }}" \
+            "${{ needs.hygiene-and-config.result }}"; do
+            if [ "$r" != "success" ]; then
+              echo "::error::One or more CI gates failed."
+              exit 1
+            fi
+          done

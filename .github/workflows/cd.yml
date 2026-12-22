@@ -1,0 +1,241 @@
+name: cloudclinic-cd
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      push_ghcr:
+        description: "Push built container images to GHCR (ghcr.io)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build-and-smoke-containers:
+    name: Build Production Containers & Live Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build frontend container image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          load: true
+          tags: cloudclinic/frontend:cd-verify
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Build Python LangGraph sidecar image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./ai-langchain-sidecar
+          file: ./ai-langchain-sidecar/Dockerfile
+          load: true
+          tags: cloudclinic/ai-langchain-sidecar:cd-verify
+          cache-from: type=gha,scope=langchain-sidecar
+          cache-to: type=gha,mode=max,scope=langchain-sidecar
+
+      - name: Build Python TCM Pharmacopoeia RAG sidecar image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./ai-rag-sidecar
+          file: ./ai-rag-sidecar/Dockerfile
+          load: true
+          tags: cloudclinic/ai-rag-sidecar:cd-verify
+          cache-from: type=gha,scope=rag-sidecar
+          cache-to: type=gha,mode=max,scope=rag-sidecar
+
+      - name: Build api-gateway container image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend-services
+          file: ./backend-services/Dockerfile
+          build-args: SERVICE_DIR=api-gateway
+          load: true
+          tags: cloudclinic/api-gateway:cd-verify
+          cache-from: type=gha,scope=backend-gateway
+          cache-to: type=gha,mode=max,scope=backend-gateway
+
+      - name: Build medical-record-service container image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend-services
+          file: ./backend-services/Dockerfile
+          build-args: SERVICE_DIR=medical-record-service
+          load: true
+          tags: cloudclinic/medical-record-service:cd-verify
+          cache-from: type=gha,scope=backend-medical-record
+          cache-to: type=gha,mode=max,scope=backend-medical-record
+
+      - name: Live container smoke test (frontend + LangGraph + TCM RAG)
+        run: |
+          docker run -d --name cd-frontend --add-host api-gateway:127.0.0.1 -p 15173:8080 cloudclinic/frontend:cd-verify
+          docker run -d --name cd-langchain -p 8120:8120 cloudclinic/ai-langchain-sidecar:cd-verify
+          docker run -d --name cd-rag -p 8121:8121 cloudclinic/ai-rag-sidecar:cd-verify
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:15173/ > /dev/null \
+              && curl -sf http://127.0.0.1:8120/health > /dev/null \
+              && curl -sf http://127.0.0.1:8121/health > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          echo "=== Frontend HTTP check ==="
+          curl -sfI http://127.0.0.1:15173/ | head -n 5
+
+          echo "=== LangGraph Sidecar /health ==="
+          LANGCHAIN_HEALTH="$(curl -sf http://127.0.0.1:8120/health)"
+          echo "$LANGCHAIN_HEALTH"
+          python3 -c '
+          import json, sys
+          data = json.loads(sys.argv[1])
+          assert data.get("status") == "UP", f"Unexpected LangGraph status: {data}"
+          assert data.get("engine") == "langgraph", f"Unexpected engine: {data}"
+          print("[cd-smoke-ok] LangGraph sidecar verified UP")
+          ' "$LANGCHAIN_HEALTH"
+
+          echo "=== TCM RAG Sidecar /health ==="
+          RAG_HEALTH="$(curl -sf http://127.0.0.1:8121/health)"
+          echo "$RAG_HEALTH"
+          python3 -c '
+          import json, sys
+          data = json.loads(sys.argv[1])
+          assert data.get("status") == "UP", f"Unexpected RAG status: {data}"
+          assert data.get("herbCount", 0) >= 600, f"Unexpected herbCount: {data}"
+          assert data.get("sectionCount", 0) >= 7000, f"Unexpected sectionCount: {data}"
+          print(f"[cd-smoke-ok] RAG corpus verified: {data[\"herbCount\"]} herbs / {data[\"sectionCount\"]} sections")
+          ' "$RAG_HEALTH"
+
+      - name: Clean up smoke containers
+        if: always()
+        run: docker rm -f cd-frontend cd-langchain cd-rag 2>/dev/null || true
+
+  package-release-bundle:
+    name: Package Deployment Bundle & Checksums
+    runs-on: ubuntu-latest
+    needs: build-and-smoke-containers
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create versioned deployment bundle
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          VERSION="${GITHUB_REF_NAME}-${SHORT_SHA}"
+          OUT_DIR="release-bundle"
+          mkdir -p "$OUT_DIR"
+
+          tar -czf "${OUT_DIR}/cloudclinic-deploy-${VERSION}.tar.gz" \
+            docker-compose.yml \
+            backend-services/docker-compose.yml \
+            .env.example \
+            monitoring \
+            scripts
+
+          (cd "$OUT_DIR" && sha256sum "cloudclinic-deploy-${VERSION}.tar.gz" > SHA256SUMS.txt)
+          cat "${OUT_DIR}/SHA256SUMS.txt"
+
+          {
+            echo "## CloudClinic CD Delivery Summary"
+            echo ""
+            echo "- **Ref / Commit**: \`${GITHUB_REF_NAME}\` @ \`${SHORT_SHA}\`"
+            echo "- **Container Build & Live Smoke**: PASS (\`frontend\`, \`ai-langchain-sidecar\`, \`ai-rag-sidecar\`, \`api-gateway\`, \`medical-record-service\`)"
+            echo "- **Release Bundle**: \`cloudclinic-deploy-${VERSION}.tar.gz\`"
+            echo "- **SHA-256**:"
+            echo '```text'
+            cat "${OUT_DIR}/SHA256SUMS.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload deployment bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudclinic-deploy-bundle-${{ github.sha }}
+          path: release-bundle/
+          retention-days: 14
+
+  publish-ghcr:
+    name: Publish Container Images to GHCR (Release Tag / Manual)
+    runs-on: ubuntu-latest
+    needs: build-and-smoke-containers
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.push_ghcr == true)
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: frontend
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
+            build_args: ""
+            scope: frontend
+          - name: ai-langchain-sidecar
+            context: ./ai-langchain-sidecar
+            dockerfile: ./ai-langchain-sidecar/Dockerfile
+            build_args: ""
+            scope: langchain-sidecar
+          - name: ai-rag-sidecar
+            context: ./ai-rag-sidecar
+            dockerfile: ./ai-rag-sidecar/Dockerfile
+            build_args: ""
+            scope: rag-sidecar
+          - name: api-gateway
+            context: ./backend-services
+            dockerfile: ./backend-services/Dockerfile
+            build_args: SERVICE_DIR=api-gateway
+            scope: backend-gateway
+          - name: medical-record-service
+            context: ./backend-services
+            dockerfile: ./backend-services/Dockerfile
+            build_args: SERVICE_DIR=medical-record-service
+            scope: backend-medical-record
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/cloudclinic-${{ matrix.name }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          build-args: ${{ matrix.build_args }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
