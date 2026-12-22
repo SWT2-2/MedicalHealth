@@ -15,6 +15,8 @@
 | 2 | `POST` | `/api/ai/agent/medical-record/confirm` | `DOCTOR` / `ADMIN`（且为待办发起者） | 必须 `Idempotency-Key` | Phase B：Java 直接调用受审计的 `saveAndArchiveMedicalRecord`，保存归档或续接；无需模型（`DIRECT_TOOL`） |
 | 3 | `GET` | `/api/ai/agent/medical-record/rules` | `DOCTOR` / `ADMIN` | 无 | 返回启用规则数组，包含编码、版本、名称、必填字段、步骤及启用标志；其他角色 403 `仅医生和管理员可查看病历规则` |
 | 4 | `GET` | `/api/medical-records/visit-cases/{visitCaseId}/archive-status` | `DOCTOR`（本人接诊）/ `ADMIN` | 无 | 病历服务只读回查，字段与 `archivePreview` 一致，省略 `available`；无正式病历时 `recordConfirmed=false` |
+| 5 | `GET` | `/api/medical-records/{recordId}/clinical-graph` | `DOCTOR`（本人接诊）/ `ADMIN` / `ROOT` / `PATIENT`（本人且白名单脱敏） | 无 | 确定性临床推理图谱 + ICD-10 候选编码（`source=SAVED_RECORD`）；只读不回填病历；患者响应剔除 `CONFLICT`/`DIFFERENTIAL`/`consistencyScore`/`differentialDiagnoses` |
+| 6 | `POST` | `/api/medical-records/clinical-graph/preview` | `DOCTOR` / `ADMIN` / `ROOT` | 无 | 未保存 8 字段病历草稿实时预览临床推理图谱 + ICD-10 候选编码（`source=DRAFT_PREVIEW`），零外部 LLM 调用，其他角色返回 `403` |
 
 - 网关：`http://127.0.0.1:8080`；直连：`http://127.0.0.1:8112`。
 - 响应统一 `Result` 包装。

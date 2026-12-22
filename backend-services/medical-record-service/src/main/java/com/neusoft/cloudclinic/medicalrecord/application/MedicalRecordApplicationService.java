@@ -23,6 +23,8 @@ import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecord;
 import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordDraft;
 import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordDraftStatus;
 import com.neusoft.cloudclinic.medicalrecord.domain.MedicalRecordStatus;
+import com.neusoft.cloudclinic.medicalrecord.application.graph.ClinicalGraphInput;
+import com.neusoft.cloudclinic.medicalrecord.application.graph.ClinicalKnowledgeGraphService;
 import com.neusoft.cloudclinic.medicalrecord.dto.AiStreamCompletedEventRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.AiSaveAndArchiveRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.AiSaveAndArchiveResponse;
@@ -33,8 +35,10 @@ import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveCaseRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveChecklistRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveIssueResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.CaseArchiveResponse;
+import com.neusoft.cloudclinic.medicalrecord.dto.ClinicalGraphPreviewRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.GenerateMedicalRecordRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordContentRequest;
+import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordClinicalGraphResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordDraftResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordIntegrityResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordResponse;
@@ -70,6 +74,8 @@ public class MedicalRecordApplicationService {
     };
     private static final String AI_STREAM_COMPLETED_HANDLER = "medical-record.ai-stream-completed";
     private static final String MEDICAL_RECORD_DRAFT_SCENE = "MEDICAL_RECORD_DRAFT";
+    private static final java.util.Set<String> CLINICAL_GRAPH_PREVIEW_ROLES =
+            java.util.Set.of("DOCTOR", "ADMIN", "ROOT");
 
     private final MedicalRecordDraftRepository draftRepository;
     private final MedicalRecordRepository recordRepository;
@@ -516,6 +522,59 @@ public class MedicalRecordApplicationService {
         String contentDigest = ContentDigestUtil.md5Hex(coreText(record));
         return new MedicalRecordIntegrityResponse(record.getId(), ContentDigestUtil.ALGORITHM,
                 contentDigest, true, Instant.now().toString());
+    }
+
+    /**
+     * Deterministic read-only clinical graph for an already confirmed record. Administrators and
+     * ROOT see the full quality view; the attending doctor sees the full view; a patient may only
+     * read their own record and receives a rebuilt allow-listed response without internal quality
+     * fields, differential data or conflict details.
+     */
+    @Transactional(readOnly = true)
+    public MedicalRecordClinicalGraphResponse clinicalGraph(CurrentUserInfo currentUser, Long recordId) {
+        MedicalRecord record = recordRepository.findById(recordId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        requireClinicalGraphReadAccess(currentUser, record);
+        MedicalRecordClinicalGraphResponse response = ClinicalKnowledgeGraphService.analyze(
+                ClinicalGraphInput.fromRecord(record));
+        if (currentUser != null && "PATIENT".equals(currentUser.getActiveRole())) {
+            return ClinicalKnowledgeGraphService.sanitizeForPatient(response);
+        }
+        return response;
+    }
+
+    /**
+     * Deterministic preview for unsaved draft content. Only doctors, administrators and ROOT may
+     * call it; the check does not rely on the gateway or on the legacy doctor/admin helper.
+     */
+    public MedicalRecordClinicalGraphResponse previewClinicalGraph(CurrentUserInfo currentUser,
+            ClinicalGraphPreviewRequest request) {
+        requireClinicalGraphPreviewAccess(currentUser);
+        return ClinicalKnowledgeGraphService.analyze(ClinicalGraphInput.fromPreviewRequest(request));
+    }
+
+    private void requireClinicalGraphReadAccess(CurrentUserInfo currentUser, MedicalRecord record) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        if (isAdminOrRoot(currentUser.getActiveRole())) {
+            return;
+        }
+        requireRecordAccess(currentUser, record);
+    }
+
+    private void requireClinicalGraphPreviewAccess(CurrentUserInfo currentUser) {
+        if (currentUser == null || currentUser.getActiveRole() == null) {
+            throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        }
+        String role = currentUser.getActiveRole();
+        if (!CLINICAL_GRAPH_PREVIEW_ROLES.contains(role)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "当前角色无权使用临床推理图谱预览");
+        }
+    }
+
+    private boolean isAdminOrRoot(String role) {
+        return "ADMIN".equals(role) || "ROOT".equals(role);
     }
 
     /**

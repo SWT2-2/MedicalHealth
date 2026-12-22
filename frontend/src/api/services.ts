@@ -935,6 +935,82 @@ export const pharmacyApi = {
   }
 };
 
+export interface ClinicalGraphSummary {
+  nodeCount: number
+  edgeCount: number
+  icdCandidateCount: number
+  conflictCount: number | null
+  warningCount: number | null
+  consistencyLevel: string | null
+  consistencyScore: number | null
+}
+
+export interface ClinicalGraphNode {
+  id: string
+  name: string
+  shortLabel: string
+  type: string
+  sourceField: string
+  evidenceSnippet: string
+  negated: boolean
+  uncertain: boolean
+}
+
+export interface ClinicalGraphEdge {
+  source: string
+  target: string
+  type: string
+  label: string
+  conflict: boolean
+}
+
+export interface ClinicalIcdCandidate {
+  code: string
+  name: string
+  category: string
+  primary: boolean
+  uncertain: boolean
+  confidence: string
+  score: number
+  matchedTerms: string[]
+  sourceFields: string[]
+  differentialDiagnoses?: string[] | null
+}
+
+export interface ClinicalGraphConflict {
+  code: string
+  severity: string
+  title: string
+  detail: string
+  involvedFields: string[]
+}
+
+export interface MedicalRecordClinicalGraph {
+  source: string
+  recordId: number | null
+  recordNo: string | null
+  engine: string
+  catalogVersion: string
+  generatedAt: string
+  summary: ClinicalGraphSummary
+  missingFields: string[]
+  icdCandidates: ClinicalIcdCandidate[]
+  nodes: ClinicalGraphNode[]
+  edges: ClinicalGraphEdge[]
+  conflicts: ClinicalGraphConflict[]
+}
+
+export interface ClinicalGraphPreviewPayload {
+  chiefComplaint?: string | null
+  presentIllness?: string | null
+  pastHistory?: string | null
+  physicalExam?: string | null
+  auxiliaryExamSummary?: string | null
+  treatmentSummary?: string | null
+  diagnosis?: string | null
+  treatmentAdvice?: string | null
+}
+
 export const medicalRecordApi = {
   archiveStatus(visitCaseId: number) {
     return request<import("../types").MedicalRecordArchiveStatus>({
@@ -947,6 +1023,21 @@ export const medicalRecordApi = {
     return request<import("../types").MedicalRecordIntegrity>({
       method: "GET",
       url: `/api/medical-records/${recordId}/integrity`
+    });
+  },
+  getMedicalRecordClinicalGraph(recordId: number) {
+    return request<MedicalRecordClinicalGraph>({
+      method: "GET",
+      url: `/api/medical-records/${recordId}/clinical-graph`,
+      silent: true
+    });
+  },
+  previewMedicalRecordClinicalGraph(payload: ClinicalGraphPreviewPayload) {
+    return request<MedicalRecordClinicalGraph>({
+      method: "POST",
+      url: "/api/medical-records/clinical-graph/preview",
+      silent: true,
+      data: payload
     });
   },
   generate(data: any) {

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
-import { DocumentChecked, Lock, MagicStick, Refresh, Search } from "@element-plus/icons-vue";
+import { Connection, DocumentChecked, Lock, MagicStick, Refresh, Search } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import dayjs from "dayjs";
-import { medicalRecordApi } from "../../api/services";
+import { medicalRecordApi, type MedicalRecordClinicalGraph } from "../../api/services";
 import { useWorkflowStore } from "../../stores/workflow";
 import PatientSummary from "../common/PatientSummary.vue";
 import MedicalRecordAgentPanel from "../ai/MedicalRecordAgentPanel.vue";
@@ -16,6 +16,10 @@ import type {
 } from "../../types";
 import { fields, parseContent, verifiedState } from "../ai/medicalRecordResponse";
 
+const ClinicalKnowledgeGraphDrawer = defineAsyncComponent(
+  () => import("../ai/ClinicalKnowledgeGraphDrawer.vue")
+);
+
 const props = defineProps<{ mode: string }>();
 const workflow = useWorkflowStore();
 const route = useRoute();
@@ -26,6 +30,11 @@ const recordAction = ref("");
 const integrityLoading = ref(false);
 const integrityResult = ref<MedicalRecordIntegrity | null>(null);
 const integrityError = ref("");
+const graphVisible = ref(false);
+const graphLoading = ref(false);
+const graphResult = ref<MedicalRecordClinicalGraph | null>(null);
+const graphError = ref("");
+let graphSequence = 0;
 const assistantBusy = ref(false);
 const assistantDirty = ref(false);
 const verifyBeforeWriting = ref(false);
@@ -211,6 +220,12 @@ const integrityDisabledReason = computed(() => {
   if (loading.value) return "病例首页加载中";
   if (recordAction.value || workflow.busy) return "当前有病例操作正在处理中，请稍后再校验";
   if (integrityLoading.value) return "正在校验病历完整性";
+  return "";
+});
+const clinicalGraphDisabledReason = computed(() => {
+  if (loading.value) return "病例首页加载中";
+  if (recordAction.value || workflow.busy) return "当前有病例操作正在处理中，请稍后再查看";
+  if (graphLoading.value) return "正在构建临床推理图谱";
   return "";
 });
 const recordFields = [
@@ -441,6 +456,18 @@ function recordContentFromForm() {
   };
 }
 
+function resetClinicalGraph() {
+  graphSequence++;
+  graphVisible.value = false;
+  graphResult.value = null;
+  graphError.value = "";
+  graphLoading.value = false;
+}
+
+function hasAnyClinicalContent(content: ReturnType<typeof recordContentFromForm>) {
+  return Object.values(content).some((value) => typeof value === "string" && value.trim().length > 0);
+}
+
 async function refreshRecord(visitCaseId: number, refreshHome = true) {
   const sequence = loadSequence;
   const result = await workflow.readMedicalRecord(visitCaseId, refreshHome);
@@ -464,6 +491,7 @@ async function load() {
   recordQuery.value = "";
   integrityResult.value = null;
   integrityError.value = "";
+  resetClinicalGraph();
   snapshot.value = { homeUpdated: false };
   baseline.value = undefined;
   workflow.medicalRecords = [];
@@ -1099,6 +1127,43 @@ async function verifyIntegrity() {
   }
 }
 
+async function openClinicalGraph() {
+  if (graphLoading.value) return;
+  const recordId = currentRecord.value?.id;
+  const content = recordContentFromForm();
+  if (!recordId && !hasAnyClinicalContent(content)) {
+    ElMessage.warning("请先填写至少一项病历内容后再预览临床推理图谱");
+    return;
+  }
+  const sequence = ++graphSequence;
+  const visitCaseId = workflow.visitCase?.id ?? null;
+  graphVisible.value = true;
+  graphLoading.value = true;
+  graphError.value = "";
+  graphResult.value = null;
+  try {
+    const result = recordId
+      ? await medicalRecordApi.getMedicalRecordClinicalGraph(recordId)
+      : await medicalRecordApi.previewMedicalRecordClinicalGraph(content);
+    if (sequence !== graphSequence
+      || (workflow.visitCase?.id ?? null) !== visitCaseId
+      || (recordId && currentRecord.value?.id !== recordId)) {
+      return;
+    }
+    graphResult.value = result;
+  } catch (error) {
+    if (sequence !== graphSequence || (workflow.visitCase?.id ?? null) !== visitCaseId) return;
+    graphResult.value = null;
+    graphError.value = error instanceof Error && error.message
+      ? error.message
+      : "临床推理图谱加载失败";
+  } finally {
+    if (sequence === graphSequence) {
+      graphLoading.value = false;
+    }
+  }
+}
+
 async function searchRecords() {
   const keyword = recordQuery.value.trim();
   const params = keyword
@@ -1165,6 +1230,12 @@ watch(() => currentRecord.value?.id, () => {
   integrityResult.value = null;
   integrityError.value = "";
 });
+watch(
+  [() => workflow.visitCase?.id, () => currentRecord.value?.id] as const,
+  () => {
+    resetClinicalGraph();
+  }
+);
 onBeforeUnmount(() => { loadSequence++; });
 onMounted(load);
 </script>
@@ -1390,6 +1461,19 @@ onMounted(load);
                 @click="verifyIntegrity"
               >
                 MD5 完整性校验
+              </el-button>
+            </span>
+          </el-tooltip>
+          <el-tooltip :disabled="!clinicalGraphDisabledReason" :content="clinicalGraphDisabledReason" placement="top">
+            <span class="inline-action">
+              <el-button
+                class="record-soft-button"
+                :icon="Connection"
+                :loading="graphLoading"
+                :disabled="Boolean(clinicalGraphDisabledReason)"
+                @click="openClinicalGraph"
+              >
+                临床推理图谱 & ICD-10
               </el-button>
             </span>
           </el-tooltip>
@@ -1696,6 +1780,13 @@ onMounted(load);
         </el-descriptions>
       </div>
     </el-drawer>
+
+    <ClinicalKnowledgeGraphDrawer
+      v-model="graphVisible"
+      :graph="graphResult"
+      :loading="graphLoading"
+      :error="graphError"
+    />
   </div>
 </template>
 
@@ -1892,7 +1983,7 @@ onMounted(load);
   align-items: center;
   display: grid;
   gap: 8px;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   padding-top: 2px;
 }
 

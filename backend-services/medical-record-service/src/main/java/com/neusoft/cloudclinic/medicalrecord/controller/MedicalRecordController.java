@@ -8,7 +8,9 @@ import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveCaseRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveChecklistRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.ArchiveReadinessPreviewResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.CaseArchiveResponse;
+import com.neusoft.cloudclinic.medicalrecord.dto.ClinicalGraphPreviewRequest;
 import com.neusoft.cloudclinic.medicalrecord.dto.GenerateMedicalRecordRequest;
+import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordClinicalGraphResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordDraftResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordIntegrityResponse;
 import com.neusoft.cloudclinic.medicalrecord.dto.MedicalRecordResponse;
@@ -84,6 +86,18 @@ public class MedicalRecordController {
     public Result<MedicalRecordIntegrityResponse> integrity(@CurrentUser CurrentUserInfo currentUser,
             @PathVariable Long recordId) {
         return Result.success(medicalRecordApplicationService.integrity(currentUser, recordId));
+    }
+
+    @GetMapping("/api/medical-records/{recordId}/clinical-graph")
+    public Result<MedicalRecordClinicalGraphResponse> clinicalGraph(@CurrentUser CurrentUserInfo currentUser,
+            @PathVariable Long recordId) {
+        return Result.success(medicalRecordApplicationService.clinicalGraph(currentUser, recordId));
+    }
+
+    @PostMapping("/api/medical-records/clinical-graph/preview")
+    public Result<MedicalRecordClinicalGraphResponse> previewClinicalGraph(@CurrentUser CurrentUserInfo currentUser,
+            @Valid @RequestBody ClinicalGraphPreviewRequest request) {
+        return Result.success(medicalRecordApplicationService.previewClinicalGraph(currentUser, request));
     }
 
     @GetMapping("/api/medical-records/visit-cases/{visitCaseId}/archive-status")
