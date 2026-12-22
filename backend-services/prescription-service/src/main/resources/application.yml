@@ -38,6 +38,10 @@ cloudclinic:
       base-url: ${OUTPATIENT_SERVICE_URL:http://127.0.0.1:8105}
     catalog:
       base-url: ${CATALOG_SERVICE_URL:http://127.0.0.1:8102}
+    # Trusted patient-service endpoint for the deterministic CDSS demographics/allergy lookup.
+    # Default matches backend-services/docker-compose.yml (patient-service:8103).
+    patient:
+      base-url: ${PATIENT_SERVICE_URL:http://patient-service:8103}
 
 services:
   ai:

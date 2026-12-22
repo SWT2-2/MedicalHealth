@@ -852,6 +852,12 @@ export const prescriptionApi = {
   },
   mine(token?: string) {
     return request<PrescriptionRecord[]>({ method: "GET", url: "/api/prescriptions/mine", headers: withBearer(token) });
+  },
+  previewCdss(data: any) {
+    return request<any>({ method: "POST", url: "/api/prescriptions/cdss/preview", data });
+  },
+  getCdss(prescriptionId: number) {
+    return request<any>({ method: "GET", url: `/api/prescriptions/${prescriptionId}/cdss` });
   }
 };
 

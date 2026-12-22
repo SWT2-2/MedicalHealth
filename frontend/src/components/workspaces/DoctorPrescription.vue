@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { CirclePlus, Delete, DocumentChecked, MagicStick, Money, Refresh, Remove } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import dayjs from "dayjs";
-import { catalogApi } from "../../api/services";
+import { catalogApi, prescriptionApi } from "../../api/services";
 import { useAuthStore } from "../../stores/auth";
 import { useWorkflowStore } from "../../stores/workflow";
 import DataTable from "../common/DataTable.vue";
@@ -14,6 +14,7 @@ import PrescriptionAgentPanel from "../ai/PrescriptionAgentPanel.vue";
 import type {
   MedicineItem,
   PrescriptionAiReviewResponse,
+  PrescriptionCdssResponse,
   PrescriptionItemDraft,
   PrescriptionRecord,
   PrescriptionTemplateCatalogItem,
@@ -21,6 +22,8 @@ import type {
   TcmCompatibilityEvidence,
   TcmExternalCitation
 } from "../../types";
+
+const PrescriptionCdssDrawer = defineAsyncComponent(() => import("../ai/PrescriptionCdssDrawer.vue"));
 
 const auth = useAuthStore();
 const workflow = useWorkflowStore();
@@ -41,6 +44,107 @@ const draftDirtyAfterReview = ref(false);
 const monographVisible = ref(false);
 const monographMedicineId = ref<number | null>(null);
 const monographMedicineName = ref("");
+const cdssDrawerMounted = ref(false);
+const cdssVisible = ref(false);
+const cdssLoading = ref(false);
+const cdssAnalysis = ref<PrescriptionCdssResponse | null>(null);
+const cdssError = ref("");
+const cdssModeLabel = ref("草稿实时预览");
+let cdssRequestSeq = 0;
+let lastCdssAction: (() => Promise<void>) | null = null;
+
+function resetCdssState() {
+  cdssRequestSeq += 1;
+  cdssAnalysis.value = null;
+  cdssError.value = "";
+  cdssLoading.value = false;
+}
+
+watch(
+  () => `${workflow.patient.patientId || ""}|${workflow.visitCase?.id || ""}|${selectedPrescriptionId.value || ""}`,
+  () => {
+    resetCdssState();
+  }
+);
+
+async function openDraftCdssPreview() {
+  if (!hasPrescriptionItems.value) {
+    ElMessage.warning("请先新增或带入至少 1 味药品后再进行合理用药校验");
+    return;
+  }
+  if (cdssLoading.value) return;
+  cdssDrawerMounted.value = true;
+  cdssModeLabel.value = "草稿实时预览";
+  cdssVisible.value = true;
+  cdssError.value = "";
+  cdssLoading.value = true;
+  const seq = ++cdssRequestSeq;
+  const run = async () => {
+    cdssLoading.value = true;
+    cdssError.value = "";
+    try {
+      const res = await prescriptionApi.previewCdss({
+        visitCaseId: workflow.visitCase?.id ?? null,
+        diagnosisSummary: diagnosisText.value === "-" ? undefined : diagnosisText.value,
+        items: prescriptionItems.map((item) => ({
+          drugId: item.drugId,
+          drugName: item.drugName,
+          dosage: item.dosage,
+          usageMethod: item.usageMethod,
+          frequency: item.frequency,
+          remarks: item.remarks,
+          durationDays: item.durationDays,
+          quantity: item.quantity
+        }))
+      });
+      if (seq !== cdssRequestSeq) return;
+      cdssAnalysis.value = res;
+    } catch (error) {
+      if (seq !== cdssRequestSeq) return;
+      cdssError.value = error instanceof Error && error.message ? error.message : "合理用药 CDSS 校验失败";
+    } finally {
+      if (seq === cdssRequestSeq) {
+        cdssLoading.value = false;
+      }
+    }
+  };
+  lastCdssAction = run;
+  await run();
+}
+
+async function openSavedPrescriptionCdss(row: PrescriptionRecord) {
+  if (!row?.id || cdssLoading.value) return;
+  cdssDrawerMounted.value = true;
+  cdssModeLabel.value = `已保存处方 #${row.id} 只读分析`;
+  cdssVisible.value = true;
+  cdssError.value = "";
+  cdssLoading.value = true;
+  const seq = ++cdssRequestSeq;
+  const run = async () => {
+    cdssLoading.value = true;
+    cdssError.value = "";
+    try {
+      const res = await prescriptionApi.getCdss(row.id);
+      if (seq !== cdssRequestSeq) return;
+      cdssAnalysis.value = res;
+    } catch (error) {
+      if (seq !== cdssRequestSeq) return;
+      cdssError.value = error instanceof Error && error.message ? error.message : "历史处方 CDSS 加载失败";
+    } finally {
+      if (seq === cdssRequestSeq) {
+        cdssLoading.value = false;
+      }
+    }
+  };
+  lastCdssAction = run;
+  await run();
+}
+
+async function retryCdssAction() {
+  if (lastCdssAction) {
+    await lastCdssAction();
+  }
+}
 
 const filteredMedicines = computed(() => {
   if (!onlyTcmMedicines.value) return workflow.medicines;
@@ -792,6 +896,9 @@ async function viewPrescriptionBills() {
         </el-tooltip>
         <el-button :icon="Remove" type="danger" plain :disabled="!canWithdrawPrescription" :loading="workflow.busy" @click="withdrawPrescription">撤回纠错</el-button>
         <el-button :icon="Money" type="success" :loading="workflow.busy" @click="viewPrescriptionBills">4 查看待缴费</el-button>
+        <el-button type="primary" plain :loading="cdssLoading" :disabled="!hasPrescriptionItems || cdssLoading" @click="openDraftCdssPreview">
+          合理用药 CDSS & 24h 用药轴
+        </el-button>
       </div>
       <el-alert
         class="mt-12"
@@ -1050,9 +1157,10 @@ async function viewPrescriptionBills() {
         <el-table-column label="检测项" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">{{ reviewChecks(row.aiReview).join('；') || row.aiReview?.interactionWarnings || '-' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column label="操作" width="210" fixed="right">
           <template #default="{ row }">
             <el-button size="small" plain @click.stop="selectPrescription(row); reviewVisible = Boolean(row.aiReview)">详情</el-button>
+            <el-button size="small" type="primary" plain :loading="cdssLoading" @click.stop="openSavedPrescriptionCdss(row)">CDSS/用药轴</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -1160,6 +1268,16 @@ async function viewPrescriptionBills() {
       :medicine-id="monographMedicineId"
       :medicine-name="monographMedicineName"
       default-role="DOCTOR"
+    />
+
+    <PrescriptionCdssDrawer
+      v-if="cdssDrawerMounted"
+      v-model="cdssVisible"
+      :analysis="cdssAnalysis"
+      :loading="cdssLoading"
+      :error-message="cdssError"
+      :mode-label="cdssModeLabel"
+      @retry="retryCdssAction"
     />
 
     <el-drawer v-model="billsVisible" size="58%" title="处方待缴费">

@@ -251,7 +251,8 @@ public class PatientApplicationService {
         PatientProfile profile = patientProfileRepository.findById(patientId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         return new InternalPatientSummaryResponse(profile.getId(), profile.getPatientNo(), profile.getRealName(),
-                profile.getPhone(), profile.getAllergyHistory(), profile.getPastMedicalHistory());
+                profile.getPhone(), profile.getAllergyHistory(), profile.getPastMedicalHistory(),
+                profile.getGender() == null ? null : profile.getGender().name(), profile.getBirthDate());
     }
 
     private void requireInternalSummaryAccess(Long patientId, InternalActorEnvelope actor) {
@@ -262,9 +263,11 @@ public class PatientApplicationService {
             }
             return;
         }
-        if ("DOCTOR".equals(role) || "ADMIN".equals(role)) {
-            // The caller (ai-service) has already verified visit-case ownership through
-            // clinical-bundle before resolving this patient id.
+        if ("DOCTOR".equals(role) || "ADMIN".equals(role) || "PHARMACY".equals(role)) {
+            // The caller (ai-service / prescription-service) has already verified visit-case or
+            // prescription ownership through clinical-bundle / prescription RBAC before resolving this
+            // patient id, so the internal summary scope itself is the trust boundary. PHARMACY is
+            // read-only here: it must not mutate any patient profile through this path.
             return;
         }
         throw new BusinessException(ErrorCode.FORBIDDEN, "当前角色无权读取患者内部摘要");

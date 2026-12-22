@@ -950,6 +950,209 @@ export interface PrescriptionItemResponse {
   remarks?: string
 }
 
+export type CdssAssessmentStatus = "PASS" | "WARN" | "FAIL" | "UNASSESSABLE"
+
+export interface CdssDrugItemRequest {
+  drugId?: number
+  drugName?: string
+  dosage?: string
+  usageMethod?: string
+  frequency?: string
+  remarks?: string
+  durationDays?: number
+  quantity?: number
+}
+
+export interface PrescriptionCdssPreviewRequest {
+  visitCaseId?: number | null
+  diagnosisSummary?: string
+  items: CdssDrugItemRequest[]
+}
+
+export interface CdssDimensionStatus {
+  dimension: string
+  title: string
+  status: CdssAssessmentStatus
+  message: string
+}
+
+export interface CdssCoverage {
+  totalItems: number
+  catalogMatchedItems: number
+  dosageEvaluatedItems: number
+  scheduledItems: number
+  unassessableItems: number
+}
+
+export interface CdssRadarScores {
+  interaction: number | null
+  duplicate: number | null
+  dosage: number | null
+  population: number | null
+  tcmCompatibility: number | null
+}
+
+export interface CdssDdiFinding {
+  ruleCode: string
+  source: string
+  riskLevel: string
+  status: CdssAssessmentStatus
+  drugA: string
+  drugB: string
+  warningMessage: string
+  clinicalAdvice: string
+  separationMinutes: number
+}
+
+export interface CdssTcmFinding {
+  ruleCode: string
+  incompatibilityType: string
+  riskLevel: string
+  status: CdssAssessmentStatus
+  herbA: string
+  herbB: string
+  warningMessage: string
+  clinicalAdvice: string
+  separationMinutes: number
+}
+
+export interface CdssDuplicateFinding {
+  ruleCode: string
+  riskLevel: string
+  status: CdssAssessmentStatus
+  ingredient: string
+  drugA: string
+  drugB: string
+  warningMessage: string
+  clinicalAdvice: string
+}
+
+export interface CdssDosageFinding {
+  itemIndex: string
+  drugName: string
+  dosageText: string
+  frequencyText: string
+  parsedDailyDose: string | null
+  status: CdssAssessmentStatus
+  message: string
+  clinicalAdvice: string
+}
+
+export interface CdssPopulationFinding {
+  findingType: string
+  drugName: string
+  riskLevel: string
+  status: CdssAssessmentStatus
+  message: string
+  clinicalAdvice: string
+}
+
+export interface CdssGraphNode {
+  id: string
+  name: string
+  type: string
+  x: number
+  y: number
+  symbolSize: number
+  riskLevel: string
+}
+
+export interface CdssGraphLink {
+  source: string
+  target: string
+  label: string
+  riskLevel: string
+}
+
+export interface CdssSafetyGraph {
+  layout: string
+  nodes: CdssGraphNode[]
+  links: CdssGraphLink[]
+}
+
+export interface ChronoSlotEntry {
+  drugName: string
+  dosage: string
+  usageMethod: string
+  frequency: string
+  note: string
+  riskLevel: string
+}
+
+export interface ChronoTimelineSlot {
+  slotLabel: string
+  minuteOfDay: number
+  displayTime: string
+  items: ChronoSlotEntry[]
+}
+
+export interface ChronoGanttItem {
+  id: string
+  drugName: string
+  timeLabel: string
+  startMinute: number
+  endMinute: number
+  riskLevel: string
+  note: string
+}
+
+export interface ChronoStaggerAlert {
+  ruleCode: string
+  drugA: string
+  drugB: string
+  separationMinutes: number
+  message: string
+}
+
+export interface ChronoUnscheduledItem {
+  drugName: string
+  dosage: string
+  frequency: string
+  reason: string
+}
+
+export interface ChronoUnresolvedConflict {
+  drugA: string
+  drugB: string
+  separationMinutes: number
+  message: string
+}
+
+export interface ChronopharmacologySchedule {
+  scheduleStatus: "RESOLVED" | "UNRESOLVED" | string
+  windowStart: string
+  windowEnd: string
+  timelineSlots: ChronoTimelineSlot[]
+  ganttItems: ChronoGanttItem[]
+  staggerAlerts: ChronoStaggerAlert[]
+  unscheduledItems: ChronoUnscheduledItem[]
+  unresolvedConflicts: ChronoUnresolvedConflict[]
+  patientSummaryText: string
+}
+
+export interface PrescriptionCdssResponse {
+  analysisSource: string
+  catalogVersion: string
+  ruleVersion: string
+  asOf: string
+  advisoryOnly: boolean
+  prescriptionId: number | null
+  overallRiskLevel: string
+  overallScore: number
+  dimensionStatuses: CdssDimensionStatus[]
+  coverage: CdssCoverage
+  limitations: string[]
+  radarScores: CdssRadarScores
+  ddiFindings: CdssDdiFinding[]
+  tcmCompatibilityFindings: CdssTcmFinding[]
+  duplicateFindings: CdssDuplicateFinding[]
+  dosageFindings: CdssDosageFinding[]
+  populationFindings: CdssPopulationFinding[]
+  safetyGraph: CdssSafetyGraph
+  chronopharmacologySchedule: ChronopharmacologySchedule
+  disclaimer: string
+}
+
 export interface PrescriptionPaymentResponse {
   id: number
   chargeBillId?: number

@@ -475,3 +475,18 @@ curl -s "$BASE_URL/api/ai/rag/status" -H "Authorization: Bearer $ADMIN_TOKEN" \
 | 普通审方注入 | `PrescriptionReviewEnricher#enrich`（由 `AiApplicationService#doInvoke` 调用） |
 | 中医药字段 | `PrescriptionAgentService#enrichTcmPharmacopoeia` → `externalCitations`/`itemReasons`/`compatibilityEvidences` |
 | 药典侧车 | `ai-rag-sidecar/`（`app/main.py` 五个只读端点，端口 `8121`，`profiles: ["sidecar"]`） |
+| 确定性 CDSS & 24h 排程 | `PrescriptionCdssController`、`PrescriptionCdssApplicationService`、`PrescriptionCdssCatalog`、`PrescriptionCdssEngine`、`ChronopharmacologyScheduleService`、`PatientServiceClient` |
+
+## 13. 实时合理用药 CDSS 引擎与时间药理学 24h 自动排程
+
+为补充大模型审方之外的 **0 LLM Token 确定性安全校验与患者择时用药指导**，`prescription-service` 新增两个独立只读/无副作用接口（零 DB 迁移，不改动既有 `PrescriptionController`/`PrescriptionApplicationService` 构造器）：
+
+1. **`POST /api/prescriptions/cdss/preview`**（限 `DOCTOR` / `ADMIN`；`PATIENT` / `PHARMACY` 返回 `403`）
+   - 入参：`visitCaseId`（可选，提供时经 `outpatient-service` 校验医生归属并经 `patient-service` 内部摘要读取可信 `gender`/`birthDate`/`allergyHistory`，严禁前端上传伪造人群字段）、`diagnosisSummary`、`items`（1–50 条）。
+   - 输出：`PrescriptionCdssResponse`（`advisoryOnly: true`、`catalogVersion: "CDSS-T42-CATALOG-V1"`、`ruleVersion: "CDSS-T42-RULES-2026.12"`），含：
+     - **四态模型**：逐维与逐药输出 `PASS / WARN / FAIL / UNASSESSABLE`，`UNASSESSABLE` 维度雷达分为 `null`（绝不默认给 100 分），并在 `limitations` 显式披露未采集妊娠/哺乳/体重/肝肾功能或缺失剂量项；
+     - **5 维校验**：西药 DDI（对齐 `DS-DDI-001..010` 及 `CAT-DDI-001..005`）、中药十八反（显式炮制映射表，防“复方甘草片”误报）、同类重复用药、西药/中药双轨日剂量（`1袋(3g)+每日一剂分二次温服` 日剂量按 `3g/日` 不翻倍）、过敏史三态解析（`ALLERGY_RECORDED`/`EXPLICITLY_DENIED`/`NOT_RECORDED`）与参考日年龄分段；
+     - **固定坐标安全关系图**（`layout: "none"`）与 **24h 择时服药排程**（`06:00–23:30` 自动错峰 `≥120` 分钟，当日无法满足时返回 `scheduleStatus: "UNRESOLVED"` 而绝不静默折返 `00:xx`）。
+2. **`GET /api/prescriptions/{prescriptionId}/cdss`**（允许 `ADMIN`、开方本人 `DOCTOR`、`PHARMACY` 只读审方及所属本人 `PATIENT`）
+   - 年龄严格锚定至处方创建日期（或就诊日期），历史处方永不随查看日期漂移；
+   - 当调用方为 `PATIENT` 时，返回物理字段隔离的 `PatientCdssTimelineResponse`（仅含 24h 时间轴、按需说明、纯文本服药时间表与免责声明，物理上不含诊断、备注、雷达分、关系图与医生内部告警）。
